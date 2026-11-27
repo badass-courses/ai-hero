@@ -5,7 +5,7 @@ import {
 	isReservedCouponField,
 	readCouponRequestBody,
 } from './coupon-request-fields'
-import { COMP_REDEEM_COOKIE, parseCompCookie } from './browser-claim'
+import { clearCompCookies, COMP_REDEEM_COOKIE, COMP_REDEEM_PATH, parseCompCookie } from './browser-claim'
 import { BROWSER_COMP_CLAIM, inSelectorNamespace } from './namespace'
 import { selectorDigest } from './selector'
 
@@ -20,8 +20,9 @@ export async function withPrivateCompClaim<T>(
 	run: (request: Request) => Promise<T>,
 ): Promise<T | Response> {
 	const url = new URL(request.url)
-	if (!/^\/api\/coursebuilder\/redeem(?:\/|$)/.test(url.pathname))
-		return run(request)
+	const isClaim = /^\/api\/coursebuilder\/redeem(?:\/[^/]+)?\/?$/.test(url.pathname)
+	const isBrowserEndpoint = url.pathname === COMP_REDEEM_PATH
+	if (!(request.method === 'POST' ? isClaim : isBrowserEndpoint)) return run(request)
 	const cookies = request.headers.get('cookie')?.split(/;\s*/) ?? []
 	const compCookie = cookies.find((value) =>
 		value.startsWith(`${COMP_REDEEM_COOKIE}=`),
@@ -51,10 +52,12 @@ export async function withPrivateCompClaim<T>(
 			status,
 			headers: { 'Cache-Control': 'no-store' },
 		})
-	if (hasReservedCouponField(url.searchParams, ['coupon', 'code', 'couponId']))
-		return reject(400)
+	// There are no SDK GET redeem actions. Never reinterpret GET query
+	// parameters; sanitize only the exact path that can receive this cookie.
 	if (request.method !== 'POST')
 		return compCookie ? forward(request.body) : run(request)
+	if (hasReservedCouponField(url.searchParams, ['coupon', 'code', 'couponId']))
+		return reject(400)
 	const {
 		json: body,
 		isJson,
@@ -64,17 +67,21 @@ export async function withPrivateCompClaim<T>(
 	if (!isJson) return reject(415)
 	if (!body || isReservedCouponField(body.code)) return reject(400)
 	let code = body.couponId
+	let browserPath: string | undefined
 	if (code === BROWSER_COMP_CLAIM) {
+		if (!isBrowserEndpoint) return reject(400)
 		// Older/non-browser clients may omit Fetch Metadata. SameSite=Lax
 		// withholds the cookie on cross-site POSTs; JSON requires CORS preflight.
 		const fetchSite = request.headers.get('sec-fetch-site')
 		if (fetchSite && fetchSite !== 'same-origin') return reject(400)
 		try {
-			code = parseCompCookie(
+			const entry = parseCompCookie(
 				decodeURIComponent(
 					compCookie?.slice(COMP_REDEEM_COOKIE.length + 1) ?? '',
 				),
-			)?.code
+			)
+			code = entry?.code
+			browserPath = entry?.path
 		} catch {
 			return reject(400)
 		}
@@ -87,5 +94,10 @@ export async function withPrivateCompClaim<T>(
 	// rewritten comp request, never an ordinary claim.
 	headers.set('content-type', 'application/json')
 	headers.delete('content-length')
-	return claimDigest.run(digest, () => forward(JSON.stringify(body)))
+	const result = await claimDigest.run(digest, () => forward(JSON.stringify(body)))
+	if (browserPath && result instanceof Response && result.ok) {
+		const claim = await result.clone().json().catch(() => null)
+		if (claim?.purchase?.id && !claim.error) return clearCompCookies(result, browserPath)
+	}
+	return result
 }

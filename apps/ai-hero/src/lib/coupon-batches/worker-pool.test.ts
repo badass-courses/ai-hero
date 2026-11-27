@@ -22,6 +22,7 @@ it('keeps encoded credentials, port and TLS settings from a deployment-shaped My
 				user: 'fixture@user',
 				password: 'p@ss:word',
 				timezone: 'Z',
+				connectTimeout: 10_000,
 				ssl: { rejectUnauthorized: true },
 			},
 		})

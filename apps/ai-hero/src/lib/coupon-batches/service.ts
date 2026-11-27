@@ -784,7 +784,7 @@ export function createCouponBatchService(options: ServiceOptions) {
 				.orderBy(item.ordinal)
 				.limit(PAGE)
 			let codeCount = 0
-			const batchSecret = options.batchSecret()
+			const batchSecret = secret()
 			const outcomes = page.map((row) => {
 				const outcome = itemOutcome(row)
 				if (
@@ -794,13 +794,12 @@ export function createCouponBatchService(options: ServiceOptions) {
 						row.expiresAt > when &&
 						row.exportUntil &&
 						row.exportUntil > when &&
-						row.sealedCode &&
 						row.couponRef
 					)
 				)
 					return outcome
 				try {
-					if (batchSecret) {
+					if (row.sealedCode) {
 						const code = openSelector(
 							row.sealedCode,
 							batchSecret,
@@ -813,8 +812,8 @@ export function createCouponBatchService(options: ServiceOptions) {
 					// Key mismatch or corrupted ciphertext: never emit the raw error.
 				}
 				return {
-					intentKey: row.intentKey,
-					state: 'refused',
+					...outcome,
+					state: 'minted_code_unavailable',
 					reason: 'export_code_unavailable',
 				}
 			})

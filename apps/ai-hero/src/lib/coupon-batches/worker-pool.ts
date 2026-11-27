@@ -6,15 +6,19 @@ export function createCouponBatchWorkerPool(
 	uri: string,
 	idleSeconds = 15,
 	acquireMs = 1500,
+	lockWaitSeconds = 5,
 ) {
 	if (!Number.isInteger(idleSeconds) || idleSeconds < 1 || idleSeconds > 60)
 		throw new Error('invalid_coupon_worker_idle_timeout')
+	if (!Number.isInteger(lockWaitSeconds) || lockWaitSeconds < 1 || lockWaitSeconds > 60)
+		throw new Error('invalid_coupon_worker_lock_timeout')
 	// mysql2 starts its idle reaper only when maxIdle < connectionLimit.
 	const pool = mysql.createPool({
 		uri,
 		connectionLimit: 1,
 		queueLimit: 4,
-		connectTimeout: acquireMs,
+		// A late cold TLS/auth connection can finish and serve a later attempt.
+		connectTimeout: 10_000,
 		maxIdle: 0,
 		idleTimeout: idleSeconds * 500,
 		timezone: 'Z',
@@ -57,7 +61,7 @@ export function createCouponBatchWorkerPool(
 		if (!initialized.has(socket)) {
 			try {
 				await connection.query(
-					`SET SESSION time_zone = '+00:00', SESSION wait_timeout = ${idleSeconds}, SESSION innodb_lock_wait_timeout = 5`,
+					`SET SESSION time_zone = '+00:00', SESSION wait_timeout = ${idleSeconds}, SESSION innodb_lock_wait_timeout = ${lockWaitSeconds}`,
 				)
 				initialized.add(socket)
 				failures = 0

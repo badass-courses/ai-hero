@@ -283,6 +283,13 @@ suite('coupon minting against real MySQL', () => {
 		}
 	})
 
+	it('hides the private cohort offer on a database failure without exposing the error', async () => {
+		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
+		const select = vi.fn(() => { throw new Error('synthetic DB error details') })
+		expect(await c5CompAvailable({ select } as never, 'c5comp_' + 'a'.repeat(40))).toBe(false)
+		expect(state.logger.warn).toHaveBeenCalledWith('c5_comp_lookup_unavailable')
+	})
+
 	it('retries a real adapter 3.3.0 createCoupon primary-key collision', async () => {
 		const id = `legacy-collision-${run}`
 		const trigger = `AI_fixture_legacy_collision_${run}`
@@ -413,7 +420,7 @@ suite('coupon minting against real MySQL', () => {
 					fields: { slug: 'workshop-fixture' },
 				},
 			])
-			.onDuplicateKeyUpdate({ set: { status: 1 } })
+			.onDuplicateKeyUpdate({ set: { status: 1, fields: sql`VALUES(fields)` } })
 		await db
 			.insert(schema.contentResource)
 			.values([
@@ -503,7 +510,7 @@ suite('coupon minting against real MySQL', () => {
 					Math.ceil(Date.now() / 1000) * 1000 + 300_000,
 				).toISOString(),
 			},
-			items: ['first', 'expire', 'contended', 'inflight'].map((kind) => ({ intentKey: `${kind}-${run}` })),
+			items: ['first', 'expire', 'contended', 'inflight', 'after-stop'].map((kind) => ({ intentKey: `${kind}-${run}` })),
 		}
 		const [[near]] = await pool.query<import('mysql2').RowDataPacket[]>(`
 			SELECT DATE_FORMAT(UTC_TIMESTAMP(3) + INTERVAL 2 SECOND, '%Y-%m-%dT%H:%i:%sZ') AS deadline
@@ -526,11 +533,11 @@ suite('coupon minting against real MySQL', () => {
 		expect((await service.runChunk(batchId)).state).toBe('worked')
 		const exported = await api.exportPage(request({ batchId }))
 		expect(exported.status).toBe(200)
-		const [live, expired, contended, inFlight] = (await exported.json()).outcomes as {
+		const [live, expired, contended, inFlight, afterStop] = (await exported.json()).outcomes as {
 			code: string
 			couponRef: string
 		}[]
-		if (!live || !expired || !contended || !inFlight) throw new Error('missing synthetic selectors')
+		if (!live || !expired || !contended || !inFlight || !afterStop) throw new Error('missing synthetic selectors')
 		const presentationDb = db as unknown as typeof import('@/db/client').db
 		expect(await c5CompAvailable(presentationDb, live.code)).toBe(true)
 		const rawLegacy = await mintCoupons(
@@ -740,18 +747,26 @@ suite('coupon minting against real MySQL', () => {
 				handler: (args: Record<string, unknown>) => Promise<unknown>
 			}
 		).handler
-		await handler({
-			event: events[0],
-			db: adapter,
-			paymentProvider: {
-				options: { paymentsAdapter: { getCheckoutSession: stripe } },
-			},
-			runId: 'coupon-test',
-			step: {
-				run: async (_id: string, work: () => Promise<unknown>) => work(),
-				sendEvent: vi.fn(),
-			},
-		})
+		const network = vi
+			.spyOn(globalThis, 'fetch')
+			.mockRejectedValue(new Error('network forbidden in fulfillment fixture'))
+		try {
+			await handler({
+				event: events[0],
+				db: adapter,
+				paymentProvider: {
+					options: { paymentsAdapter: { getCheckoutSession: stripe } },
+				},
+				runId: 'coupon-test',
+				step: {
+					run: async (_id: string, work: () => Promise<unknown>) => work(),
+					sendEvent: vi.fn(),
+				},
+			})
+			expect(network).not.toHaveBeenCalled()
+		} finally {
+			network.mockRestore()
+		}
 		const entitlements = await db
 			.select()
 			.from(schema.entitlements)
@@ -787,10 +802,11 @@ suite('coupon minting against real MySQL', () => {
 			headers: { Authorization: `Bearer ${operator.rawToken}`, 'Idempotency-Key': `contention-${run}` },
 			body: JSON.stringify({ ...pendingBody, previewReceipt: (await pendingPreview.json()).previewReceipt }),
 		})
+		const blockedSubmit = pendingRequest.clone()
 		const pendingResponse = await api.submit(pendingRequest)
 		expect(pendingResponse.status).toBe(202)
 		const pendingId = (await pendingResponse.json()).batchId as string
-		const issuer = openCouponBatchDatabase(uri!)
+		const issuer = openCouponBatchDatabase(uri!, 30)
 		const worker = createCouponBatchService({
 			db: issuer.db,
 			enabled: () => true, patSecret: () => tokenSecret, batchSecret: () => 'synthetic-batch-secret',
@@ -811,15 +827,30 @@ suite('coupon minting against real MySQL', () => {
 			expect(await redeem(contended.code, `contended-${run}@example.test`)).toMatchObject({
 				purchase: { couponId: contended.couponRef, status: 'Valid' },
 			})
-			for (const response of await Promise.all([status, exportPage])) {
+			const [statusResponse, exportResponse] = await Promise.all([status, exportPage])
+			expect(await worker.runChunk(pendingId)).toMatchObject({ state: 'retry', attempts: undefined })
+			const pendingState = await db.query.couponBatch.findFirst({ where: eq(schema.couponBatch.id, pendingId) })
+			expect(pendingState?.attempts).toBe(0)
+			for (const response of [
+				statusResponse,
+				exportResponse,
+				...await Promise.all([
+					workerApi.submit(blockedSubmit),
+					workerApi.preview(request(pendingBody)),
+					workerApi.lookup(request({ intentKeys: [pendingBody.items[0]!.intentKey] })),
+				]),
+			]) {
 				expect(response.status).toBe(503)
 				expect(await response.json()).toMatchObject({ title: 'coupon_batch_unavailable' })
 			}
 		} finally {
 			await gate.rollback()
 			gate.release()
-			if (drain) await expect(drain).resolves.toMatchObject({ state: 'worked' })
-			await issuer.close()
+			try {
+				if (drain) await expect(drain).resolves.toMatchObject({ state: 'worked' })
+			} finally {
+				await issuer.close()
+			}
 		}
 
 		const couponGate = await pool.getConnection()
@@ -855,7 +886,8 @@ suite('coupon minting against real MySQL', () => {
 		try {
 			expect(await takingClaim).toMatchObject({ purchase: { couponId: inFlight.couponRef, status: 'Valid' } })
 			expect((await adapter.getCoupon(inFlight.couponRef))?.usedCount).toBe(1)
-			expect(await redeem(inFlight.code, `after-stop-${run}@example.test`)).toMatchObject({ purchase: null })
+			expect(await redeem(afterStop.code, `after-stop-${run}@example.test`)).toMatchObject({ purchase: null, error: { message: 'coupon-is-invalid' } })
+			expect((await adapter.getCoupon(afterStop.couponRef))?.usedCount).toBe(0)
 		} finally {
 			await setClaims(1)
 		}
@@ -875,7 +907,7 @@ suite('coupon minting against real MySQL', () => {
 			events,
 			traces: Object.values(state.logger).map((fn) => fn.mock.calls),
 		})
-		for (const coupon of [live, expired, contended, inFlight])
+		for (const coupon of [live, expired, contended, inFlight, afterStop])
 			expect(wire.toLowerCase().includes(coupon.code)).toBe(false)
-	}, 15_000)
+	}, 30_000)
 })

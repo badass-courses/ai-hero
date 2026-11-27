@@ -302,11 +302,24 @@ export function rememberEarlyBirdCode<T extends Response>(
 	}
 }
 
+// The query-only matcher admits any code value so Next cannot miss a bearer
+// when a second code parameter wins its matcher. Such new paths must not run
+// session/organization middleware on ordinary URLs.
+function isExistingProxyPath(path: string) {
+	return path === '/' ||
+		isStaticRouteHandlerPath(path) ||
+		/^\/[^/]*%[^/]*\/?$/.test(path) ||
+		/^\/(?:admin|c|subscribe|products|settings|cohorts|events|invoices|team|profile|thanks|transfer|welcome|md)(?:\/|$)/.test(path) ||
+		path === '/organization-list'
+}
+
 export default async function proxy(req: NextRequest, event: NextFetchEvent) {
 	const delivery = compDeliveryRedirect(req)
 	if (delivery) return delivery
+	if (req.nextUrl.searchParams.has('code') && !isExistingProxyPath(req.nextUrl.pathname))
+		return NextResponse.next()
 	const early = respondWithoutSession(req)
-	if (early) return early
+	if (early) return protectCompPageResponse(req, early)
 	if (isAnonymousPassThrough(req))
 		return protectCompPageResponse(req, rememberEarlyBirdCode(req, NextResponse.next()))
 	// `auth()` types its context as a route-handler context; middleware passes a
@@ -322,8 +335,7 @@ export default async function proxy(req: NextRequest, event: NextFetchEvent) {
 
 export const config = {
 	matcher: [
-		{ source: '/:path*', has: [{ type: 'query', key: 'code', value: '[cC]5[cC][oO][mM][pP]_[0-9a-fA-F]{40}' }] },
-		{ source: '/', has: [{ type: 'query', key: 'code' }] },
+		{ source: '/:path*', has: [{ type: 'query', key: 'code' }] },
 		{ source: '/', has: [{ type: 'query', key: 'coupon' }] },
 		'/admin',
 		'/admin/:path*',

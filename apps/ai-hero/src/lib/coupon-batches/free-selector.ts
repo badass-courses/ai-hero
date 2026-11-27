@@ -1,11 +1,10 @@
 import 'server-only'
 import type { DbExecutor } from '@/db/client'
 import { coupon, couponBatchControl, purchases } from '@/db/schema'
-import { SEAT_HOLDING_STATUSES } from '@/lib/pricing-decisions'
 import { log } from '@/server/logger'
 import type { PurchasePort } from '@coursebuilder/core/ports'
 import { createPersonalOrganizationService } from '@coursebuilder/organizations'
-import { and, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, getTableColumns, isNull, sql } from 'drizzle-orm'
 
 import {
 	CLAIM_CONTROL_ID,
@@ -81,7 +80,13 @@ export async function c5CompAvailable(db: BatchCouponDb, code: string) {
 		const [row] = await lookup(db, digest)
 		return Boolean(isComp(row))
 	} catch {
-		throw new Error('c5_comp_lookup_unavailable')
+		// Fail closed on the private offer, not on the public cohort page.
+		try {
+			await log.warn('c5_comp_lookup_unavailable')
+		} catch {
+			// The log sink cannot break the public page either.
+		}
+		return false
 	}
 }
 
@@ -121,7 +126,7 @@ export async function redeemPrivateComp(
 				error: { message: 'already-purchased-c5' },
 			}
 			if (!isNewUser) {
-				// Check all seat-holding statuses without hydrating legacy purchases.
+				// Preserve the existing Valid-only duplicate-owner check.
 				const [owned] = await tx
 					.select({ id: purchases.id })
 					.from(purchases)
@@ -129,7 +134,7 @@ export async function redeemPrivateComp(
 						and(
 							eq(purchases.userId, user.id),
 							eq(purchases.productId, PRODUCT),
-							inArray(purchases.status, [...SEAT_HOLDING_STATUSES]),
+							eq(purchases.status, 'Valid'),
 							isNull(purchases.bulkCouponId),
 						),
 					)

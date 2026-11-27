@@ -1,6 +1,12 @@
 import type { CouponPort, PurchasePort } from '@coursebuilder/core/ports'
 import { inRowNamespace, isPrivateCompReference } from './namespace'
 
+// These are ordinary generated IDs/codes. Under the deployed case-/accent-
+// insensitive collation an ASCII key from this alphabet can only match a comp
+// ID/digest if it already has its reserved ASCII prefix.
+const outsideGeneratedAlphabet = /[^a-zA-Z0-9_-]/
+const COLLATION_LOOKUP_BUDGET_MS = 50
+
 type Paths = Pick<
 	CouponPort,
 	'getCoupon' | 'getCouponWithBulkPurchases' | 'couponForIdOrCode'
@@ -21,6 +27,26 @@ export function guardC5CompSelectors<T extends Paths>(
 	const getCoupon = adapter.getCoupon.bind(adapter)
 	const getBulk = adapter.getCouponWithBulkPurchases.bind(adapter)
 	const lookupLegacy = adapter.couponForIdOrCode.bind(adapter)
+	async function blockReference(key: string | undefined | null) {
+		if (!key) return false
+		if (isPrivateCompReference(key)) return true
+		if (!outsideGeneratedAlphabet.test(key)) return false
+		// Unknown attribution must not block payment, or let a private row be
+		// counted as paid. It also must not authorize an ordinary redemption.
+		let timer: ReturnType<typeof setTimeout> | undefined
+		try {
+			return await Promise.race([
+				resolvesToComp(key),
+				new Promise<true>((resolve) => {
+					timer = setTimeout(() => resolve(true), COLLATION_LOOKUP_BUDGET_MS)
+				}),
+			])
+		} catch {
+			return true
+		} finally {
+			clearTimeout(timer)
+		}
+	}
 	// MySQL's collation may resolve an accented or full-width key to a
 	// reserved ASCII row. Make the authorization decision on the stored ID.
 	function storedReceipt<T extends { id: string; code?: string | null }>(
@@ -56,17 +82,14 @@ export function guardC5CompSelectors<T extends Paths>(
 			input: Parameters<PurchasePort['createMerchantChargeAndPurchase']>[0],
 		) {
 			// Never attach a comp reference to settled money, even on webhook replay.
-			const key = input.usedCouponId
-			return key && (isPrivateCompReference(key) || (await resolvesToComp(key)))
+			return (await blockReference(input.usedCouponId))
 				? settle({ ...input, usedCouponId: undefined })
 				: settle(input)
 		},
 		async redeemFullPriceCoupon(
 			input: Parameters<PurchasePort['redeemFullPriceCoupon']>[0],
 		) {
-			const key = input.couponId
-			if (isPrivateCompReference(key) || (key && (await resolvesToComp(key))))
-				return redeemComp(input)
+			if (await blockReference(input.couponId)) return redeemComp(input)
 			return redeem(input)
 		},
 	})

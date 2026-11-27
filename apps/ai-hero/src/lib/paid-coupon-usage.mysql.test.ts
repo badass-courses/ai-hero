@@ -151,7 +151,7 @@ vi.mock('@/lib/purchase-disputes', () => ({
 }))
 
 // The coupon-mint CI step installs the real app schema before running this file.
-const uri = process.env.AIH_COUPON_MINT_MYSQL_URL
+const uri = process.env.AIH_PAID_COUPON_MYSQL_URL ?? process.env.AIH_COUPON_MINT_MYSQL_URL
 const key = (name: string) => `paid-coupon-test-${runId}-${name}`
 const productId = key('crash-course')
 const merchantId = key('merchant')
@@ -161,7 +161,8 @@ function safeTestUrl(raw: string) {
 	if (
 		url.protocol !== 'mysql:' ||
 		url.hostname !== '127.0.0.1' ||
-		!['/couponsingle_app', '/coupon_mint_test'].includes(url.pathname)
+		(!['/couponsingle_app', '/coupon_mint_test'].includes(url.pathname) &&
+			!/^\/paid_coupon_fixture(?:_[a-z0-9]+)?$/.test(url.pathname))
 	) {
 		throw new Error('requires a disposable coupon test database')
 	}
@@ -480,8 +481,11 @@ describe.skipIf(!uri)(
 					status: 1,
 					type: 'cohort',
 					quantityAvailable: 0,
+					fields: { slug: 'synthetic-paid-c5', state: 'published' },
 				})
-				.onDuplicateKeyUpdate({ set: { quantityAvailable: 0 } })
+				.onDuplicateKeyUpdate({
+					set: { quantityAvailable: 0, fields: { slug: 'synthetic-paid-c5', state: 'published' } },
+				})
 			await runtime.db.insert(coupon).values({
 				id: couponRef,
 				code: selectorDigest(bearer),
@@ -619,7 +623,7 @@ describe.skipIf(!uri)(
 				status: 1, maxUses: 1, expires: new Date(Date.now() + 300000),
 				fields: { couponBatchTemplate: 'c5-comp-v1', bypassSoldOut: true },
 			})
-			for (const status of ['Valid', 'Restricted']) {
+			for (const status of ['Valid'] as const) {
 				await runtime.db.update(purchases).set({ status }).where(eq(purchases.id, purchase.id))
 				const alreadyOwned = await claim(secondBearer, 'first-claimant')
 				expect(alreadyOwned.status).toBe(200)

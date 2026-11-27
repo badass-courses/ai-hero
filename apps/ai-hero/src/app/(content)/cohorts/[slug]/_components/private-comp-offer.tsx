@@ -55,7 +55,7 @@ export function PrivateCompOffer({
 		<section data-private-comp-offer="" className="flex flex-col gap-4 p-5">
 			<h2 className="text-xl font-semibold">Complimentary enrollment</h2>
 			<p className="text-2xl font-semibold">$0</p>
-			<form onSubmit={claim} className="flex flex-col gap-2">
+			<form method="post" onSubmit={claim} className="flex flex-col gap-2">
 				<label htmlFor="private-comp-email">Email address</label>
 				<input
 					className="rounded border px-3 py-2"

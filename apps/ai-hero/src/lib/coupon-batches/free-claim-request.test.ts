@@ -92,12 +92,14 @@ it.each(['coupon', 'code', 'couponId'])(
 )
 
 it('strips the comp cookie even on a non-POST redeem path', async () => {
-	const request = new Request(path, {
+	const query = new URLSearchParams({ code, coupon: 'ordinary', couponId: 'another-key' })
+	const request = new Request(`${path}?${query}`, {
 		headers: { cookie: `${COMP_REDEEM_COOKIE}=${code}; other=value` },
 	})
 	await withPrivateCompClaim(request, async (forwarded) => {
 		expect(forwarded.headers.get('cookie')).toBe('other=value')
 		expect(forwarded.method).toBe('GET')
+		expect(new URL(forwarded.url).search).toBe(`?${query}`)
 		expect(forwarded.body).toBeNull()
 	})
 })

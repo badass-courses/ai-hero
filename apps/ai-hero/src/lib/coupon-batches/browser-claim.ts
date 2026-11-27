@@ -3,6 +3,7 @@ import { inSelectorNamespace } from './namespace'
 
 export const COMP_COOKIE = 'aih-c5-comp'
 export const COMP_REDEEM_COOKIE = 'aih-c5-comp-redeem'
+export const COMP_REDEEM_PATH = '/api/coursebuilder/redeem/coupon'
 const cohortPath = /^\/cohorts\/[a-z0-9-]+\/?$/i
 const selector = /^c5comp_[0-9a-f]{40}$/i
 const privateHeaders = {
@@ -10,6 +11,11 @@ const privateHeaders = {
 	'Referrer-Policy': 'no-referrer',
 }
 const normalizePath = (path: string) => path.replace(/\/$/, '')
+const browserCookieOptions = () => ({
+	httpOnly: true,
+	sameSite: 'lax' as const,
+	secure: process.env.NODE_ENV === 'production',
+})
 
 export function parseCompCookie(value: string | undefined) {
 	const [path, code, ...extra] = value?.split('~') ?? []
@@ -35,6 +41,8 @@ export function compDeliveryRedirect(request: NextRequest) {
 		status: 303,
 		headers: privateHeaders,
 	})
+	if (cohortPath.test(url.pathname) && codes.length > 1 && request.cookies.has(COMP_COOKIE))
+		return clearCompCookies(response, url.pathname)
 	if (
 		process.env.AIH_COUPON_BATCH_ENABLED === 'true' &&
 		cohortPath.test(url.pathname) &&
@@ -42,20 +50,23 @@ export function compDeliveryRedirect(request: NextRequest) {
 		selector.test(codes[0]!)
 	) {
 		const path = normalizePath(url.pathname)
-		const value = `${path}~${codes[0]}`
-		const options = {
-			httpOnly: true,
-			sameSite: 'lax' as const,
-			secure: process.env.NODE_ENV === 'production',
-			maxAge: 3600,
-		}
+		const value = `${path}~${codes[0]!.toLowerCase()}`
+		const options = { ...browserCookieOptions(), maxAge: 3600 }
 		response.cookies.set(COMP_COOKIE, value, { ...options, path })
 		response.cookies.set(COMP_REDEEM_COOKIE, value, {
 			...options,
-			path: '/api/coursebuilder/redeem',
+			path: COMP_REDEEM_PATH,
 		})
 	}
 	return response
+}
+
+export function clearCompCookies(response: Response, path: string) {
+	const result = new NextResponse(response.body, response)
+	const options = { ...browserCookieOptions(), maxAge: 0 }
+	result.cookies.set(COMP_COOKIE, '', { ...options, path: normalizePath(path) })
+	result.cookies.set(COMP_REDEEM_COOKIE, '', { ...options, path: COMP_REDEEM_PATH })
+	return result
 }
 
 export function protectCompPageResponse<T extends Response>(

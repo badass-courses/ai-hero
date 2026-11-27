@@ -24,10 +24,10 @@ const auth = {
 	},
 }
 
-export function openCouponBatchDatabase(uri: string) {
+export function openCouponBatchDatabase(uri: string, lockWaitSeconds?: number) {
 	// One UTC connection per issuer process, separate from checkout. The DB
 	// control row serializes the worker globally, including at rollover.
-	const pool = createCouponBatchWorkerPool(uri)
+	const pool = createCouponBatchWorkerPool(uri, undefined, undefined, lockWaitSeconds)
 	return {
 		db: drizzle(pool, { schema, mode: 'planetscale' }) as unknown as typeof db,
 		close: () => pool.end(),

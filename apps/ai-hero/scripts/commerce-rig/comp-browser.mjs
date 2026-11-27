@@ -79,11 +79,22 @@ try {
   let urlOrBodyLeak = false
   let checkedOut = false
   const entry = `${url}${path}?code=${selector}`
-  const signedEntry = `${url}${path}?code=${signedIn.selector}`
+  const signedEntry = `${url}${path}?code=${signedIn.selector.toUpperCase()}`
+  for (const query of [`code=${selector}`, `code=${selector}&code=ordinary`, `code=ordinary&code=${selector}`]) {
+    // /robots.txt does not match the cohort, static or legacy root entries.
+    const response = await page.request.get(`${url}/robots.txt?${query}`, { maxRedirects: 0 })
+    assert.equal(response.status(), 303)
+    assert.equal(new URL(response.headers().location, url).href, `${url}/robots.txt`)
+    assert(!response.headers()['set-cookie'])
+  }
+  assert.equal((await page.request.get(`${url}/robots.txt?code=ordinary`, { maxRedirects: 0 })).status(), 200)
+  const ambiguous = await page.request.get(`${entry}&code=ordinary`, { maxRedirects: 0 })
+  assert.equal(ambiguous.status(), 303)
+  assert(!ambiguous.headers()['set-cookie'])
   await page.route('**/*', (route) => {
     const req = route.request()
     for (const [link, secret] of [[entry, selector], [signedEntry, signedIn.selector]]) {
-      if ((req.url() !== link && req.url().includes(secret)) || req.postData()?.includes(secret) || req.headers().referer?.includes(secret)) urlOrBodyLeak = true
+      if ((req.url() !== link && req.url().toLowerCase().includes(secret)) || req.postData()?.toLowerCase().includes(secret) || req.headers().referer?.toLowerCase().includes(secret)) urlOrBodyLeak = true
     }
     if (req.url().includes('/checkout/stripe') || req.url().includes('stripe.com')) checkedOut = true
     return new URL(req.url()).origin === url ? route.continue() : route.abort()
@@ -92,6 +103,7 @@ try {
   const offer = page.locator('[data-private-comp-offer]')
   await offer.getByText('$0', { exact: true }).waitFor()
   assert.equal(page.url(), `${url}${path}`)
+  assert.equal(await offer.locator('form').getAttribute('method'), 'post')
   assert(!(await page.evaluate(() => document.cookie)).includes(selector))
   const rsc = await page.request.get(`${url}${path}`, { headers: { RSC: '1' } })
   assert.equal(rsc.status(), 200)
@@ -126,6 +138,7 @@ try {
   const [[coupon]] = await db.query('SELECT usedCount FROM AI_Coupon WHERE id = ?', [couponId])
   assert.equal(coupon.usedCount, 1)
   assert.equal(redeemedEvents, 1)
+  assert(!(await page.context().cookies()).some(({ name }) => name.startsWith('aih-c5-comp')))
 
   await page.context().addCookies([{ name: 'authjs.session-token', value: signedIn.token, url }])
   await page.goto(signedEntry)
@@ -151,11 +164,12 @@ try {
   const [[signedCoupon]] = await db.query('SELECT usedCount FROM AI_Coupon WHERE id = ?', [signedIn.couponId])
   assert.equal(signedCoupon.usedCount, 1)
   assert.equal(redeemedEvents, 2)
+  assert(!(await page.context().cookies()).some(({ name }) => name.startsWith('aih-c5-comp')))
   assert.equal(urlOrBodyLeak, false)
   assert.equal(checkedOut, false)
   console.log('Browser: $0 offer, clean sign-in return URL, anonymous and signed-in claims, session refresh and welcome, no Stripe checkout')
 } catch (error) {
-  process.stderr.write(appError.replaceAll(selector, '[fixture selector]').replaceAll(signedIn.selector, '[fixture selector]').replaceAll(signedIn.token, '[fixture session]'))
+  process.stderr.write(appError.replaceAll(selector, '[fixture selector]').replaceAll(signedIn.selector, '[fixture selector]').replaceAll(signedIn.selector.toUpperCase(), '[fixture selector]').replaceAll(signedIn.token, '[fixture session]'))
   throw error
 } finally {
   await browser?.close()

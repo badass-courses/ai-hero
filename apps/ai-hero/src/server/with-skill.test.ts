@@ -55,6 +55,7 @@ describe('withSkill', () => {
 		expect(payload).toMatchObject({ queryKeys: ['[c5-comp-selector]', 'q', 'utm_content'], queryParamCount: 3 })
 		expect(payload.queryString).toContain('q=ordinary')
 		expect(payload.queryString).toContain('utm_content=%5Bc5-comp-selector%5D')
+		expect(payload.referer).toContain('utm_content=%5Bc5-comp-selector%5D')
 	})
 
 	it('emits started/completed events and redacts sensitive query params', async () => {

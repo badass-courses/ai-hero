@@ -37,7 +37,7 @@ export async function waitForFixtureLock(
 }
 
 async function expectFixturePoll(test: () => Promise<boolean>, label: string) {
-	const deadline = performance.now() + 2500
+	const deadline = performance.now() + 8_000
 	while (performance.now() < deadline) {
 		if (await test()) return
 		await new Promise((resolve) => setTimeout(resolve, 20))

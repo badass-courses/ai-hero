@@ -112,6 +112,7 @@ describe.skipIf(!uri)(
 		let nextDay: string
 		let rolloverAt: number
 		let envEnabled = false
+		let exportSecret: string | undefined = 'synthetic-export-secret'
 		let observeCouponInserts: number[] | undefined
 		let manifestPageWrites: number | undefined
 		let onCouponInsert: (() => void) | undefined
@@ -193,7 +194,7 @@ describe.skipIf(!uri)(
 				db,
 				enabled: () => envEnabled,
 				patSecret: () => tokenSecret,
-				batchSecret: () => 'synthetic-export-secret',
+				batchSecret: () => exportSecret,
 				now: () => clock,
 			})
 			api = couponBatchHandlers(() => service, wake)
@@ -639,7 +640,9 @@ describe.skipIf(!uri)(
 			}
 		})
 
-		it('audits export pages atomically and refuses only the item sealed under the wrong key', async () => {
+		it('audits export pages atomically and preserves the minted reference when decryption fails', async () => {
+			envEnabled = true
+			await setControl({ enabled: 1 })
 			const body = await confirm(payload('export-audit', 2))
 			const { batchId } = await api
 				.submit(request(body, `export-audit-${run}`))
@@ -673,9 +676,20 @@ describe.skipIf(!uri)(
 			})
 			expect(outcomes[1]).toEqual({
 				intentKey: body.items[1]!.intentKey,
-				state: 'refused',
+				state: 'minted_code_unavailable',
+				couponRef: status.outcomes[1].couponRef,
+				expiresAt: status.outcomes[1].expiresAt,
 				reason: 'export_code_unavailable',
 			})
+			const original = exportSecret
+			exportSecret = undefined
+			try {
+				const missing = await api.exportPage(request({ batchId }))
+				expect(missing.status).toBe(503)
+				expect(await missing.json()).toMatchObject({ title: 'coupon_batch_unavailable' })
+			} finally {
+				exportSecret = original
+			}
 			const audits = await db
 				.select()
 				.from(schema.couponBatchExportAudit)
@@ -1028,7 +1042,9 @@ describe.skipIf(!uri)(
 			envEnabled = true
 			await setControl({ enabled: 1 })
 			const body = payload('route-limit', 12_000)
+			const previewStarted = performance.now()
 			const confirmed = await confirm(body)
+			const previewElapsedMs = Math.round(performance.now() - previewStarted)
 			const submit = request(confirmed, `limit-${run}`)
 			const bytes = Buffer.byteLength(JSON.stringify(confirmed))
 			manifestPageWrites = 0
@@ -1045,7 +1061,7 @@ describe.skipIf(!uri)(
 				const [stored] = await db.select({ count: sql<number>`COUNT(*)` }).from(schema.couponBatchItem)
 					.where(eq(schema.couponBatchItem.batchId, admitted!))
 				expect(Number(stored?.count)).toBe(12_000)
-				console.info('fixture 12000-item admission', { bytes, writes: manifestPageWrites, elapsedMs })
+				console.info('fixture 12000-item admission', { bytes, writes: manifestPageWrites, previewElapsedMs, elapsedMs })
 			} finally {
 				manifestPageWrites = undefined
 				if (admitted) {
