@@ -4,6 +4,7 @@ import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder } from '@/convertkit'
 import { type Subscriber } from '@/schemas/subscriber'
@@ -68,7 +69,7 @@ export function PostNewsletterForm({
 				<CheckCircle aria-hidden className="text-primary size-4 flex-none" />
 				{oneClickResult === 'joined'
 					? 'You’re on the list.'
-					: 'Check your inbox to confirm.'}
+					: NEWSLETTER_CONFIRMATION_COPY}
 			</p>
 		)
 	}

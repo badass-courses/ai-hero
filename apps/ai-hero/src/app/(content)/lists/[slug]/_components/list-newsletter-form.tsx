@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { TYPE } from '@/components/landing/type'
 import { CheckCircle } from 'lucide-react'
 
@@ -45,7 +46,7 @@ export function ListNewsletterForm({
 				<CheckCircle aria-hidden className="text-primary size-4 flex-none" />
 				{oneClickResult === 'joined'
 					? 'You’re on the list.'
-					: 'Check your inbox to confirm.'}
+					: NEWSLETTER_CONFIRMATION_COPY}
 			</p>
 		)
 	}
