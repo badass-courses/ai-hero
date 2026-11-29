@@ -30,7 +30,13 @@ export const UserSchema = userSchema.merge(
 			.array(
 				z.object({
 					type: z.string(),
-					expires: z.date().nullish(),
+					// Auth.js serializes session dates before auth() returns them.
+					expires: z
+						.union([
+							z.date(),
+							z.iso.datetime({ offset: true }).pipe(z.coerce.date()),
+						])
+						.nullish(),
 					metadata: z.record(z.string(), z.any()),
 				}),
 			)
