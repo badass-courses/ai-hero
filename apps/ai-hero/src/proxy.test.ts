@@ -93,10 +93,28 @@ describe('proxy matcher', () => {
 
 describe('private cohort entry', () => {
 	it.each([
+		['true', '/c/ordinary-shortlink'],
+		['', '/c/ordinary-shortlink'],
+		['', '/c/software-factories-for-real-engineers-xdy1m'],
+	])('keeps unrelated or disabled short entries untouched (flag=%s)', async (flag, path) => {
+		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', flag)
+		if (!flag) delete process.env.AIH_COUPON_BATCH_ENABLED
+		try {
+			const code = `c5comp_${'a'.repeat(40)}`
+			const response = await runProxy(new NextRequest(`https://example.test${path}?code=${code}`))
+			expect(response.headers.get('x-middleware-next')).toBe('1')
+			expect(response.headers.get('location')).toBeNull()
+			expect(response.headers.getSetCookie()).toEqual([])
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+
+	it.each([
 		['/c/ai-coding/real-codebase-risk', '/cohorts/ai-coding-for-real-engineers-m0k0w'],
 		['/c/unknown-campaign/unknown-variant', '/cohorts/ai-coding-for-real-engineers-m0k0w'],
 		['/cohorts/SYNTHETIC-C5', '/cohorts/synthetic-c5'],
-		['/c/SYNTHETIC-C5', '/cohorts/synthetic-c5'],
+		['/c/SOFTWARE-FACTORIES-FOR-REAL-ENGINEERS-XDY1M', '/cohorts/software-factories-for-real-engineers-xdy1m'],
 	])('exchanges a bearer on %s for narrowly scoped cookies', async (entry, target) => {
 		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
 		try {

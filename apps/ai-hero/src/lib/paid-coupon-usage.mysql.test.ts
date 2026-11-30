@@ -27,6 +27,7 @@ import { newSelector, selectorDigest } from './coupon-batches/selector'
 import {
 	coupon,
 	couponBatchControl,
+	contentResource,
 	merchantAccount,
 	merchantCharge,
 	merchantCoupon,
@@ -43,6 +44,26 @@ const runId = crypto.randomUUID().slice(0, 8)
 // The test harness supplies this fixture to the app's real webhook route.
 const webhookSecret = 'test_webhook_secret'
 const paymentCalls = vi.hoisted(() => vi.fn())
+const sdkGet = vi.hoisted(() => vi.fn())
+vi.mock('@coursebuilder/next', async (original) => {
+	const actual = await original<typeof import('@coursebuilder/next')>()
+	return {
+		...actual,
+		default: (config: Parameters<typeof actual.default>[0]) => {
+			const sdk = actual.default(config)
+			return {
+				...sdk,
+				handlers: {
+					...sdk.handlers,
+					GET: (req: NextRequest, context: unknown) => {
+						sdkGet(req, context)
+						return sdk.handlers.GET(req)
+					},
+				},
+			}
+		},
+	}
+})
 afterEach(() => { vi.unstubAllEnvs() })
 const inngestSend = vi.hoisted(() =>
 	vi.fn(async (_event: unknown) => ({ ids: [] })),
@@ -457,6 +478,52 @@ describe.skipIf(!uri)(
 			expect((await adapter().getCoupon(id))?.usedCount).toBe(2)
 		})
 
+		it('emits a countable error for each failed comp alias lookup without logging the key', async () => {
+			vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
+			const { log } = await import('@/server/logger')
+			vi.mocked(log.error).mockClear()
+			const lookup = vi.spyOn(runtime.db, 'select').mockImplementation(() => {
+				throw new Error('synthetic private query details')
+			})
+			try {
+				for (let i = 0; i < 2; i++) {
+					const result = await runtime.rawCourseBuilderAdapter.redeemFullPriceCoupon({
+						couponId: 'ｃ５ｈａｓｈ＿fixture',
+						email: 'fixture@example.test',
+						productIds: [C5_PRODUCT_ID],
+					})
+					expect(result).toMatchObject({ purchase: null })
+				}
+				expect(lookup).toHaveBeenCalledTimes(2)
+				expect(vi.mocked(log.error).mock.calls).toEqual(Array.from({ length: 2 }, () => [
+					'coupon_batch.alias_lookup_failed',
+					{ path: 'free_claim', reasonCode: 'error', aliasLookupFailures: 1 },
+				]))
+			} finally {
+				lookup.mockRestore()
+			}
+		})
+
+		it('serves real Course Builder SRT through the GET wrapper and forwards the Next context', async () => {
+			const videoResourceId = key('srt')
+			const srt = '1\n00:00:00,000 --> 00:00:01,000\nSynthetic caption\n'
+			await runtime.db.insert(contentResource).values({
+				id: videoResourceId,
+				type: 'videoResource',
+				createdById: key('srt-owner'),
+				fields: { srt },
+			})
+			const { GET } = await import('@/coursebuilder/course-builder-config')
+			const context = { params: Promise.resolve({ nextCourseBuilder: ['srt'] }) }
+			const input = request(`/srt?videoResourceId=${videoResourceId}`)
+			sdkGet.mockClear()
+			const response = await GET(input, context)
+			expect(response.status).toBe(200)
+			expect(response.headers.get('content-type')).toBe('application/text')
+			expect(await response.text()).toBe(srt)
+			expect(sdkGet.mock.calls).toEqual([[input, context]])
+		})
+
 		it('redeems a C5 bearer through the real POST wrapper and provisions a first claimant', async () => {
 			vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
 			paymentCalls.mockClear()
@@ -637,6 +704,23 @@ describe.skipIf(!uri)(
 			}
 			expect(await rawCourseBuilderAdapter.getCoupon(secondCouponRef)).toMatchObject({ usedCount: 0 })
 			expect(await rawCourseBuilderAdapter.getPurchasesForUser(purchase.userId)).toHaveLength(1)
+			for (const status of ['Refunded', 'Restricted', 'Disputed'] as const) {
+				await runtime.db.update(purchases).set({ status }).where(eq(purchases.id, purchase.id))
+				const fresh = newSelector()
+				const ref = `batch-coupon-${key(status)}`
+				await createCoupon(ref, {
+					code: selectorDigest(fresh),
+					restrictedToProductId: C5_PRODUCT_ID,
+					merchantCouponId: null, amountDiscount: null,
+					percentageDiscount: '1.00', expires: new Date(Date.now() + 300000),
+					fields: { couponBatchTemplate: 'c5-comp-v1' },
+				})
+				const result = await (await claim(fresh, 'first-claimant')).json()
+				expect(result).toMatchObject({ purchase: { couponId: ref, status: 'Valid' } })
+				expect(await rawCourseBuilderAdapter.getCoupon(ref)).toMatchObject({ usedCount: 1 })
+				// The next iteration must not encounter this iteration's Valid purchase.
+				await runtime.db.update(purchases).set({ status: 'Refunded' }).where(eq(purchases.id, result.purchase.id))
+			}
 			expect(paymentCalls).not.toHaveBeenCalled()
 		})
 
@@ -1082,8 +1166,18 @@ describe.skipIf(!uri)(
 
 			// A signed legacy session might already carry metadata. Preserve the
 			// paid purchase without ever associating or counting the comp row.
-			for (const [i, prefix] of ['batch-coupon-', 'bátch-coupon-', 'ｂａｔｃｈ-coupon-'].entries()) {
-				const alias = noPaidRef.replace('batch-coupon-', prefix)
+			const digestRef = `batch-coupon-${key('paid-digest-test')}`
+			const digest = selectorDigest(newSelector())
+			if (!digest) throw new Error('missing synthetic digest')
+			await createCoupon(digestRef, { code: digest })
+			const digestAlias = digest.replace('c5hash_', 'ｃ５ｈａｓｈ＿')
+			const [matchedByCode] = await runtime.db.select({ id: coupon.id }).from(coupon).where(eq(coupon.code, digestAlias))
+			expect(matchedByCode?.id).toBe(digestRef)
+			const aliases = [
+				...['batch-coupon-', 'bátch-coupon-', 'ｂａｔｃｈ-coupon-'].map((p) => noPaidRef.replace('batch-coupon-', p)),
+				digestAlias,
+			]
+			for (const [i, alias] of aliases.entries()) {
 				expect(await runtime.rawCourseBuilderAdapter.couponForIdOrCode({ couponId: alias })).toBeNull()
 				const paid = await runtime.rawCourseBuilderAdapter.createMerchantChargeAndPurchase({
 					userId: user,
@@ -1101,6 +1195,7 @@ describe.skipIf(!uri)(
 				expect(paid.couponId).toBeNull()
 			}
 			expect(await usedCount(noPaidRef)).toBe(0)
+			expect(await usedCount(digestRef)).toBe(0)
 		})
 
 		it('strips a spent code but retains the requested team quantity', async () => {

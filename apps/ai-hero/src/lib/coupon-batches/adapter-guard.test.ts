@@ -4,7 +4,7 @@ import { guardC5CompSelectors } from './adapter-guard'
 type Adapter = Parameters<typeof guardC5CompSelectors>[0]
 type Settlement = Parameters<Adapter['createMerchantChargeAndPurchase']>[0]
 type Claim = Parameters<Adapter['redeemFullPriceCoupon']>[0]
-const unusualKey = 'legacy.sale+synthetic'
+const unusualKey = 'ｃ５ｈａｓｈ＿synthetic'
 
 function fixture(resolvesToComp: (key: string) => Promise<boolean>) {
 	const settle = vi.fn()
@@ -39,9 +39,8 @@ it('does not query for generated legacy keys, including with the feature flag of
 	expect(redeem).toHaveBeenCalledWith(free)
 })
 
-it.each(['error', 'timeout'] as const)('keeps paid attribution but refuses an ambiguous free claim on alias lookup %s', async (reason) => {
-	vi.stubEnv('AIH_COUPON_BATCH_ENABLED', '')
-	delete process.env.AIH_COUPON_BATCH_ENABLED
+it.each(['error', 'timeout'] as const)('keeps paid attribution but refuses an ambiguous flag-on free claim on alias lookup %s', async (reason) => {
+	vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
 	vi.useFakeTimers()
 	const query = vi.fn(() => reason === 'error'
 		? Promise.reject(new Error('synthetic DB failure with private details'))
@@ -58,7 +57,7 @@ it.each(['error', 'timeout'] as const)('keeps paid attribution but refuses an am
 		await vi.advanceTimersByTimeAsync(1)
 	}
 	await settled
-	expect.soft(await claimed).toEqual({ purchase: null, error: 'coupon-is-invalid' })
+	expect.soft(await claimed).toEqual({ purchase: null, redeemingForCurrentUser: false, error: { message: 'coupon-is-invalid' } })
 	expect(query.mock.calls).toHaveLength(2)
 	expect.soft(settle.mock.calls).toEqual([[paid]])
 	expect(redeem).not.toHaveBeenCalled()
@@ -67,6 +66,25 @@ it.each(['error', 'timeout'] as const)('keeps paid attribution but refuses an am
 		['paid_settlement', reason],
 		['free_claim', reason],
 	])
+})
+
+it.each([
+	[false, 'ｃ５ｈａｓｈ＿synthetic'],
+	[false, 'legacy.sale+synthetic'],
+	[true, 'legacy.sale+synthetic'],
+	[true, 'legacy.Épreuve'],
+] as const)('preserves main free-claim behaviour without an alias read (enabled=%s, key=%s)', async (enabled, couponId) => {
+	vi.stubEnv('AIH_COUPON_BATCH_ENABLED', enabled ? 'true' : '')
+	if (!enabled) delete process.env.AIH_COUPON_BATCH_ENABLED
+	const query = vi.fn(async () => { throw new Error('unexpected alias lookup') })
+	const { adapter, redeem, warn } = fixture(query)
+	const reply = { purchase: { id: 'fixture' }, extra: 'unmodified' }
+	redeem.mockResolvedValue(reply)
+	const input = { couponId } as Claim
+	expect(await adapter.redeemFullPriceCoupon(input)).toBe(reply)
+	expect(redeem.mock.calls).toEqual([[input]])
+	expect(query).not.toHaveBeenCalled()
+	expect(warn).not.toHaveBeenCalled()
 })
 
 it('opens case-only comp receipt IDs but never exposes their stored code or accepts an alias', async () => {

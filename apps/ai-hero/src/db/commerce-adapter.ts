@@ -79,7 +79,11 @@ export function createAppCommerceAdapter(
 				.limit(1)
 			return row !== undefined
 		},
-		(path, reason) => log.warn('coupon_batch.alias_lookup_unavailable', { path, reason }),
+		(path, reasonCode) => log.error('coupon_batch.alias_lookup_failed', {
+			path,
+			reasonCode,
+			aliasLookupFailures: 1,
+		}),
 	)
 	return sessionWrites(
 		withDefaultCouponInvalidation(withPurchaseCountInvalidation(selectors)),

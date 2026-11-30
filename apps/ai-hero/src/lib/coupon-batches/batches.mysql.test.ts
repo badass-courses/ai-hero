@@ -724,7 +724,8 @@ describe.skipIf(!uri)(
 				getCouponWithBulkPurchases: vi.fn(),
 				couponForIdOrCode: vi.fn(),
 			}, privateRedeem, resolveAlias, warn)
-			const key = 'legacy.sale+fixture'
+			const key = 'ｃ５ｈａｓｈ＿fixture'
+			vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
 			const paid = { usedCouponId: key }
 			try {
 				const [, claim] = await Promise.all([
@@ -732,7 +733,7 @@ describe.skipIf(!uri)(
 					adapter.redeemFullPriceCoupon({ couponId: key }),
 				])
 				expect.soft(settle.mock.calls).toEqual([[paid]])
-				expect.soft(claim).toEqual({ purchase: null, error: 'coupon-is-invalid' })
+				expect.soft(claim).toEqual({ purchase: null, redeemingForCurrentUser: false, error: { message: 'coupon-is-invalid' } })
 				expect(redeem).not.toHaveBeenCalled()
 				expect.soft(privateRedeem).not.toHaveBeenCalled()
 				expect.soft(warn.mock.calls).toEqual([
@@ -740,6 +741,7 @@ describe.skipIf(!uri)(
 					['free_claim', 'timeout'],
 				])
 			} finally {
+				vi.unstubAllEnvs()
 				await slowRead
 			}
 		})

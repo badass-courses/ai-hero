@@ -15,7 +15,7 @@ assert(['3307', '13316'].includes(dbUrl.port))
 assert(dbUrl.pathname === '/ai_hero_build' || /^\/ai_hero_comp_fixture(?:_[a-z0-9]+)?$/.test(dbUrl.pathname))
 assert.equal(dbUrl.search, '')
 const url = 'http://127.0.0.1:3310'
-const path = '/cohorts/synthetic-c5-header-proof'
+const path = '/cohorts/software-factories-for-real-engineers-xdy1m'
 const selector = `c5comp_${'a'.repeat(40)}`
 const digest = `c5hash_${createHash('sha256').update(selector).digest('hex')}`
 const couponId = `batch-coupon-${randomUUID()}`
@@ -42,10 +42,10 @@ try {
   const [[existing]] = await db.query("SELECT COUNT(*) AS n FROM AI_Product WHERE id = 'product-s00zs'")
   assert.equal(existing.n, 0, 'comp browser rig requires a fresh fixture schema')
   await db.query(`INSERT INTO AI_Product (id,name,type,status,quantityAvailable,fields) VALUES
-    ('product-s00zs','Synthetic C5 Header Proof','cohort',1,0,JSON_OBJECT('slug','synthetic-c5-header-proof','state','published','openEnrollment','2025-01-01T00:00:00Z','closeEnrollment','2025-02-01T00:00:00Z'))`)
+    ('product-s00zs','Synthetic C5 Header Proof','cohort',1,0,JSON_OBJECT('slug','software-factories-for-real-engineers-xdy1m','state','published','openEnrollment','2025-01-01T00:00:00Z','closeEnrollment','2025-02-01T00:00:00Z'))`)
   await db.query("INSERT INTO AI_Price (id,productId,status,unitAmount) VALUES ('comp-browser-price','product-s00zs',1,299.00)")
   await db.query(`INSERT INTO AI_ContentResource (id,type,createdById,fields) VALUES
-    ('comp-browser-cohort','cohort','comp-browser-owner',JSON_OBJECT('slug','synthetic-c5-header-proof','title','Synthetic C5 Header Proof','description','Synthetic route fixture','body','<Enroll />','state','published','visibility','public','startsAt','2027-01-02T00:00:00Z','endsAt','2027-01-09T00:00:00Z'))`)
+    ('comp-browser-cohort','cohort','comp-browser-owner',JSON_OBJECT('slug','software-factories-for-real-engineers-xdy1m','title','Synthetic C5 Header Proof','description','Synthetic route fixture','body','<Enroll />','state','published','visibility','public','startsAt','2027-01-02T00:00:00Z','endsAt','2027-01-09T00:00:00Z'))`)
   await db.query("INSERT INTO AI_ContentResourceProduct (productId,resourceId) VALUES ('product-s00zs','comp-browser-cohort')")
   await db.query("INSERT INTO AI_CouponBatchControl (id,enabled,claimsEnabled) VALUES ('ai-hero-claims',0,1)")
   // Keep UI proof away from the expiry boundary even on non-UTC fixture servers.

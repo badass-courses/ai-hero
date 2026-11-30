@@ -5,7 +5,7 @@ import { setTimeout } from 'node:timers/promises'
 const origin = new URL(process.argv[2] ?? 'http://127.0.0.1:3000')
 assert(origin.protocol === 'http:' && origin.hostname === '127.0.0.1')
 assert(!origin.username && !origin.password)
-const page = new URL('/cohorts/synthetic-c5-header-proof', origin)
+const page = new URL('/cohorts/software-factories-for-real-engineers-xdy1m', origin)
 const selector = `c5comp_${'a'.repeat(40)}`
 /** @param {URL} url @param {HeadersInit} [headers] */
 const request = (url, headers) => fetch(url, { redirect: 'manual', headers })

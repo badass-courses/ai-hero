@@ -1,11 +1,21 @@
 import type { CouponPort, PurchasePort } from '@coursebuilder/core/ports'
-import { inRowNamespace, isPrivateCompReference } from './namespace'
+import { DIGEST_PREFIX, ROW_PREFIX, inRowNamespace, isPrivateCompReference } from './namespace'
 
 // These are ordinary generated IDs/codes. Under the deployed case-/accent-
 // insensitive collation an ASCII key from this alphabet can only match a comp
 // ID/digest if it already has its reserved ASCII prefix.
 const outsideGeneratedAlphabet = /[^a-zA-Z0-9_-]/
 const COLLATION_LOOKUP_BUDGET_MS = 50
+
+function couldBeStoredCompAlias(key: string) {
+	// Under the fixture's case-/accent-insensitive collation, printable ASCII
+	// cannot introduce an alternative spelling of either stored prefix. Once
+	// we hit Unicode or a control character, do not guess how MySQL folds it.
+	// A known different ASCII prefix already rules out a stored comp.
+	const leadingAscii = /^[\x20-\x7e]*/.exec(key)?.[0] ?? ''
+	return leadingAscii.length < key.length &&
+		[ROW_PREFIX, DIGEST_PREFIX].some((prefix) => prefix.startsWith(leadingAscii.toLowerCase()))
+}
 
 type LookupFailure = 'error' | 'timeout'
 type LookupPath = 'paid_settlement' | 'free_claim'
@@ -103,11 +113,23 @@ export function guardC5CompSelectors<T extends Paths>(
 		async redeemFullPriceCoupon(
 			input: Parameters<PurchasePort['redeemFullPriceCoupon']>[0],
 		) {
-			const reference = await classifyReference(input.couponId)
+			const key = input.couponId
+			// Match main on a disabled deployment, including its reserved-ref path.
+			if (isPrivateCompReference(key)) return redeemComp(input)
+			if (
+				process.env.AIH_COUPON_BATCH_ENABLED !== 'true' ||
+				!key ||
+				!couldBeStoredCompAlias(key)
+			) return redeem(input)
+			const reference = await classifyReference(key)
 			if (reference === 'legacy') return redeem(input)
 			if (reference === 'comp') return redeemComp(input)
 			warnUnknown('free_claim', reference)
-			return { purchase: null, error: 'coupon-is-invalid' }
+			return {
+				purchase: null,
+				redeemingForCurrentUser: false,
+				error: { message: 'coupon-is-invalid' },
+			}
 		},
 	})
 }

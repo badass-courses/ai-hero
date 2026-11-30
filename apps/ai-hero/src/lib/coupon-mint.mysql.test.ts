@@ -676,6 +676,9 @@ suite('coupon minting against real MySQL', () => {
 		)
 		const winners = results.filter((result) => result.purchase)
 		expect(winners).toHaveLength(1)
+		expect(results.filter((result) => !result.purchase)).toMatchObject([
+			{ purchase: null, error: { message: 'coupon-is-invalid' } },
+		])
 		expect(await redeem(live.code, second.email)).toMatchObject({
 			purchase: null,
 			error: { message: 'coupon-is-invalid' },
