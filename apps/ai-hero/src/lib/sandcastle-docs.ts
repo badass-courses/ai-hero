@@ -81,7 +81,7 @@ export type SandcastleDocs = {
 	/** The intro's numbered list, as inline markdown. */
 	steps: string[]
 	providers: SandcastleProvider[]
-	/** The start page's first TypeScript block. */
+	/** The start page's first TypeScript block, folds as `!collapse`. */
 	example: string | null
 	/** The README's License section, as text. */
 	license: string | null
@@ -164,6 +164,85 @@ function mdxEscapes(source: string, node: MdNode): Edit[] {
 	return edits
 }
 
+/** A fold in a TypeScript example: lines the reader sees collapsed. */
+const FOLD_START = /^(\s*)\/\/ #region(?:\s+(.*?))?\s*$/
+const FOLD_END = /^\s*\/\/ #endregion\s*$/
+
+function isTypeScript(node: MdNode) {
+	return node.type === 'code' && ['ts', 'typescript'].includes(node.lang ?? '')
+}
+
+/**
+ * The docs fold lines out of an example (imports, setup) between
+ * `// #region <label>` and `// #endregion`, so the example still compiles
+ * whole. On the page, each fold becomes a CodeHike `!collapse` annotation
+ * over its lines, which renders collapsed; the `.md` twin keeps the markers,
+ * so a pasted example is complete.
+ *
+ * What each marker line becomes, by line index: the annotation, or null when
+ * the line goes. A marker without its pair stays as written.
+ */
+function foldMarkers(lines: string[]) {
+	const markers = new Map<number, string | null>()
+	let open: { line: number; indent: string; label: string } | null = null
+	for (const [index, line] of lines.entries()) {
+		const fold = FOLD_START.exec(line)
+		if (fold) {
+			open = { line: index, indent: fold[1] ?? '', label: fold[2] ?? '' }
+		} else if (open && FOLD_END.test(line)) {
+			const folded = index - open.line - 1
+			markers.set(
+				open.line,
+				folded === 0
+					? null
+					: `${open.indent}// !collapse(1:${folded}) ${open.label}`.trimEnd(),
+			)
+			markers.set(index, null)
+			open = null
+		}
+	}
+	return markers
+}
+
+/** A TypeScript example's code with its folds as `!collapse` annotations. */
+function collapseFolds(code: string) {
+	const lines = code.split('\n')
+	const markers = foldMarkers(lines)
+	return lines
+		.flatMap((line, index) => {
+			if (!markers.has(index)) return [line]
+			const marker = markers.get(index)
+			return marker == null ? [] : [marker]
+		})
+		.join('\n')
+}
+
+/** `foldMarkers` as MDX-only edits to a TypeScript block in the page source. */
+function foldEdits(source: string, node: MdNode): Edit[] {
+	if (!isTypeScript(node)) return []
+	const { start, end } = offsets(node)
+	const lines = source.slice(start, end).split('\n')
+	const lineStarts: number[] = []
+	let at = start
+	for (const line of lines) {
+		lineStarts.push(at)
+		at += line.length + 1
+	}
+	return [...foldMarkers(lines)].map(([index, text]) => {
+		const lineStart = lineStarts[index]!
+		const lineEnd = lineStart + lines[index]!.length
+		// A dropped marker takes its newline with it.
+		return text === null
+			? {
+					start: lineStart,
+					end: Math.min(lineEnd + 1, end),
+					text: '',
+					mdx: true,
+				}
+			: { start: lineStart, end: lineEnd, text, mdx: true }
+	})
+}
+
 /** Point a link node at `target`, editing only its URL. */
 function linkEdit(source: string, node: MdNode, target: string): Edit | null {
 	const { start, end } = offsets(node)
@@ -224,13 +303,8 @@ function findProviders(blocks: MdNode[]) {
 }
 
 function firstTypeScript(blocks: MdNode[]) {
-	return (
-		findFirst(
-			blocks,
-			(node) =>
-				node.type === 'code' && ['ts', 'typescript'].includes(node.lang ?? ''),
-		)?.value ?? null
-	)
+	const code = findFirst(blocks, isTypeScript)?.value
+	return code === undefined ? null : collapseFolds(code)
 }
 
 function introText(node: MdNode | undefined) {
@@ -359,6 +433,7 @@ export function parseSandcastleGuide({
 		const edits: Edit[] = []
 		walk(page.root, (node) => {
 			edits.push(...mdxEscapes(page.source, node))
+			edits.push(...foldEdits(page.source, node))
 			const linked = node.type === 'link' || node.type === 'definition'
 			if (linked && node.url) {
 				const target = resolveLink(node.url, page.file)

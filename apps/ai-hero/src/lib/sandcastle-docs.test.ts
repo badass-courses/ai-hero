@@ -136,3 +136,81 @@ Timeouts follow the [timeout ADR][adr].
 		expect(page('prompts').markdown).toContain('Record<string, string>')
 	})
 })
+
+describe('parseSandcastleGuide folds', () => {
+	const fold = (...lines: string[]) =>
+		parseSandcastleGuide({
+			toc: { start: 'start', groups: [] },
+			files: { start: ['# Start', '', ...lines].join('\n') },
+			readme: '',
+		})
+	const docs = fold(
+		'```ts',
+		'// #region imports',
+		"import { run } from '@ai-hero/sandcastle'",
+		"import { docker } from '@ai-hero/sandcastle/sandboxes/docker'",
+		'// #endregion',
+		'',
+		'await run({ sandbox: docker() })',
+		'```',
+	)
+	const [page] = docs.pages
+
+	it('turns a #region fold into a collapse annotation, for MDX only', () => {
+		expect(page?.body).toContain(
+			[
+				'// !collapse(1:2) imports',
+				"import { run } from '@ai-hero/sandcastle'",
+				"import { docker } from '@ai-hero/sandcastle/sandboxes/docker'",
+				'',
+				'await run({ sandbox: docker() })',
+			].join('\n'),
+		)
+		expect(page?.markdown).toContain('// #region imports')
+		expect(page?.markdown).toContain('// #endregion')
+	})
+
+	it('folds the landing example the same way', () => {
+		expect(docs.example).toBe(
+			[
+				'// !collapse(1:2) imports',
+				"import { run } from '@ai-hero/sandcastle'",
+				"import { docker } from '@ai-hero/sandcastle/sandboxes/docker'",
+				'',
+				'await run({ sandbox: docker() })',
+			].join('\n'),
+		)
+	})
+
+	it('drops an empty fold and leaves an unpaired marker as written', () => {
+		const { example } = fold(
+			'```ts',
+			'// #region nothing',
+			'// #endregion',
+			'// #region open',
+			'run()',
+			'```',
+		)
+		expect(example).toBe(['// #region open', 'run()'].join('\n'))
+	})
+
+	it('keeps the indent of a fold inside a list item', () => {
+		const [listed] = fold(
+			'1. Run it:',
+			'',
+			'   ```ts',
+			'   // #region setup',
+			'   const sandbox = docker()',
+			'   // #endregion',
+			'   await run({ sandbox })',
+			'   ```',
+		).pages
+		expect(listed?.body).toContain(
+			[
+				'   // !collapse(1:1) setup',
+				'   const sandbox = docker()',
+				'   await run({ sandbox })',
+			].join('\n'),
+		)
+	})
+})
