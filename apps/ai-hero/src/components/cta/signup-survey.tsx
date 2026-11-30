@@ -15,15 +15,16 @@ import {
 import { SIGNUP_SURVEY_COPY as copy } from './signup-survey-copy'
 
 async function fetchSignupSurvey(url: string, init: RequestInit) {
-	if (typeof AbortSignal.timeout === 'function') {
-		return fetch(url, { ...init, signal: AbortSignal.timeout(5000) })
-	}
 	const controller = new AbortController()
-	const timeout = setTimeout(() => controller.abort(), 5000)
+	const abort = () => controller.abort()
+	if (init.signal?.aborted) abort()
+	init.signal?.addEventListener('abort', abort, { once: true })
+	const timeout = setTimeout(abort, 5000)
 	try {
 		return await fetch(url, { ...init, signal: controller.signal })
 	} finally {
 		clearTimeout(timeout)
+		init.signal?.removeEventListener('abort', abort)
 	}
 }
 
@@ -37,6 +38,7 @@ function retryAfterMs(header: string | null) {
 async function send(
 	token: string,
 	event: SignupSurveyEvent,
+	signal?: AbortSignal,
 ): Promise<'saved' | 'closed'> {
 	// Retry an explicit not-ready receipt or retry-once service response. Once the page is hidden or
 	// leaving, never replay the answer in the background.
@@ -54,9 +56,9 @@ async function send(
 		let retried503 = false
 		let wait = 0
 		for (;;) {
-			if (left) return 'closed'
+			if (left || signal?.aborted) return 'closed'
 			if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
-			if (left) return 'closed'
+			if (left || signal?.aborted) return 'closed'
 			const response = await fetchSignupSurvey(SIGNUP_SURVEY_PATH, {
 				method: 'POST',
 				headers: {
@@ -64,10 +66,11 @@ async function send(
 					[SIGNUP_SURVEY_HEADER]: token,
 				},
 				body: JSON.stringify(event),
-				keepalive: true,
+				keepalive: event.action !== 'answered',
+				signal,
 			})
 			if (response.ok) return 'saved'
-			if (response.status === 404 || response.status === 401) return 'closed'
+			if ([404, 401, 410, 429].includes(response.status)) return 'closed'
 			if (response.status === 503) {
 				if (retried503 || event.action !== 'answered') return 'closed'
 				retried503 = true
@@ -107,7 +110,7 @@ export function SignupSurvey({
 	const [other, setOther] = useState(false)
 	const [text, setText] = useState('')
 	const [status, setStatus] = useState<'idle' | 'saving' | 'failed'>('idle')
-	const saving = useRef(false)
+	const saving = useRef<AbortController | null>(null)
 	const shown = useRef(new Set<SignupSurveyStep>())
 	const heading = useRef<HTMLHeadingElement>(null)
 	const confirmationRef = useRef<HTMLParagraphElement>(null)
@@ -147,20 +150,24 @@ export function SignupSurvey({
 
 	async function answer(event: SignupSurveyAnswer) {
 		if (saving.current) return
-		saving.current = true
+		const pending = new AbortController()
+		saving.current = pending
 		setStatus('saving')
 		try {
-			const result = await send(token, event)
-			advance(result === 'closed' ? 'dismissed' : event.step)
+			const result = await send(token, event, pending.signal)
+			if (!pending.signal.aborted)
+				advance(result === 'closed' ? 'dismissed' : event.step)
 		} catch {
-			setStatus('failed')
+			if (!pending.signal.aborted) setStatus('failed')
 		} finally {
-			saving.current = false
+			if (saving.current === pending) saving.current = null
 		}
 	}
 
 	function skip(all: boolean) {
-		if (saving.current || step === 'done' || step === 'dismissed') return
+		if (step === 'done' || step === 'dismissed') return
+		saving.current?.abort()
+		saving.current = null
 		void send(token, { action: all ? 'dismissed' : 'skipped', step }).catch(
 			() => undefined,
 		)
@@ -288,20 +295,10 @@ export function SignupSurvey({
 						</p>
 					)}
 					<div className="flex flex-wrap gap-2">
-						<button
-							type="button"
-							className={quiet}
-							disabled={status === 'saving'}
-							onClick={() => skip(false)}
-						>
+						<button type="button" className={quiet} onClick={() => skip(false)}>
 							{copy.skip}
 						</button>
-						<button
-							type="button"
-							className={quiet}
-							disabled={status === 'saving'}
-							onClick={() => skip(true)}
-						>
+						<button type="button" className={quiet} onClick={() => skip(true)}>
 							{copy.skipAll}
 						</button>
 					</div>

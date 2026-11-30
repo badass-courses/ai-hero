@@ -43,10 +43,10 @@ export function ListNewsletterForm({
 	if (oneClickResult) {
 		const confirmation =
 			oneClickResult === 'joined'
-				? 'You’re on the list.'
+				? SIGNUP_SURVEY_COPY.joined
 				: surveyToken
-					? SIGNUP_SURVEY_COPY.newsletterConfirmation
-					: 'Check your inbox to confirm.'
+					? SIGNUP_SURVEY_COPY.confirmationRequired
+					: NEWSLETTER_CONFIRMATION_COPY
 		if (surveyToken)
 			return (
 				<SignupSurvey
@@ -63,7 +63,7 @@ export function ListNewsletterForm({
 				)}
 			>
 				<CheckCircle aria-hidden className="text-primary size-4 flex-none" />
-				{oneClickResult === 'joined' ? confirmation : NEWSLETTER_CONFIRMATION_COPY}
+				{confirmation}
 			</p>
 		)
 	}

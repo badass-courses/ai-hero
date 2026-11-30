@@ -102,6 +102,24 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 		)
 	})
 
+	it('marks a failed receipt write without overwriting a possibly committed receipt', async () => {
+		const subscriber = { id: 42, email_address: 'reader@example.test' }
+		mocks.set.mockRejectedValueOnce(new Error('upstream error'))
+		await withSignupSurvey(ask, Response.json(subscriber), () =>
+			signupSurveyKitIdentity(subscriber),
+		)
+		await mocks.after.mock.calls[0]?.[0]()
+		const key = mocks.set.mock.calls[0]?.[0]
+		expect(mocks.set).toHaveBeenNthCalledWith(2, key, 'failed', {
+			nx: true,
+			ex: 900,
+		})
+		expect(mocks.warn).toHaveBeenCalledWith(
+			'signup-survey.evidence.write_failed',
+			{ placement: 'newsletter' },
+		)
+	})
+
 	it('preserves every pre-existing Set-Cookie, including same names at different paths', async () => {
 		const response = Response.json({ ok: true })
 		response.headers.append('Set-Cookie', 'reader=signup; Path=/; HttpOnly')

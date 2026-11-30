@@ -24,8 +24,9 @@ import {
 } from '@/lib/signup-survey/request-state.server'
 import { readSignupSurveyToken } from '@/lib/signup-survey/token'
 import { log } from '@/server/logger'
+import { withSkill } from '@/server/with-skill'
 
-export async function POST(req: NextRequest) {
+export const POST = withSkill(async (req: NextRequest) => {
 	const grant = readSignupSurveyToken({
 		secret: env.NEXTAUTH_SECRET,
 		token: req.headers.get(SIGNUP_SURVEY_HEADER),
@@ -44,25 +45,24 @@ export async function POST(req: NextRequest) {
 		const parsed = signupSurveyEvent.safeParse(payload)
 		if (!parsed.success) return new Response(null, { status: 400 })
 		const event = parsed.data
+		if (!(await admitSignupSurveyRequest(grant.sessionId)))
+			return new Response(null, { status: 429 })
+
 		const evidence =
 			grant.source === 'kit' && event.action === 'answered'
 				? await readKitSignupEvidence(grant.sessionId)
 				: undefined
+		if (evidence === 'failed') return new Response(null, { status: 410 })
 		if (grant.source === 'kit' && event.action === 'answered' && !evidence) {
-			if (
-				await claimSignupSurveyTelemetry(grant.sessionId, 'identity-unresolved')
-			)
+			if (await claimSignupSurveyTelemetry(grant.sessionId, 'evidence-pending'))
 				await log
-					.warn('signup-survey.answer.identity_unresolved', {
+					.warn('signup-survey.answer.evidence_pending', {
 						step: event.step,
 						placement: grant.placement,
 					})
 					.catch(() => undefined)
 			return new Response(null, { status: 425 })
 		}
-		if (!(await admitSignupSurveyRequest(grant.sessionId)))
-			return new Response(null, { status: 429 })
-
 		context = { step: event.step, placement: grant.placement }
 		if (
 			grant.source === 'drovr' &&
@@ -137,4 +137,4 @@ export async function POST(req: NextRequest) {
 			.catch(() => undefined)
 		return new Response(null, { status: 503, headers: { 'Retry-After': '1' } })
 	}
-}
+})

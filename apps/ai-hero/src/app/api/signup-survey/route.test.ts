@@ -50,6 +50,10 @@ vi.mock('@/server/logger', () => ({
 	log: { info: mocks.info, warn: mocks.warn },
 }))
 
+vi.mock('@/server/with-skill', () => ({
+	withSkill: <Handler>(handler: Handler) => handler,
+}))
+
 import { POST } from './route'
 
 function send(
@@ -192,13 +196,17 @@ describe('signup survey endpoint', () => {
 	it('waits for server-owned Kit identity and never treats an unprovisioned grant as a contact', async () => {
 		const kit = issueSignupSurveyToken({ secret, source: 'kit' })
 		const answer = { action: 'answered', step: 2, text: 'synthetic' }
+		mocks.admit.mockResolvedValueOnce(false)
+		expect((await send(kit, answer)).status).toBe(429)
+		expect(mocks.evidence).not.toHaveBeenCalled()
 		expect((await send(kit, answer)).status).toBe(425)
-		expect(mocks.admit).not.toHaveBeenCalled()
+		mocks.evidence.mockResolvedValueOnce('failed')
+		expect((await send(kit, answer)).status).toBe(410)
 		expect(mocks.save).not.toHaveBeenCalled()
 		expect((await send(kit)).status).toBe(204)
 		expect(mocks.identity).not.toHaveBeenCalled()
 		expect(mocks.warn).toHaveBeenCalledWith(
-			'signup-survey.answer.identity_unresolved',
+			'signup-survey.answer.evidence_pending',
 			{ step: 2, placement: 'newsletter' },
 		)
 		mocks.evidence.mockResolvedValue({

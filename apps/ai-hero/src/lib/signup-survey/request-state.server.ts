@@ -51,6 +51,7 @@ export async function claimSignupSurveyTelemetry(
 	event:
 		| 'dismissed'
 		| 'identity-unresolved'
+		| 'evidence-pending'
 		| `shown:${number}`
 		| `skipped:${number}`,
 ) {

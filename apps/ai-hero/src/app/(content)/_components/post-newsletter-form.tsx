@@ -10,6 +10,7 @@ import { SignupSurvey } from '@/components/cta/signup-survey'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder } from '@/convertkit'
 import { setSubscriberIdFromUrl } from '@/lib/convertkit'
+import { trackInlineSignupConfirmation } from '@/lib/signup-survey/track-inline-confirmation'
 import { type Subscriber } from '@/schemas/subscriber'
 import { track } from '@/utils/analytics'
 import { CheckCircle } from 'lucide-react'
@@ -66,6 +67,7 @@ export function PostNewsletterForm({
 		if (!subscriber) return
 		track('subscribed', trackParams)
 		if (surveyOffered) {
+			trackInlineSignupConfirmation()
 			if (subscriber.id) return setSubscriberIdFromUrl(String(subscriber.id))
 			return
 		}
@@ -75,10 +77,10 @@ export function PostNewsletterForm({
 	if (oneClickResult) {
 		const confirmation =
 			oneClickResult === 'joined'
-				? 'You’re on the list.'
+				? SIGNUP_SURVEY_COPY.joined
 				: surveyToken
-					? SIGNUP_SURVEY_COPY.newsletterConfirmation
-					: 'Check your inbox to confirm.'
+					? SIGNUP_SURVEY_COPY.confirmationRequired
+					: NEWSLETTER_CONFIRMATION_COPY
 		if (surveyToken)
 			return (
 				<SignupSurvey
@@ -95,7 +97,7 @@ export function PostNewsletterForm({
 				)}
 			>
 				<CheckCircle aria-hidden className="text-primary size-4 flex-none" />
-				{oneClickResult === 'joined' ? confirmation : NEWSLETTER_CONFIRMATION_COPY}
+				{confirmation}
 			</p>
 		)
 	}

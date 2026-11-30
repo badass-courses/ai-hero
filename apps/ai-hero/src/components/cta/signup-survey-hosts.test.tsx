@@ -39,9 +39,11 @@ vi.mock('@/convertkit', () => ({
 	),
 }))
 
+import { PostNewsletterForm } from '@/app/(content)/_components/post-newsletter-form'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
 import { ListNewsletterForm } from '@/app/(content)/lists/[slug]/_components/list-newsletter-form'
-import { NEWSLETTER_CONFIRMATION_COPY } from './signup-survey-copy'
+import { NEWSLETTER_CONFIRMATION_COPY } from './signup-confirmation-copy'
+import { SIGNUP_SURVEY_COPY } from './signup-survey-copy'
 
 function withHost(
 	test: (
@@ -82,6 +84,37 @@ it(
 )
 
 it(
+	'queues one sanitized confirm view to the GA and Ads destinations only on the inline success path',
+	withHost(async (host, root) => {
+		vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANALYTICS', 'G-TEST')
+		vi.stubEnv('NEXT_PUBLIC_GOOGLE_ADS_ID', 'AW-TEST')
+		const queue: unknown[][] = []
+		vi.stubGlobal('dataLayer', queue)
+		try {
+			await act(async () => root.render(<PrimaryNewsletterCta key="off" />))
+			await act(async () => host.querySelector('button')?.click())
+			expect(queue).toHaveLength(0)
+			await act(async () =>
+				root.render(<PrimaryNewsletterCta key="on" inlineSurvey />),
+			)
+			await act(async () => host.querySelector('button')?.click())
+			expect(queue.map((command) => Array.from(command))).toEqual([
+				[
+					'event',
+					'page_view',
+					{
+						page_location: `${window.location.origin}/confirm`,
+						send_to: 'G-TEST,AW-TEST',
+					},
+				],
+			])
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	}),
+)
+
+it(
 	'a new or custom primary placement is not opted in by default',
 	withHost(async (host, root) => {
 		await act(async () => root.render(<PrimaryNewsletterCta />))
@@ -114,9 +147,9 @@ it(
 
 it.each([
 	[false, 'You’re on the list.'],
-	[true, NEWSLETTER_CONFIRMATION_COPY],
+	[true, SIGNUP_SURVEY_COPY.confirmationRequired],
 ])(
-	'keeps the right one-click list success copy (confirmationRequired=%s)',
+	'keeps the right one-click success copy (confirmationRequired=%s) on both Post and List',
 	(confirmationRequired, expected) =>
 		withHost(async (host, root) => {
 			mocks.complete.mockResolvedValue({
@@ -124,16 +157,24 @@ it.each([
 				confirmationRequired,
 				surveyToken: 'synthetic-token',
 			})
-			await act(async () =>
-				root.render(<ListNewsletterForm knownIdentity inlineSurvey />),
-			)
-			await act(async () => host.querySelector('button')?.click())
-			expect(mocks.complete).toHaveBeenCalledWith({
-				intent: { kind: 'newsletter' },
-				surface: 'list-closing',
-				offerSignupSurvey: true,
-			})
-			expect(host.textContent).toContain(expected)
-			expect(host.textContent).toContain('What do you most want help with?')
+			for (const [Form, surface] of [
+				[ListNewsletterForm, 'list-closing'],
+				[PostNewsletterForm, 'post-closing'],
+			] as const) {
+				await act(async () =>
+					root.render(<Form key={surface} knownIdentity inlineSurvey />),
+				)
+				await act(async () => host.querySelector('button')?.click())
+				expect(mocks.complete).toHaveBeenLastCalledWith({
+					intent: { kind: 'newsletter' },
+					surface,
+					offerSignupSurvey: true,
+				})
+				expect(host.textContent).toContain(expected)
+				expect(host.textContent?.includes(SIGNUP_SURVEY_COPY.inboxHelp)).toBe(
+					confirmationRequired,
+				)
+				expect(host.textContent).toContain(SIGNUP_SURVEY_COPY.questions[1])
+			}
 		})(),
 )

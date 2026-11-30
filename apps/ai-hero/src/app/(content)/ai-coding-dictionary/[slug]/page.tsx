@@ -9,7 +9,7 @@ import { Contributor } from '@/components/contributor'
 import LayoutClient from '@/components/layout-client'
 import { HubLayout } from '@/components/navigation/hub-layout'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
-import { SignupSurveyAvailability } from '@/components/cta/signup-survey-availability'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/availability.server'
 import { Share } from '@/components/share'
 import {
 	AI_CODING_DICTIONARY_DESCRIPTION,
@@ -109,25 +109,21 @@ export default async function DictionaryEntryPage({ params }: Props) {
 
 					<DictionaryEntryNav previous={previousEntry} next={nextEntry} />
 
-					<SignupSurveyAvailability>
-						{(enabled) => (
-							<PrimaryNewsletterCta
-								inlineSurvey={enabled}
-								surveyPlacement="dictionary-entry"
-								title="Want more than vocabulary?"
-								byline="Join AI Hero for practical skills, thinking on AI engineering, and resources that keep you ahead of the curve."
-								id="dictionary-entry-newsletter-cta"
-								isHiddenForSubscribers
-								className="not-prose border-t py-16"
-								actionLabel="Get AI Hero updates"
-								fields={{ source: 'aihero_dictionary_entry' }}
-								trackProps={{
-									event: 'subscribed',
-									params: { location: 'dictionary-entry', post: entry.slug },
-								}}
-							/>
-						)}
-					</SignupSurveyAvailability>
+					<PrimaryNewsletterCta
+						inlineSurvey={signupSurveyAvailableOnServer()}
+						surveyPlacement="dictionary-entry"
+						title="Want more than vocabulary?"
+						byline="Join AI Hero for practical skills, thinking on AI engineering, and resources that keep you ahead of the curve."
+						id="dictionary-entry-newsletter-cta"
+						isHiddenForSubscribers
+						className="not-prose border-t py-16"
+						actionLabel="Get AI Hero updates"
+						fields={{ source: 'aihero_dictionary_entry' }}
+						trackProps={{
+							event: 'subscribed',
+							params: { location: 'dictionary-entry', post: entry.slug },
+						}}
+					/>
 
 					<div className="border-border flex flex-wrap items-center justify-center gap-5 border-t px-[18px] sm:px-11">
 						<strong className="font-mono text-[11px] font-medium uppercase tracking-wider opacity-60">

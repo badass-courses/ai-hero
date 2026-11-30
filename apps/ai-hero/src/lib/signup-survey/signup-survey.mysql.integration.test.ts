@@ -147,6 +147,48 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 		])
 	})
 
+	it('attaches prior answers for only the matching inline session and preserves their JSON', async () => {
+		const { attachSignupSurveyContact } = await import('./answers.server')
+		const { issueSignupSurveyToken } = await import('./token')
+		const { SIGNUP_SURVEY_ID } = await import('./contract')
+		const secret = 'synthetic-only'
+		const { sessionId } = issueSignupSurveyToken({ secret, source: 'kit' })
+		const other = issueSignupSurveyToken({ secret, source: 'kit' }).sessionId
+		const { db } = await import('@/db/client')
+		const { questionResponse } = await import('@/db/schema')
+		const { inArray } = await import('drizzle-orm')
+		const rowIds = [randomUUID(), randomUUID(), randomUUID()]
+		await db.insert(questionResponse).values(
+			rowIds.map((id, i) => ({
+				id,
+				surveyId: i === 2 ? 'signup-survey-control' : SIGNUP_SURVEY_ID,
+				questionId: 'synthetic-attach',
+				respondentKey: `signup-session:${i === 1 ? other : sessionId}`,
+				surveySessionId: i === 1 ? other : sessionId,
+				fields: { answer: 'synthetic' },
+			})),
+		)
+		try {
+			await attachSignupSurveyContact(sessionId, 'synthetic-contact')
+			const rows = await db
+				.select()
+				.from(questionResponse)
+				.where(inArray(questionResponse.id, rowIds))
+			expect(rows.find((row) => row.id === rowIds[0])?.fields).toEqual({
+				answer: 'synthetic',
+				verifiedContactId: 'synthetic-contact',
+			})
+			for (const id of rowIds.slice(1))
+				expect(rows.find((row) => row.id === id)?.fields).toEqual({
+					answer: 'synthetic',
+				})
+		} finally {
+			await db
+				.delete(questionResponse)
+				.where(inArray(questionResponse.id, rowIds))
+		}
+	})
+
 	it('uses the real registered survey provider for counts, dedupe and pagination', async () => {
 		const { db } = await import('@/db/client')
 		const { getTableName } = await import('drizzle-orm')

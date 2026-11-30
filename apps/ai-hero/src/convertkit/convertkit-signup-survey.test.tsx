@@ -14,10 +14,7 @@ import {
 	SIGNUP_SURVEY_PLACEMENT_HEADER,
 	SIGNUP_SURVEY_PATH,
 } from '@/lib/signup-survey/contract'
-import {
-	NEWSLETTER_CONFIRMATION_COPY,
-	SIGNUP_SURVEY_COPY as copy,
-} from '@/components/cta/signup-survey-copy'
+import { SIGNUP_SURVEY_COPY as copy } from '@/components/cta/signup-survey-copy'
 import { SignupSurveyAvailability } from '@/components/cta/signup-survey-availability'
 import { isPlainNewsletterAsk } from '@/lib/subscriber-marketing/drovr-doi-signup'
 
@@ -44,6 +41,9 @@ vi.mock('@/components/subscriber-count', () => ({
 	PrimaryNewsletterTitle: () => 'Synthetic newsletter',
 }))
 vi.mock('@/components/share', () => ({ Share: () => null }))
+vi.mock('@/components/complete-on-navigate-link', () => ({
+	CompleteOnNavigateLink: () => null,
+}))
 vi.mock('@/components/content-read-tracker', () => ({
 	ContentReadTracker: () => null,
 }))
@@ -66,6 +66,10 @@ vi.mock('@/lib/signup-survey/availability.server', () => ({
 	signupSurveyAvailableOnServer: vi.fn(),
 }))
 vi.mock('@/lib/convertkit', () => ({ setSubscriberIdFromUrl: vi.fn() }))
+vi.mock('@/lib/subscriber-gate', () => ({
+	getSubscriberForGating: async () => null,
+	hasKnownReaderIdentity: async () => false,
+}))
 vi.mock('@/utils/analytics', () => ({ track: vi.fn() }))
 vi.mock('@/lib/cta/conversion-intent-actions', () => ({
 	completeKnownConversionIntent: vi.fn(),
@@ -86,11 +90,17 @@ import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/availability.
 import NewsletterPage from '@/app/(email-list)/newsletter/page'
 import DictionaryPage from '@/app/(content)/ai-coding-dictionary/page'
 import DictionaryEntryPage from '@/app/(content)/ai-coding-dictionary/[slug]/page'
-import { PostNewsletterForm } from '@/app/(content)/_components/post-newsletter-form'
-import { ListNewsletterForm } from '@/app/(content)/lists/[slug]/_components/list-newsletter-form'
+import { PostClosingNewsletter } from '@/app/(content)/[post]/_components/post-closing-newsletter'
+import { ListClosingNewsletter } from '@/app/(content)/lists/[slug]/_components/list-closing-newsletter'
 import { SubscribeToConvertkitForm } from './convertkit-subscribe-form'
 
-const subscriber = { id: 42, email_address: 'reader@example.test', fields: {} }
+const subscriber = {
+	id: 42,
+	email_address: 'reader@example.test',
+	fields: {},
+	state: 'inactive',
+}
+const NEWSLETTER_CONFIRMATION_COPY = copy.confirmationRequired
 let root: Root
 let container: HTMLDivElement
 
@@ -177,12 +187,9 @@ function pageForm(node: ReactNode, enabled: boolean): ReactNode {
 
 it.each([
 	[
-		'newsletter (no custom success handler)',
-		'newsletter',
-		(on: boolean) => {
-			vi.mocked(signupSurveyAvailableOnServer).mockResolvedValue(on)
-			return NewsletterPage().then((page) => pageForm(page, on))
-		},
+		'newsletter (keeps the /confirm hand-off)',
+		undefined,
+		(on: boolean) => NewsletterPage().then((page) => pageForm(page, on)),
 		undefined,
 	],
 	[
@@ -210,13 +217,19 @@ it.each([
 	[
 		'post closing',
 		'post-closing',
-		(on: boolean) => <PostNewsletterForm inlineSurvey={on} />,
+		(on: boolean) => (
+			<PostClosingNewsletter
+				postSlug="fixture"
+				subscriberCount={100}
+				inlineSurvey={on}
+			/>
+		),
 		'aihero_post_closing',
 	],
 	[
 		'list closing',
 		'list-closing',
-		(on: boolean) => <ListNewsletterForm inlineSurvey={on} />,
+		() => ListClosingNewsletter(),
 		'aihero_list_closing',
 	],
 ] as const)(
@@ -231,6 +244,8 @@ it.each([
 					: {},
 		}))
 		for (const enabled of [false, true]) {
+			vi.mocked(signupSurveyAvailableOnServer).mockResolvedValue(enabled)
+			const expectSurvey = enabled && Boolean(expectedPlacement)
 			const placement = await renderForm(enabled)
 			expect(placement).toBeTruthy()
 			await act(async () =>
@@ -244,11 +259,54 @@ it.each([
 				enabled ? expectedPlacement : undefined,
 			)
 			expect(config?.headers?.[SIGNUP_SURVEY_HEADER]).toBe(
-				enabled ? '1' : undefined,
+				expectSurvey ? '1' : undefined,
 			)
-			expect(container.textContent?.includes(copy.questions[1])).toBe(enabled)
-			if (!enabled) expect(mocks.fetch).not.toHaveBeenCalled()
+			expect(container.textContent?.includes(copy.questions[1])).toBe(
+				expectSurvey,
+			)
+			if (!expectSurvey) expect(requests('shown')).toHaveLength(0)
 		}
+	},
+)
+
+it.each([
+	[
+		'learn bookend',
+		() => MapPage({ goalSections: [], whatsNew: [], tocItems: [] }),
+	],
+	['dictionary index', DictionaryPage],
+	[
+		'dictionary entry',
+		() => DictionaryEntryPage({ params: Promise.resolve({ slug: 'fixture' }) }),
+	],
+] as const)(
+	'renders the shell and matching form markup while availability is pending on %s',
+	async (_, renderPage) => {
+		let release!: (value: boolean) => void
+		vi.mocked(signupSurveyAvailableOnServer).mockReturnValue(
+			new Promise((resolve) => {
+				release = resolve
+			}),
+		)
+		const element = pageForm(await renderPage(), false)
+		await act(async () => root.render(element))
+		const headings = Array.from(container.querySelectorAll('h1, h2, h3'))
+		const byline = container.querySelector('p')
+		const fallback = container.querySelector('[inert] form')
+		expect(headings.length).toBeGreaterThan(0)
+		expect(byline).not.toBeNull()
+		expect(fallback).not.toBeNull()
+		const geometryClasses = (form: Element | null) =>
+			[form, ...Array.from(form?.querySelectorAll('input, button') ?? [])].map(
+				(node) => node?.getAttribute('class'),
+			)
+		const layout = geometryClasses(fallback)
+		await act(async () => release(false))
+		expect(container.querySelector('[inert]')).toBeNull()
+		expect(geometryClasses(container.querySelector('form'))).toEqual(layout)
+		for (const heading of headings)
+			expect(container.contains(heading)).toBe(true)
+		expect(container.querySelector('p')).toBe(byline)
 	},
 )
 
@@ -339,7 +397,41 @@ describe('the email form and its inline survey', () => {
 		)
 	})
 
-	it.each([404, 503])(
+	it.each([false, true])(
+		'allows skip mid-save (dismiss=%s) and ignores the abandoned response',
+		async (dismiss) => {
+			mocks.post.mockResolvedValue({
+				data: { ...subscriber, state: 'active' },
+				headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+			})
+			await act(async () =>
+				root.render(<SubscribeToConvertkitForm inlineSurvey />),
+			)
+			await submit()
+			expect(container.textContent).toContain(copy.joined)
+			expect(container.textContent).not.toContain(copy.inboxHelp)
+			expect(container.textContent).not.toContain(copy.confirmationRequired)
+			let finish!: (response: Response) => void
+			let signal: AbortSignal | undefined
+			mocks.fetch.mockImplementationOnce((_url, init) => {
+				signal = init.signal
+				return new Promise<Response>((resolve) => {
+					finish = resolve
+				})
+			})
+			await act(async () => button(copy.roles.team_workflows).click())
+			expect(container.textContent).toContain(copy.saving)
+			await act(async () => button(dismiss ? copy.skipAll : copy.skip).click())
+			expect(signal?.aborted).toBe(true)
+			await act(async () => finish(new Response(null, { status: 503 })))
+			expect(container.textContent).not.toContain(copy.saveFailed)
+			expect(container.textContent).not.toContain(copy.saving)
+			expect(container.textContent?.includes(copy.questions[2])).toBe(!dismiss)
+			expect(container.textContent).toContain(copy.joined)
+		},
+	)
+
+	it.each([404, 410, 429, 503])(
 		'quietly closes on flag rollback or a second service failure (%s)',
 		async (status) => {
 			mocks.post.mockResolvedValue({
@@ -360,7 +452,7 @@ describe('the email form and its inline survey', () => {
 				await act(async () => vi.advanceTimersByTimeAsync(1999))
 				expect(requests('answered')).toHaveLength(1)
 				await act(async () => vi.advanceTimersByTimeAsync(1))
-				expect(requests('answered')).toHaveLength(status === 404 ? 1 : 2)
+				expect(requests('answered')).toHaveLength(status === 503 ? 2 : 1)
 				expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 				expect(container.textContent).not.toContain(copy.saveFailed)
 				expect(container.querySelector('h3')).toBeNull()

@@ -64,7 +64,14 @@ export async function prepareSignupSurvey(
 						},
 					)
 				} catch {
-					await log.warn('signup-survey.offer.failed').catch(() => undefined)
+					await Promise.allSettled([
+						redis.set(signupSurveyKitEvidenceKey(sessionId), 'failed', {
+							// An ambiguous write may already have stored the receipt.
+							nx: true,
+							ex: SIGNUP_SURVEY_TTL_SECONDS,
+						}),
+						log.warn('signup-survey.evidence.write_failed', { placement }),
+					])
 				}
 			})
 		}

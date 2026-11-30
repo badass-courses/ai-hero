@@ -36,6 +36,7 @@ export function useConvertkitForm({
 	surveyPlacement?: SignupSurveyPlacement
 }): {
 	surveyToken?: string
+	surveyConfirmationRequired: boolean
 	isSubmitting: boolean
 	status: string
 	handleChange: any
@@ -87,7 +88,16 @@ export function useConvertkitForm({
 					const surveyToken =
 						subscriber && typeof token === 'string' && token ? token : undefined
 					setStatus(
-						surveyToken ? { surveyToken } : subscriber ? 'success' : 'error',
+						surveyToken
+							? {
+									surveyToken,
+									surveyConfirmationRequired:
+										subscriber.state === 'awaiting-confirmation' ||
+										subscriber.state === 'inactive',
+								}
+							: subscriber
+								? 'success'
+								: 'error',
 					)
 					try {
 						if (surveyToken) await onSuccess(subscriber, email, true)
@@ -114,5 +124,6 @@ export function useConvertkitForm({
 		errors,
 		touched,
 		surveyToken,
+		surveyConfirmationRequired: status?.surveyConfirmationRequired === true,
 	}
 }

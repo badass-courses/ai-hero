@@ -12,7 +12,9 @@ import {
 import { SIGNUP_SURVEY_TTL_SECONDS } from './token'
 
 export function readKitSignupEvidence(sessionId: string) {
-	return redis.get<KitSubscriber>(signupSurveyKitEvidenceKey(sessionId))
+	return redis.get<KitSubscriber | 'failed'>(
+		signupSurveyKitEvidenceKey(sessionId),
+	)
 }
 
 export async function resolveKitAnswerContact(

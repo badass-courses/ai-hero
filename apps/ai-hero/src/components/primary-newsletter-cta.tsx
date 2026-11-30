@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder, SubscribeToConvertkitForm } from '@/convertkit'
 import { setSubscriberIdFromUrl } from '@/lib/convertkit'
+import { trackInlineSignupConfirmation } from '@/lib/signup-survey/track-inline-confirmation'
 import { useCtaGate } from '@/hooks/use-cta-gate'
 import { isOnEmailList } from '@/lib/cta-gating'
 import { Subscriber } from '@/schemas/subscriber'
@@ -112,6 +113,7 @@ export const PrimaryNewsletterCta: React.FC<
 		if (subscriber) {
 			track(trackProps.event as string, trackProps.params)
 			if (surveyOffered) {
+				trackInlineSignupConfirmation()
 				if (subscriber.id) return setSubscriberIdFromUrl(String(subscriber.id))
 				return
 			}
