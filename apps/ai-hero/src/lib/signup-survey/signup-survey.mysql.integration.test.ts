@@ -106,14 +106,14 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 			placement: 'newsletter' as const,
 		}
 		await expect(
-			saveSignupSurveyAnswer(grant, undefined, {
+			saveSignupSurveyAnswer(grant, {
 				action: 'answered',
 				step: 2,
 				text: 'first',
 			}),
 		).resolves.toBe('inserted')
 		await expect(
-			saveSignupSurveyAnswer(grant, newId, {
+			saveSignupSurveyAnswer(grant, {
 				action: 'answered',
 				step: 2,
 				text: 'second',

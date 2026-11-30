@@ -44,9 +44,7 @@ export function ListNewsletterForm({
 		const confirmation =
 			oneClickResult === 'joined'
 				? SIGNUP_SURVEY_COPY.joined
-				: surveyToken
-					? SIGNUP_SURVEY_COPY.confirmationRequired
-					: NEWSLETTER_CONFIRMATION_COPY
+				: NEWSLETTER_CONFIRMATION_COPY
 		if (surveyToken)
 			return (
 				<SignupSurvey

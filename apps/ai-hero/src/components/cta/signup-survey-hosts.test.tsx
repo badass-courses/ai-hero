@@ -147,7 +147,7 @@ it(
 
 it.each([
 	[false, 'You’re on the list.'],
-	[true, SIGNUP_SURVEY_COPY.confirmationRequired],
+	[true, NEWSLETTER_CONFIRMATION_COPY],
 ])(
 	'keeps the right one-click success copy (confirmationRequired=%s) on both Post and List',
 	(confirmationRequired, expected) =>

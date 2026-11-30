@@ -105,6 +105,7 @@ export const PrimaryNewsletterCta: React.FC<
 	const router = useRouter()
 	const { subscriber } = useCtaGate()
 
+	const [surveyStarted, setSurveyStarted] = React.useState(false)
 	const handleOnSuccess = (
 		subscriber: Subscriber | undefined,
 		_email?: string,
@@ -113,6 +114,7 @@ export const PrimaryNewsletterCta: React.FC<
 		if (subscriber) {
 			track(trackProps.event as string, trackProps.params)
 			if (surveyOffered) {
+				setSurveyStarted(true)
 				trackInlineSignupConfirmation()
 				if (subscriber.id) return setSubscriberIdFromUrl(String(subscriber.id))
 				return
@@ -126,7 +128,7 @@ export const PrimaryNewsletterCta: React.FC<
 	// `isOnEmailList`, not a truthy record: an unconfirmed or cancelled Kit
 	// subscriber is exactly who this ask still needs to reach, and hiding it
 	// from them was hiding it from the people closest to saying yes.
-	const isSubscribed = isOnEmailList(subscriber)
+	const isSubscribed = !surveyStarted && isOnEmailList(subscriber)
 	const shouldHideForSubscriber = isHiddenForSubscribers && isSubscribed
 
 	// The visible placeholders lead the row, but sr-only labels still name
@@ -205,10 +207,7 @@ export const PrimaryNewsletterCta: React.FC<
 				<div className="not-prose mt-5">
 					{isSubscribed ? (
 						<p
-							className={cn(
-								TYPE.metaProse,
-								'text-[color:var(--ah-fg-muted)]',
-							)}
+							className={cn(TYPE.metaProse, 'text-[color:var(--ah-fg-muted)]')}
 						>
 							You&rsquo;re subscribed, thanks.{' '}
 							{session?.user

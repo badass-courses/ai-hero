@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
 	PostNewsletterCell,
 	PostNewsletterCellSkeleton,
@@ -23,18 +23,20 @@ export function PostClosingNewsletter({
 	subscriberCount: ReactNode
 	inlineSurvey?: boolean
 }) {
+	const [surveyStarted, setSurveyStarted] = useState(false)
 	const { subscriber, isResolved } = useCtaGate()
 	const { data: session, status: sessionStatus } = useSession()
 
-	if (!isResolved || sessionStatus === 'loading') {
+	if (!surveyStarted && (!isResolved || sessionStatus === 'loading')) {
 		return <PostNewsletterCellSkeleton />
 	}
 
-	if (isOnEmailList(subscriber)) return null
+	if (!surveyStarted && isOnEmailList(subscriber)) return null
 
 	return (
 		<PostNewsletterCell
 			inlineSurvey={inlineSurvey}
+			onSurveyStarted={() => setSurveyStarted(true)}
 			subscriberCount={subscriberCount}
 			trackParams={{ post: postSlug, location: 'post' }}
 			knownIdentity={

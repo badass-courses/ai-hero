@@ -15,14 +15,19 @@ vi.mock('@/db/client', () => ({
 			questionResponse: { findFirst: mocks.findAnswer },
 		},
 		insert: () => ({ values: mocks.values }),
+		update: () => ({ set: () => ({ where: async () => undefined }) }),
 	},
 }))
 vi.mock('@/lib/subscriber-marketing/survey-interest-facts-live', () => ({
 	scheduleGoalInterestFact: mocks.schedule,
+	signupSurveyGoalForwardingEnabled: () => true,
 }))
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn() } }))
 
-import { saveSignupSurveyAnswer } from './answers.server'
+import {
+	attachSignupSurveyContact,
+	saveSignupSurveyAnswer,
+} from './answers.server'
 import { signupSurveyAnswerId, type SignupSurveyGrant } from './token'
 
 const grant = {
@@ -50,12 +55,12 @@ describe('signup survey writes', () => {
 			rows.get(signupSurveyAnswerId(grant.sessionId, 1)),
 		)
 		const results = await Promise.all([
-			saveSignupSurveyAnswer(grant, grant.contactId, {
+			saveSignupSurveyAnswer(grant, {
 				action: 'answered',
 				step: 1,
 				role: 'team_workflows',
 			}),
-			saveSignupSurveyAnswer(grant, grant.contactId, {
+			saveSignupSurveyAnswer(grant, {
 				action: 'answered',
 				step: 1,
 				role: 'ai_fundamentals_judgment',
@@ -63,8 +68,13 @@ describe('signup survey writes', () => {
 		])
 		expect(results).toEqual(['inserted', 'duplicate'])
 		expect(rows.size).toBe(1)
-		expect(mocks.schedule).toHaveBeenCalledTimes(2)
-		expect(mocks.schedule.mock.calls[0]).toEqual(mocks.schedule.mock.calls[1])
+		expect(mocks.schedule).not.toHaveBeenCalled()
+		await attachSignupSurveyContact(
+			grant.sessionId,
+			grant.contactId,
+			grant.formId,
+		)
+		expect(mocks.schedule).toHaveBeenCalledOnce()
 		expect(mocks.schedule).toHaveBeenCalledWith(
 			expect.objectContaining({
 				questionId: GOAL_QUESTION_ID,
@@ -85,18 +95,18 @@ describe('signup survey writes', () => {
 	})
 
 	it('keeps other, why now and unlock local, even if the write-in is a goal role literal', async () => {
-		await saveSignupSurveyAnswer(grant, grant.contactId, {
+		await saveSignupSurveyAnswer(grant, {
 			action: 'answered',
 			step: 1,
 			role: 'other',
 			text: 'team_workflows',
 		})
-		await saveSignupSurveyAnswer(grant, grant.contactId, {
+		await saveSignupSurveyAnswer(grant, {
 			action: 'answered',
 			step: 2,
 			text: 'Why now',
 		})
-		await saveSignupSurveyAnswer(grant, grant.contactId, {
+		await saveSignupSurveyAnswer(grant, {
 			action: 'answered',
 			step: 3,
 			text: 'What it unlocks',
@@ -114,7 +124,6 @@ describe('signup survey writes', () => {
 					expiresAt: grant.expiresAt,
 					placement: 'newsletter',
 				},
-				grant.contactId,
 				{ action: 'answered', step: 1, role: 'team_workflows' },
 			),
 		).resolves.toBe('inserted')
@@ -124,7 +133,7 @@ describe('signup survey writes', () => {
 	it('keeps the answer local if the signed contact disappears', async () => {
 		mocks.findContact.mockResolvedValue(undefined)
 		await expect(
-			saveSignupSurveyAnswer(grant, grant.contactId, {
+			saveSignupSurveyAnswer(grant, {
 				action: 'answered',
 				step: 2,
 				text: 'synthetic',

@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	info: vi.fn(),
 	warn: vi.fn(),
 	admit: vi.fn(),
+	outcome: vi.fn(),
 	claim: vi.fn(),
 	identity: vi.fn(),
 	evidence: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock('@/lib/signup-survey/answers.server', () => ({
 }))
 vi.mock('@/lib/signup-survey/request-state.server', () => ({
 	admitSignupSurveyRequest: mocks.admit,
+	admitSignupSurveyStepOutcome: mocks.outcome,
 	claimSignupSurveyTelemetry: mocks.claim,
 	readSignupSurveyOwnership: mocks.readOwnership,
 	markSignupSurveyOwnership: mocks.markOwnership,
@@ -87,6 +89,7 @@ function grant(contactId = 'contact-a', now = Date.now()) {
 		now,
 		source: 'drovr',
 		formId: 'skills-newsletter',
+		placement: 'newsletter',
 	})
 }
 
@@ -95,6 +98,12 @@ describe('signup survey endpoint', () => {
 		vi.resetAllMocks()
 		mocks.enabled.mockResolvedValue(true)
 		mocks.save.mockResolvedValue('inserted')
+		const outcomes = new Map<string, string>()
+		mocks.outcome.mockImplementation(async (id, step, action) => {
+			const key = `${id}:${step}`
+			if (!outcomes.has(key)) outcomes.set(key, action)
+			return outcomes.get(key) === action
+		})
 		mocks.info.mockResolvedValue(undefined)
 		mocks.warn.mockResolvedValue(undefined)
 		mocks.admit.mockResolvedValue(true)
@@ -149,7 +158,6 @@ describe('signup survey endpoint', () => {
 		expect((await send(a, answer)).status).toBe(204)
 		expect(mocks.save).toHaveBeenCalledWith(
 			expect.objectContaining({ contactId: 'contact-a' }),
-			'contact-a',
 			answer,
 			undefined,
 		)
@@ -194,7 +202,11 @@ describe('signup survey endpoint', () => {
 	})
 
 	it('waits for server-owned Kit identity and never treats an unprovisioned grant as a contact', async () => {
-		const kit = issueSignupSurveyToken({ secret, source: 'kit' })
+		const kit = issueSignupSurveyToken({
+			secret,
+			source: 'kit',
+			placement: 'newsletter',
+		})
 		const answer = { action: 'answered', step: 2, text: 'synthetic' }
 		mocks.admit.mockResolvedValueOnce(false)
 		expect((await send(kit, answer)).status).toBe(429)
@@ -219,7 +231,6 @@ describe('signup survey endpoint', () => {
 		expect(mocks.identity).not.toHaveBeenCalled()
 		expect(mocks.save).toHaveBeenCalledWith(
 			expect.objectContaining({ source: 'kit' }),
-			undefined,
 			answer,
 			undefined,
 		)
@@ -228,7 +239,6 @@ describe('signup survey endpoint', () => {
 		expect(mocks.identity).toHaveBeenCalledOnce()
 		expect(mocks.save).toHaveBeenLastCalledWith(
 			expect.anything(),
-			'local-kit-contact',
 			answer,
 			'local-kit-contact',
 		)
@@ -238,6 +248,22 @@ describe('signup survey endpoint', () => {
 			contactId: 'local-kit-contact',
 		})
 	})
+
+	it.each(['answered', 'skipped'] as const)(
+		'counts only the first outcome on a step, %s first',
+		async (first) => {
+			const a = grant()
+			const answer = { action: 'answered', step: 1, role: 'team_workflows' }
+			const skip = { action: 'skipped', step: 1 }
+			const attempts = first === 'answered' ? [answer, skip] : [skip, answer]
+			for (const attempt of attempts)
+				expect((await send(a, attempt)).status).toBe(204)
+			expect(mocks.info.mock.calls.map(([event]) => event)).toEqual([
+				`signup-survey.step.${first}`,
+			])
+			expect(mocks.save).toHaveBeenCalledTimes(first === 'answered' ? 1 : 0)
+		},
+	)
 
 	it('links a DOI answer only for the matching authenticated session', async () => {
 		const a = grant()
@@ -252,10 +278,13 @@ describe('signup survey endpoint', () => {
 		expect(mocks.attach).not.toHaveBeenCalled()
 		expect((await send(a, answer)).status).toBe(204)
 		expect(mocks.markOwnership).toHaveBeenCalledWith(a.sessionId, 'contact-a')
-		expect(mocks.attach).toHaveBeenCalledWith(a.sessionId, 'contact-a')
+		expect(mocks.attach).toHaveBeenCalledWith(
+			a.sessionId,
+			'contact-a',
+			'skills-newsletter',
+		)
 		expect(mocks.save).toHaveBeenLastCalledWith(
 			expect.anything(),
-			'contact-a',
 			answer,
 			'contact-a',
 		)

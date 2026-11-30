@@ -18,6 +18,7 @@ import {
 import { signupSurveyEnabled } from '@/lib/signup-survey/enabled.server'
 import {
 	admitSignupSurveyRequest,
+	admitSignupSurveyStepOutcome,
 	claimSignupSurveyTelemetry,
 	markSignupSurveyOwnership,
 	readSignupSurveyOwnership,
@@ -63,6 +64,16 @@ export const POST = withSkill(async (req: NextRequest) => {
 					.catch(() => undefined)
 			return new Response(null, { status: 425 })
 		}
+		if (
+			(event.action === 'answered' || event.action === 'skipped') &&
+			!(await admitSignupSurveyStepOutcome(
+				grant.sessionId,
+				event.step,
+				event.action,
+			))
+		)
+			return new Response(null, { status: 204 })
+
 		context = { step: event.step, placement: grant.placement }
 		if (
 			grant.source === 'drovr' &&
@@ -99,7 +110,6 @@ export const POST = withSkill(async (req: NextRequest) => {
 			if (verifiedContactId) context.contactId = verifiedContactId
 			const result = await saveSignupSurveyAnswer(
 				grant,
-				contactId,
 				event,
 				verifiedContactId,
 			)
@@ -112,7 +122,11 @@ export const POST = withSkill(async (req: NextRequest) => {
 					? grant.contactId
 					: undefined)
 			if (verifiedAfterSave)
-				await attachSignupSurveyContact(grant.sessionId, verifiedAfterSave)
+				await attachSignupSurveyContact(
+					grant.sessionId,
+					verifiedAfterSave,
+					grant.source === 'drovr' ? grant.formId : undefined,
+				)
 			if (result === 'duplicate') return new Response(null, { status: 204 })
 		} else {
 			const key =

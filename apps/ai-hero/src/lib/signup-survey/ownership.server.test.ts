@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { bindAcceptedConfirmation } from './ownership.server'
-import { confirmationCookieValue, issueSignupSurveyToken } from './token'
+import { issueSignupSurveyToken, readSignupSurveyToken } from './token'
 
 const mocks = vi.hoisted(() => ({
 	mark: vi.fn(),
@@ -44,7 +44,7 @@ function cookie(now = Date.now()) {
 	return {
 		sessionId: grant.sessionId,
 		name: grant.cookieName,
-		value: confirmationCookieValue(grant.proof, grant.token),
+		value: grant.confirmationValue!,
 	}
 }
 
@@ -57,7 +57,34 @@ it('matches the same grant, contact, form and tenant after provider acceptance',
 	const c = cookie(Date.now() - 60 * 60 * 1000)
 	await bindAcceptedConfirmation(acceptedToken(), [c])
 	expect(mocks.mark.mock.calls).toEqual([[c.sessionId, 'contact-a']])
-	expect(mocks.attach.mock.calls).toEqual([[c.sessionId, 'contact-a']])
+	expect(mocks.attach.mock.calls).toEqual([
+		[c.sessionId, 'contact-a', 'form-a'],
+	])
+})
+
+it('cannot use the confirmation credential as either half of an answer grant', () => {
+	const grant = issueSignupSurveyToken({
+		source: 'drovr',
+		contactId: 'contact-a',
+		formId: 'form-a',
+		secret: mocks.secret,
+	})
+	expect(
+		readSignupSurveyToken({
+			secret: mocks.secret,
+			proof: grant.proof,
+			token: grant.confirmationValue!,
+		}),
+	).toBeNull()
+	expect(
+		readSignupSurveyToken({
+			secret: mocks.secret,
+			proof: grant.confirmationValue,
+			token: grant.token,
+		}),
+	).toBeNull()
+	expect(grant.confirmationValue).not.toContain(grant.proof)
+	expect(grant.confirmationValue).not.toContain(grant.token)
 })
 
 it('keeps another browser, contact, form, expired or swapped grants local', async () => {

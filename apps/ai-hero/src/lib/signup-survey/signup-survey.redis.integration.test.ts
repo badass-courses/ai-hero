@@ -66,6 +66,29 @@ describe.skipIf(!url)('signup survey on Redis', () => {
 		if (rest) await new Promise<void>((resolve) => rest.close(() => resolve()))
 	})
 
+	it('elects one step outcome atomically even when answer and skip race', async () => {
+		const { admitSignupSurveyStepOutcome } =
+			await import('./request-state.server')
+		const session = randomUUID()
+		const actions = ['answered', 'skipped'] as const
+		const results = await Promise.all(
+			actions.map((action) => admitSignupSurveyStepOutcome(session, 1, action)),
+		)
+		expect(results.filter(Boolean)).toHaveLength(1)
+		const winner = actions[results[0] ? 0 : 1]
+		expect(await admitSignupSurveyStepOutcome(session, 1, winner)).toBe(true)
+		expect(
+			await admitSignupSurveyStepOutcome(
+				session,
+				1,
+				winner === 'answered' ? 'skipped' : 'answered',
+			),
+		).toBe(false)
+		expect(
+			await command('TTL', `signup-survey:step:${session}:1`),
+		).toBeGreaterThan(0)
+	})
+
 	it('caps one grant atomically, expires its keys, claims NX once and reads a stored identity', async () => {
 		const {
 			admitSignupSurveyRequest,

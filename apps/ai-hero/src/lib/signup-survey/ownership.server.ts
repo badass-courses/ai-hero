@@ -58,6 +58,10 @@ export async function bindAcceptedConfirmation(
 		if (grant?.contactId !== claims.data.c || grant.formId !== claims.data.f)
 			continue
 		await markSignupSurveyOwnership(grant.sessionId, grant.contactId)
-		await attachSignupSurveyContact(grant.sessionId, grant.contactId)
+		await attachSignupSurveyContact(
+			grant.sessionId,
+			grant.contactId,
+			grant.formId,
+		)
 	}
 }

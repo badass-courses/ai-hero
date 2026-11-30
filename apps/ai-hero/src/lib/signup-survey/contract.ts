@@ -15,6 +15,7 @@ export const signupSurveyPlacement = z.enum([
 	'dictionary-entry',
 	'post-closing',
 	'list-closing',
+	'unknown',
 ])
 export type SignupSurveyPlacement = z.infer<typeof signupSurveyPlacement>
 export const SURVEY_TEXT_LIMIT = 500

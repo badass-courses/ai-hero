@@ -2,6 +2,7 @@ import React from 'react'
 import { SignupSurvey } from '@/components/cta/signup-survey'
 import Spinner from '@/components/spinner'
 import { useConvertkitForm } from '@/hooks/use-convertkit-form'
+import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { SIGNUP_SURVEY_COPY } from '@/components/cta/signup-survey-copy'
 import { type Subscriber } from '@/schemas/subscriber'
 import { CK_SUBSCRIBER_KEY } from '@skillrecordings/config'
@@ -124,7 +125,7 @@ export const SubscribeToConvertkitForm: React.FC<
 				token={surveyToken}
 				confirmation={
 					surveyConfirmationRequired
-						? SIGNUP_SURVEY_COPY.confirmationRequired
+						? NEWSLETTER_CONFIRMATION_COPY
 						: SIGNUP_SURVEY_COPY.joined
 				}
 				confirmationRequired={surveyConfirmationRequired}

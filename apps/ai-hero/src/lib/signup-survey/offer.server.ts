@@ -14,7 +14,6 @@ import {
 import { signupSurveyEnabled } from './enabled.server'
 import { signupSurveyKitEvidenceKey } from './request-state.server'
 import {
-	confirmationCookieValue,
 	issueSignupSurveyToken,
 	SIGNUP_SURVEY_OWNERSHIP_SECONDS,
 	SIGNUP_SURVEY_TTL_SECONDS,
@@ -24,7 +23,6 @@ import {
 export type KitSubscriber = {
 	id: string | number | undefined
 	email_address: string
-	first_name?: string | null
 }
 type OfferIdentity =
 	| Extract<SignupSurveyContact, { source: 'drovr' }>
@@ -32,12 +30,18 @@ type OfferIdentity =
 
 export const signupSurveyKitIdentity = (subscriber: KitSubscriber) =>
 	subscriber.id && subscriber.email_address
-		? { source: 'kit' as const, subscriber }
+		? {
+				source: 'kit' as const,
+				subscriber: {
+					id: subscriber.id,
+					email_address: subscriber.email_address,
+				},
+			}
 		: undefined
 
 export async function prepareSignupSurvey(
 	grantContact: () => OfferIdentity | undefined,
-	placement: SignupSurveyPlacement = 'newsletter',
+	placement: SignupSurveyPlacement = 'unknown',
 ) {
 	const secret = env.NEXTAUTH_SECRET
 	if (!secret) return
@@ -45,17 +49,20 @@ export async function prepareSignupSurvey(
 		if (!(await signupSurveyEnabled())) return
 		const identity = grantContact()
 		if (!identity) return
-		const { token, proof, cookieName, sessionId } = issueSignupSurveyToken(
-			identity.source === 'kit'
-				? { secret, source: 'kit', placement }
-				: { secret, ...identity, placement },
-		)
+		const { token, proof, cookieName, sessionId, confirmationValue } =
+			issueSignupSurveyToken(
+				identity.source === 'kit'
+					? { secret, source: 'kit', placement }
+					: { secret, ...identity, placement },
+			)
 		if (identity.source === 'kit') {
 			// Record the provider receipt, not a local contact. A passive reader
 			// must never trigger contact creation.
 			after(async () => {
+				// Eligibility was checked when issuing the grant. Receipt staging
+				// isn't a survey answer; a second flag read could turn transient
+				// latency into a terminal error. The answer endpoint rechecks live.
 				try {
-					if (!(await signupSurveyEnabled())) return
 					await redis.set(
 						signupSurveyKitEvidenceKey(sessionId),
 						identity.subscriber,
@@ -87,15 +94,14 @@ export async function prepareSignupSurvey(
 				path: SIGNUP_SURVEY_PATH,
 				maxAge: SIGNUP_SURVEY_TTL_SECONDS,
 			},
-			confirmationCookie:
-				identity.source === 'drovr'
-					? {
-							name: cookieName,
-							value: confirmationCookieValue(proof, token),
-							path: '/confirm/submit',
-							maxAge: SIGNUP_SURVEY_OWNERSHIP_SECONDS,
-						}
-					: undefined,
+			confirmationCookie: confirmationValue
+				? {
+						name: cookieName,
+						value: confirmationValue,
+						path: '/confirm/submit',
+						maxAge: SIGNUP_SURVEY_OWNERSHIP_SECONDS,
+					}
+				: undefined,
 		}
 	} catch {
 		void log.warn('signup-survey.offer.failed').catch(() => undefined)
@@ -113,7 +119,7 @@ export async function withSignupSurvey(
 	)
 	const offer = await prepareSignupSurvey(
 		grantContact,
-		placement.success ? placement.data : 'newsletter',
+		placement.success ? placement.data : 'unknown',
 	)
 	if (!offer) return response
 	const result = new NextResponse(response.body, response)

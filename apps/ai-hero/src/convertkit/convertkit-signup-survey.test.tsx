@@ -3,6 +3,7 @@ import {
 	act,
 	Children,
 	isValidElement,
+	useSyncExternalStore,
 	type ReactNode,
 	type ReactElement,
 } from 'react'
@@ -14,11 +15,22 @@ import {
 	SIGNUP_SURVEY_PLACEMENT_HEADER,
 	SIGNUP_SURVEY_PATH,
 } from '@/lib/signup-survey/contract'
+import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { SIGNUP_SURVEY_COPY as copy } from '@/components/cta/signup-survey-copy'
 import { SignupSurveyAvailability } from '@/components/cta/signup-survey-availability'
 import { isPlainNewsletterAsk } from '@/lib/subscriber-marketing/drovr-doi-signup'
 
-const mocks = vi.hoisted(() => ({ post: vi.fn(), fetch: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+	post: vi.fn(),
+	fetch: vi.fn(),
+	cookieSet: vi.fn(),
+}))
+const gateListeners = new Set<() => void>()
+let activeGate: { state: 'active'; fields: {}; hasIdentity: true } | null = null
+function subscribeGate(listener: () => void) {
+	gateListeners.add(listener)
+	return () => gateListeners.delete(listener)
+}
 vi.mock('axios', () => ({ default: { post: mocks.post } }))
 vi.mock('@/hooks/use-subscribe-bot-protection', () => ({
 	useSubscribeBotProtection: () => async () => undefined,
@@ -26,8 +38,18 @@ vi.mock('@/hooks/use-subscribe-bot-protection', () => ({
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }))
-vi.mock('@/hooks/use-cta-gate', () => ({
-	useCtaGate: () => ({ isResolved: true, subscriber: null }),
+// Exercise the actual useCtaGate. Only the tRPC transport's response is stubbed.
+vi.mock('@/trpc/react', () => ({
+	api: {
+		ability: {
+			getSubscriberForCtaGating: {
+				useQuery: () => ({
+					data: useSyncExternalStore(subscribeGate, () => activeGate),
+					status: 'success',
+				}),
+			},
+		},
+	},
 }))
 vi.mock('@/components/layout-client', () => ({ default: () => null }))
 vi.mock('@/components/navigation/hub-layout', () => ({ HubLayout: () => null }))
@@ -65,7 +87,12 @@ vi.mock('@/lib/ai-coding-dictionary', () => {
 vi.mock('@/lib/signup-survey/availability.server', () => ({
 	signupSurveyAvailableOnServer: vi.fn(),
 }))
-vi.mock('@/lib/convertkit', () => ({ setSubscriberIdFromUrl: vi.fn() }))
+vi.mock('next/headers', () => ({
+	cookies: async () => ({ set: mocks.cookieSet }),
+}))
+vi.mock('@/lib/kit-subscriber-directory', () => ({
+	readKitSubscriberIdentity: vi.fn(),
+}))
 vi.mock('@/lib/subscriber-gate', () => ({
 	getSubscriberForGating: async () => null,
 	hasKnownReaderIdentity: async () => false,
@@ -100,12 +127,12 @@ const subscriber = {
 	fields: {},
 	state: 'inactive',
 }
-const NEWSLETTER_CONFIRMATION_COPY = copy.confirmationRequired
 let root: Root
 let container: HTMLDivElement
 
 beforeEach(() => {
 	vi.resetAllMocks()
+	activeGate = null
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 	vi.stubGlobal('fetch', mocks.fetch)
 	vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
@@ -310,6 +337,47 @@ it.each([
 	},
 )
 
+it.each([
+	[
+		'primary',
+		<PrimaryNewsletterCta key="primary" inlineSurvey isHiddenForSubscribers />,
+	],
+	[
+		'post',
+		<PostClosingNewsletter
+			key="post"
+			postSlug="fixture"
+			subscriberCount={100}
+			inlineSurvey
+		/>,
+	],
+])(
+	'keeps the survey mounted when the subscriber cookie triggers an active %s gate',
+	async (_, surface) => {
+		mocks.post.mockResolvedValue({
+			data: subscriber,
+			headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+		})
+		mocks.cookieSet.mockImplementation((name: string) => {
+			if (name !== 'ck_subscriber_id') return
+			activeGate = { state: 'active', fields: {}, hasIdentity: true }
+			for (const listener of gateListeners) listener()
+		})
+		await act(async () => root.render(surface))
+		await submit()
+		expect(mocks.cookieSet).toHaveBeenCalledWith(
+			'ck_subscriber_id',
+			'42',
+			expect.objectContaining({ httpOnly: true }),
+		)
+		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
+		expect(container.textContent).toContain(copy.questions[1])
+		await act(async () => button(copy.skipAll).click())
+		expect(container.textContent).not.toContain(copy.questions[1])
+		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
+	},
+)
+
 describe('the email form and its inline survey', () => {
 	it('keeps the existing successful form and callback when the server offers no survey', async () => {
 		mocks.post.mockResolvedValue({ data: subscriber })
@@ -410,7 +478,7 @@ describe('the email form and its inline survey', () => {
 			await submit()
 			expect(container.textContent).toContain(copy.joined)
 			expect(container.textContent).not.toContain(copy.inboxHelp)
-			expect(container.textContent).not.toContain(copy.confirmationRequired)
+			expect(container.textContent).not.toContain(NEWSLETTER_CONFIRMATION_COPY)
 			let finish!: (response: Response) => void
 			let signal: AbortSignal | undefined
 			mocks.fetch.mockImplementationOnce((_url, init) => {

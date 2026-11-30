@@ -6,6 +6,7 @@ import { readSignupSurveyToken } from './token'
 const mocks = vi.hoisted(() => ({
 	enabled: vi.fn(),
 	warn: vi.fn(),
+	info: vi.fn(),
 	after: vi.fn(),
 	resolve: vi.fn(),
 	set: vi.fn(),
@@ -28,7 +29,9 @@ vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 vi.mock('@/lib/subscriber-marketing/capture-contact-event', () => ({
 	resolveOrCreateCaptureIdentity: mocks.resolve,
 }))
-vi.mock('@/server/logger', () => ({ log: { warn: mocks.warn } }))
+vi.mock('@/server/logger', () => ({
+	log: { warn: mocks.warn, info: mocks.info },
+}))
 vi.mock('./enabled.server', () => ({ signupSurveyEnabled: mocks.enabled }))
 
 import { signupSurveyKitIdentity, withSignupSurvey } from './offer.server'
@@ -102,6 +105,50 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 		)
 	})
 
+	it('stores only Kit id and email even if a second flag read would time out', async () => {
+		mocks.enabled
+			.mockResolvedValueOnce(true)
+			.mockImplementation(() =>
+				Promise.reject(new Error('Signup survey flag read timed out')),
+			)
+		const subscriber = {
+			id: 42,
+			email_address: 'reader@example.test',
+			first_name: 'Not needed',
+			fields: { private: 'Not needed' },
+		}
+		await withSignupSurvey(ask, Response.json(subscriber), () =>
+			signupSurveyKitIdentity(subscriber),
+		)
+		await mocks.after.mock.calls[0]?.[0]()
+		expect(mocks.enabled).toHaveBeenCalledTimes(1)
+		expect(mocks.set).toHaveBeenCalledOnce()
+		expect(mocks.set).toHaveBeenCalledWith(
+			expect.any(String),
+			{ id: 42, email_address: 'reader@example.test' },
+			{ ex: 900 },
+		)
+		expect(mocks.warn).not.toHaveBeenCalled()
+	})
+
+	it.each([undefined, 'arbitrary-value'])(
+		'labels missing or unrecognized placement %s as unknown',
+		async (placement) => {
+			const req = new Request(ask.url, { headers: ask.headers })
+			if (placement)
+				req.headers.set('x-aihero-signup-survey-placement', placement)
+			const response = await withSignupSurvey(
+				req,
+				Response.json({ ok: true }),
+				resolve,
+			)
+			expect(response.headers.get(SIGNUP_SURVEY_HEADER)).toBeTruthy()
+			expect(mocks.info).toHaveBeenCalledWith('signup-survey.offered', {
+				placement: 'unknown',
+			})
+		},
+	)
+
 	it('marks a failed receipt write without overwriting a possibly committed receipt', async () => {
 		const subscriber = { id: 42, email_address: 'reader@example.test' }
 		mocks.set.mockRejectedValueOnce(new Error('upstream error'))
@@ -116,7 +163,7 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 		})
 		expect(mocks.warn).toHaveBeenCalledWith(
 			'signup-survey.evidence.write_failed',
-			{ placement: 'newsletter' },
+			{ placement: 'unknown' },
 		)
 	})
 

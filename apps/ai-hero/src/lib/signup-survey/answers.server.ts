@@ -2,7 +2,10 @@ import { db } from '@/db/client'
 import { contact, questionResponse } from '@/db/schema'
 import { isMysqlDuplicateEntryError } from '@/lib/mysql-primary-key-retry'
 import { GOAL_QUESTION_ID } from '@/lib/subscriber-marketing/survey-interest-facts'
-import { scheduleGoalInterestFact } from '@/lib/subscriber-marketing/survey-interest-facts-live'
+import {
+	scheduleGoalInterestFact,
+	signupSurveyGoalForwardingEnabled,
+} from '@/lib/subscriber-marketing/survey-interest-facts-live'
 import { log } from '@/server/logger'
 import { and, eq, sql } from 'drizzle-orm'
 
@@ -22,6 +25,7 @@ const questionIds = {
 export async function attachSignupSurveyContact(
 	sessionId: string,
 	verifiedContactId: string,
+	formId?: string,
 ) {
 	await db
 		.update(questionResponse)
@@ -34,22 +38,44 @@ export async function attachSignupSurveyContact(
 				eq(questionResponse.surveySessionId, sessionId),
 			),
 		)
+
+	// The answer insert and proof can race. Both paths call this after
+	// their write; whichever finishes last can now see the proven Q1.
+	if (!formId || !signupSurveyGoalForwardingEnabled()) return
+	const id = signupSurveyAnswerId(sessionId, 1)
+	const row = await db.query.questionResponse.findFirst({
+		where: and(
+			eq(questionResponse.id, id),
+			eq(questionResponse.surveyId, SIGNUP_SURVEY_ID),
+			eq(questionResponse.surveySessionId, sessionId),
+		),
+		columns: { fields: true, createdAt: true },
+	})
+	const role = signupSurveyRole.safeParse(row?.fields?.role)
+	if (!role.success || !row?.createdAt) return
+	const owner = await db.query.contact.findFirst({
+		where: eq(contact.id, verifiedContactId),
+		columns: { email: true },
+	})
+	if (!owner) return
+	scheduleGoalInterestFact(
+		{
+			id,
+			questionId: GOAL_QUESTION_ID,
+			answer: role.data,
+			createdAt: row.createdAt,
+			email: owner.email,
+		},
+		log,
+		{ contactId: verifiedContactId, formId, sessionId },
+	)
 }
 
 export async function saveSignupSurveyAnswer(
 	grant: SignupSurveyGrant,
-	contactId: string | undefined,
 	event: SignupSurveyAnswer,
 	verifiedContactId?: string,
 ) {
-	const owner =
-		grant.source === 'drovr' && contactId
-			? await db.query.contact.findFirst({
-					where: eq(contact.id, contactId),
-					columns: { email: true },
-				})
-			: undefined
-
 	const id = signupSurveyAnswerId(grant.sessionId, event.step)
 	const questionId = questionIds[event.step]
 	const createdAt = new Date(Math.floor(Date.now() / 1000) * 1000)
@@ -59,9 +85,6 @@ export async function saveSignupSurveyAnswer(
 	// answers in a session cohort, not in any contact's answer history.
 	const respondentKey = `signup-session:${grant.sessionId}`
 	const surveyId = SIGNUP_SURVEY_ID
-	let saved = { fields, createdAt }
-	let outcome: 'inserted' | 'duplicate' = 'inserted'
-
 	try {
 		await db.insert(questionResponse).values({
 			id,
@@ -75,8 +98,8 @@ export async function saveSignupSurveyAnswer(
 		})
 	} catch (error) {
 		if (!isMysqlDuplicateEntryError(error)) throw error
-		// Read the winner, not the retry's payload. The primary key serializes
-		// concurrent taps; an ambiguous HTTP failure can retry the fact enqueue.
+		// Confirm the existing row belongs to this session before acknowledging
+		// a retry. A later proof attachment reads the stored answer, not the retry.
 		const existing = await db.query.questionResponse.findFirst({
 			where: and(
 				eq(questionResponse.id, id),
@@ -86,7 +109,6 @@ export async function saveSignupSurveyAnswer(
 				surveyId: true,
 				respondentKey: true,
 				fields: true,
-				createdAt: true,
 			},
 		})
 		if (
@@ -95,35 +117,7 @@ export async function saveSignupSurveyAnswer(
 			!existing.fields
 		)
 			throw error
-		const role = signupSurveyRole.safeParse(existing.fields.role)
-		if (event.step === 1 && role.success && existing.createdAt) {
-			saved = {
-				fields: { answer: role.data, role: role.data },
-				createdAt: existing.createdAt,
-			}
-		} else {
-			return 'duplicate'
-		}
-		outcome = 'duplicate'
+		return 'duplicate'
 	}
-
-	const role = signupSurveyRole.safeParse(saved.fields.role)
-	if (grant.source === 'drovr' && owner && event.step === 1 && role.success) {
-		scheduleGoalInterestFact(
-			{
-				id,
-				questionId: GOAL_QUESTION_ID,
-				answer: role.data,
-				createdAt: saved.createdAt,
-				email: owner.email,
-			},
-			log,
-			{
-				contactId: grant.contactId,
-				formId: grant.formId,
-				sessionId: grant.sessionId,
-			},
-		)
-	}
-	return outcome
+	return 'inserted'
 }

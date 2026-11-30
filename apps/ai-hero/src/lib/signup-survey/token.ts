@@ -19,7 +19,7 @@ const id = z.string().min(1).max(255)
 const base = z.object({
 	sessionId: z.string().regex(/^[\w-]{32}$/),
 	expiresAt: z.number().int(),
-	placement: signupSurveyPlacement.default('newsletter'),
+	placement: signupSurveyPlacement.default('unknown'),
 })
 const claimsSchema = z.discriminatedUnion('source', [
 	base.extend({ source: z.literal('kit') }),
@@ -37,13 +37,15 @@ function mac({
 	secret,
 	proof,
 	payload,
+	domain = 'aihero:signup-survey:v1',
 }: {
 	secret: string
 	proof: string
 	payload: string
+	domain?: string
 }) {
 	return createHmac('sha256', secret)
-		.update(JSON.stringify(['aihero:signup-survey:v1', proof, payload]))
+		.update(JSON.stringify([domain, proof, payload]))
 		.digest()
 }
 
@@ -56,10 +58,11 @@ export function issueSignupSurveyToken({
 	now?: number
 	placement?: SignupSurveyPlacement
 }) {
+	const issuedAt = now ?? Date.now()
 	const claims = claimsSchema.parse({
 		...identity,
 		sessionId: randomBytes(24).toString('base64url'),
-		expiresAt: (now ?? Date.now()) + SIGNUP_SURVEY_TTL_SECONDS * 1000,
+		expiresAt: issuedAt + SIGNUP_SURVEY_TTL_SECONDS * 1000,
 	})
 	const proof = randomBytes(32).toString('base64url')
 	const payload = Buffer.from(JSON.stringify(claims)).toString('base64url')
@@ -69,6 +72,13 @@ export function issueSignupSurveyToken({
 		sessionId: claims.sessionId,
 		cookieName: signupSurveyCookie(),
 		token: `${payload}.${signature}`,
+		confirmationValue:
+			claims.source === 'drovr'
+				? signConfirmationCookie(secret, {
+						...claims,
+						expiresAt: issuedAt + SIGNUP_SURVEY_OWNERSHIP_SECONDS * 1000,
+					})
+				: undefined,
 	}
 }
 
@@ -78,8 +88,22 @@ export function readSignupSurveyToken(args: {
 	token: string | null
 	now?: number
 }): SignupSurveyGrant | null {
-	const { secret, token } = args
-	if (!secret || !args.proof || !token || token.length > 2400) return null
+	const proof =
+		typeof args.proof === 'function'
+			? args.proof(signupSurveyCookie())
+			: args.proof
+	if (!proof || !/^[\w-]{43}$/.test(proof)) return null
+	return verifyGrant(args.secret, args.token, proof, args.now ?? Date.now())
+}
+
+function verifyGrant(
+	secret: string | undefined,
+	token: string | null,
+	proof: string,
+	now: number,
+	domain?: string,
+) {
+	if (!secret || !token || token.length > 2400) return null
 	const [payload, signature, extra] = token.split('.')
 	if (
 		!payload ||
@@ -93,15 +117,9 @@ export function readSignupSurveyToken(args: {
 		const claims = claimsSchema.safeParse(
 			JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')),
 		)
-		if (!claims.success || claims.data.expiresAt <= (args.now ?? Date.now()))
-			return null
-		const proof =
-			typeof args.proof === 'function'
-				? args.proof(signupSurveyCookie())
-				: args.proof
-		if (!proof || !/^[\w-]{43}$/.test(proof)) return null
+		if (!claims.success || claims.data.expiresAt <= now) return null
 		const given = Buffer.from(signature, 'base64url')
-		const expected = mac({ secret, proof, payload })
+		const expected = mac({ secret, proof, payload, domain })
 		return given.length === expected.length && timingSafeEqual(given, expected)
 			? claims.data
 			: null
@@ -110,10 +128,18 @@ export function readSignupSurveyToken(args: {
 	}
 }
 
-// The confirmation path gets a separately scoped copy of this grant's proof.
-// Only that path can accept it past the answer grant's fifteen-minute expiry.
-export function confirmationCookieValue(proof: string, token: string) {
-	return `${proof}.${token}`
+// The confirmation path gets a separate credential, not the answer proof
+// or the answer token. It cannot authenticate an answer, even if copied.
+const confirmationDomain = 'aihero:signup-survey:confirmation:v1'
+function signConfirmationCookie(secret: string, claims: SignupSurveyGrant) {
+	const payload = Buffer.from(JSON.stringify(claims)).toString('base64url')
+	const signature = mac({
+		secret,
+		proof: '',
+		payload,
+		domain: confirmationDomain,
+	}).toString('base64url')
+	return `${payload}.${signature}`
 }
 
 export function readConfirmationCookie(
@@ -121,15 +147,7 @@ export function readConfirmationCookie(
 	name: string,
 	value: string,
 ) {
-	if (value.length > 2444 || value[43] !== '.') return null
-	const grant = readSignupSurveyToken({
-		secret,
-		proof: value.slice(0, 43),
-		token: value.slice(44),
-		now:
-			Date.now() -
-			(SIGNUP_SURVEY_OWNERSHIP_SECONDS - SIGNUP_SURVEY_TTL_SECONDS) * 1000,
-	})
+	const grant = verifyGrant(secret, value, '', Date.now(), confirmationDomain)
 	return grant?.source === 'drovr' && signupSurveyCookie() === name
 		? grant
 		: null

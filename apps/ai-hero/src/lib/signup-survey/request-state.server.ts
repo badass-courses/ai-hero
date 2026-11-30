@@ -46,6 +46,24 @@ export async function admitSignupSurveyRequest(sessionId: string) {
 	return typeof count === 'number' && count <= MAX_REQUESTS_PER_GRANT
 }
 
+// The first actionable request wins the step, independently of browser aborts.
+// Let the same answer action retry an ambiguous SQL write; MySQL owns its payload.
+export async function admitSignupSurveyStepOutcome(
+	sessionId: string,
+	step: number,
+	action: 'answered' | 'skipped',
+) {
+	const outcome = await redis.eval(
+		`local winner = redis.call('GET', KEYS[1])
+		if winner then return winner == ARGV[1] and 1 or 0 end
+		redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+		return 1`,
+		[`signup-survey:step:${sessionId}:${step}`],
+		[action, SIGNUP_SURVEY_TTL_SECONDS],
+	)
+	return outcome === 1
+}
+
 export async function claimSignupSurveyTelemetry(
 	sessionId: string,
 	event:
