@@ -569,6 +569,59 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		}
 	}
 
+	it('reads expired requests once in the terminal sweep and keeps a live request out of that sweep', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const { confirmationTerminalBefore } =
+			await import('./drovr-confirmation-poll-state')
+		const terminalBefore = confirmationTerminalBefore(Date.parse(metricsTo))
+		const expired = await doi('terminal-pending', '2026-11-07T13:59:58Z')
+		const historicallyConfirmed = await doi(
+			'terminal-confirmed',
+			'2026-11-06T13:00:00Z',
+		)
+		const active = await doi('active-pending', '2026-11-07T14:00:00Z')
+		const read = vi.fn(
+			async (id: string): Promise<ReturnType<typeof confirmedListState>> =>
+				id === historicallyConfirmed
+					? confirmedListState(id)
+					: {
+							...confirmedListState(id),
+							state: 'unconfirmed',
+							forms: [{ formId: 'skills-newsletter', state: 'unconfirmed' }],
+						},
+		)
+		const common = { database, to: metricsTo, terminalBefore, read }
+		const first = await observeDrovrSignupConfirmations({
+			...common,
+			tier: 'daily',
+			backfillBefore: terminalBefore,
+		})
+		expect(first.cursor).toBeNull()
+		expect(first.counts).toMatchObject({
+			read: 2,
+			settledUnconfirmed: 1,
+			confirmed: 1,
+		})
+		expect(read.mock.calls.flat()).toEqual([expired, historicallyConfirmed])
+		read.mockClear()
+		const second = await observeDrovrSignupConfirmations({
+			...common,
+			tier: 'daily',
+			backfillAfter: terminalBefore,
+			backfillBefore: new Date(
+				Date.parse(terminalBefore) + 1_000,
+			).toISOString(),
+		})
+		expect(second.counts.read).toBe(0)
+		const recent = await observeDrovrSignupConfirmations({
+			...common,
+			tier: 'recent',
+		})
+		expect(recent.counts).toMatchObject({ read: 1, settledUnconfirmed: 0 })
+		expect(read.mock.calls.flat()).toEqual([active])
+	})
+
 	it('puts an older confirm on the request day without adding any Ads upload candidate or ledger row', async () => {
 		const { observeDrovrSignupConfirmations } =
 			await import('./drovr-signup-confirmation-metrics.server')

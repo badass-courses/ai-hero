@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdsCourseMetrics, type AdsMetricsRange } from '@/lib/ads-course-metrics'
 import { getLearnerFlowReport } from '@/lib/learner-flow-report'
-import { redis } from '@/server/redis-client'
+import { getConfirmationRedis } from '@/lib/subscriber-marketing/drovr-confirmation-redis.server'
 import { getLearnerFlowAggregateSummary } from '@/lib/subscriber-marketing/learner-flow-summary'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log } from '@/server/logger'
@@ -81,7 +81,9 @@ export const GET = withSkill(async (request: NextRequest) => {
 	try {
 		const [metrics, flowReport, learnerFlow] = await Promise.all([
 			getAdsCourseMetrics({ productId, range }),
-			getLearnerFlowReport({ redis }),
+			// Keep the optional report cache bounded too; otherwise a hung Redis
+			// request here can stall the response after coverage has fallen back.
+			getLearnerFlowReport({ redis: { get: (key) => getConfirmationRedis().get(key) } }),
 			getLearnerFlowAggregateSummary(),
 		])
 		await log[learnerFlow.assertion.passed ? 'info' : 'warn'](

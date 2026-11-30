@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
 	confirmationQuarterKey,
+	confirmationTerminalBefore,
+	DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
 	DROVR_CONFIRMATION_COVERAGE_KEY,
 	DROVR_CONFIRMATION_BACKFILL_CURSOR,
 	DROVR_CONFIRMATION_HOLD_KEY,
@@ -31,7 +33,9 @@ const { createFunction, observe, redis, execTransaction } = vi.hoisted(() => ({
 vi.mock('@/inngest/inngest.server', () => ({ inngest: { createFunction } }))
 vi.mock(
 	'@/lib/subscriber-marketing/signup-confirmation-reconciler.server',
-	() => ({ SKILLS_CONFIRMATION_RECONCILIATION_START: '2026-09-25T00:00:00.000Z' }),
+	() => ({
+		SKILLS_CONFIRMATION_RECONCILIATION_START: '2026-09-25T00:00:00.000Z',
+	}),
 )
 vi.mock(
 	'@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server',
@@ -67,6 +71,7 @@ const receipt = (
 		confirmed: 0,
 		confirmedProviderDated: 0,
 		confirmedProxyDated: 0,
+		settledUnconfirmed: 0,
 		duplicates: 0,
 		failed: 0,
 		unavailable: 0,
@@ -190,10 +195,82 @@ it('returns a shared backoff after Redis fails post-insert without advancing cov
 	)
 	now += QUARTER_MS
 	await expect(run()).resolves.toEqual({ status: 'backoff', retryAt })
-	expect(observe).toHaveBeenCalledTimes(1)
+	expect(observe).toHaveBeenCalledTimes(2)
 	now += QUARTER_MS
 	await run()
-	expect(observe.mock.calls[1]?.[0].cursor).toEqual(cursor)
+	expect(observe.mock.calls[2]?.[0].cursor).toEqual(cursor)
+})
+
+it.each([1, 10])(
+	'only rejects coverage for systemic 404s (%s reads)',
+	async (reads) => {
+		const cursor = {
+			sweep: {
+				after: { id: 'saved', requestedAt: '2026-11-28T08:00:00.000Z' },
+			},
+		}
+		const priorCoverage = { completedThrough: '2026-11-28T09:00:00.000Z' }
+		data.set(DROVR_CONFIRMATION_RECENT_CURSOR, cursor)
+		data.set(DROVR_CONFIRMATION_COVERAGE_KEY, priorCoverage)
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response(null, { status: 404 })),
+		)
+		observe.mockImplementation(async ({ read, onPage, tier }) => {
+			const count =
+				tier === 'recent'
+					? reads - (reads === 10 ? 1 : 0)
+					: reads === 10
+						? 1
+						: 0
+			for (let n = 0; n < count; n++) await read(`test-${tier}-${n}`)
+			await onPage(null)
+			return receipt({ read: count, unavailable: count }, null, {
+				'not-found': count,
+			})
+		})
+		const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+		const result = await run(logger)
+		if (reads === 10) {
+			expect(result).toEqual({
+				status: 'permanent-refusal-backoff',
+				retryAt: now + QUARTER_MS,
+			})
+			expect(data.get(DROVR_CONFIRMATION_RECENT_CURSOR)).toEqual(cursor)
+			expect(data.get(DROVR_CONFIRMATION_COVERAGE_KEY)).toEqual(priorCoverage)
+			expect(data.has(DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY)).toBe(false)
+			expect(logger.error).toHaveBeenCalledWith(
+				'subscriber_funnel.drovr_signup_metrics_permanent_refusal_backoff',
+				{ providerReads: 10, permanentRefusals: 10, retryAt: now + QUARTER_MS },
+			)
+		} else {
+			expect(result).toMatchObject({ counts: { read: 1, unavailable: 1 } })
+			expect(data.has(DROVR_CONFIRMATION_RECENT_CURSOR)).toBe(false)
+			expect(data.get(DROVR_CONFIRMATION_COVERAGE_KEY)).toEqual({
+				completedThrough: new Date(now).toISOString(),
+			})
+			expect(logger.error).not.toHaveBeenCalled()
+		}
+	},
+)
+
+it('uses the last completed terminal watermark as the next lower bound', async () => {
+	observe.mockImplementation(async ({ onPage }) => {
+		await onPage(null)
+		return receipt()
+	})
+	const first = confirmationTerminalBefore(now)
+	await run()
+	expect(data.get(DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY)).toEqual({
+		completedThrough: first,
+	})
+	now += QUARTER_MS
+	await run()
+	expect(observe.mock.calls[3]?.[0]).toMatchObject({
+		tier: 'daily',
+		backfillAfter: first,
+		backfillBefore: confirmationTerminalBefore(now),
+	})
 })
 
 it('backs off on a thrown scan select without moving the saved cursor', async () => {
@@ -400,12 +477,13 @@ it('uses one cron, with one wall-quarter claim and 50 combined reads', async () 
 	}
 	observe.mockImplementation(async (input) => {
 		if (input.tier === 'recent') await input.onPage(cursor)
-		else expect(data.get(DROVR_CONFIRMATION_RECENT_CURSOR)).toEqual(cursor)
+		else expect(data.has(DROVR_CONFIRMATION_RECENT_CURSOR)).toBe(false)
 		return receipt({ read: input.maxReads, confirmed: 1 })
 	})
 	await expect(run()).resolves.toMatchObject({
 		counts: { read: 50, confirmed: 2 },
 	})
+	expect(data.get(DROVR_CONFIRMATION_RECENT_CURSOR)).toEqual(cursor)
 	expect(
 		observe.mock.calls.map(([args]) => [
 			args.tier,

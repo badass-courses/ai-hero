@@ -5,8 +5,10 @@ import { readDrovrListStateOutcome } from '@/lib/subscriber-marketing/drovr-list
 import {
 	BACKFILL_READ_CAP,
 	CONFIRMATION_RECHECK_DELAY_MS,
+	confirmationCoverage,
 	confirmationHold,
 	confirmationQuarterKey,
+	confirmationTerminalBefore,
 	confirmationUnavailableStreak,
 	confirmationWindowOf,
 	confirmationZeroEvidenceStreak,
@@ -131,21 +133,35 @@ export async function runDrovrSignupConfirmationMetrics(
 		)
 		recoveryRetryAt = recovery.retryAt
 
-		const [savedRecent, savedBackfill, savedStreak, savedUnavailableStreak] =
-			await useRedis('read-progress', () =>
-				redis.mget<unknown[]>(
-					DROVR_CONFIRMATION_RECENT_CURSOR,
-					DROVR_CONFIRMATION_BACKFILL_CURSOR,
-					DROVR_CONFIRMATION_STREAK_KEY,
-					DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY,
-				),
-			)
+		const [
+			savedRecent,
+			savedBackfill,
+			savedStreak,
+			savedUnavailableStreak,
+			savedBackfillCoverage,
+		] = await useRedis('read-progress', () =>
+			redis.mget<unknown[]>(
+				DROVR_CONFIRMATION_RECENT_CURSOR,
+				DROVR_CONFIRMATION_BACKFILL_CURSOR,
+				DROVR_CONFIRMATION_STREAK_KEY,
+				DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY,
+				DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
+			),
+		)
 		const recentCursor = drovrConfirmationCursor.safeParse(savedRecent)
 		const backfillCursor = drovrConfirmationCursor.safeParse(savedBackfill)
 		const window =
 			(recentCursor.success && recentCursor.data.window) ||
 			confirmationWindowOf(new Date(now))
 		const to = new Date(now).toISOString()
+		const terminalBefore = confirmationTerminalBefore(now)
+		const completedBackfill = confirmationCoverage.safeParse(
+			savedBackfillCoverage,
+		)
+		const backfillThrough =
+			(backfillCursor.success && backfillCursor.data.window?.through) ||
+			terminalBefore
+		const pendingProgress: (() => Promise<void>)[] = []
 		const blockedPages = new Map<string, NonNullable<ObserverInput['cursor']>>()
 		const checkpoint =
 			(
@@ -159,18 +175,32 @@ export async function runDrovrSignupConfirmationMetrics(
 					blockedPages.set(cursorKey, cursor)
 					return
 				}
-				await useRedis('save-page', async () => {
-					if (cursor) await redis.set(cursorKey, cursor)
-					else
-						await redis
-							.multi()
-							.set(coverageKey, { completedThrough })
-							.del(cursorKey)
-							.exec()
-				})
+				pendingProgress.push(() =>
+					useRedis('save-page', async () => {
+						if (cursor) await redis.set(cursorKey, cursor)
+						else
+							await redis
+								.multi()
+								.set(coverageKey, { completedThrough })
+								.del(cursorKey)
+								.exec()
+					}),
+				)
 			}
-		const read = (contactId: string) =>
-			readDrovrListStateOutcome({ contactId }, config)
+		let providerReads = 0
+		let permanentRefusals = 0
+		const read = async (contactId: string) => {
+			providerReads++
+			const state = await readDrovrListStateOutcome({ contactId }, config)
+			if (
+				'unavailable' in state &&
+				(state.httpStatus === 400 ||
+					state.httpStatus === 404 ||
+					state.httpStatus === 422)
+			)
+				permanentRefusals++
+			return state
+		}
 		const warn =
 			(
 				tier: 'recent' | 'backfill',
@@ -199,14 +229,16 @@ export async function runDrovrSignupConfirmationMetrics(
 							id: encoded.slice(separator + 1),
 						},
 			)
-			if (!position.success) {
+			if (!position.success || position.data.requestedAt < terminalBefore) {
 				invalidMembers.push(encoded)
 				return []
 			}
 			const complete = async () => {
-				await useRedis('complete-recheck', () =>
-					redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, encoded),
-				)
+				pendingProgress.push(async () => {
+					await useRedis('complete-recheck', () =>
+						redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, encoded),
+					)
+				})
 			}
 			return [{ position: position.data, complete }]
 		})
@@ -229,6 +261,7 @@ export async function runDrovrSignupConfirmationMetrics(
 					)
 			},
 			tier: 'recent',
+			terminalBefore,
 			to,
 			deadline,
 			maxReads: RECENT_READ_CAP,
@@ -249,19 +282,40 @@ export async function runDrovrSignupConfirmationMetrics(
 						to,
 						deadline,
 						maxReads: BACKFILL_READ_CAP,
-						backfillBefore: window.from,
+						terminalBefore,
+						backfillBefore: backfillThrough,
+						backfillAfter: completedBackfill.success
+							? completedBackfill.data.completedThrough
+							: undefined,
 						cursor: backfillCursor.success ? backfillCursor.data : null,
 						read,
 						onSubjectError: warn('backfill'),
 						onPage: checkpoint(
 							DROVR_CONFIRMATION_BACKFILL_CURSOR,
 							DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
-							(backfillCursor.success && backfillCursor.data.window?.through) ||
-								window.from,
+							backfillThrough,
 						),
 					})
 				: null
 		const refusal = recent.refusal ?? backfill?.refusal
+		if (providerReads >= 10 && permanentRefusals * 2 > providerReads) {
+			// A broken endpoint can look like a missing contact on every row.
+			// Do not attest to coverage or drop rechecks on that evidence.
+			const next = nextConfirmationHold(Date.now(), hold, refusal?.retryAt)
+			logger.error(
+				'subscriber_funnel.drovr_signup_metrics_permanent_refusal_backoff',
+				{
+					providerReads,
+					permanentRefusals,
+					retryAt: next.retryAt,
+				},
+			)
+			await useRedis('hold-permanent-refusals', () =>
+				redis.set(DROVR_CONFIRMATION_HOLD_KEY, next, holdOptions(next.retryAt)),
+			)
+			return { status: 'permanent-refusal-backoff', retryAt: next.retryAt }
+		}
+		for (const save of pendingProgress) await save()
 		const counts = { ...recent.counts }
 		if (backfill)
 			for (const key of Object.keys(counts) as (keyof typeof counts)[])

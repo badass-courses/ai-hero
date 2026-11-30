@@ -72,6 +72,8 @@ export async function observeDrovrSignupConfirmations(args: {
 	maxReads?: number
 	deadline?: number
 	backfillBefore?: string
+	backfillAfter?: string
+	terminalBefore?: string
 	onPage?: (cursor: Cursor | null, refusal?: Refusal) => Promise<void>
 	rechecks?: { position: Position; complete: () => Promise<void> }[]
 	onUnconfirmed?: (position: Position) => Promise<void>
@@ -87,6 +89,9 @@ export async function observeDrovrSignupConfirmations(args: {
 	const deadline = args.deadline ?? now() + POLL_BUDGET_MS
 	const to = new Date(args.to)
 	const floor = new Date(SKILLS_CONFIRMATION_RECONCILIATION_START)
+	const terminal = args.terminalBefore
+		? Date.parse(args.terminalBefore)
+		: -Infinity
 	const window = args.cursor?.window ?? confirmationWindowOf(to)
 	const recentFrom = new Date(args.backfillBefore ?? window.from)
 	const readCap = Math.min(READ_CAP, args.maxReads ?? READ_CAP)
@@ -102,6 +107,7 @@ export async function observeDrovrSignupConfirmations(args: {
 		confirmed: 0,
 		confirmedProviderDated: 0,
 		confirmedProxyDated: 0,
+		settledUnconfirmed: 0,
 		duplicates: 0,
 		unavailable: 0,
 		unavailableBeforeRead: 0,
@@ -282,7 +288,9 @@ export async function observeDrovrSignupConfirmations(args: {
 							form.state === 'unconfirmed',
 					)
 				)
-					await args.onUnconfirmed?.(passed.after)
+					if (daily && row.requestedAt.getTime() < terminal)
+						counts.settledUnconfirmed++
+					else await args.onUnconfirmed?.(passed.after)
 				continue
 			}
 			const fact = normalizeContactEvent({
@@ -372,7 +380,14 @@ export async function observeDrovrSignupConfirmations(args: {
 	}
 	if (!control.refusal) {
 		sweep = await scan(
-			daily ? floor : new Date(Math.max(floor.getTime(), recentFrom.getTime())),
+			daily
+				? new Date(
+						Math.max(
+							floor.getTime(),
+							args.backfillAfter ? Date.parse(args.backfillAfter) : -Infinity,
+						),
+					)
+				: new Date(Math.max(floor.getTime(), recentFrom.getTime(), terminal)),
 			daily
 				? new Date(
 						args.cursor?.window?.through ??

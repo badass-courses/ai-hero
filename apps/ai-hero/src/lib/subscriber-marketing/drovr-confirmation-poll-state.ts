@@ -32,6 +32,14 @@ export const confirmationCoverage = z.object({
 	completedThrough: z.string().datetime(),
 })
 
+// drovr 058962d5: 7 days per issued form token, at most 3 sends per
+// request round. Leave a second for the token's rounded-up expiration.
+export const CONFIRMATION_TERMINAL_AGE_MS = 21 * DAY_MS + 1_000
+
+export function confirmationTerminalBefore(now: number) {
+	return new Date(now - CONFIRMATION_TERMINAL_AGE_MS).toISOString()
+}
+
 export function confirmationQuarterKey(now: number) {
 	return `${PREFIX}:served-quarter:${Math.floor(now / QUARTER_MS)}`
 }
@@ -104,6 +112,10 @@ export function describeConfirmationCoverage(args: {
 	const available = args.coverage?.completedThrough
 	const coveredThrough =
 		available && available < end ? available : available ? end : null
+	const historicalBackfillProvisional =
+		!args.backfillCoverage ||
+		args.backfillCoverage.completedThrough <
+			confirmationTerminalBefore(args.end.getTime())
 	const provisionalDay = coveredThrough ? new Date(coveredThrough) : null
 	provisionalDay?.setUTCHours(0, 0, 0, 0)
 	const retryAt =
@@ -112,17 +124,20 @@ export function describeConfirmationCoverage(args: {
 			: null
 	return {
 		asOf: end,
-		coverageMeaning: 'Read at least once or classified unavailable; not final.',
+		coverageStatus: !coveredThrough
+			? 'unknown'
+			: coveredThrough < end || historicalBackfillProvisional || retryAt
+				? 'provisional'
+				: 'read-through',
+		coverageMeaning:
+			'Read at least once, classified unavailable, or settled unconfirmed after expiry; active requests are not final.',
 		coveredThrough,
 		provisionalFrom:
 			provisionalDay?.toISOString() ?? confirmationWindowOf(args.end).from,
 		allProvisional: !coveredThrough,
 		retryAt,
 		backfillCoveredBefore: args.backfillCoverage?.completedThrough ?? null,
-		historicalBackfillProvisional:
-			!args.backfillCoverage ||
-			args.backfillCoverage.completedThrough <
-				confirmationWindowOf(args.end).from,
+		historicalBackfillProvisional,
 		confirmationBasis:
 			'Confirmed form evidence when read, including stopped contacts whose form evidence remains; provider timestamp or DOI request day.',
 	}

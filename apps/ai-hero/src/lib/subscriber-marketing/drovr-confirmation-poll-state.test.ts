@@ -22,7 +22,7 @@ it('derives the provisional day and backfill coverage from saved watermarks and 
 	const coverage = describeConfirmationCoverage({
 		end,
 		coverage: { completedThrough: '2026-11-27T17:30:00.000Z' },
-		backfillCoverage: { completedThrough: '2026-10-30T00:00:00.000Z' },
+		backfillCoverage: { completedThrough: '2026-11-08T08:02:00.000Z' },
 		hold: { retryAt: end.getTime() + 60_000, failures: 1 },
 		now: end.getTime(),
 	})
