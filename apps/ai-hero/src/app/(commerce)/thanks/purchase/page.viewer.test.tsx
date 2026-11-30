@@ -1,6 +1,12 @@
-import type { ReactElement, ReactNode } from 'react'
+import {
+	isValidElement,
+	Suspense,
+	type ReactElement,
+	type ReactNode,
+} from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Purchase } from '@coursebuilder/core/schemas'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	getPurchaseByCheckoutSessionId: vi.fn(),
@@ -68,33 +74,65 @@ vi.mock('../../_components/post-purchase-login-link', () => ({
 	),
 }))
 vi.mock('../../_components/post-purchase-receipt', () => ({
-	PurchaseInviteTeam: () => <p data-invite="">invite link</p>,
-	PurchaseInvoiceRow: () => <p data-invoice="">invoice</p>,
+	// Include the client components' props so the privacy assertions cover
+	// the serialized data as well as the visible receipt text.
+	PurchaseInviteTeam: ({ purchase }: { purchase: Purchase }) => (
+		<p data-invite="">{JSON.stringify(purchase)}</p>
+	),
+	PurchaseInvoiceRow: ({ purchase }: { purchase: Purchase }) => (
+		<p data-invoice="">{JSON.stringify(purchase)}</p>
+	),
 	PurchaseTransferRow: () => <p data-transfer="">transfer</p>,
 }))
 
 import ThanksPurchasePage from './page'
 
 const BUYER_EMAIL = 'buyer@example.test'
+const NOW = new Date('2026-11-28T18:00:00Z')
+const EXACTLY_24_HOURS_AGO = new Date('2026-11-27T18:00:00Z')
+
+function mockPurchaseCreatedAt(createdAt: Date) {
+	mocks.getPurchaseByCheckoutSessionId.mockResolvedValue({
+		id: 'purchase-1',
+		productId: 'product-1',
+		createdAt,
+	})
+}
 
 async function render() {
-	const suspense = (await ThanksPurchasePage({
+	const page = await ThanksPurchasePage({
 		searchParams: Promise.resolve({ session_id: 'cs_test_1', provider: 'x' }),
-	})) as ReactElement<{ children: ReactElement }>
-	const loaded = suspense.props.children as ReactElement<any>
+	})
+	if (
+		!isValidElement<{ children: ReactElement }>(page) ||
+		page.type !== Suspense
+	) {
+		return renderToStaticMarkup(page)
+	}
+	const loaded = page.props.children
 	const Loaded = loaded.type as (props: unknown) => Promise<ReactElement>
 	return renderToStaticMarkup(await Loaded(loaded.props))
 }
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.getPurchaseByCheckoutSessionId.mockResolvedValue({
-		id: 'purchase-1',
-		productId: 'product-1',
-	})
+	vi.useFakeTimers({ toFake: ['Date'] })
+	vi.setSystemTime(NOW)
+	mockPurchaseCreatedAt(NOW)
 	mocks.getProduct.mockResolvedValue({ name: 'Synthetic course', fields: {} })
 	mocks.getPurchaseThanksDetails.mockResolvedValue({
-		purchase: { id: 'purchase-1', userId: 'owner-1', productId: 'product-1' },
+		purchase: {
+			id: 'purchase-1',
+			userId: 'owner-1',
+			user: { email: BUYER_EMAIL },
+			productId: 'product-1',
+			createdAt: NOW,
+			totalAmount: 199,
+			status: 'Valid',
+			merchantChargeId: 'charge-1',
+			bulkCoupon: { id: 'coupon-1', maxUses: 5, usedCount: 0 },
+			fields: { buyerEmail: BUYER_EMAIL },
+		},
 		email: BUYER_EMAIL,
 		seatsPurchased: 5,
 		purchaseType: 'NEW_BULK_COUPON',
@@ -104,6 +142,10 @@ beforeEach(() => {
 		redemptionsLeft: true,
 	})
 	mocks.getPurchaseTransferForPurchaseId.mockResolvedValue([])
+})
+
+afterEach(() => {
+	vi.useRealTimers()
 })
 
 describe('thanks page before the purchase exists', () => {
@@ -147,6 +189,7 @@ describe('thanks page before the purchase exists', () => {
 
 describe('thanks page viewers', () => {
 	it('a signed-in non-owner sees no email, invite or invoice, and nothing runs', async () => {
+		mockPurchaseCreatedAt(EXACTLY_24_HOURS_AGO)
 		mocks.getServerAuthSession.mockResolvedValue({
 			session: { user: { id: 'other-1', email: 'stranger@example.test' } },
 		})
@@ -168,14 +211,45 @@ describe('thanks page viewers', () => {
 		expect(mocks.redirect).not.toHaveBeenCalled()
 	})
 
-	it('a signed-out buyer keeps the receipt', async () => {
+	it('a signed-out buyer keeps the receipt and sees only a masked email just before 24 hours', async () => {
+		mockPurchaseCreatedAt(new Date('2026-11-27T18:00:00.001Z'))
 		mocks.getServerAuthSession.mockResolvedValue(null)
 		const html = await render()
 		expect(html).toContain('data-login-link')
 		expect(html).toContain('data-invite')
+		expect(html).toContain('data-invoice')
+		expect(html).toContain('coupon-1')
+		expect(html).toContain('charge-1')
+		expect(html).toContain('b**@example.test')
+		expect(html).not.toContain(BUYER_EMAIL)
 	})
 
-	it('the owner is sent to the welcome page', async () => {
+	it('a signed-out viewer sees only a sign-in prompt once the purchase is 24 hours old', async () => {
+		mockPurchaseCreatedAt(EXACTLY_24_HOURS_AGO)
+		mocks.getServerAuthSession.mockResolvedValue(null)
+		const html = await render()
+		expect(html).toContain('Sign in to view your purchase')
+		expect(html).toContain(
+			'href="/login?callbackUrl=%2Fthanks%2Fpurchase%3Fsession_id%3Dcs_test_1"',
+		)
+		for (const leaked of [
+			BUYER_EMAIL,
+			'b**@example.test',
+			'data-login-link',
+			'data-invite',
+			'data-invoice',
+			'data-transfer',
+			'data-arrival',
+			'Synthetic course',
+		])
+			expect(html).not.toContain(leaked)
+		expect(mocks.getProduct).not.toHaveBeenCalled()
+		expect(mocks.getPurchaseThanksDetails).not.toHaveBeenCalled()
+		expect(mocks.getPurchaseTransferForPurchaseId).not.toHaveBeenCalled()
+	})
+
+	it('the owner is sent to the welcome page even after 24 hours', async () => {
+		mockPurchaseCreatedAt(EXACTLY_24_HOURS_AGO)
 		mocks.getServerAuthSession.mockResolvedValue({
 			session: { user: { id: 'owner-1', email: BUYER_EMAIL } },
 		})

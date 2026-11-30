@@ -10,6 +10,7 @@ import { CldImage } from '@/components/cld-image'
 import { CheckoutSurveyBuyButton } from '@/components/commerce/checkout-survey-buy-button'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { WAITLIST_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { TYPE } from '@/components/landing/type'
 import { env } from '@/env.mjs'
 import type { CohortPageProps } from '@/lib/cohort'
@@ -180,7 +181,7 @@ export const CohortPricingWidgetContainer: React.FC<
 					<CheckCircle className="text-primary mr-2 size-5" />
 					{waitlistResult === 'joined'
 						? 'You are on the waitlist'
-						: 'Check your inbox to confirm'}
+						: WAITLIST_CONFIRMATION_COPY}
 				</p>
 			)
 		}

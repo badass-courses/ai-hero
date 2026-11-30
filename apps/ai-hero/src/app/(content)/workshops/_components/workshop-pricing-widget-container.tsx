@@ -4,6 +4,7 @@ import * as React from 'react'
 import type { ProductPricingFeature } from '@/components/commerce/product-pricing-features'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { WAITLIST_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { BADGE_NEUTRAL, TYPE } from '@/components/landing/type'
 import { env } from '@/env.mjs'
 import { track } from '@/utils/analytics'
@@ -209,7 +210,7 @@ export const WorkshopPricingWidgetContainer: React.FC<
 					<CheckCircle className="mt-0.5 h-4 w-4 shrink-0" />
 					{waitlistResult === 'joined'
 						? 'You’re on the waitlist. We’ll email you the moment a seat opens.'
-						: 'Check your inbox to confirm your spot on the waitlist.'}
+						: WAITLIST_CONFIRMATION_COPY}
 				</p>
 			)
 		}

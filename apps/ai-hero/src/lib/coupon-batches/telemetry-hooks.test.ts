@@ -30,6 +30,17 @@ it('passes normal flag-off Sentry errors, transactions and Replay frames through
 	for (const [config] of sentry.init.mock.calls) {
 		expect(config.beforeSend(normal)).toBe(normal)
 		expect(config.beforeSendTransaction(normal)).toBe(normal)
+		const captured = {
+			request: {
+				url: 'https://example.test/cohorts/c5',
+				cookies: { 'aih-c5-comp': 'opaque-cookie-a', 'aih-c5-comp-redeem': 'opaque-cookie-b', other: 'ok' },
+				headers: { Cookie: 'aih-c5-comp=opaque-cookie-a; other=ok; aih-c5-comp-redeem=opaque-cookie-b' },
+			},
+		}
+		for (const result of [config.beforeSend(captured), config.beforeSendTransaction(captured)]) {
+			expect(result.request.cookies).toEqual({ other: 'ok' })
+			expect(result.request.headers.Cookie).toBe('other=ok')
+		}
 	}
 	const replay =
 		sentry.replayIntegration.mock.calls[0]?.[0].beforeAddRecordingEvent

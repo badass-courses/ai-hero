@@ -34,6 +34,7 @@ const wake = 'commerce/coupon-batches.wake'
 function invoke(
 	id: string,
 	enqueue: (event: { name: string }) => void = () => {},
+	sleep: (id: string, ms: number) => void | Promise<void> = () => {},
 ) {
 	const registered = fixture.registrations.get(id) as {
 		triggers: object[]
@@ -43,7 +44,7 @@ function invoke(
 	}
 	const step = {
 		run: async (_id: string, fn: () => unknown) => fn(),
-		sleep: vi.fn(),
+		sleep: vi.fn(sleep),
 		sendEvent: vi.fn(async (_id: string, event: { name: string }) => {
 			// Inngest drops a wake arriving while a skip singleton is active.
 			if (registered.singleton?.mode !== 'skip') enqueue(event)
@@ -55,6 +56,7 @@ function invoke(
 }
 
 beforeEach(() => {
+	fixture.runChunk.mockReset()
 	vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
 	vi.stubEnv('AIH_COUPON_BATCH_SECRET', '')
 })
@@ -107,6 +109,75 @@ it('drains a 41-chunk backlog from one wake without waiting for cron', async () 
 	})
 	expect(remaining).toBe(0)
 	expect(fixture.runChunk).toHaveBeenCalledTimes(42)
+})
+
+it('paced cron and admission wakes add no parked runs or continuation events', async () => {
+	let nextChunkAt = 0
+	let now = 0
+	let chunks = 0
+	fixture.runChunk.mockImplementation(async () => {
+		if (now < nextChunkAt) return { state: 'paced', waitMs: nextChunkAt - now }
+		chunks++
+		nextChunkAt = now + 60_000
+		return { state: 'worked' }
+	})
+	const queued = vi.fn()
+	const parked: (() => void)[] = []
+	const sleep = () => new Promise<void>((resolve) => parked.push(resolve))
+	let active = invoke('coupon-batch-drain', queued, sleep)
+	for (let minute = 0; minute < 3; minute++) {
+		// Let the runner that advanced the cursor reach its durable sleep.
+		await vi.waitFor(() => expect(parked).toHaveLength(1))
+		const extra = Array.from({ length: 4 }, () =>
+			invoke('coupon-batch-drain', queued),
+		)
+		for (const run of extra) {
+			await expect(run.result).resolves.toMatchObject({ state: 'paced' })
+			expect(run.step.sleep).not.toHaveBeenCalled()
+		}
+		expect(parked).toHaveLength(1)
+		expect(queued).not.toHaveBeenCalled()
+		expect(chunks).toBe(minute + 1)
+		if (minute < 2) {
+			// The next cron wins that window before the older sleep resumes.
+			now += 60_000
+			const release = parked.shift()!
+			const next = invoke('coupon-batch-drain', queued, sleep)
+			release()
+			await expect(active.result).resolves.toMatchObject({ state: 'paced' })
+			active = next
+		}
+	}
+	parked.shift()!()
+	await expect(active.result).resolves.toMatchObject({ state: 'paced' })
+	expect(queued).not.toHaveBeenCalled()
+})
+
+it('sleeps on a paced last step and drains 41 chunks with continuation wakes alone', async () => {
+	let now = 0
+	let due = 0
+	let chunks = 0
+	fixture.runChunk.mockImplementation(async () => {
+		if (chunks === 41) return { state: 'idle' }
+		if (now < due) return { state: 'paced', waitMs: due - now }
+		chunks++
+		due = now + 250
+		return { state: 'worked' }
+	})
+	const pending: { name: string }[] = []
+	const queue = vi.fn((event: { name: string }) => { pending.push(event) })
+	const sleep = vi.fn(async (_id, ms) => { now += ms })
+	const first = invoke('coupon-batch-drain', queue, sleep)
+	await expect(first.result).resolves.toEqual({ state: 'continued' })
+	expect(chunks).toBe(20)
+	expect(first.step.sleep).toHaveBeenLastCalledWith('pace-39', 1000)
+	expect(pending).toHaveLength(1)
+	while (pending.shift()) {
+		expect(queue.mock.calls.length).toBeLessThanOrEqual(2)
+		await invoke('coupon-batch-drain', queue, sleep).result
+	}
+	expect(chunks).toBe(41)
+	expect(queue).toHaveBeenCalledTimes(2)
 })
 
 it('both cron handlers exit before steps on an untouched deployment', async () => {
