@@ -4,7 +4,7 @@ import { highlight, Pre, RawCode } from 'codehike/code'
 import { cn } from '@coursebuilder/ui/utils/cn'
 
 import { CopyButton } from './copy-button'
-import { callout, diff, focus, fold, link, mark } from './handlers'
+import { callout, collapse, diff, focus, fold, link, mark } from './handlers'
 
 export async function Code({ codeblock }: { codeblock: RawCode }) {
 	if (!codeblock) {
@@ -42,7 +42,7 @@ export async function Code({ codeblock }: { codeblock: RawCode }) {
 					padding: '1rem',
 					borderRadius: '0.5rem',
 				}}
-				handlers={[callout, fold, mark, diff, focus, link]}
+				handlers={[callout, collapse, fold, mark, diff, focus, link]}
 			/>
 		</div>
 	)
