@@ -7,7 +7,7 @@ import { kitMirrorWritesEnabled } from '@/lib/kit-mirror-writes'
 import { resolveEnrolmentIdentity } from '@/lib/enrolment-identity'
 import {
 	prepareSignupSurvey,
-	resolveSignupSurveyKitContact,
+	signupSurveyKitIdentity,
 } from '@/lib/signup-survey/offer.server'
 import { cookies } from 'next/headers'
 import { SubscriberSchema } from '@/schemas/subscriber'
@@ -40,9 +40,13 @@ import {
 export async function completeKnownConversionIntent({
 	intent,
 	surface,
+	offerSignupSurvey,
 }: {
 	intent: GenericKnownConversionIntent
 	surface: ConversionSurface
+	// Next Server Actions serialize arguments instead of accepting caller headers.
+	// Treat this as the one-click equivalent of the anonymous form's opt-in header.
+	offerSignupSurvey?: true
 }) {
 	const { identity, subscriber } = await resolveEnrolmentIdentity()
 	const contract = conversionIntentContract({ intent, surface })
@@ -122,6 +126,8 @@ export async function completeKnownConversionIntent({
 		})
 
 		const survey =
+			offerSignupSurvey === true &&
+			(surface === 'post-closing' || surface === 'list-closing') &&
 			intent.kind === 'newsletter' &&
 			updated?.email_address?.trim().toLowerCase() ===
 				identity.email.trim().toLowerCase()
@@ -164,7 +170,7 @@ async function offerKnownNewsletterSurvey(
 	const email = subscriber.email_address
 	try {
 		const offer = await prepareSignupSurvey(() =>
-			resolveSignupSurveyKitContact({ ...subscriber, email_address: email }),
+			signupSurveyKitIdentity({ ...subscriber, email_address: email }),
 		)
 		if (!offer) return {}
 		;(await cookies()).set(offer.cookie)

@@ -6,15 +6,26 @@ import {
 } from 'node:crypto'
 import { z } from 'zod'
 
+import { SIGNUP_SURVEY_COOKIE } from './contract'
+
 export const SIGNUP_SURVEY_TTL_SECONDS = 15 * 60
 
-const claimsSchema = z.object({
-	contactId: z.string().min(1).max(255),
-	source: z.enum(['kit', 'drovr']),
+const id = z.string().min(1).max(255)
+const base = z.object({
 	sessionId: z.string().regex(/^[\w-]{32}$/),
 	expiresAt: z.number().int(),
 })
+const claimsSchema = z.discriminatedUnion('source', [
+	base.extend({ source: z.literal('kit') }),
+	base.extend({ source: z.literal('drovr'), contactId: id, formId: id }),
+])
 export type SignupSurveyGrant = z.infer<typeof claimsSchema>
+export type SignupSurveyContact =
+	| { source: 'kit' }
+	| { source: 'drovr'; contactId: string; formId: string }
+
+export const signupSurveyCookie = (sessionId: string) =>
+	`${SIGNUP_SURVEY_COOKIE}_${sessionId}`
 
 function mac({
 	secret,
@@ -30,35 +41,35 @@ function mac({
 		.digest()
 }
 
-export function issueSignupSurveyToken(args: {
-	secret: string
-	contactId: string
-	source: SignupSurveyGrant['source']
-	now?: number
-}) {
+export function issueSignupSurveyToken({
+	secret,
+	now,
+	...identity
+}: SignupSurveyContact & { secret: string; now?: number }) {
 	const claims = claimsSchema.parse({
-		contactId: args.contactId,
-		source: args.source,
+		...identity,
 		sessionId: randomBytes(24).toString('base64url'),
-		expiresAt: (args.now ?? Date.now()) + SIGNUP_SURVEY_TTL_SECONDS * 1000,
+		expiresAt: (now ?? Date.now()) + SIGNUP_SURVEY_TTL_SECONDS * 1000,
 	})
 	const proof = randomBytes(32).toString('base64url')
 	const payload = Buffer.from(JSON.stringify(claims)).toString('base64url')
-	const signature = mac({ secret: args.secret, proof, payload }).toString(
-		'base64url',
-	)
-	return { proof, token: `${payload}.${signature}` }
+	const signature = mac({ secret, proof, payload }).toString('base64url')
+	return {
+		proof,
+		sessionId: claims.sessionId,
+		cookieName: signupSurveyCookie(claims.sessionId),
+		token: `${payload}.${signature}`,
+	}
 }
 
 export function readSignupSurveyToken(args: {
 	secret: string | undefined
-	proof: string | undefined
+	proof: string | undefined | ((cookieName: string) => string | undefined)
 	token: string | null
 	now?: number
 }): SignupSurveyGrant | null {
-	const { secret, proof, token } = args
-	if (!secret || !proof || !token || token.length > 2400) return null
-	if (!/^[\w-]{43}$/.test(proof)) return null
+	const { secret, token } = args
+	if (!secret || !args.proof || !token || token.length > 2400) return null
 	const [payload, signature, extra] = token.split('.')
 	if (
 		!payload ||
@@ -68,15 +79,20 @@ export function readSignupSurveyToken(args: {
 		!/^[\w-]{43}$/.test(signature)
 	)
 		return null
-	const given = Buffer.from(signature, 'base64url')
-	const expected = mac({ secret, proof, payload })
-	if (given.length !== expected.length || !timingSafeEqual(given, expected))
-		return null
 	try {
 		const claims = claimsSchema.safeParse(
 			JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')),
 		)
-		return claims.success && claims.data.expiresAt > (args.now ?? Date.now())
+		if (!claims.success || claims.data.expiresAt <= (args.now ?? Date.now()))
+			return null
+		const proof =
+			typeof args.proof === 'function'
+				? args.proof(signupSurveyCookie(claims.data.sessionId))
+				: args.proof
+		if (!proof || !/^[\w-]{43}$/.test(proof)) return null
+		const given = Buffer.from(signature, 'base64url')
+		const expected = mac({ secret, proof, payload })
+		return given.length === expected.length && timingSafeEqual(given, expected)
 			? claims.data
 			: null
 	} catch {

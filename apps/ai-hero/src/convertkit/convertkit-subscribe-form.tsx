@@ -2,6 +2,7 @@ import React from 'react'
 import { SignupSurvey } from '@/components/cta/signup-survey'
 import Spinner from '@/components/spinner'
 import { useConvertkitForm } from '@/hooks/use-convertkit-form'
+import { useSignupSurveyAvailable } from '@/hooks/use-signup-survey-available'
 import { type Subscriber } from '@/schemas/subscriber'
 import { CK_SUBSCRIBER_KEY } from '@skillrecordings/config'
 import queryString from 'query-string'
@@ -94,6 +95,7 @@ export const SubscribeToConvertkitForm: React.FC<
 	inlineSurvey,
 	...rest
 }) => {
+	const requestSurvey = useSignupSurveyAvailable(inlineSurvey === true)
 	const {
 		isSubmitting,
 		status,
@@ -110,7 +112,7 @@ export const SubscribeToConvertkitForm: React.FC<
 		submitUrl: subscribeApiURL,
 		validationSchema,
 		validateOnChange,
-		inlineSurvey,
+		requestSurvey,
 	})
 
 	if (status === 'success' && surveyToken)

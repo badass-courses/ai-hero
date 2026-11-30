@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { useSignupSurveyAvailable } from '@/hooks/use-signup-survey-available'
 import { completeKnownConversionIntent } from '@/lib/cta/conversion-intent-actions'
 import type {
 	ConversionSurface,
@@ -20,6 +21,7 @@ export function ConversionIntentButton({
 	className,
 	onSuccess,
 	onNotIdentified,
+	inlineSurvey = false,
 }: {
 	intent: GenericKnownConversionIntent
 	surface: ConversionSurface
@@ -33,7 +35,9 @@ export function ConversionIntentButton({
 		surveyToken?: string
 	}) => void | Promise<void>
 	onNotIdentified?: () => void
+	inlineSurvey?: boolean
 }) {
+	const offerSurvey = useSignupSurveyAvailable(inlineSurvey)
 	const [isPending, startTransition] = React.useTransition()
 	const [error, setError] = React.useState<string | null>(null)
 
@@ -50,6 +54,7 @@ export function ConversionIntentButton({
 							const result = await completeKnownConversionIntent({
 								intent,
 								surface,
+								...(offerSurvey && { offerSignupSurvey: true as const }),
 							})
 							if (result.success) {
 								await onSuccess?.({

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 		}),
 	),
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+	enabled: vi.fn(),
 }))
 
 vi.mock('@/inngest/inngest.server', () => ({
@@ -21,6 +22,9 @@ vi.mock('@/lib/subscriber-marketing/drovr-unsubscribe-page', () => ({
 	resolveDrovrApiBaseUrl: () => 'https://drovr.test',
 }))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
+vi.mock('@/lib/signup-survey/enabled.server', () => ({
+	signupSurveyEnabled: mocks.enabled,
+}))
 
 const { interestFactRecord } = await import('./interest-fact-record')
 const handler = (interestFactRecord as any).handler as (ctx: unknown) => any
@@ -40,6 +44,7 @@ const step = {
 	run: async (_id: string, fn: () => unknown) =>
 		JSON.parse(JSON.stringify((await fn()) ?? null)),
 	sleepUntil: vi.fn(),
+	sleep: vi.fn(),
 }
 
 /** Inngest retries a throwing step; model that as run-again-until-it-returns. */
@@ -56,6 +61,9 @@ async function withRetries(ctx: unknown, attempts = 5) {
 beforeEach(() => {
 	vi.clearAllMocks()
 	vi.unstubAllGlobals()
+	vi.unstubAllEnvs()
+	vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'true')
+	mocks.enabled.mockResolvedValue(true)
 })
 
 describe('interest-fact-record survey goal facts', () => {
@@ -84,36 +92,110 @@ describe('interest-fact-record survey goal facts', () => {
 		)
 	})
 
-	it('retries a signup goal if the queued drovr contact has not landed yet', async () => {
-		const fetcher = vi.fn(async (url: string) =>
-			String(url).endsWith('/resolve_contacts')
-				? Response.json({
-						results: [{ index: 0, status: 'resolved', contactId: 'c-1' }],
-					})
-				: Response.json({ inserted: 1, duplicates: 0, conflicts: [] }),
-		)
-		fetcher.mockResolvedValueOnce(
-			Response.json({ results: [{ index: 0, status: 'not-found' }] }),
-		)
+	const signup = {
+		...data,
+		fieldKey: 'signup_survey_goal:response-1',
+		survey: {
+			...data.survey,
+			signupDoi: { contactId: 'doi-contact', formId: 'skills-newsletter' },
+		},
+	}
+	const listState = (
+		state: 'unconfirmed' | 'confirmed',
+		formId = 'skills-newsletter',
+	) =>
+		Response.json({
+			contactId: 'doi-contact',
+			kitSubscriberId: null,
+			tenantId: 'org-aihero',
+			scope: 'all',
+			state,
+			forms: [{ formId, state }],
+			stops: [],
+			unknownReason: null,
+		})
+	it('accepts the matching form transition and sends to that DOI contact, once', async () => {
+		const fetcher = vi
+			.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+			.mockResolvedValueOnce(new Response(null, { status: 404 }))
+			.mockResolvedValueOnce(listState('unconfirmed'))
+			.mockResolvedValueOnce(listState('confirmed'))
+			.mockResolvedValueOnce(
+				Response.json({ inserted: 1, duplicates: 0, conflicts: [] }),
+			)
 		vi.stubGlobal('fetch', fetcher)
-		await expect(
-			withRetries({
-				event: {
-					data: { ...data, survey: { ...data.survey, waitForContact: true } },
-				},
-				step,
+		await expect(handler({ event: { data: signup }, step })).resolves.toEqual({
+			survey: 'recorded',
+		})
+		expect(fetcher.mock.calls.slice(0, 3).map(([url]) => url)).toEqual(
+			Array(3).fill(
+				'https://drovr.test/contact-list-state?contactId=doi-contact',
+			),
+		)
+		expect(fetcher.mock.calls[3]?.[0]).toBe(
+			'https://drovr.test/record_interest_facts',
+		)
+		expect(JSON.parse(String(fetcher.mock.calls[3]?.[1]?.body)).facts).toEqual([
+			expect.objectContaining({
+				contactId: 'doi-contact',
+				role: 'team_workflows',
+				kind: 'survey.answer.stated.aih_value_path_next_path_interest',
 			}),
-		).resolves.toEqual({ survey: 'recorded' })
+		])
+	})
+
+	it.each([
+		'pending',
+		'other-form',
+		'already-confirmed',
+		'flag-off',
+		'kill-switch',
+	])('ends without posting or throwing for %s', async (mode) => {
+		const fetcher = vi.fn(async (url: string) => {
+			expect(url).toContain('/contact-list-state?')
+			return mode === 'already-confirmed'
+				? listState('confirmed')
+				: mode === 'other-form'
+					? listState('confirmed', 'some-other-form')
+					: listState('unconfirmed')
+		})
+		vi.stubGlobal('fetch', fetcher)
+		if (mode === 'flag-off') mocks.enabled.mockResolvedValue(false)
+		if (mode === 'kill-switch')
+			vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'false')
+		const expected =
+			mode === 'already-confirmed'
+				? mode
+				: mode.endsWith('off') || mode === 'kill-switch'
+					? 'disabled'
+					: 'pending-confirmation'
+		await expect(handler({ event: { data: signup }, step })).resolves.toEqual({
+			survey: expected,
+		})
+		expect(fetcher).toHaveBeenCalledTimes(
+			expected === 'disabled' ? 0 : expected === 'already-confirmed' ? 1 : 5,
+		)
+	})
+
+	it('checks the survey rollback again after confirmation, before sending a goal', async () => {
+		const fetcher = vi
+			.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+			.mockResolvedValueOnce(listState('unconfirmed'))
+			.mockResolvedValueOnce(listState('confirmed'))
+		mocks.enabled
+			.mockResolvedValueOnce(true)
+			.mockResolvedValueOnce(true)
+			.mockResolvedValueOnce(false)
+		vi.stubGlobal('fetch', fetcher)
+		await expect(handler({ event: { data: signup }, step })).resolves.toEqual({
+			survey: 'disabled',
+		})
+		expect(fetcher).toHaveBeenCalledTimes(2)
 		expect(
-			fetcher.mock.calls.filter(([url]) =>
-				String(url).endsWith('/resolve_contacts'),
+			fetcher.mock.calls.every(([url]) =>
+				String(url).includes('/contact-list-state?'),
 			),
-		).toHaveLength(2)
-		expect(
-			fetcher.mock.calls.filter(([url]) =>
-				String(url).endsWith('/record_interest_facts'),
-			),
-		).toHaveLength(1)
+		).toBe(true)
 	})
 
 	it('is keyed per answer row so a repeat send is one run', () => {

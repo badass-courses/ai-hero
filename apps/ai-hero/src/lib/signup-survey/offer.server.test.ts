@@ -1,27 +1,42 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-	SIGNUP_SURVEY_COOKIE,
-	SIGNUP_SURVEY_HEADER,
-	SIGNUP_SURVEY_PATH,
-} from './contract'
+import { SIGNUP_SURVEY_HEADER, SIGNUP_SURVEY_PATH } from './contract'
 import { readSignupSurveyToken } from './token'
 
-const mocks = vi.hoisted(() => ({ enabled: vi.fn(), warn: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+	enabled: vi.fn(),
+	warn: vi.fn(),
+	after: vi.fn(),
+	resolve: vi.fn(),
+	set: vi.fn(),
+}))
 const secret = vi.hoisted(() => 'signup-survey-test-key')
 vi.mock('@/env.mjs', () => ({
 	env: { NEXTAUTH_SECRET: secret, NODE_ENV: 'production' },
 }))
+vi.mock('next/server', async (original) => ({
+	...(await original<typeof import('next/server')>()),
+	after: mocks.after,
+}))
+vi.mock('@/server/redis-client', () => ({ redis: { set: mocks.set } }))
+vi.mock('@/db/client', () => ({ db: {} }))
+vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
+	DrizzleCaptureMarketingRepository: class {},
+}))
+vi.mock('@/lib/subscriber-marketing/capture-contact-event', () => ({
+	resolveOrCreateCaptureIdentity: mocks.resolve,
+}))
 vi.mock('@/server/logger', () => ({ log: { warn: mocks.warn } }))
 vi.mock('./enabled.server', () => ({ signupSurveyEnabled: mocks.enabled }))
 
-import { withSignupSurvey } from './offer.server'
+import { signupSurveyKitIdentity, withSignupSurvey } from './offer.server'
 
 const ask = new Request('https://www.aihero.dev/subscribe', {
 	headers: { [SIGNUP_SURVEY_HEADER]: '1' },
 })
-const resolve = vi.fn(async () => ({
+const resolve = vi.fn(() => ({
 	contactId: 'confirmed-contact',
+	formId: 'skills-newsletter',
 	source: 'drovr' as const,
 }))
 
@@ -41,16 +56,53 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 			await withSignupSurvey(new Request(ask.url), response, resolve),
 		).toBe(response)
 		expect(resolve).not.toHaveBeenCalled()
+		expect(mocks.after).not.toHaveBeenCalled()
+		expect(mocks.resolve).not.toHaveBeenCalled()
 	})
 
 	it('keeps the successful response if the optional contact lookup fails', async () => {
 		const response = Response.json({ state: 'active' })
 		expect(
-			await withSignupSurvey(ask, response, async () => {
+			await withSignupSurvey(ask, response, () => {
 				throw new Error('private DB error')
 			}),
 		).toBe(response)
 		expect(mocks.warn.mock.calls).toEqual([['signup-survey.offer.failed']])
+	})
+
+	it('returns Kit signup before the identity write, then binds that grant to the verified local contact', async () => {
+		const subscriber = { id: 42, email_address: 'reader@example.test' }
+		mocks.resolve.mockResolvedValue({
+			contact: { id: 'local-kit-id', email: subscriber.email_address },
+		})
+		const response = await withSignupSurvey(
+			ask,
+			Response.json(subscriber),
+			() => signupSurveyKitIdentity(subscriber),
+		)
+		expect(await response.json()).toEqual(subscriber)
+		const cookie = response.headers.get('set-cookie')?.split(';')[0]
+		const read = readSignupSurveyToken({
+			secret,
+			token: response.headers.get(SIGNUP_SURVEY_HEADER),
+			proof: cookie?.split('=')[1],
+		})
+		expect(read).toMatchObject({ source: 'kit' })
+		expect(JSON.stringify(read)).not.toContain(subscriber.email_address)
+		expect(mocks.after).toHaveBeenCalledTimes(1)
+		expect(mocks.resolve).not.toHaveBeenCalled()
+		expect(mocks.set).not.toHaveBeenCalled()
+		await mocks.after.mock.calls[0]?.[0]()
+		expect(mocks.resolve).toHaveBeenCalledWith(
+			expect.objectContaining({
+				creationOptions: { suppressBirthDelivery: true },
+			}),
+		)
+		expect(mocks.set).toHaveBeenCalledWith(
+			`signup-survey:identity:${read?.sessionId}`,
+			'local-kit-id',
+			{ ex: 900 },
+		)
 	})
 
 	it('grants the canonical contact without changing the signup body', async () => {
@@ -67,7 +119,7 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 		expect(cookie).toContain('HttpOnly')
 		expect(cookie).toContain('Secure')
 		expect(cookie).toContain('SameSite=strict')
-		const proof = cookie.split(';')[0]?.slice(SIGNUP_SURVEY_COOKIE.length + 1)
+		const proof = cookie.split(';')[0]?.split('=')[1]
 		expect(
 			readSignupSurveyToken({
 				secret,

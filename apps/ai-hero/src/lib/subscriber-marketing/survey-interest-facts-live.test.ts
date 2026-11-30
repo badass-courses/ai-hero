@@ -54,6 +54,26 @@ describe('live goal interest facts', () => {
 		scheduleGoalInterestFact(row, { info: vi.fn() })
 		expect(mocks.after).not.toHaveBeenCalled()
 	})
+	it('honors the drovr kill switch for inline signup goals', () => {
+		vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'false')
+		scheduleGoalInterestFact(row, { info: vi.fn() }, { contactId: 'contact-a', formId: 'skills-newsletter' })
+		expect(mocks.after).not.toHaveBeenCalled()
+	})
+
+	it('cannot collide with the existing goal survey in Inngest even for the same row and email', async () => {
+		scheduleGoalInterestFact(row, { info: vi.fn() })
+		scheduleGoalInterestFact(row, { info: vi.fn() }, { contactId: 'contact-a', formId: 'skills-newsletter' })
+		for (const [send] of mocks.after.mock.calls) await send()
+		expect(mocks.send.mock.calls.map(([sent]) => sent.data.fieldKey)).toEqual([
+			'survey_goal:response-1',
+			'signup_survey_goal:response-1',
+		])
+		expect(mocks.send.mock.calls.map(([sent]) => sent.id)).toEqual([
+			'survey-goal-fact:response-1',
+			'signup-survey-goal-fact:response-1',
+		])
+	})
+
 	it('resolves through the existing client and posts the exact flat tenant/campaign payload', async () => {
 		const fetcher = vi
 			.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()

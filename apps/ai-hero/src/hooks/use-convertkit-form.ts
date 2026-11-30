@@ -14,7 +14,7 @@ export function useConvertkitForm({
 	onError,
 	validationSchema,
 	validateOnChange = false,
-	inlineSurvey = false,
+	requestSurvey = false,
 }: {
 	submitUrl?: string
 	formId?: number
@@ -27,7 +27,7 @@ export function useConvertkitForm({
 	fields?: any
 	validationSchema?: Yup.ObjectSchema<any>
 	validateOnChange?: boolean
-	inlineSurvey?: boolean
+	requestSurvey?: boolean
 }): {
 	surveyToken?: string
 	isSubmitting: boolean
@@ -64,13 +64,13 @@ export function useConvertkitForm({
 						...(formId > 0 ? { listId: formId } : {}),
 						fields,
 					}
-					const response = inlineSurvey
+					const response = requestSurvey
 						? await axios.post(submitUrl, data, {
 								headers: { [SIGNUP_SURVEY_HEADER]: '1' },
 							})
 						: await axios.post(submitUrl, data)
 					const subscriber: Subscriber = response.data
-					const token: unknown = inlineSurvey
+					const token: unknown = requestSurvey
 						? response.headers?.[SIGNUP_SURVEY_HEADER]
 						: undefined
 					const surveyToken =

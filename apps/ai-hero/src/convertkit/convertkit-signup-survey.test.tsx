@@ -73,12 +73,15 @@ async function submit() {
 
 function requests(action: string) {
 	return mocks.fetch.mock.calls
+		.filter(([, args]) => args?.method === 'POST')
 		.map(([, args]) => JSON.parse(args.body))
 		.filter((event) => event.action === action)
 }
 
 describe('the email form and its inline survey', () => {
 	it('keeps the existing successful form and callback when the server offers no survey', async () => {
+		// Leave the advisory GET unresolved: signup must not wait or send the header.
+		mocks.fetch.mockReturnValueOnce(new Promise(() => {}))
 		mocks.post.mockResolvedValue({ data: subscriber })
 		const onSuccess = vi.fn()
 		await act(async () =>
@@ -96,7 +99,12 @@ describe('the email form and its inline survey', () => {
 		expect(container.textContent).not.toContain(copy.confirm)
 		expect(onSuccess).toHaveBeenCalledTimes(1)
 		expect(onSuccess).toHaveBeenCalledWith(subscriber, subscriber.email_address)
-		expect(mocks.fetch).not.toHaveBeenCalled()
+		expect(mocks.fetch).toHaveBeenCalledTimes(1)
+		expect(mocks.post).toHaveBeenCalledWith(expect.any(String), {
+			email: subscriber.email_address,
+			name: '',
+			fields: undefined,
+		})
 	})
 
 	it('shows Q1 only after signup, submits on tap once, skips Q2 and saves Q3', async () => {
@@ -178,6 +186,6 @@ describe('the email form and its inline survey', () => {
 		await act(async () => button(copy.skipAll).click())
 		expect(container.textContent).toContain(copy.confirm)
 		expect(container.textContent).not.toContain(copy.questions[2])
-		expect(requests('skipped')).toEqual([{ action: 'skipped', step: 1 }])
+		expect(requests('dismissed')).toEqual([{ action: 'dismissed', step: 1 }])
 	})
 })

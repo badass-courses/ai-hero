@@ -85,6 +85,7 @@ export function PostNewsletterForm({
 		<div className="w-full max-w-[520px]">
 			{knownIdentity && !requiresIdentityForm ? (
 				<ConversionIntentButton
+					inlineSurvey
 					intent={{ kind: 'newsletter' }}
 					surface="post-closing"
 					label="Subscribe"

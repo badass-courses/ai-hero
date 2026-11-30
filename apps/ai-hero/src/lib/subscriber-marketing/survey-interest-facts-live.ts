@@ -1,6 +1,6 @@
 import { after } from 'next/server'
 
-import { INTEREST_FACT_REQUESTED_EVENT } from '@/inngest/events/interest-fact'
+import { INTEREST_FACT_REQUESTED_EVENT, type InterestFactRequested } from '@/inngest/events/interest-fact'
 
 import {
 	normalizeResolveEmail,
@@ -31,6 +31,9 @@ async function logFailure(logger: Logger, rowId: string, reason: string) {
 }
 
 const MAX_INTEREST_FACTS_PER_BATCH = 500
+
+export const drovrSurveyInterestFactsEnabled = () =>
+	process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED === 'true'
 
 export async function recordInterestFacts(args: {
 	facts: readonly (
@@ -158,14 +161,9 @@ export async function recordGoalInterestFact(args: {
 export function scheduleGoalInterestFact(
 	row: GoalAnswerSaved,
 	logger: Logger,
-	options?: { signupSource: 'kit' | 'drovr' },
+	signupDoi?: NonNullable<InterestFactRequested['data']['survey']>['signupDoi'],
 ) {
-	// Inline signup has its own flag at issuance and at the save endpoint.
-	if (
-		!options &&
-		process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED !== 'true'
-	)
-		return
+	if (!drovrSurveyInterestFactsEnabled()) return
 	if (!goalInterestFact({ ...row, contactId: 'validation-only' })) return
 	if (!row.email) {
 		void logFailure(logger, row.id, 'missing-email')
@@ -177,20 +175,18 @@ export function scheduleGoalInterestFact(
 			try {
 				const { inngest } = await import('@/inngest/inngest.server')
 				await inngest.send({
-					id: `survey-goal-fact:${row.id}`,
+					id: `${signupDoi ? 'signup-survey-goal-fact' : 'survey-goal-fact'}:${row.id}`,
 					name: INTEREST_FACT_REQUESTED_EVENT,
 					data: {
 						email,
-						fieldKey: `survey_goal:${row.id}`,
+						fieldKey: `${signupDoi ? 'signup_survey_goal' : 'survey_goal'}:${row.id}`,
 						expressedAt: row.createdAt.toISOString(),
 						via: 'survey',
 						survey: {
 							rowId: row.id,
 							questionId: row.questionId,
 							answer: row.answer,
-							...(options?.signupSource === 'drovr'
-								? { waitForContact: true as const }
-								: {}),
+							...(signupDoi && { signupDoi }),
 						},
 					},
 				})

@@ -57,6 +57,7 @@ export function ListNewsletterForm({
 		<div className="flex w-full max-w-[460px] flex-col gap-3">
 			{knownIdentity && !requiresIdentityForm ? (
 				<ConversionIntentButton
+					inlineSurvey
 					intent={{ kind: 'newsletter' }}
 					surface="list-closing"
 					label="Subscribe"

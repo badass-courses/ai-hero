@@ -24,13 +24,8 @@ export function completeSkillsCourseSignup(
 	subscriber: Subscriber | undefined,
 	router: { push: (url: string) => void },
 	onEnrolled?: () => void,
-	inlineSurvey?: true,
 ) {
 	if (!subscriber) return
-	if (inlineSurvey) {
-		if (subscriber.state === 'active') onEnrolled?.()
-		return
-	}
 	// drovr double opt-in (DROVR_DOI_FORMS): nothing is in Kit yet, and the
 	// plain /confirm page is the one that says "check your email to confirm".
 	if (subscriber.state === DOI_AWAITING_CONFIRMATION) {

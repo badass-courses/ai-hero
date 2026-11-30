@@ -40,7 +40,7 @@ export const DOI_DROVR_FORM_IDS: ReadonlyMap<number, string> = new Map([
  */
 const PLAIN_ASK_ONLY_FORM_IDS: ReadonlySet<number> = new Set([8447166])
 
-function isPlainNewsletterAsk(fields: unknown) {
+export function isPlainNewsletterAsk(fields: unknown) {
 	if (fields == null) return true
 	if (typeof fields !== 'object' || Array.isArray(fields)) return false
 	return Object.keys(fields).every((key) => key === 'source')

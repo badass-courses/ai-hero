@@ -15,17 +15,24 @@ import {
 import { SIGNUP_SURVEY_COPY as copy } from './signup-survey-copy'
 
 async function send(token: string, event: SignupSurveyEvent) {
-	const response = await fetch(SIGNUP_SURVEY_PATH, {
-		method: 'POST',
-		headers: {
-			'content-type': 'application/json',
-			[SIGNUP_SURVEY_HEADER]: token,
-		},
-		body: JSON.stringify(event),
-		keepalive: true,
-		signal: AbortSignal.timeout(5000),
-	})
-	if (!response.ok) throw new Error('signup-survey-request-failed')
+	// Kit identity provisioning runs after signup. Retry only its explicit
+	// not-ready response, not a failed or ambiguous answer write.
+	for (const wait of [0, 250, 750, 1500]) {
+		if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+		const response = await fetch(SIGNUP_SURVEY_PATH, {
+			method: 'POST',
+			headers: {
+				'content-type': 'application/json',
+				[SIGNUP_SURVEY_HEADER]: token,
+			},
+			body: JSON.stringify(event),
+			keepalive: true,
+			signal: AbortSignal.timeout(5000),
+		})
+		if (response.ok) return
+		if (response.status !== 425) break
+	}
+	throw new Error('signup-survey-request-failed')
 }
 
 const control = `min-h-11 rounded-[9px] px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${TYPE.meta}`
@@ -81,7 +88,9 @@ export function SignupSurvey({ token }: { token: string }) {
 
 	function skip(all: boolean) {
 		if (saving.current || step === 'done' || step === 'dismissed') return
-		void send(token, { action: 'skipped', step }).catch(() => undefined)
+		void send(token, { action: all ? 'dismissed' : 'skipped', step }).catch(
+			() => undefined,
+		)
 		advance(all ? 'dismissed' : step)
 	}
 

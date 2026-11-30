@@ -25,12 +25,13 @@ vi.mock('@/server/logger', () => ({ log: { info: vi.fn() } }))
 import { saveSignupSurveyAnswer } from './answers.server'
 import { signupSurveyAnswerId, type SignupSurveyGrant } from './token'
 
-const grant: SignupSurveyGrant = {
+const grant = {
 	contactId: 'local-contact',
+	formId: 'skills-newsletter',
 	source: 'drovr',
 	sessionId: 'session-1',
 	expiresAt: Date.now() + 60000,
-}
+} satisfies SignupSurveyGrant
 
 describe('signup survey writes', () => {
 	beforeEach(() => {
@@ -48,12 +49,12 @@ describe('signup survey writes', () => {
 			rows.get(signupSurveyAnswerId(grant.sessionId, 1)),
 		)
 		const results = await Promise.all([
-			saveSignupSurveyAnswer(grant, {
+			saveSignupSurveyAnswer(grant, grant.contactId, {
 				action: 'answered',
 				step: 1,
 				role: 'team_workflows',
 			}),
-			saveSignupSurveyAnswer(grant, {
+			saveSignupSurveyAnswer(grant, grant.contactId, {
 				action: 'answered',
 				step: 1,
 				role: 'ai_fundamentals_judgment',
@@ -70,7 +71,7 @@ describe('signup survey writes', () => {
 				email: 'reader@example.test',
 			}),
 			expect.anything(),
-			{ signupSource: 'drovr' },
+			{ contactId: grant.contactId, formId: grant.formId },
 		)
 		expect([...rows.values()][0]).toMatchObject({
 			respondentKey: 'contact:local-contact',
@@ -79,18 +80,18 @@ describe('signup survey writes', () => {
 	})
 
 	it('keeps other, why now and unlock local, even if the write-in is a goal role literal', async () => {
-		await saveSignupSurveyAnswer(grant, {
+		await saveSignupSurveyAnswer(grant, grant.contactId, {
 			action: 'answered',
 			step: 1,
 			role: 'other',
 			text: 'team_workflows',
 		})
-		await saveSignupSurveyAnswer(grant, {
+		await saveSignupSurveyAnswer(grant, grant.contactId, {
 			action: 'answered',
 			step: 2,
 			text: 'Why now',
 		})
-		await saveSignupSurveyAnswer(grant, {
+		await saveSignupSurveyAnswer(grant, grant.contactId, {
 			action: 'answered',
 			step: 3,
 			text: 'What it unlocks',
@@ -99,10 +100,25 @@ describe('signup survey writes', () => {
 		expect(new Set(mocks.values.mock.calls.map(([row]) => row.id)).size).toBe(3)
 	})
 
+	it('persists a Kit goal without scheduling any drovr write', async () => {
+		await expect(
+			saveSignupSurveyAnswer(
+				{
+					source: 'kit',
+					sessionId: grant.sessionId,
+					expiresAt: grant.expiresAt,
+				},
+				grant.contactId,
+				{ action: 'answered', step: 1, role: 'team_workflows' },
+			),
+		).resolves.toBe('inserted')
+		expect(mocks.schedule).not.toHaveBeenCalled()
+	})
+
 	it('does not write after the signed contact disappears', async () => {
 		mocks.findContact.mockResolvedValue(undefined)
 		await expect(
-			saveSignupSurveyAnswer(grant, {
+			saveSignupSurveyAnswer(grant, grant.contactId, {
 				action: 'answered',
 				step: 2,
 				text: 'synthetic',

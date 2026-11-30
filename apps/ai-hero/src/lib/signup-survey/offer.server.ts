@@ -1,43 +1,69 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { env } from '@/env.mjs'
 import { log } from '@/server/logger'
+import { redis } from '@/server/redis-client'
 
-import {
-	SIGNUP_SURVEY_COOKIE,
-	SIGNUP_SURVEY_HEADER,
-	SIGNUP_SURVEY_PATH,
-} from './contract'
+import { SIGNUP_SURVEY_HEADER, SIGNUP_SURVEY_PATH } from './contract'
 import { signupSurveyEnabled } from './enabled.server'
+import { signupSurveyIdentityKey } from './request-state.server'
 import {
 	issueSignupSurveyToken,
 	SIGNUP_SURVEY_TTL_SECONDS,
-	type SignupSurveyGrant,
+	type SignupSurveyContact,
 } from './token'
 
-type SignupSurveyContact = {
-	contactId: string
-	source: SignupSurveyGrant['source']
+type KitSubscriber = {
+	id: string | number | undefined
+	email_address: string
+	first_name?: string | null
 }
+type OfferIdentity =
+	| Extract<SignupSurveyContact, { source: 'drovr' }>
+	| { source: 'kit'; subscriber: KitSubscriber }
+
+export const signupSurveyKitIdentity = (subscriber: KitSubscriber) =>
+	subscriber.id && subscriber.email_address
+		? { source: 'kit' as const, subscriber }
+		: undefined
 
 export async function prepareSignupSurvey(
-	grantContact: () => Promise<SignupSurveyContact | undefined>,
+	grantContact: () => OfferIdentity | undefined,
 ) {
 	const secret = env.NEXTAUTH_SECRET
 	if (!secret || !(await signupSurveyEnabled())) return
-	let timer: ReturnType<typeof setTimeout> | undefined
 	try {
-		const identity = await Promise.race([
-			grantContact(),
-			new Promise<undefined>((resolve) => {
-				timer = setTimeout(() => resolve(undefined), 350)
-			}),
-		])
-		if (!identity?.contactId) return
-		const { token, proof } = issueSignupSurveyToken({ secret, ...identity })
+		const identity = grantContact()
+		if (!identity) return
+		const { token, proof, cookieName, sessionId } = issueSignupSurveyToken(
+			identity.source === 'kit'
+				? { secret, source: 'kit' }
+				: { secret, ...identity },
+		)
+		if (identity.source === 'kit') {
+			after(async () => {
+				try {
+					if (!(await signupSurveyEnabled())) return
+					const contactId = await resolveSignupSurveyKitContact(
+						identity.subscriber,
+					)
+					if (contactId) {
+						await redis.set(signupSurveyIdentityKey(sessionId), contactId, {
+							ex: SIGNUP_SURVEY_TTL_SECONDS,
+						})
+					} else {
+						await log
+							.warn('signup-survey.offer.identity_unresolved')
+							.catch(() => undefined)
+					}
+				} catch {
+					await log.warn('signup-survey.offer.failed').catch(() => undefined)
+				}
+			})
+		}
 		return {
 			token,
 			cookie: {
-				name: SIGNUP_SURVEY_COOKIE,
+				name: cookieName,
 				value: proof,
 				httpOnly: true,
 				secure: env.NODE_ENV === 'production',
@@ -48,15 +74,13 @@ export async function prepareSignupSurvey(
 		}
 	} catch {
 		void log.warn('signup-survey.offer.failed').catch(() => undefined)
-	} finally {
-		clearTimeout(timer)
 	}
 }
 
 export async function withSignupSurvey(
 	req: Request,
 	response: Response,
-	grantContact: () => Promise<SignupSurveyContact | undefined>,
+	grantContact: () => OfferIdentity | undefined,
 ) {
 	if (req.headers.get(SIGNUP_SURVEY_HEADER) !== '1') return response
 	const offer = await prepareSignupSurvey(grantContact)
@@ -68,12 +92,7 @@ export async function withSignupSurvey(
 	return result
 }
 
-export async function resolveSignupSurveyKitContact(subscriber: {
-	id: string | number | undefined
-	email_address: string
-	first_name?: string | null
-}) {
-	if (!subscriber.id) return
+async function resolveSignupSurveyKitContact(subscriber: KitSubscriber) {
 	const [
 		{ db },
 		{ DrizzleCaptureMarketingRepository },
@@ -87,6 +106,7 @@ export async function resolveSignupSurveyKitContact(subscriber: {
 	])
 	const externalId = String(subscriber.id)
 	const now = new Date().toISOString()
+	// The helper consumes identity evidence only. No ContactEvent is emitted.
 	const { contact } = await resolveOrCreateCaptureIdentity({
 		repository: new DrizzleCaptureMarketingRepository(db),
 		now,
@@ -104,9 +124,9 @@ export async function resolveSignupSurveyKitContact(subscriber: {
 		}),
 	})
 	if (
-		contact.email?.trim().toLowerCase() !==
+		contact.email?.trim().toLowerCase() ===
 		subscriber.email_address.trim().toLowerCase()
-	)
-		return
-	return { contactId: contact.id, source: 'kit' as const }
+	) {
+		return contact.id
+	}
 }

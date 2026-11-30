@@ -21,7 +21,7 @@ import { createShortlinkAttribution } from '@/lib/shortlinks-query'
 import { recordSignupAttribution } from '@/lib/signup-attribution'
 import { SIGNUP_SURVEY_HEADER } from '@/lib/signup-survey/contract'
 import {
-	resolveSignupSurveyKitContact,
+	signupSurveyKitIdentity,
 	withSignupSurvey,
 } from '@/lib/signup-survey/offer.server'
 import { guardSubscribe } from '@/lib/subscribe-bot-defense.server'
@@ -40,6 +40,7 @@ import {
 } from '@/lib/subscriber-marketing/course-sequence-exhaustion'
 import {
 	DOI_DROVR_FORM_IDS,
+	isPlainNewsletterAsk,
 	doiAppliesTo,
 	drovrSignupKitFormId,
 	parseDrovrDoiConfig,
@@ -66,10 +67,10 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 	// Read the request body before passing to coursebuilder
 	const body = await req.json()
 	const email = body.email
-	const isSurveyEligible = interestFieldKeysOf(body.fields).length === 0
+	const wantsSurvey = req.headers.get(SIGNUP_SURVEY_HEADER) === '1' && isPlainNewsletterAsk(body.fields)
 	const rejection = await guardSubscribe(body, req.headers)
 	if (rejection) return rejection
-	if (waitlistOffKitEnabled()) return await offKitSignup(req, body)
+	if (waitlistOffKitEnabled()) return await offKitSignup(req, body, wantsSurvey)
 
 	// A waitlist or interest join is recorded before any Kit or drovr signup
 	// call, so it survives either being down. Recording it subscribes no one:
@@ -101,7 +102,7 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 		kitFormId !== undefined &&
 		doiAppliesTo(parseDrovrDoiConfig(env), kitFormId, email)
 	) {
-		return await doiSignup(req, body, email.trim(), kitFormId)
+		return await doiSignup(req, body, email.trim(), kitFormId, wantsSurvey)
 	}
 
 	let mayRemoveUnsubscribeTag = true
@@ -113,6 +114,7 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 			body,
 			email.trim(),
 			kitFormId,
+			wantsSurvey,
 		)
 		if (returning.response) return returning.response
 		mayRemoveUnsubscribeTag = !returning.lookupFailed
@@ -388,9 +390,9 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 				error: error instanceof Error ? error.message : String(error),
 			})
 		}
-		if (isSurveyEligible) {
+		if (wantsSurvey) {
 			return await withSignupSurvey(req, response, () =>
-				resolveSignupSurveyKitContact({
+				signupSurveyKitIdentity({
 					...subscriber,
 					email_address: subscriberEmail,
 				}),
@@ -408,9 +410,10 @@ const subscribeWithAttribution = async (req: NextRequest) => {
  */
 async function returningUnsubscriberSignup(
 	req: NextRequest,
-	body: { name?: unknown; fields?: unknown },
+	body: { name?: unknown },
 	email: string,
 	kitFormId: number,
+	wantsSurvey: boolean,
 ) {
 	const name =
 		typeof body.name === 'string' && body.name.trim()
@@ -419,6 +422,7 @@ async function returningUnsubscriberSignup(
 	try {
 		const cookieStore = await cookies()
 		let contactId: string | undefined
+		const formId = DOI_DROVR_FORM_IDS.get(kitFormId)
 		const args = {
 			email,
 			name,
@@ -430,8 +434,7 @@ async function returningUnsubscriberSignup(
 			entry: 'form' as const,
 		}
 		const result =
-			req.headers.get(SIGNUP_SURVEY_HEADER) === '1' &&
-			interestFieldKeysOf(body.fields).length === 0
+			wantsSurvey
 				? await routeReturningUnsubscriberWithKit(args, (id) => {
 						contactId = id
 					})
@@ -440,11 +443,14 @@ async function returningUnsubscriberSignup(
 		// Consent lookup unreadable: carry on with the sign-up, but never untag.
 		if (result.status === 'lookup-failed') return { lookupFailed: true }
 		if (result.status === 'doi-requested') {
+			const response = pendingSubscribeResponse({ email, name })
+			if (!wantsSurvey || !contactId || !formId) return { response }
+			const identity = { contactId, formId, source: 'drovr' as const }
 			return {
 				response: await withSignupSurvey(
 					req,
-					pendingSubscribeResponse({ email, name }),
-					async () => (contactId ? { contactId, source: 'drovr' } : undefined),
+					response,
+					() => identity,
 				),
 			}
 		}
@@ -483,6 +489,7 @@ async function returningUnsubscriberSignup(
 async function offKitSignup(
 	req: NextRequest,
 	body: { email?: unknown; name?: unknown; fields?: unknown; listId?: unknown },
+	wantsSurvey: boolean,
 ) {
 	const email = typeof body.email === 'string' ? body.email.trim() : ''
 	const rejected = () =>
@@ -528,7 +535,7 @@ async function offKitSignup(
 		})
 		return unconfirmed()
 	}
-	return await doiSignup(req, body, email, kitFormId)
+	return await doiSignup(req, body, email, kitFormId, wantsSurvey)
 }
 
 /**
@@ -586,6 +593,7 @@ async function doiSignup(
 	body: { name?: unknown },
 	email: string,
 	kitFormId: number,
+	wantsSurvey = false,
 ) {
 	const drovrFormId = DOI_DROVR_FORM_IDS.get(kitFormId)
 	if (!drovrFormId || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -636,11 +644,10 @@ async function doiSignup(
 		)
 	}
 	// Subscriber-shaped for the form, with no Kit id: nothing is in Kit yet.
-	return await withSignupSurvey(
-		req,
-		pendingSubscribeResponse({ email, name }),
-		async () => (contactId ? { contactId, source: 'drovr' } : undefined),
-	)
+	const response = pendingSubscribeResponse({ email, name })
+	if (!wantsSurvey || !contactId) return response
+	const identity = { contactId, formId: drovrFormId, source: 'drovr' as const }
+	return await withSignupSurvey(req, response, () => identity)
 }
 
 export const POST = withSkill(subscribeWithAttribution)

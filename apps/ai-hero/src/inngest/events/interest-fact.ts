@@ -17,7 +17,7 @@ export type InterestFactRequested = {
 			rowId: string
 			questionId: string
 			answer: string
-			waitForContact?: true
+			signupDoi?: { contactId: string; formId: string }
 		}
 	}
 }

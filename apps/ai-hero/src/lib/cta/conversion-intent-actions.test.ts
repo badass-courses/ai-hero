@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	resolveEnrolmentIdentity: vi.fn(),
+	prepareSignupSurvey: vi.fn(),
 	isSignedInAs: vi.fn(),
 	setSubscriberCookie: vi.fn(),
 	subscribeToList: vi.fn(),
@@ -39,6 +40,11 @@ vi.mock('@/schemas/subscriber', () => ({
 
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 
+vi.mock('@/lib/signup-survey/offer.server', () => ({
+	prepareSignupSurvey: mocks.prepareSignupSurvey,
+	signupSurveyKitIdentity: vi.fn(),
+}))
+
 import { completeKnownConversionIntent } from './conversion-intent-actions'
 
 describe('completeKnownConversionIntent', () => {
@@ -62,6 +68,25 @@ describe('completeKnownConversionIntent', () => {
 		})
 		mocks.tagSubscriber.mockResolvedValue(undefined)
 		mocks.isSignedInAs.mockResolvedValue(true)
+	})
+
+	it('does not prepare an offer for a known reader unless the host opted in', async () => {
+		const result = await completeKnownConversionIntent({
+			intent: { kind: 'newsletter' },
+			surface: 'post-closing',
+		})
+		expect(result).toEqual({ success: true, confirmationRequired: false })
+		expect(mocks.prepareSignupSurvey).not.toHaveBeenCalled()
+	})
+
+	it('preserves the response and subscriber effect when an opted-in host gets no offer', async () => {
+		mocks.prepareSignupSurvey.mockResolvedValue(undefined)
+		const result = await completeKnownConversionIntent({
+			intent: { kind: 'newsletter' }, surface: 'list-closing', offerSignupSurvey: true,
+		})
+		expect(result).toEqual({ success: true, confirmationRequired: false })
+		expect(mocks.setSubscriberCookie).toHaveBeenCalledTimes(1)
+		expect(mocks.prepareSignupSurvey).toHaveBeenCalledTimes(1)
 	})
 
 	describe('a reader ai-hero verified whom Kit still holds unconfirmed', () => {

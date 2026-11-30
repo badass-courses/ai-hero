@@ -13,7 +13,9 @@ const text = z.string().trim().min(1).max(SURVEY_TEXT_LIMIT)
 const step = z.union([z.literal(1), z.literal(2), z.literal(3)])
 
 export const signupSurveyEvent = z.union([
-	z.object({ action: z.enum(['shown', 'skipped']), step }).strict(),
+	z
+		.object({ action: z.enum(['shown', 'skipped', 'dismissed']), step })
+		.strict(),
 	z
 		.object({
 			action: z.literal('answered'),

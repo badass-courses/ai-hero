@@ -33,11 +33,7 @@ interface SkillsNewsletterContextValue {
 	}
 	actions: {
 		tagMe: () => void
-		handleFormSuccess: (
-			subscriber: Subscriber | undefined,
-			email?: string,
-			inlineSurvey?: true,
-		) => void
+		handleFormSuccess: (subscriber: Subscriber | undefined) => void
 	}
 	meta: {
 		location: string
@@ -102,16 +98,9 @@ export function Root({
 	}, [location, surface])
 
 	const handleFormSuccess = React.useCallback(
-		(
-			subscriber: Subscriber | undefined,
-			_email?: string,
-			inlineSurvey?: true,
-		) => {
-			completeSkillsCourseSignup(
-				subscriber,
-				router,
-				() => track('subscribed', { location }),
-				inlineSurvey,
+		(subscriber: Subscriber | undefined) => {
+			completeSkillsCourseSignup(subscriber, router, () =>
+				track('subscribed', { location }),
 			)
 		},
 		[location, router],
@@ -203,7 +192,6 @@ export function Form({
 			intent={{ kind: 'skills-course' }}
 			surface={surface}
 			actionLabel={label}
-			inlineSurvey
 			onSuccess={actions.handleFormSuccess}
 			className={cn(
 				'[&_button]:bg-foreground [&_button]:text-background [&_input]:border-foreground/15 [&_input]:bg-muted [&_input]:text-foreground [&_input]:placeholder:text-foreground/60 grid w-full grid-cols-2 gap-3 [&_button]:col-span-2 [&_button]:h-16 [&_button]:rounded-none [&_button]:border-0 [&_button]:px-8 [&_button]:text-base [&_button]:font-semibold [&_input]:h-14 [&_input]:rounded-none [&_input]:border [&_input]:px-6 [&_input]:text-base [&_label]:hidden',

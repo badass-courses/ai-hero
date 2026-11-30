@@ -144,14 +144,9 @@ export function SkillsCourseForm() {
 				surface="skills-hero"
 				id="skills-course-hero"
 				actionLabel={SKILLS_COURSE_PANEL.ctaLabel}
-				inlineSurvey
-				onSuccess={(subscriber, _email, inlineSurvey) => {
-					completeSkillsCourseSignup(
-						subscriber,
-						router,
-						() =>
-							track('skills_course_subscribed', { location: 'skills-hero' }),
-						inlineSurvey,
+				onSuccess={(subscriber) => {
+					completeSkillsCourseSignup(subscriber, router, () =>
+						track('skills_course_subscribed', { location: 'skills-hero' }),
 					)
 				}}
 				className={cn(

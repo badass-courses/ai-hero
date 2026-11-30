@@ -17,10 +17,11 @@ const questionIds = {
 
 export async function saveSignupSurveyAnswer(
 	grant: SignupSurveyGrant,
+	contactId: string,
 	event: SignupSurveyAnswer,
 ) {
 	const owner = await db.query.contact.findFirst({
-		where: eq(contact.id, grant.contactId),
+		where: eq(contact.id, contactId),
 		columns: { email: true },
 	})
 	if (!owner) return 'missing-contact'
@@ -30,7 +31,7 @@ export async function saveSignupSurveyAnswer(
 	const createdAt = new Date(Math.floor(Date.now() / 1000) * 1000)
 	const answer = 'text' in event ? event.text : event.role
 	const fields = event.step === 1 ? { answer, role: event.role } : { answer }
-	const respondentKey = `contact:${grant.contactId}`
+	const respondentKey = `contact:${contactId}`
 	const surveyId = 'signup-survey-inline'
 	let saved = { fields, createdAt }
 	let outcome: 'inserted' | 'duplicate' = 'inserted'
@@ -78,7 +79,7 @@ export async function saveSignupSurveyAnswer(
 	}
 
 	const role = signupSurveyRole.safeParse(saved.fields.role)
-	if (event.step === 1 && role.success) {
+	if (grant.source === 'drovr' && event.step === 1 && role.success) {
 		scheduleGoalInterestFact(
 			{
 				id,
@@ -88,7 +89,7 @@ export async function saveSignupSurveyAnswer(
 				email: owner.email,
 			},
 			log,
-			{ signupSource: grant.source },
+			{ contactId: grant.contactId, formId: grant.formId },
 		)
 	}
 	return outcome
