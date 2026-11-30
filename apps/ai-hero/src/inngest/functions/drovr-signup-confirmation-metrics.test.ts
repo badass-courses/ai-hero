@@ -4,6 +4,7 @@ import {
 	DROVR_CONFIRMATION_BACKFILL_CURSOR,
 	DROVR_CONFIRMATION_HOLD_KEY,
 	DROVR_CONFIRMATION_RECENT_CURSOR,
+	DROVR_CONFIRMATION_RECHECK_KEY,
 	DROVR_CONFIRMATION_STREAK_KEY,
 	QUARTER_MS,
 } from '@/lib/subscriber-marketing/drovr-confirmation-poll-state'
@@ -13,7 +14,15 @@ const { createFunction, observe, redis } = vi.hoisted(() => ({
 		(_config: unknown, _triggers: unknown, handler: unknown) => handler,
 	),
 	observe: vi.fn(),
-	redis: { get: vi.fn(), mget: vi.fn(), set: vi.fn(), del: vi.fn() },
+	redis: {
+		get: vi.fn(),
+		mget: vi.fn(),
+		set: vi.fn(),
+		del: vi.fn(),
+		zrange: vi.fn(),
+		zadd: vi.fn(),
+		zrem: vi.fn(),
+	},
 }))
 vi.mock('@/inngest/inngest.server', () => ({ inngest: { createFunction } }))
 vi.mock(
@@ -31,13 +40,17 @@ vi.mock('@/server/redis-client', () => ({ redis }))
 
 const { drovrSignupConfirmationMetrics } =
 	await import('./drovr-signup-confirmation-metrics')
+const metricsTriggers = createFunction.mock.calls.find(
+	([config]) =>
+		(config as { id?: string }).id === 'drovr-signup-confirmation-metrics',
+)?.[1]
 const { drovrConfirmationCursor } =
 	await import('@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server')
 const data = new Map<string, unknown>()
 let now: number
 const receipt = (
 	counts: Record<string, number> = {},
-	refusal: { httpStatus: number; retryAt?: number } | null = null,
+	refusal: { httpStatus?: number; retryAt?: number } | null = null,
 	unavailableByReason = {},
 ) => ({
 	refusal,
@@ -49,6 +62,7 @@ const receipt = (
 		duplicates: 0,
 		failed: 0,
 		unavailable: 0,
+		unavailableBeforeRead: 0,
 		...counts,
 	},
 	unavailableByReason,
@@ -65,6 +79,8 @@ const run = (logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }) => {
 beforeEach(() => {
 	now = Date.parse('2026-11-29T08:02:00Z')
 	vi.spyOn(Date, 'now').mockImplementation(() => now)
+	vi.stubEnv('AIH_DROVR_CONFIRMATION_METRICS_ENABLED', 'true')
+	redis.zrange.mockResolvedValue([])
 	vi.stubEnv('DROVR_API_BASE_URL', 'https://drovr.example.test')
 	vi.stubEnv('DROVR_API_KEY_ORG_AIHERO', 'tenant-test-key')
 	observe.mockResolvedValue(receipt())
@@ -87,13 +103,99 @@ afterEach(() => {
 	vi.restoreAllMocks()
 })
 
-it('uses one cron, with one wall-quarter claim and 50 combined reads', async () => {
+it('defaults off before any provider or Redis activity', async () => {
+	vi.stubEnv('AIH_DROVR_CONFIRMATION_METRICS_ENABLED', '')
+	await expect(run()).resolves.toEqual({ status: 'disabled' })
+	expect(redis.get).not.toHaveBeenCalled()
+	expect(observe).not.toHaveBeenCalled()
+})
+
+it('alarms on every attempted poll from 3 onward, including missing identity with zero GETs', async () => {
+	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+	observe.mockResolvedValue(
+		receipt({ unavailable: 1, unavailableBeforeRead: 1 }, null, {
+			'no-identity': 1,
+		}),
+	)
+	for (let i = 0; i < 4; i++) {
+		await run(logger)
+		now += QUARTER_MS
+	}
 	expect(
-		createFunction.mock.calls.find(
-			([config]) =>
-				(config as { id?: string }).id === 'drovr-signup-confirmation-metrics',
-		)?.[1],
-	).toEqual([{ cron: '2,17,32,47 * * * *' }])
+		logger.error.mock.calls.map(
+			([, summary]) => summary.consecutiveZeroEvidencePolls,
+		),
+	).toEqual([3, 4])
+	expect(logger.warn).toHaveBeenCalledTimes(2)
+})
+
+it('persists a deduplicated 24-hour recheck, loads at most ten due, and removes on completion', async () => {
+	const requestedAt = new Date(now - 20 * 60_000).toISOString()
+	const id = 'synthetic-event'
+	const dueAt = Date.parse(requestedAt) + 86_400_000
+	const member = `${requestedAt}|${id}`
+	observe.mockImplementationOnce(async ({ onUnconfirmed }) => {
+		await onUnconfirmed({ requestedAt, id })
+		return receipt({ read: 1 })
+	})
+	await run()
+	expect(redis.zadd).toHaveBeenCalledWith(
+		DROVR_CONFIRMATION_RECHECK_KEY,
+		{ nx: true },
+		{ score: dueAt, member },
+	)
+	await expect(redis.zrem).not.toHaveBeenCalled()
+	now = dueAt + 60_000
+	redis.zrange.mockResolvedValueOnce([member])
+	observe.mockImplementationOnce(async ({ rechecks, maxReads }) => {
+		expect(maxReads).toBe(40)
+		expect(
+			rechecks.map(({ position }: { position: unknown }) => position),
+		).toEqual([{ requestedAt, id }])
+		await rechecks[0].complete()
+		return receipt({ read: 1 })
+	})
+	await run()
+	expect(redis.zrange).toHaveBeenLastCalledWith(
+		DROVR_CONFIRMATION_RECHECK_KEY,
+		0,
+		now,
+		{ byScore: true, offset: 0, count: 10 },
+	)
+	expect(redis.zrem).toHaveBeenCalledWith(
+		DROVR_CONFIRMATION_RECHECK_KEY,
+		member,
+	)
+})
+
+it('holds both lanes through a sustained outage and retries the saved cursor after each hold', async () => {
+	const cursor = {
+		sweep: {
+			after: null,
+			blocked: { id: 'ce-2', requestedAt: '2026-11-29T08:00:00.000Z' },
+		},
+	}
+	for (const reason of ['transport', 'timeout', 'invalid-body']) {
+		const prior = data.get(DROVR_CONFIRMATION_HOLD_KEY) as
+			| { failures: number }
+			| undefined
+		observe.mockImplementationOnce(async (input) => {
+			expect(input.cursor).toEqual(prior ? cursor : null)
+			await input.onPage(cursor)
+			return receipt({ read: 1, unavailable: 1 }, {}, { [reason]: 1 })
+		})
+		const failures = (prior?.failures ?? 0) + 1
+		const retryAt = now + QUARTER_MS * 2 ** (failures - 1)
+		await run()
+		expect(data.get(DROVR_CONFIRMATION_HOLD_KEY)).toEqual({ retryAt, failures })
+		await expect(run()).resolves.toEqual({ status: 'backoff', retryAt })
+		now = retryAt
+	}
+	expect(observe).toHaveBeenCalledTimes(3)
+})
+
+it('uses one cron, with one wall-quarter claim and 50 combined reads', async () => {
+	expect(metricsTriggers).toEqual([{ cron: '2,17,32,47 * * * *' }])
 	const cursor = {
 		sweep: { after: { id: 'ce-1', requestedAt: '2026-11-28T13:00:00.000Z' } },
 	}
@@ -138,8 +240,7 @@ it.each([
 	[429, '0', 'rate-limited', 60_000],
 	[429, null, 'rate-limited', QUARTER_MS],
 	[401, null, 'unauthorized', QUARTER_MS],
-	[404, null, 'not-found', QUARTER_MS],
-	[418, null, 'other-4xx', QUARTER_MS],
+	[403, null, 'other-4xx', QUARTER_MS],
 	[500, null, '5xx', QUARTER_MS],
 ] as const)(
 	'stops both lanes globally on HTTP %s / Retry-After %s',

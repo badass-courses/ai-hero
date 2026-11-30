@@ -21,15 +21,21 @@ export async function readConfirmationCoverage(end: Date) {
 			coverage: undefined,
 			hold: undefined,
 		})
-	coverageReader ??= Redis.fromEnv({
-		signal: () => AbortSignal.timeout(750),
-		retry: false,
-	})
-	const [recent, backfill, hold] = await coverageReader
-		.mget<
-			unknown[]
-		>(DROVR_CONFIRMATION_COVERAGE_KEY, DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY, DROVR_CONFIRMATION_HOLD_KEY)
-		.catch(() => [])
+	let metadata: unknown[]
+	try {
+		coverageReader ??= Redis.fromEnv({
+			signal: () => AbortSignal.timeout(750),
+			retry: false,
+		})
+		metadata = await coverageReader.mget<unknown[]>(
+			DROVR_CONFIRMATION_COVERAGE_KEY,
+			DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
+			DROVR_CONFIRMATION_HOLD_KEY,
+		)
+	} catch {
+		metadata = []
+	}
+	const [recent, backfill, hold] = metadata
 	const completedRecent = confirmationCoverage.safeParse(recent)
 	const completedBackfill = confirmationCoverage.safeParse(backfill)
 	const backoff = confirmationHold.safeParse(hold)

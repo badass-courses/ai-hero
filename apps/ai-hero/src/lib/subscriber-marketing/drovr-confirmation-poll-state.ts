@@ -1,5 +1,9 @@
 import { z } from 'zod'
 
+export function drovrConfirmationMetricsEnabled() {
+	return process.env.AIH_DROVR_CONFIRMATION_METRICS_ENABLED === 'true'
+}
+
 const PREFIX = 'ai-hero:drovr-signup-confirmation-metrics'
 export const DROVR_CONFIRMATION_HOLD_KEY = `${PREFIX}:retry-at`
 export const DROVR_CONFIRMATION_STREAK_KEY = `${PREFIX}:zero-evidence-streak`
@@ -13,6 +17,9 @@ export const QUARTER_MS = 15 * 60_000
 export const POLL_BUDGET_MS = 90_000
 export const RECENT_READ_CAP = 40
 export const BACKFILL_READ_CAP = 10
+export const RECHECK_READ_CAP = 10
+export const DROVR_CONFIRMATION_RECHECK_KEY = `${PREFIX}:recheck`
+export const CONFIRMATION_RECHECK_DELAY_MS = 86_400_000
 const DAY_MS = 86_400_000
 
 export const confirmationHold = z.object({
@@ -54,11 +61,17 @@ export function nextConfirmationHold(
 
 export function confirmationZeroEvidenceStreak(
 	previous: number,
-	counts: { read: number; confirmed: number; duplicates: number },
+	counts: {
+		read: number
+		confirmed: number
+		duplicates: number
+		unavailableBeforeRead?: number
+	},
 ) {
-	return counts.read > 0 && counts.confirmed + counts.duplicates === 0
+	if (counts.confirmed + counts.duplicates > 0) return 0
+	return counts.read + (counts.unavailableBeforeRead ?? 0) > 0
 		? previous + 1
-		: 0
+		: previous
 }
 
 export function describeConfirmationCoverage(args: {
@@ -80,6 +93,7 @@ export function describeConfirmationCoverage(args: {
 			: null
 	return {
 		asOf: end,
+		coverageMeaning: 'Read at least once or classified unavailable; not final.',
 		coveredThrough,
 		provisionalFrom:
 			provisionalDay?.toISOString() ?? confirmationWindowOf(args.end).from,

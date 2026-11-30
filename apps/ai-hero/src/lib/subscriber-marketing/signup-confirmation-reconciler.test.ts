@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { KIT_READER_MIN_START_INTERVAL_MS } from './signup-confirmation-kit-reader'
 import { emailEquivalenceKey } from './contact-email-equivalence'
-import { legacyKitConfirmationSubscribers } from './signup-confirmation-drovr'
+import {
+	legacyKitConfirmationSubscribers,
+	reconcileDrovrConfirmations,
+} from './signup-confirmation-drovr'
 import {
 	checkSkillsConfirmationTags,
 	fetchDrovrConfirmationSubjects,
@@ -21,7 +24,7 @@ import {
 } from './signup-confirmation-reconciler.server'
 
 describe('persisted DOI split', () => {
-	it('deduplicates persisted ownership and leaves stale-key contacts in the legacy split', async () => {
+	it('deduplicates persisted ownership and counts stale-key contacts without blocking healthy observation', async () => {
 		const rows = [
 			{
 				contactId: 'owned',
@@ -58,6 +61,19 @@ describe('persisted DOI split', () => {
 			emailKey: null,
 			requestedAt: daysBefore(1),
 		})
+		const read = vi.fn(async () => null)
+		const observed = await reconcileDrovrConfirmations({
+			subjects,
+			window: { from: daysBefore(14), to: TO },
+			read,
+		})
+		expect(observed.counts).toMatchObject({
+			unkeyed: 1,
+			selected: 1,
+			unknown: 1,
+		})
+		expect(read).toHaveBeenCalledTimes(1)
+		expect(read).toHaveBeenCalledWith('owned')
 		expect(
 			legacyKitConfirmationSubscribers(
 				[
@@ -124,12 +140,109 @@ describe('persisted DOI split', () => {
 			)
 		},
 	)
-	it('the legacy reconciliation reads ownership but never calls drovr, even with off-Kit enabled', async () => {
+	it.each([
+		['confirmed', false],
+		['unconfirmed', false],
+		['stopped', false],
+		['read-failure', false],
+		['confirmed', true],
+	] as const)(
+		'legacy sees %s before unreachable Kit only when the metrics switch is off (metrics enabled: %s)',
+		async (status, enabled) => {
+			vi.stubEnv(
+				'AIH_DROVR_CONFIRMATION_METRICS_ENABLED',
+				enabled ? 'true' : '',
+			)
+			vi.stubEnv('AIH_CONFIRM_RECONCILER_OFF_KIT_ENABLED', 'true')
+			vi.stubEnv('DROVR_DOI_FORMS', '')
+			vi.stubEnv('DROVR_API_BASE_URL', 'https://drovr.example.test')
+			vi.stubEnv('DROVR_API_KEY_ORG_AIHERO', 'synthetic-tenant-key')
+			const fetcher = vi.fn(async () =>
+				status === 'read-failure'
+					? new Response(null, { status: 503 })
+					: Response.json({
+							contactId: 'owned/contact',
+							kitSubscriberId: null,
+							tenantId: 'org-aihero',
+							scope: 'all',
+							state: status,
+							forms: [
+								{
+									formId: 'skills-newsletter',
+									state: status === 'confirmed' ? 'confirmed' : 'unconfirmed',
+								},
+							],
+							stops: [],
+							unknownReason: null,
+						}),
+			)
+			vi.stubGlobal('fetch', fetcher)
+			const rows = [
+				{
+					contactId: 'owned/contact',
+					emailKey: emailEquivalenceKey('learner-1@example.test'),
+					requestedAt: new Date(daysBefore(1)),
+					emailKeyStale: 0,
+				},
+			]
+			const chain: unknown = new Proxy(() => chain, {
+				get: (_, property) =>
+					property === 'then'
+						? (resolve: (value: unknown) => void) => resolve(rows)
+						: () => chain,
+			})
+			const observed = vi.fn()
+			const send = vi.fn()
+			try {
+				await expect(
+					reconcileSkillsConfirmations({
+						tier: 'recent',
+						to: TO,
+						database: { select: () => chain } as never,
+						kit: {
+							fetch: (async () => {
+								throw new Error('Kit unreachable')
+							}) as typeof fetch,
+							minStartIntervalMs: 0,
+							sleep: async () => {},
+						},
+						steps: { run: async (_id, work) => work(), send },
+						onDrovrObserved: observed,
+					}),
+				).rejects.toThrow(ReconcilerEvidenceUnavailableError)
+				if (enabled) {
+					expect(fetcher).not.toHaveBeenCalled()
+					expect(observed).not.toHaveBeenCalled()
+					expect(send).not.toHaveBeenCalled()
+					return
+				}
+				expect(fetcher).toHaveBeenCalledTimes(1)
+				expect(fetcher).toHaveBeenCalledWith(
+					'https://drovr.example.test/contact-list-state?contactId=owned%2Fcontact',
+					expect.objectContaining({
+						method: 'GET',
+						headers: {
+							authorization: 'Bearer synthetic-tenant-key',
+							accept: 'application/json',
+						},
+						cache: 'no-store',
+					}),
+				)
+				expect(observed).toHaveBeenCalledWith(
+					expect.objectContaining({
+						counts: expect.objectContaining({
+							[status === 'read-failure' ? 'unknown' : status]: 1,
+						}),
+					}),
+				)
+				expect(send).not.toHaveBeenCalled()
+			} finally {
+				vi.unstubAllGlobals()
+			}
+		},
+	)
+	it('runs owned consent observation before legacy enumeration fails with Kit unreachable', async () => {
 		vi.stubEnv('AIH_CONFIRM_RECONCILER_OFF_KIT_ENABLED', 'true')
-		vi.stubEnv('DROVR_API_BASE_URL', 'https://drovr.example.test')
-		vi.stubEnv('DROVR_API_KEY_ORG_AIHERO', 'synthetic-tenant-key')
-		const drovrFetch = vi.fn(async () => new Response(null, { status: 503 }))
-		vi.stubGlobal('fetch', drovrFetch)
 		const steps: string[] = []
 		const send = vi.fn()
 		await expect(
@@ -153,13 +266,11 @@ describe('persisted DOI split', () => {
 				},
 			}),
 		).rejects.toThrow(ReconcilerEvidenceUnavailableError)
-		expect(steps).toEqual([
+		expect(steps.slice(0, 3)).toEqual([
 			'read-persisted-doi-intake-v1',
 			'observe-drovr-confirmations-v1',
 			'scan-confirmation-candidates',
 		])
-		expect(drovrFetch).not.toHaveBeenCalled()
-		vi.unstubAllGlobals()
 		expect(send).not.toHaveBeenCalled()
 	})
 })

@@ -25,13 +25,13 @@ const READ_CAP = 50
 const ROW_SCAN_CAP = 200
 const HEAD_WINDOW_MS = 30 * 60_000
 const HEAD_READ_CAP = 10
-const positionSchema = z.object({
+export const confirmationPositionSchema = z.object({
 	requestedAt: z.string().datetime(),
 	id: z.string().min(1),
 })
 const laneSchema = z.object({
-	after: positionSchema.nullable(),
-	blocked: positionSchema.optional(),
+	after: confirmationPositionSchema.nullable(),
+	blocked: confirmationPositionSchema.optional(),
 })
 export const drovrConfirmationCursor = z.object({
 	sweep: laneSchema,
@@ -40,18 +40,18 @@ export const drovrConfirmationCursor = z.object({
 		.object({ from: z.string().datetime(), through: z.string().datetime() })
 		.optional(),
 })
+type Position = z.infer<typeof confirmationPositionSchema>
 type Lane = z.infer<typeof laneSchema>
 type Cursor = z.infer<typeof drovrConfirmationCursor>
 type Unavailable =
 	| DrovrListStateUnavailable
 	| 'list-state-read-failed'
+	| 'no-identity'
 	| 'no-contact'
 	| 'no-consent-evidence'
 	| 'unknown-state'
 type SubjectFailure =
 	| Unavailable
-	| 'contact-missing'
-	| 'provider-identity-missing'
 	| 'event-write-failed'
 	| 'confirmation-already-recorded'
 const keyPrefix = `ai-hero:${SKILLS_NEWSLETTER_CONFIRMED}:`
@@ -66,6 +66,8 @@ export async function observeDrovrSignupConfirmations(args: {
 	deadline?: number
 	backfillBefore?: string
 	onPage?: (cursor: Cursor | null) => Promise<void>
+	rechecks?: { position: Position; complete: () => Promise<void> }[]
+	onUnconfirmed?: (position: Position) => Promise<void>
 	read: (contactId: string) => Promise<DrovrListStateOutcome>
 	onSubjectError?: (failure: {
 		contactId: string
@@ -93,10 +95,11 @@ export async function observeDrovrSignupConfirmations(args: {
 		confirmed: 0,
 		duplicates: 0,
 		unavailable: 0,
+		unavailableBeforeRead: 0,
 		failed: 0,
 	}
 	const unavailableByReason: Partial<Record<Unavailable, number>> = {}
-	const control: { refusal: { httpStatus: number; retryAt?: number } | null } =
+	const control: { refusal: { httpStatus?: number; retryAt?: number } | null } =
 		{ refusal: null }
 	const warn = (contactId: string, reason: SubjectFailure) =>
 		args.onSubjectError?.({ contactId, reason })
@@ -116,6 +119,7 @@ export async function observeDrovrSignupConfirmations(args: {
 		exclusiveUpper: boolean,
 		lane: Lane,
 		maxReads: number,
+		recheck?: Position,
 	): Promise<Lane | null> {
 		if (now() >= deadline) return lane
 		const after = lane.after && new Date(lane.after.requestedAt)
@@ -157,6 +161,7 @@ export async function observeDrovrSignupConfirmations(args: {
 			.where(
 				and(
 					eq(contactEvent.eventType, DOI_REQUESTED_EVENT_TYPE),
+					recheck ? eq(contactEvent.id, recheck.id) : undefined,
 					gte(contactEvent.occurredAt, from),
 					exclusiveUpper
 						? lt(contactEvent.occurredAt, upperBound)
@@ -201,10 +206,8 @@ export async function observeDrovrSignupConfirmations(args: {
 				continue
 			}
 			if (!contactExists || !providerIdentityId) {
-				failed(
-					contactId,
-					!contactExists ? 'contact-missing' : 'provider-identity-missing',
-				)
+				counts.unavailableBeforeRead++
+				unavailable(contactId, 'no-identity')
 				next = passed
 				continue
 			}
@@ -216,19 +219,23 @@ export async function observeDrovrSignupConfirmations(args: {
 				state = await args.read(contactId)
 			} catch {
 				unavailable(contactId, 'list-state-read-failed')
-				next = passed
-				continue
+				control.refusal = {}
+				return { ...next, blocked: passed.after }
 			}
 			if ('unavailable' in state) {
 				unavailable(contactId, state.unavailable)
+				const status = state.httpStatus
 				if (
-					(state.httpStatus !== undefined &&
-						state.httpStatus >= 400 &&
-						state.httpStatus < 600) ||
-					state.retryAt !== undefined
+					status === 401 ||
+					status === 403 ||
+					status === 429 ||
+					(status !== undefined && status >= 500 && status < 600) ||
+					state.unavailable === 'transport' ||
+					state.unavailable === 'timeout' ||
+					state.unavailable === 'invalid-body'
 				) {
 					control.refusal = {
-						httpStatus: state.httpStatus ?? 429,
+						...(status === undefined ? {} : { httpStatus: status }),
 						...(state.retryAt === undefined ? {} : { retryAt: state.retryAt }),
 					}
 					// A provider refusal applies to the whole poll. Resume at
@@ -253,7 +260,18 @@ export async function observeDrovrSignupConfirmations(args: {
 				(form) =>
 					form.formId === 'skills-newsletter' && form.state === 'confirmed',
 			)
-			if (!form) continue
+			if (!form) {
+				if (
+					!recheck &&
+					state.forms.some(
+						(form) =>
+							form.formId === 'skills-newsletter' &&
+							form.state === 'unconfirmed',
+					)
+				)
+					await args.onUnconfirmed?.(passed.after)
+				continue
+			}
 			const fact = normalizeContactEvent({
 				provider: 'ai-hero',
 				providerEventId: `${SKILLS_NEWSLETTER_CONFIRMED}:${contactId}`,
@@ -306,7 +324,14 @@ export async function observeDrovrSignupConfirmations(args: {
 			: null
 	// Ten of the recent reads prioritize new requests; the pinned sweep
 	// still reaches every row that was in the 30-day window at cycle start.
-	if (!daily && !sweep.blocked && (head || sweep.after)) {
+	for (const { position, complete } of args.rechecks ?? []) {
+		if (control.refusal || now() >= deadline || counts.read >= readCap) break
+		const at = new Date(position.requestedAt)
+		// Exact primary-key lookup; the scheduled retry is separate from coverage.
+		const pending = await scan(at, at, false, { after: null }, 1, position)
+		if (pending === null) await complete()
+	}
+	if (!control.refusal && !daily && !sweep.blocked && (head || sweep.after)) {
 		const from = head?.blocked
 			? new Date(
 					Math.min(headFrom.getTime(), Date.parse(head.blocked.requestedAt)),
@@ -317,7 +342,7 @@ export async function observeDrovrSignupConfirmations(args: {
 			to,
 			false,
 			head ?? { after: null },
-			Math.min(HEAD_READ_CAP, readCap),
+			Math.min(HEAD_READ_CAP, readCap - counts.read),
 		)
 		// Restart this fast path at the newest row next poll unless we owe
 		// a globally refused read. The sweep owns coverage of the tail.

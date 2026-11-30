@@ -3,6 +3,7 @@ import { parseDrovrSignupDeliveryConfig } from '@/lib/subscriber-marketing/drovr
 import { readDrovrListStateOutcome } from '@/lib/subscriber-marketing/drovr-list-state'
 import {
 	BACKFILL_READ_CAP,
+	CONFIRMATION_RECHECK_DELAY_MS,
 	confirmationHold,
 	confirmationQuarterKey,
 	confirmationWindowOf,
@@ -13,12 +14,16 @@ import {
 	DROVR_CONFIRMATION_HOLD_KEY,
 	DROVR_CONFIRMATION_RECENT_CURSOR,
 	DROVR_CONFIRMATION_STREAK_KEY,
+	DROVR_CONFIRMATION_RECHECK_KEY,
+	drovrConfirmationMetricsEnabled,
 	nextConfirmationHold,
+	RECHECK_READ_CAP,
 	POLL_BUDGET_MS,
 	QUARTER_MS,
 	RECENT_READ_CAP,
 } from '@/lib/subscriber-marketing/drovr-confirmation-poll-state'
 import {
+	confirmationPositionSchema,
 	drovrConfirmationCursor,
 	observeDrovrSignupConfirmations,
 } from '@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server'
@@ -44,6 +49,7 @@ export const drovrSignupConfirmationMetrics = inngest.createFunction(
 	[{ cron: SKILLS_CONFIRMATION_POLL_CRON }],
 	async ({ step, logger }) =>
 		step.run('record-drovr-signup-confirmations', async () => {
+			if (!drovrConfirmationMetricsEnabled()) return { status: 'disabled' }
 			const config = parseDrovrSignupDeliveryConfig({
 				DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
 				DROVR_SHADOW_INGEST_URL: process.env.DROVR_SHADOW_INGEST_URL,
@@ -115,7 +121,38 @@ export const drovrSignupConfirmationMetrics = inngest.createFunction(
 						tier,
 						...failure,
 					})
+			const due = await redis.zrange<string[]>(
+				DROVR_CONFIRMATION_RECHECK_KEY,
+				0,
+				now,
+				{
+					byScore: true,
+					offset: 0,
+					count: RECHECK_READ_CAP,
+				},
+			)
+			const rechecks = due.flatMap((member) => {
+				const separator = member.indexOf('|')
+				const position = confirmationPositionSchema.safeParse({
+					requestedAt: member.slice(0, separator),
+					id: member.slice(separator + 1),
+				})
+				const complete = async () => {
+					await redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, member)
+				}
+				return position.success ? [{ position: position.data, complete }] : []
+			})
 			const recent = await observeDrovrSignupConfirmations({
+				rechecks,
+				onUnconfirmed: async ({ requestedAt, id }) => {
+					const score = Date.parse(requestedAt) + CONFIRMATION_RECHECK_DELAY_MS
+					if (score > Date.now())
+						await redis.zadd(
+							DROVR_CONFIRMATION_RECHECK_KEY,
+							{ nx: true },
+							{ score, member: `${requestedAt}|${id}` },
+						)
+				},
 				tier: 'recent',
 				to,
 				deadline,
@@ -169,7 +206,7 @@ export const drovrSignupConfirmationMetrics = inngest.createFunction(
 				await redis.set(DROVR_CONFIRMATION_HOLD_KEY, next, {
 					px: Math.max(1, next.retryAt - Date.now() + 86_400_000),
 				})
-			} else if (hold && counts.read > counts.unavailable) {
+			} else if (hold && counts.read > 0) {
 				await redis.del(DROVR_CONFIRMATION_HOLD_KEY)
 			}
 			const streak = confirmationZeroEvidenceStreak(
@@ -182,12 +219,13 @@ export const drovrSignupConfirmationMetrics = inngest.createFunction(
 				unavailableByReason,
 				consecutiveZeroEvidencePolls: streak,
 			}
-			if (streak === 3)
+			const attempted = counts.read + counts.unavailableBeforeRead > 0
+			if (attempted && streak >= 3)
 				logger.error(
 					'subscriber_funnel.drovr_signup_metrics_zero_evidence',
 					summary,
 				)
-			else if (counts.read > 0 && counts.confirmed === 0)
+			else if (attempted && counts.confirmed + counts.duplicates === 0)
 				logger.warn(
 					'subscriber_funnel.drovr_signup_metrics_zero_facts',
 					summary,

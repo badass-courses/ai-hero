@@ -343,6 +343,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		const retryAt = Date.parse(to) + 600_000
 		const refused = vi.fn(async () => ({
 			unavailable: 'rate-limited' as const,
+			httpStatus: 429,
 			retryAt,
 		}))
 		await expect(
@@ -551,6 +552,124 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		expect(read.mock.calls.flat()).toEqual([later, older])
 	})
 
+	it.each([
+		[400, 'other-4xx'],
+		[404, 'not-found'],
+		[422, 'other-4xx'],
+	] as const)(
+		'advances past a permanent HTTP %s even with Retry-After and reads the next row next poll',
+		async (httpStatus, unavailable) => {
+			const { observeDrovrSignupConfirmations } =
+				await import('./drovr-signup-confirmation-metrics.server')
+			const poison = await doi('poison', '2026-11-27T02:00:00Z')
+			const valid = await doi('valid', '2026-11-27T01:00:00Z')
+			const read = vi.fn(async (id: string) =>
+				id === poison
+					? { unavailable, httpStatus, retryAt: Date.parse(metricsTo) + 60_000 }
+					: confirmedListState(id),
+			)
+			const input = {
+				database,
+				to: metricsTo,
+				tier: 'recent' as const,
+				maxReads: 1,
+				read,
+			}
+			const first = await observeDrovrSignupConfirmations(input)
+			expect(first).toMatchObject({
+				refusal: null,
+				counts: { unavailable: 1 },
+				unavailableByReason: { [unavailable]: 1 },
+			})
+			expect(first.cursor?.sweep.blocked).toBeUndefined()
+			const second = await observeDrovrSignupConfirmations({
+				...input,
+				cursor: first.cursor,
+			})
+			expect(second.counts.confirmed).toBe(1)
+			expect(read.mock.calls.flat()).toEqual([poison, valid])
+		},
+	)
+
+	it('keeps the exact cursor blocked through transport, timeout and invalid-body outages', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const next = await doi('next', '2026-11-27T01:00:00Z')
+		const pending = await doi('pending', '2026-11-27T02:00:00Z')
+		const input = { database, to: metricsTo, tier: 'recent' as const }
+		let cursor: Awaited<
+			ReturnType<typeof observeDrovrSignupConfirmations>
+		>['cursor'] = null
+		for (const unavailable of [
+			'transport',
+			'timeout',
+			'invalid-body',
+		] as const) {
+			const read = vi.fn(async () => ({ unavailable }))
+			const result = await observeDrovrSignupConfirmations({
+				...input,
+				cursor,
+				read,
+			})
+			expect(result).toMatchObject({
+				refusal: {},
+				unavailableByReason: { [unavailable]: 1 },
+			})
+			expect(result.cursor?.sweep).toMatchObject({
+				after: null,
+				blocked: { requestedAt: '2026-11-27T02:00:00.000Z' },
+			})
+			if (cursor) expect(result.cursor).toEqual(cursor)
+			cursor = result.cursor
+			expect(read.mock.calls).toEqual([[pending]])
+		}
+		const read = vi.fn(async (id: string) => confirmedListState(id))
+		await observeDrovrSignupConfirmations({ ...input, cursor, read })
+		expect(read.mock.calls.flat()).toEqual([pending, next])
+	})
+
+	it('rechecks only the scheduled DOI row, leaves it queued on outage, and does not schedule it again', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const id = await doi('scheduled', '2026-11-27T13:55:00Z')
+		const window = { database, tier: 'recent' as const }
+		const unconfirmed = vi.fn(async (contactId: string) => ({
+			...confirmedListState(contactId),
+			state: 'unconfirmed' as const,
+			forms: [{ formId: 'skills-newsletter', state: 'unconfirmed' as const }],
+		}))
+		const scheduled = vi.fn()
+		await observeDrovrSignupConfirmations({
+			...window,
+			to: '2026-11-27T14:00:00Z',
+			read: unconfirmed,
+			onUnconfirmed: scheduled,
+		})
+		expect(scheduled).toHaveBeenCalledOnce()
+		const complete = vi.fn()
+		const input = {
+			...window,
+			to: metricsTo,
+			maxReads: 1,
+			rechecks: [{ position: scheduled.mock.calls[0]?.[0], complete }],
+			onUnconfirmed: scheduled,
+		}
+		const outage = await observeDrovrSignupConfirmations({
+			...input,
+			read: async () => ({ unavailable: 'transport' }),
+		})
+		expect(outage.refusal).toEqual({})
+		expect(complete).not.toHaveBeenCalled()
+		const read = vi.fn(async (contactId: string) =>
+			confirmedListState(contactId),
+		)
+		const healthy = await observeDrovrSignupConfirmations({ ...input, read })
+		expect(healthy.counts).toMatchObject({ read: 1, confirmed: 1 })
+		expect(read.mock.calls.flat()).toEqual([id])
+		expect(complete).toHaveBeenCalledOnce()
+		expect(scheduled).toHaveBeenCalledOnce()
+	})
+
 	it('retries the same row indefinitely under a global 429 without skipping it', async () => {
 		const { observeDrovrSignupConfirmations } =
 			await import('./drovr-signup-confirmation-metrics.server')
@@ -623,7 +742,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		expect(read.mock.calls.flat()).toEqual([old])
 	})
 
-	it('stops before a new read at the deadline, isolates throws and counts evidence despite stops', async () => {
+	it('holds a thrown read at the deadline and counts evidence despite stops after recovery', async () => {
 		const { observeDrovrSignupConfirmations } =
 			await import('./drovr-signup-confirmation-metrics.server')
 		const allowed = await doi('allowed', '2026-11-27T01:00:00Z')
@@ -633,6 +752,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		const stop = { createdAt: metricsTo, reason: 'unsubscribed' as const }
 		const read = vi.fn(async (id: string) => {
 			if (id === broken) {
+				if (clock > 0) return { unavailable: 'no-contact' as const }
 				clock += 90_000
 				throw new Error('fixture timeout')
 			}
@@ -667,7 +787,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			cursor: first.cursor,
 		})
 		expect(second.counts.confirmed).toBe(2)
-		expect(read.mock.calls.flat()).toEqual([broken, stopped, allowed])
+		expect(read.mock.calls.flat()).toEqual([broken, broken, stopped, allowed])
 	})
 
 	it('recovers a real duplicate insert and continues past a failed event and missing identity or contact', async () => {
@@ -729,12 +849,15 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			expect(result.counts).toMatchObject({
 				confirmed: 1,
 				duplicates: 1,
-				failed: 3,
+				failed: 1,
+				unavailable: 2,
+				unavailableBeforeRead: 2,
 			})
+			expect(result.unavailableByReason).toEqual({ 'no-identity': 2 })
 			expect(lookup).toHaveBeenCalledWith(key)
 			expect(onSubjectError.mock.calls).toEqual([
-				[{ contactId: missingIdentity, reason: 'provider-identity-missing' }],
-				[{ contactId: missingContact, reason: 'contact-missing' }],
+				[{ contactId: missingIdentity, reason: 'no-identity' }],
+				[{ contactId: missingContact, reason: 'no-identity' }],
 				[{ contactId: broken, reason: 'event-write-failed' }],
 				[{ contactId: duplicate, reason: 'confirmation-already-recorded' }],
 			])
