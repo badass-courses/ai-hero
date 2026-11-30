@@ -348,7 +348,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		await expect(
 			observeDrovrSignupConfirmations({ ...input, read: refused }),
 		).resolves.toMatchObject({
-			retryAt,
+			refusal: { retryAt },
 			counts: { read: 1, confirmed: 0 },
 		})
 		expect(refused).toHaveBeenCalledTimes(1)
@@ -372,18 +372,19 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			rate: 0.5,
 		})
 		expect(funnel.attribution.total).toEqual(funnel.attribution.range)
-		expect(funnel.confirmationCoverage.provisionalFrom).toBe(
-			'2026-11-23T00:00:00.000Z',
-		)
+		expect(funnel.scoreboard.uniqueSignups).toEqual(funnel.stages.uniqueSignups)
 		expect(funnel.stages.conversionEvents.range).toBe(4)
 		const status = await getLocalSignupConversionStatus(
 			{ startAt: new Date('2026-11-28T00:00:00Z'), endAt: new Date(to) },
 			database,
 		)
 		expect(status.allSourceSignups).toMatchObject({
-			events: 4,
-			uniqueLearners: 3,
+			events: 2,
+			uniqueLearners: 2,
+			conversionEvents: 4,
+			uniqueSignups: 3,
 		})
+		expect(status.confirmationCoverage.asOf).toBe(new Date(to).toISOString())
 	})
 
 	const metricsTo = '2026-11-28T14:00:00Z'
@@ -533,11 +534,12 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			read: async (id) =>
 				id === recorded
 					? confirmedListState(id)
-					: { ...confirmedListState(id), state: 'unconfirmed' },
+					: { ...confirmedListState(id), state: 'unconfirmed', forms: [] },
 		})
 		const read = vi.fn(async (id: string) => ({
 			...confirmedListState(id),
 			state: 'unconfirmed' as const,
+			forms: [],
 		}))
 		await observeDrovrSignupConfirmations({
 			...input,
@@ -549,7 +551,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		expect(read.mock.calls.flat()).toEqual([later, older])
 	})
 
-	it('advances after the third refusal and resumes at the next newest row', async () => {
+	it('retries the same row indefinitely under a global 429 without skipping it', async () => {
 		const { observeDrovrSignupConfirmations } =
 			await import('./drovr-signup-confirmation-metrics.server')
 		const older = await doi('older', '2026-11-27T01:00:00Z')
@@ -557,10 +559,17 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		const retryAt = Date.parse(metricsTo) + 60_000
 		const read = vi.fn(async (id: string) =>
 			id === newest
-				? { unavailable: 'rate-limited' as const, retryAt }
+				? { unavailable: 'rate-limited' as const, httpStatus: 429, retryAt }
 				: confirmedListState(id),
 		)
-		const input = { database, to: metricsTo, tier: 'recent' as const, read }
+		const onPage = vi.fn()
+		const input = {
+			database,
+			to: metricsTo,
+			tier: 'recent' as const,
+			read,
+			onPage,
+		}
 		const first = await observeDrovrSignupConfirmations(input)
 		const second = await observeDrovrSignupConfirmations({
 			...input,
@@ -570,12 +579,51 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			...input,
 			cursor: second.cursor,
 		})
-		expect(third).toMatchObject({ retryAt, counts: { stalledSkipped: 1 } })
-		await observeDrovrSignupConfirmations({ ...input, cursor: third.cursor })
-		expect(read.mock.calls.flat()).toEqual([newest, newest, newest, older])
+		expect(third).toMatchObject({
+			refusal: { httpStatus: 429, retryAt },
+			counts: { read: 1, unavailable: 1 },
+		})
+		expect(third.cursor).toEqual(first.cursor)
+		expect(onPage.mock.calls).toEqual([
+			[first.cursor],
+			[second.cursor],
+			[third.cursor],
+		])
+		expect(read.mock.calls.flat()).toEqual([newest, newest, newest])
+		const healthy = vi.fn(async (id: string) => confirmedListState(id))
+		await observeDrovrSignupConfirmations({
+			...input,
+			cursor: third.cursor,
+			read: healthy,
+		})
+		expect(healthy.mock.calls.flat()).toEqual([newest, older])
 	})
 
-	it('stops before a new read at the deadline and isolates throws and relevant stops', async () => {
+	it('keeps the recent floor pinned so a slow cycle reads requests that age out before completion', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const old = await doi('aged-out', '2026-10-30T03:00:00Z')
+		const first = await observeDrovrSignupConfirmations({
+			database,
+			tier: 'recent',
+			to: '2026-11-29T12:00:00Z',
+			maxReads: 0,
+			read: async (id) => confirmedListState(id),
+		})
+		expect(first.cursor?.window?.from).toBe('2026-10-30T00:00:00.000Z')
+		const read = vi.fn(async (id) => confirmedListState(id))
+		const result = await observeDrovrSignupConfirmations({
+			database,
+			tier: 'recent',
+			to: '2026-12-05T12:00:00Z',
+			cursor: first.cursor,
+			read,
+		})
+		expect(result.cursor).toBeNull()
+		expect(read.mock.calls.flat()).toEqual([old])
+	})
+
+	it('stops before a new read at the deadline, isolates throws and counts evidence despite stops', async () => {
 		const { observeDrovrSignupConfirmations } =
 			await import('./drovr-signup-confirmation-metrics.server')
 		const allowed = await doi('allowed', '2026-11-27T01:00:00Z')
@@ -590,10 +638,11 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			}
 			return {
 				...confirmedListState(id),
+				state: id === stopped ? ('stopped' as const) : ('confirmed' as const),
 				stops: [
 					{
 						...stop,
-						scope: id === stopped ? 'value-path-skills-course' : 'unrelated',
+						scope: id === stopped ? 'all' : 'unrelated',
 					},
 				],
 			}
@@ -617,7 +666,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			...input,
 			cursor: first.cursor,
 		})
-		expect(second.counts.confirmed).toBe(1)
+		expect(second.counts.confirmed).toBe(2)
 		expect(read.mock.calls.flat()).toEqual([broken, stopped, allowed])
 	})
 

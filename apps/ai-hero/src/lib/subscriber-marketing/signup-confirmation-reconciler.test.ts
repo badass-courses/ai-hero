@@ -2,10 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { KIT_READER_MIN_START_INTERVAL_MS } from './signup-confirmation-kit-reader'
 import { emailEquivalenceKey } from './contact-email-equivalence'
-import {
-	legacyKitConfirmationSubscribers,
-	reconcileDrovrConfirmations,
-} from './signup-confirmation-drovr'
+import { legacyKitConfirmationSubscribers } from './signup-confirmation-drovr'
 import {
 	checkSkillsConfirmationTags,
 	fetchDrovrConfirmationSubjects,
@@ -24,7 +21,7 @@ import {
 } from './signup-confirmation-reconciler.server'
 
 describe('persisted DOI split', () => {
-	it('deduplicates persisted ownership and counts stale-key contacts without blocking healthy observation', async () => {
+	it('deduplicates persisted ownership and leaves stale-key contacts in the legacy split', async () => {
 		const rows = [
 			{
 				contactId: 'owned',
@@ -61,19 +58,6 @@ describe('persisted DOI split', () => {
 			emailKey: null,
 			requestedAt: daysBefore(1),
 		})
-		const read = vi.fn(async () => null)
-		const observed = await reconcileDrovrConfirmations({
-			subjects,
-			window: { from: daysBefore(14), to: TO },
-			read,
-		})
-		expect(observed.counts).toMatchObject({
-			unkeyed: 1,
-			selected: 1,
-			unknown: 1,
-		})
-		expect(read).toHaveBeenCalledTimes(1)
-		expect(read).toHaveBeenCalledWith('owned')
 		expect(
 			legacyKitConfirmationSubscribers(
 				[
@@ -171,6 +155,7 @@ describe('persisted DOI split', () => {
 		).rejects.toThrow(ReconcilerEvidenceUnavailableError)
 		expect(steps).toEqual([
 			'read-persisted-doi-intake-v1',
+			'observe-drovr-confirmations-v1',
 			'scan-confirmation-candidates',
 		])
 		expect(drovrFetch).not.toHaveBeenCalled()

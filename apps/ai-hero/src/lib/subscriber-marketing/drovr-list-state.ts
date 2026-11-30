@@ -41,12 +41,17 @@ export type DrovrListStateUnavailable =
 	| 'unexpected-status'
 	| 'invalid-body'
 	| 'contact-mismatch'
+	| 'no-contact'
 	| 'timeout'
 	| 'transport'
 	| 'invalid-config-or-identity'
 export type DrovrListStateOutcome =
 	| DrovrListState
-	| { unavailable: DrovrListStateUnavailable; retryAt?: number }
+	| {
+			unavailable: DrovrListStateUnavailable
+			httpStatus?: number
+			retryAt?: number
+	  }
 
 export async function readDrovrListState(
 	identity: ListStateIdentity,
@@ -109,11 +114,10 @@ export async function readDrovrListStateOutcome(
 					if (retryAfter !== undefined && Number.isFinite(retryAfter))
 						return {
 							unavailable,
+							httpStatus: status,
 							retryAt: now + (retryAfter > 0 ? retryAfter : 60_000),
 						}
-					if (status === 429 || status === 503)
-						return { unavailable, retryAt: now + 15 * 60_000 }
-					return { unavailable }
+					return { unavailable, httpStatus: status }
 				}
 				const decoded = DrovrListStateReply.safeParse(
 					await response.json().catch(() => undefined),
@@ -121,7 +125,14 @@ export async function readDrovrListStateOutcome(
 				if (!decoded.success) return { unavailable: 'invalid-body' }
 				const result = decoded.data
 				if ('contactId' in identity && result.contactId !== identity.contactId)
-					return { unavailable: 'contact-mismatch' }
+					return {
+						unavailable:
+							result.contactId === null &&
+							result.state === 'unknown' &&
+							result.unknownReason === 'no-contact'
+								? 'no-contact'
+								: 'contact-mismatch',
+					}
 				if (
 					'kitSubscriberId' in identity &&
 					result.kitSubscriberId !== identity.kitSubscriberId

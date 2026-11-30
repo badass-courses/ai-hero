@@ -17,34 +17,28 @@ import {
 } from './signup-confirmation-reconciler.server'
 import { SKILLS_NEWSLETTER_CONFIRMED } from './signup-conversion-events'
 
-const DAY_MS = 86_400_000
+import {
+	confirmationWindowOf,
+	POLL_BUDGET_MS,
+} from './drovr-confirmation-poll-state'
 const READ_CAP = 50
 const ROW_SCAN_CAP = 200
 const HEAD_WINDOW_MS = 30 * 60_000
 const HEAD_READ_CAP = 10
-const MAX_STALLS = 3
-// 50 GETs at 1.5s each fit within the work-start budget. The route
-// timeout is the backstop for an in-flight MySQL operation.
-const POLL_BUDGET_MS = 90_000
 const positionSchema = z.object({
 	requestedAt: z.string().datetime(),
 	id: z.string().min(1),
 })
 const laneSchema = z.object({
 	after: positionSchema.nullable(),
-	stall: positionSchema
-		.extend({
-			attempts: z
-				.number()
-				.int()
-				.min(1)
-				.max(MAX_STALLS - 1),
-		})
-		.optional(),
+	blocked: positionSchema.optional(),
 })
 export const drovrConfirmationCursor = z.object({
 	sweep: laneSchema,
 	head: laneSchema.optional(),
+	window: z
+		.object({ from: z.string().datetime(), through: z.string().datetime() })
+		.optional(),
 })
 type Lane = z.infer<typeof laneSchema>
 type Cursor = z.infer<typeof drovrConfirmationCursor>
@@ -53,13 +47,13 @@ type Unavailable =
 	| 'list-state-read-failed'
 	| 'no-contact'
 	| 'no-consent-evidence'
+	| 'unknown-state'
 type SubjectFailure =
 	| Unavailable
 	| 'contact-missing'
 	| 'provider-identity-missing'
 	| 'event-write-failed'
 	| 'confirmation-already-recorded'
-	| 'stalled-row-skipped'
 const keyPrefix = `ai-hero:${SKILLS_NEWSLETTER_CONFIRMED}:`
 
 /** Metrics only. No Kit reads, event sends, state folds or enrolment repairs. */
@@ -68,6 +62,10 @@ export async function observeDrovrSignupConfirmations(args: {
 	to: string
 	tier: SkillsConfirmationTier
 	cursor?: Cursor | null
+	maxReads?: number
+	deadline?: number
+	backfillBefore?: string
+	onPage?: (cursor: Cursor | null) => Promise<void>
 	read: (contactId: string) => Promise<DrovrListStateOutcome>
 	onSubjectError?: (failure: {
 		contactId: string
@@ -77,12 +75,12 @@ export async function observeDrovrSignupConfirmations(args: {
 }) {
 	const database = args.database ?? db
 	const now = args.now ?? Date.now
-	const deadline = now() + POLL_BUDGET_MS
+	const deadline = args.deadline ?? now() + POLL_BUDGET_MS
 	const to = new Date(args.to)
 	const floor = new Date(SKILLS_CONFIRMATION_RECONCILIATION_START)
-	const recentFrom = new Date(to)
-	recentFrom.setUTCHours(0, 0, 0, 0)
-	recentFrom.setTime(recentFrom.getTime() - 30 * DAY_MS)
+	const window = args.cursor?.window ?? confirmationWindowOf(to)
+	const recentFrom = new Date(args.backfillBefore ?? window.from)
+	const readCap = Math.min(READ_CAP, args.maxReads ?? READ_CAP)
 	const headFrom = new Date(to.getTime() - HEAD_WINDOW_MS)
 	const daily = args.tier === 'daily'
 	const confirmed = alias(contactEvent, 'confirmed')
@@ -96,10 +94,10 @@ export async function observeDrovrSignupConfirmations(args: {
 		duplicates: 0,
 		unavailable: 0,
 		failed: 0,
-		stalledSkipped: 0,
 	}
 	const unavailableByReason: Partial<Record<Unavailable, number>> = {}
-	let retryAt: number | null = null
+	const control: { refusal: { httpStatus: number; retryAt?: number } | null } =
+		{ refusal: null }
 	const warn = (contactId: string, reason: SubjectFailure) =>
 		args.onSubjectError?.({ contactId, reason })
 	const unavailable = (contactId: string, reason: Unavailable) => {
@@ -121,7 +119,7 @@ export async function observeDrovrSignupConfirmations(args: {
 	): Promise<Lane | null> {
 		if (now() >= deadline) return lane
 		const after = lane.after && new Date(lane.after.requestedAt)
-		const blockedAt = lane.stall && new Date(lane.stall.requestedAt)
+		const blockedAt = lane.blocked && new Date(lane.blocked.requestedAt)
 		// Drive the bounded range by the DOI (type, occurredAt, id) index.
 		// Keep skipped rows in the page so the keyset always advances contiguously.
 		// The correlated probe uses the (type, contactId) index, not a global sort.
@@ -172,12 +170,12 @@ export async function observeDrovrSignupConfirmations(args: {
 								),
 							)
 						: undefined,
-					blockedAt && lane.stall
+					blockedAt && lane.blocked
 						? or(
 								lt(contactEvent.occurredAt, blockedAt),
 								and(
 									eq(contactEvent.occurredAt, blockedAt),
-									lte(contactEvent.id, lane.stall.id),
+									lte(contactEvent.id, lane.blocked.id),
 								),
 							)
 						: undefined,
@@ -223,36 +221,34 @@ export async function observeDrovrSignupConfirmations(args: {
 			}
 			if ('unavailable' in state) {
 				unavailable(contactId, state.unavailable)
-				if (state.retryAt !== undefined) {
-					retryAt = state.retryAt
-					const attempts =
-						next.stall?.id === row.id ? next.stall.attempts + 1 : 1
-					if (attempts < MAX_STALLS)
-						return { ...next, stall: { ...passed.after, attempts } }
-					counts.stalledSkipped++
-					warn(contactId, 'stalled-row-skipped')
-					return passed
+				if (
+					(state.httpStatus !== undefined &&
+						state.httpStatus >= 400 &&
+						state.httpStatus < 600) ||
+					state.retryAt !== undefined
+				) {
+					control.refusal = {
+						httpStatus: state.httpStatus ?? 429,
+						...(state.retryAt === undefined ? {} : { retryAt: state.retryAt }),
+					}
+					// A provider refusal applies to the whole poll. Resume at
+					// this row; no contact-level failure counter or skip.
+					return { ...next, blocked: passed.after }
 				}
 				next = passed
 				continue
 			}
 			next = passed
-			if (state.state === 'unknown' && state.unknownReason) {
-				unavailable(contactId, state.unknownReason)
+			if (state.state === 'unknown') {
+				unavailable(contactId, state.unknownReason ?? 'unknown-state')
 				continue
 			}
 			if (state.contactId !== contactId) {
 				unavailable(contactId, 'contact-mismatch')
 				continue
 			}
-			if (
-				state.state !== 'confirmed' ||
-				state.stops.some(
-					({ scope }) =>
-						scope === 'all' || scope === 'value-path-skills-course',
-				)
-			)
-				continue
+			// Form consent is historical evidence, independent of later
+			// suppression (including a top-level stopped state).
 			const form = state.forms.find(
 				(form) =>
 					form.formId === 'skills-newsletter' && form.state === 'confirmed',
@@ -304,34 +300,53 @@ export async function observeDrovrSignupConfirmations(args: {
 
 	let sweep: Lane | null = args.cursor?.sweep ?? { after: null }
 	let head: Lane | null = args.cursor?.head ?? null
-	// When the historical sweep is away from the head, reserve up to ten
-	// reads for the last two quarter-hour slots. Unused reads go to the sweep.
-	// Resume an interrupted lane before starting another one against drovr.
-	if (
-		!daily &&
-		!sweep.stall &&
-		(head ||
-			(sweep.after && Date.parse(sweep.after.requestedAt) < headFrom.getTime()))
-	) {
-		head = await scan(
-			headFrom,
+	const checkpoint = (): Cursor | null =>
+		sweep || head
+			? { sweep: sweep ?? { after: null }, ...(head ? { head } : {}), window }
+			: null
+	// Ten of the recent reads prioritize new requests; the pinned sweep
+	// still reaches every row that was in the 30-day window at cycle start.
+	if (!daily && !sweep.blocked && (head || sweep.after)) {
+		const from = head?.blocked
+			? new Date(
+					Math.min(headFrom.getTime(), Date.parse(head.blocked.requestedAt)),
+				)
+			: headFrom
+		const nextHead = await scan(
+			from,
 			to,
 			false,
 			head ?? { after: null },
-			HEAD_READ_CAP,
+			Math.min(HEAD_READ_CAP, readCap),
 		)
+		// Restart this fast path at the newest row next poll unless we owe
+		// a globally refused read. The sweep owns coverage of the tail.
+		head = nextHead?.blocked ? nextHead : null
+		await args.onPage?.(checkpoint())
 	}
-	if (retryAt === null)
+	if (!control.refusal) {
 		sweep = await scan(
 			daily ? floor : new Date(Math.max(floor.getTime(), recentFrom.getTime())),
-			daily ? recentFrom : to,
+			daily
+				? new Date(
+						args.cursor?.window?.through ??
+							Math.min(recentFrom.getTime(), to.getTime()),
+					)
+				: new Date(window.through),
 			daily,
 			sweep,
-			READ_CAP - counts.read,
+			readCap - counts.read,
 		)
-	const cursor: Cursor | null =
-		sweep || head
-			? { sweep: sweep ?? { after: null }, ...(head ? { head } : {}) }
-			: null
-	return { counts, cursor, retryAt, unavailableByReason }
+		// Keep the backfill boundary pinned too until this scan wraps.
+		if (daily && sweep) {
+			window.through = args.cursor?.window?.through ?? recentFrom.toISOString()
+		}
+		await args.onPage?.(checkpoint())
+	}
+	return {
+		counts,
+		cursor: checkpoint(),
+		refusal: control.refusal,
+		unavailableByReason,
+	}
 }

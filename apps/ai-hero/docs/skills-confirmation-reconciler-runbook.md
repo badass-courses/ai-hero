@@ -6,15 +6,25 @@ The legacy Kit-confirmed cohort is entered (contact, owners, drovr birth) after 
 
 `AIH_CONFIRM_RECONCILER_OFF_KIT_ENABLED=true` separates contacts with a persisted `skills-newsletter.doi-requested` event from the legacy Kit-only cohort. It does not infer ownership from today's `DROVR_DOI_FORMS` allowlist. Both mapped forms (9376133 and plain-newsletter asks on 8447166) record this intake event; signed-in direct-Kit enrolment and non-DOI forms remain the explicit legacy exception.
 
-Before the legacy scan, the job reads drovr's `get_contact_list_state` contract through `readDrovrListState`, by contact id, for at most 50 DOI contacts per run. Reads rotate every 15-minute slot; the daily tier includes requests older than 14 days. A confirmation must name `skills-newsletter`; global or course stops win. A timeout, refusal, malformed result or missing evidence stays unknown and is read again. The job writes no completion marker and sends no Kit-id enrolment event for these contacts.
+The legacy job no longer calls drovr. A flag-on run still encounters the original `observe-drovr-confirmations-v1` step ID, now a no-op; a memoized result is ignored. Check the flag and let any old-version invocation already executing its GETs finish before enabling the metrics cron.
 
 This is consent observation, **not proof of enrolment delivery**. drovr's confirm batch atomically owes `confirm.fold`; its fold births the target course under the same idempotency key, and its outbox drain repairs missed folds. `drovr-signup-deliver`, `drovr-outbox-replay-v1` and `drovr-owner-birth-guard-v1` remain registered and unchanged. Do not create a second course birth from this observation.
 
-Persisted DOI addresses with usable email keys are excluded before the legacy scan evaluates Kit confirmation, tags or course history. Missing or stale keys are counted as `unkeyed` and left for the existing legacy evidence guards; they do not block healthy owned observations. The pre-existing global stale-key guard still fails the legacy scan if any Contact key is stale. **The due poll still enumerates Kit's form for the legacy cohort.** It is not retired, and a Kit outage still fails that phase with the existing retries. The owned observation runs first and logs `subscriber_funnel.drovr_confirmations_observed`, even if the legacy phase subsequently fails. The completed run receipt also includes `drovr.counts` (`selected`, `confirmed`, `unconfirmed`, `stopped`, `unknown`, `deferred`, `unkeyed`) and its repair owner.
+Persisted DOI addresses with usable email keys are excluded before the legacy scan evaluates Kit confirmation, tags or course history. Missing or stale keys stay with the legacy evidence guards. The pre-existing global stale-key guard still fails the legacy scan if any Contact key is stale. **The due poll still enumerates Kit's form for the legacy cohort.** A Kit outage still fails that phase with the existing retries.
 
-Unset, false or any value other than literal `true` preserves the existing scan and event path. Roll back by unsetting the flag. This affects only new runs; completed Inngest steps remain memoized. Keep the flag off until the shared list-state client and the deployed drovr repair path are verified. Retiring the residual legacy poll needs a separate cohort disposition, including the still-active signed-in direct-Kit branch.
+Unset, false or any value other than literal `true` preserves the existing scan and event path. Roll back by unsetting the flag. This affects only new runs; completed Inngest steps remain memoized. Do not change the flag as part of deploying the metrics observer. Retiring the residual legacy poll needs a separate cohort disposition, including the still-active signed-in direct-Kit branch.
 
-## Tiers
+## Drovr confirmation metrics
+
+`drovr-signup-confirmation-metrics` makes at most 50 list-state GETs per wall-clock quarter: up to 40 recent (including up to 10 for the head) and 10 for the older backfill. One 90-second work-start deadline covers both lanes. It saves the cursor after each page and pins the recent window until that scan finishes. HTTP 4xx and 5xx stop both lanes and persist a shared hold; they do not skip a contact. Follow `Retry-After`, or back off exponentially when absent.
+
+A confirmed `skills-newsletter` form is evidence even if the contact subsequently stopped. The drovr API preserves forms in its stopped response. Unknown, including a missing reason, never counts as healthy unconfirmed. `subscriber_funnel.drovr_signup_metrics_zero_evidence` fires after three consecutive polls that made reads with zero confirmed writes and zero duplicates. A single zero-fact poll is a warning. Inspect the reason counts before deciding why coverage is stalled.
+
+Proxy facts are dated to the DOI request day if drovr supplies no timestamp. Check the persisted sweep/backfill watermarks and hold before comparing days. The first production week's counts replace the pre-deploy estimate. At first live verification, require at least one distinct matched, confirmed contact (report counts only).
+
+**Rollback:** Remove the metrics job and revert its reporting changes, then sync Inngest. Keep the fresh and late contact-sync `ne(...)` guard and the confirmation dispatch skip (insert and redispatch), so already-written facts stay inert.
+
+## Kit tiers
 
 The scan is bounded by tiers, never by dropping anyone (row 211, the hawk).
 

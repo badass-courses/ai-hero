@@ -8,7 +8,8 @@ import {
 import { funnelMetricsWindow, type FunnelMetricsRange } from '@/lib/ads-metrics-window'
 import { excludeLearnerFlowCanary } from '@/lib/subscriber-marketing/learner-flow-canary-exclusion'
 import { readGoogleAdsConversionUploadConfig } from '@/lib/google-ads-conversion-upload'
-import { skillsConfirmationCoverage, SKILLS_SIGNUP_CONVERSION_EVENTS } from '@/lib/subscriber-marketing/signup-conversion-events'
+import { SKILLS_SIGNUP_CONVERSION_EVENTS } from '@/lib/subscriber-marketing/signup-conversion-events'
+import { readConfirmationCoverage } from '@/lib/subscriber-marketing/drovr-confirmation-coverage.server'
 import { and, count, countDistinct, eq, gte, inArray, sql } from 'drizzle-orm'
 
 export type AdsMetricsRange = 'today' | 'yesterday' | '7d' | '30d'
@@ -175,7 +176,8 @@ export async function getAdsCourseFunnelMetrics(options: {
 			terminal: 'completed side-effect intent records',
 		},
 		stages,
-		confirmationCoverage: skillsConfirmationCoverage(now),
+		scoreboard: { uniqueSignups: stages.uniqueSignups },
+		confirmationCoverage: await readConfirmationCoverage(end),
 		dropOff: {
 			eventToUniqueLearner: { range: signups.range - uniqueLearners.range, total: signups.total - uniqueLearners.total },
 			uniqueLearnerToContact: { range: uniqueLearners.range - contacts.range, total: uniqueLearners.total - contacts.total },
@@ -276,5 +278,10 @@ export async function getAdsCourseMetrics(options: { productId?: string; range?:
 		range: options.range,
 		allSourceSignups: funnel.stages.uniqueLearners.range,
 	})
-	return { generatedAt: new Date().toISOString(), readOnly: true, productId: options.productId ?? 'email-course', range: options.range ?? 'today', ads, funnel }
+	const uniqueSignups = funnel.stages.uniqueSignups.range
+	const scoreboard = {
+		uniqueSignups,
+		blendedCostPerUniqueSignupUsd: uniqueSignups ? ads.totals.costUsd / uniqueSignups : null,
+	}
+	return { generatedAt: new Date().toISOString(), readOnly: true, productId: options.productId ?? 'email-course', range: options.range ?? 'today', ads, funnel, scoreboard }
 }

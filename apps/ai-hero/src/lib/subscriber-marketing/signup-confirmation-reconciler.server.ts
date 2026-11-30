@@ -573,8 +573,11 @@ export async function reconcileSkillsConfirmations(args: {
 				fetchDrovrConfirmationSubjects(args.database ?? db),
 			)
 		: undefined
+	// Keep the old step ID for flag-on in-flight runs. A memoized result
+	// is ignored; a pending step is now a no-op. The observer owns all GETs.
+	if (offKit)
+		await args.steps.run('observe-drovr-confirmations-v1', async () => ({ status: 'moved-to-metrics-observer' as const }))
 	// DOI intake still excludes owned contacts from legacy Kit replay.
-	// The metrics cron is the only scheduled drovr reader, regardless of this flag.
 	const scan = await args.steps.run('scan-confirmation-candidates', () =>
 		scanSkillsConfirmations({ ...args, drovrSubjects }),
 	)
