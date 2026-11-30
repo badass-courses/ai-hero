@@ -12,6 +12,7 @@ import { and, eq, sql } from 'drizzle-orm'
 
 import {
 	SIGNUP_SURVEY_ID,
+	type SignupSurveyStep,
 	signupSurveyRole,
 	type SignupSurveyAnswer,
 } from './contract'
@@ -23,6 +24,22 @@ const questionIds = {
 	3: 'signup-survey-unlock',
 } as const
 
+export async function hasSignupSurveyAnswer(
+	sessionId: string,
+	step: SignupSurveyStep,
+) {
+	return Boolean(
+		await db.query.questionResponse.findFirst({
+			where: and(
+				eq(questionResponse.id, signupSurveyAnswerId(sessionId, step)),
+				eq(questionResponse.surveyId, SIGNUP_SURVEY_ID),
+				eq(questionResponse.surveySessionId, sessionId),
+			),
+			columns: { id: true },
+		}),
+	)
+}
+
 export async function attachSignupSurveyContact(
 	sessionId: string,
 	verifiedContactId: string,
@@ -30,8 +47,9 @@ export async function attachSignupSurveyContact(
 	dispatchGoal:
 		| typeof scheduleGoalInterestFact
 		| typeof enqueueGoalInterestFact = scheduleGoalInterestFact,
+	link?: { step: SignupSurveyStep; placement: SignupSurveyGrant['placement'] },
 ) {
-	await db
+	const update = await db
 		.update(questionResponse)
 		.set({
 			fields: sql`JSON_SET(${questionResponse.fields}, '$.verifiedContactId', ${verifiedContactId})`,
@@ -40,8 +58,18 @@ export async function attachSignupSurveyContact(
 			and(
 				eq(questionResponse.surveyId, SIGNUP_SURVEY_ID),
 				eq(questionResponse.surveySessionId, sessionId),
+				sql`NOT (JSON_UNQUOTE(JSON_EXTRACT(${questionResponse.fields}, '$.verifiedContactId')) <=> ${verifiedContactId})`,
 			),
 		)
+	const rows = update?.rowsAffected ?? 0
+	if (link && rows > 0)
+		await log
+			.info('signup-survey.link.attached', {
+				...link,
+				contactId: verifiedContactId,
+				rows,
+			})
+			.catch(() => undefined)
 
 	// The answer insert and proof can race. Both paths call this after
 	// their write; whichever finishes last can now see the proven Q1.

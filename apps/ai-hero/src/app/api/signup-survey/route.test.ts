@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 	readOwnership: vi.fn(),
 	markOwnership: vi.fn(),
 	attach: vi.fn(),
+	hasAnswer: vi.fn(),
 }))
 const secret = vi.hoisted(() => 'signup-survey-test-key')
 vi.mock('@/env.mjs', () => ({ env: { NEXTAUTH_SECRET: secret } }))
@@ -32,6 +33,7 @@ vi.mock('@/lib/signup-survey/enabled.server', () => ({
 vi.mock('@/lib/signup-survey/answers.server', () => ({
 	saveSignupSurveyAnswer: mocks.save,
 	attachSignupSurveyContact: mocks.attach,
+	hasSignupSurveyAnswer: mocks.hasAnswer,
 }))
 vi.mock('@/lib/signup-survey/request-state.server', () => ({
 	admitSignupSurveyRequest: mocks.admit,
@@ -255,10 +257,16 @@ describe('signup survey endpoint', () => {
 			answer,
 			'local-kit-contact',
 		)
-		expect(mocks.info).toHaveBeenLastCalledWith('signup-survey.step.answered', {
+		expect(mocks.info).toHaveBeenCalledWith('signup-survey.step.answered', {
 			step: 2,
 			placement: 'newsletter',
 			contactId: 'local-kit-contact',
+		})
+		expect(mocks.info).toHaveBeenLastCalledWith('signup-survey.link.attached', {
+			step: 2,
+			placement: 'newsletter',
+			contactId: 'local-kit-contact',
+			rows: 1,
 		})
 	})
 
@@ -304,6 +312,7 @@ describe('signup survey endpoint', () => {
 		mocks.signedIn.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 		mocks.markOwnership.mockImplementation(async (_sessionId, contactId) => {
 			mocks.readOwnership.mockResolvedValue(contactId)
+			return 'OK'
 		})
 		expect((await send(a, answer)).status).toBe(204)
 		expect(mocks.markOwnership).not.toHaveBeenCalled()
@@ -314,12 +323,43 @@ describe('signup survey endpoint', () => {
 			a.sessionId,
 			'contact-a',
 			'skills-newsletter',
+			undefined,
+			{ step: 2, placement: 'newsletter' },
 		)
+		expect(mocks.info).toHaveBeenCalledWith('signup-survey.link.bound', {
+			step: 2,
+			placement: 'newsletter',
+			contactId: 'contact-a',
+		})
 		expect(mocks.save).toHaveBeenLastCalledWith(
 			expect.anything(),
 			answer,
 			'contact-a',
 		)
+	})
+
+	it('advises waiting for the full pending lease and records a later skip if no answer committed', async () => {
+		const a = grant()
+		const event = { action: 'skipped', step: 2 }
+		mocks.outcome.mockResolvedValueOnce({ status: 'busy' })
+		const first = await send(a, event)
+		expect(first.status).toBe(503)
+		expect(first.headers.get('Retry-After')).toBe('30')
+		expect(mocks.info).not.toHaveBeenCalled()
+		expect((await send(a, event)).status).toBe(204)
+		expect(mocks.info).toHaveBeenCalledWith('signup-survey.step.skipped', {
+			step: 2,
+			placement: 'newsletter',
+		})
+	})
+
+	it('does not admit or count a late skip after SQL committed and the lease expired', async () => {
+		const a = grant()
+		mocks.hasAnswer.mockResolvedValueOnce(true)
+		expect((await send(a, { action: 'skipped', step: 2 })).status).toBe(204)
+		expect(mocks.hasAnswer).toHaveBeenCalledWith(a.sessionId, 2)
+		expect(mocks.outcome).not.toHaveBeenCalled()
+		expect(mocks.info).not.toHaveBeenCalled()
 	})
 
 	it('returns retryable 503 for unknown flag state without writing', async () => {
@@ -368,6 +408,7 @@ describe('signup survey endpoint', () => {
 			).toBe(204)
 			expect(mocks.info.mock.calls.map(([kind]) => kind)).toEqual([
 				'signup-survey.step.answered',
+				...(operation === 'attach' ? ['signup-survey.link.attached'] : []),
 			])
 			expect(mocks.warn.mock.calls.map(([kind]) => kind)).toEqual([
 				operation === 'settle'

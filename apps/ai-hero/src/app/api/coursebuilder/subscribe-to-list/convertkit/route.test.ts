@@ -1028,29 +1028,19 @@ describe('Kit form 8447166, the default form, through drovr double opt-in', () =
 			drovrOn()
 			kitAccepts()
 			const page = readFileSync(
-				new URL(
-					`../../../../(content)/ai-coding-dictionary/${file}`,
-					import.meta.url,
-				),
+				new URL(`../../../../(content)/ai-coding-dictionary/${file}`, import.meta.url),
 				'utf8',
 			)
-			const literal = page.match(
-				/<PrimaryNewsletterCta\b[\s\S]*?fields=\{\{([^}]+)\}\}/,
-			)?.[1]
+			const literal = page.match(/<PrimaryNewsletterCta\b[\s\S]*?fields=\{\{([^}]+)\}\}/)?.[1]
 			expect(literal).toContain('aihero_dictionary_')
 			const fields = Object.fromEntries(
-				Array.from(literal!.matchAll(/(\w+): '([^']+)'/g), ([, key, value]) => [
-					key,
-					value,
-				]),
+				Array.from(literal!.matchAll(/(\w+): '([^']+)'/g), ([, key, value]) => [key, value]),
 			)
 			const response = await post({ fields })
 
 			expect(mocks.courseBuilderPOST).not.toHaveBeenCalled()
 			expect(drovrEvents()).toHaveLength(1)
-			expect(await response.json()).toMatchObject({
-				state: 'awaiting-confirmation',
-			})
+			expect(await response.json()).toMatchObject({ state: 'awaiting-confirmation' })
 		},
 	)
 
@@ -1069,9 +1059,7 @@ describe('Kit form 8447166, the default form, through drovr double opt-in', () =
 
 		expect(drovrEvents()).toHaveLength(1)
 		expect(valuePathEvents()).toHaveLength(0)
-		expect(await response.json()).toMatchObject({
-			state: 'awaiting-confirmation',
-		})
+		expect(await response.json()).toMatchObject({ state: 'awaiting-confirmation' })
 	})
 
 	it('new contact: no Kit subscribe, one contact, one drovr skills-newsletter signup, "check your email"', async () => {
@@ -1540,9 +1528,7 @@ describe('subscribe bot defence', () => {
 	it('off SUCCESS preserves attribution, shortlink and Inngest writes', async () => {
 		const payload = { ...body, listId: 9376133 }
 		const activeResponse = { ...humanResponse, state: 'active' }
-		mocks.courseBuilderPOST.mockResolvedValueOnce(
-			subscriberResponse(activeResponse),
-		)
+		mocks.courseBuilderPOST.mockResolvedValueOnce(subscriberResponse(activeResponse))
 		delete mocks.env.DROVR_DOI_FORMS
 		mocks.reconcile.mockResolvedValue({ status: 'active' })
 		mocks.cookieGet.mockImplementation((key: string) =>

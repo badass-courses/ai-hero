@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { preserveQueryResultShape } from '@/db/mysql-query-client'
 import { drizzle } from 'drizzle-orm/mysql2'
 import { createPool, type Pool, type RowDataPacket } from 'mysql2/promise'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -28,7 +29,7 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 		) {
 			throw new Error('Use an isolated loopback signup_survey_test database')
 		}
-		pool = createPool(url!)
+		pool = preserveQueryResultShape(createPool(url!))
 	})
 
 	afterAll(async () => {
@@ -149,6 +150,8 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 
 	it('attaches prior answers for only the matching inline session and preserves their JSON', async () => {
 		const { attachSignupSurveyContact } = await import('./answers.server')
+		const { log } = await import('@/server/logger')
+		const info = vi.spyOn(log, 'info').mockResolvedValue(undefined)
 		const { issueSignupSurveyToken } = await import('./token')
 		const { SIGNUP_SURVEY_ID } = await import('./contract')
 		const secret = 'synthetic-only'
@@ -169,7 +172,27 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 			})),
 		)
 		try {
-			await attachSignupSurveyContact(sessionId, 'synthetic-contact')
+			const link = { step: 1, placement: 'list-closing' } as const
+			await attachSignupSurveyContact(
+				sessionId,
+				'synthetic-contact',
+				undefined,
+				undefined,
+				link,
+			)
+			await attachSignupSurveyContact(
+				sessionId,
+				'synthetic-contact',
+				undefined,
+				undefined,
+				link,
+			)
+			expect(info.mock.calls).toEqual([
+				[
+					'signup-survey.link.attached',
+					{ ...link, contactId: 'synthetic-contact', rows: 1 },
+				],
+			])
 			const rows = await db
 				.select()
 				.from(questionResponse)
@@ -183,6 +206,7 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 					answer: 'synthetic',
 				})
 		} finally {
+			info.mockRestore()
 			await db
 				.delete(questionResponse)
 				.where(inArray(questionResponse.id, rowIds))

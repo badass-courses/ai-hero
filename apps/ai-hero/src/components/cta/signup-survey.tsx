@@ -5,6 +5,7 @@ import { TYPE } from '@/components/landing/type'
 import {
 	SIGNUP_SURVEY_HEADER,
 	SIGNUP_SURVEY_PATH,
+	SIGNUP_SURVEY_STEP_LEASE_SECONDS,
 	SURVEY_TEXT_LIMIT,
 	signupSurveyRole,
 	type SignupSurveyAnswer,
@@ -77,8 +78,12 @@ async function send(
 				if (retried503) break
 				retried503 = true
 				wait = retryAfterMs(response.headers.get('Retry-After'))
-				// Don't replay an answer long after the reader has moved on.
-				if (wait > 5000 || left) break
+				// A skip has no reader text and can retry after the pending answer lease.
+				const maxWait =
+					event.action === 'skipped'
+						? SIGNUP_SURVEY_STEP_LEASE_SECONDS * 1000
+						: 5000
+				if (wait > maxWait || left) break
 				continue
 			}
 			const next = waits.shift()

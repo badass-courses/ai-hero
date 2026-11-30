@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { env } from '@/env.mjs'
 import {
 	attachSignupSurveyContact,
+	hasSignupSurveyAnswer,
 	saveSignupSurveyAnswer,
 } from '@/lib/signup-survey/answers.server'
 import {
@@ -13,6 +14,7 @@ import {
 } from '@/lib/signup-survey/answer-identity.server'
 import {
 	SIGNUP_SURVEY_HEADER,
+	SIGNUP_SURVEY_STEP_LEASE_SECONDS,
 	signupSurveyEvent,
 } from '@/lib/signup-survey/contract'
 import { signupSurveyEnabled } from '@/lib/signup-survey/enabled.server'
@@ -83,6 +85,8 @@ export const POST = withSkill(async (req: NextRequest) => {
 		}
 		if (event.action !== 'answered') {
 			if (event.action === 'skipped') {
+				if (await hasSignupSurveyAnswer(grant.sessionId, event.step))
+					return new Response(null, { status: 204 })
 				const admission = await admitSignupSurveyStepOutcome(
 					grant.sessionId,
 					event.step,
@@ -90,7 +94,13 @@ export const POST = withSkill(async (req: NextRequest) => {
 				)
 				if (admission.status === 'ignored')
 					return new Response(null, { status: 204 })
-				if (admission.status === 'busy') return unavailable()
+				if (admission.status === 'busy')
+					return new Response(null, {
+						status: 503,
+						headers: {
+							'Retry-After': String(SIGNUP_SURVEY_STEP_LEASE_SECONDS),
+						},
+					})
 			}
 			if (
 				grant.source === 'drovr' &&
@@ -116,8 +126,18 @@ export const POST = withSkill(async (req: NextRequest) => {
 		const email = await signupSurveySessionEmail()
 		let verifiedContactId: string | undefined
 		if (grant.source === 'drovr') {
-			if (email && (await isSignedInForDrovrSurvey(grant.contactId, email)))
-				await markSignupSurveyOwnership(grant.sessionId, grant.contactId)
+			if (
+				email &&
+				(await isSignedInForDrovrSurvey(grant.contactId, email)) &&
+				(await markSignupSurveyOwnership(grant.sessionId, grant.contactId)) ===
+					'OK'
+			)
+				await log
+					.info('signup-survey.link.bound', {
+						...context,
+						contactId: grant.contactId,
+					})
+					.catch(() => undefined)
 			if (
 				(await readSignupSurveyOwnership(grant.sessionId)) === grant.contactId
 			)
@@ -155,10 +175,15 @@ export const POST = withSkill(async (req: NextRequest) => {
 
 		// SQL is authoritative. Neither Redis settlement nor linking can turn
 		// a committed answer into a failed save.
-		if (result === 'inserted')
+		if (result === 'inserted') {
 			await log
 				.info('signup-survey.step.answered', context)
 				.catch(() => undefined)
+			if (verifiedContactId)
+				await log
+					.info('signup-survey.link.attached', { ...context, rows: 1 })
+					.catch(() => undefined)
+		}
 		if (claim)
 			await settleSignupSurveyAnswer(
 				grant.sessionId,
@@ -179,6 +204,8 @@ export const POST = withSkill(async (req: NextRequest) => {
 					grant.sessionId,
 					verifiedAfterSave,
 					grant.source === 'drovr' ? grant.formId : undefined,
+					undefined,
+					{ step: event.step, placement: grant.placement },
 				)
 		} catch {
 			await warn('answer.link_failed')

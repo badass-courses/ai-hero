@@ -9,9 +9,13 @@ const mocks = vi.hoisted(() => ({
 	attach: vi.fn(),
 	enqueue: vi.fn(),
 	enabled: vi.fn(),
+	info: vi.fn().mockResolvedValue(undefined),
+	warn: vi.fn().mockResolvedValue(undefined),
 	secret: 'survey-test',
 }))
-vi.mock('@/server/logger', () => ({ log: { warn: async () => undefined } }))
+vi.mock('@/server/logger', () => ({
+	log: { info: mocks.info, warn: mocks.warn },
+}))
 vi.mock('@/env.mjs', () => ({ env: { NEXTAUTH_SECRET: mocks.secret } }))
 vi.mock('./request-state.server', () => ({
 	markSignupSurveyOwnership: mocks.mark,
@@ -55,6 +59,7 @@ function cookie(now = Date.now()) {
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.enabled.mockResolvedValue(true)
+	mocks.mark.mockResolvedValue('OK')
 })
 
 it('matches the same grant, contact, form and tenant after provider acceptance', async () => {
@@ -62,8 +67,21 @@ it('matches the same grant, contact, form and tenant after provider acceptance',
 	await bindAcceptedConfirmation(acceptedToken(), [c])
 	expect(mocks.mark.mock.calls).toEqual([[c.sessionId, 'contact-a']])
 	expect(mocks.attach.mock.calls).toEqual([
-		[c.sessionId, 'contact-a', 'form-a', mocks.enqueue],
+		[
+			c.sessionId,
+			'contact-a',
+			'form-a',
+			mocks.enqueue,
+			{ step: 1, placement: 'unknown' },
+		],
 	])
+})
+
+it('ignores a malformed confirmation and stale cookie before parsing when disabled', async () => {
+	mocks.enabled.mockResolvedValue(false)
+	await bindAcceptedConfirmation('invalid', [cookie()])
+	expect(mocks.warn).not.toHaveBeenCalled()
+	expect(mocks.mark).not.toHaveBeenCalled()
 })
 
 it('cannot use the confirmation credential as either half of an answer grant', () => {

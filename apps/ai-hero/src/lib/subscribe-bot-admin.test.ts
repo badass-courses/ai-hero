@@ -43,6 +43,7 @@ import { signupSurveyEnabled } from './signup-survey/enabled.server'
 import { toggleFlag } from '@/app/admin/flags/actions'
 import {
 	precomputeFlags,
+	signupSurveyInlineFlag,
 	subscribeBotEnforceFlag,
 	subscribeBotShadowFlag,
 } from '@/flags/flags'
@@ -107,6 +108,7 @@ describe('admin-to-subscribe flag integration', () => {
 	it('excludes both flags from precomputation', () => {
 		expect(precomputeFlags).not.toContain(subscribeBotShadowFlag)
 		expect(precomputeFlags).not.toContain(subscribeBotEnforceFlag)
+		expect(precomputeFlags).not.toContain(signupSurveyInlineFlag)
 		expect(precomputeFlags).toHaveLength(3)
 	})
 })

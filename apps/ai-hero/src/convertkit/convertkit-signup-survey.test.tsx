@@ -94,8 +94,8 @@ vi.mock('@/lib/kit-subscriber-directory', () => ({
 	readKitSubscriberIdentity: vi.fn(),
 }))
 vi.mock('@/lib/subscriber-gate', () => ({
-	getSubscriberForGating: async () => null,
-	hasKnownReaderIdentity: async () => false,
+	getSubscriberForGating: vi.fn(),
+	hasKnownReaderIdentity: vi.fn(),
 }))
 vi.mock('@/utils/analytics', () => ({ track: vi.fn() }))
 vi.mock('@/lib/cta/conversion-intent-actions', () => ({
@@ -111,6 +111,11 @@ vi.mock('@/components/navigation/map-toc', () => ({
 }))
 vi.mock('@/components/skills/skill-card', () => ({ SkillCard: () => null }))
 
+import { completeKnownConversionIntent } from '@/lib/cta/conversion-intent-actions'
+import {
+	getSubscriberForGating,
+	hasKnownReaderIdentity,
+} from '@/lib/subscriber-gate'
 import { MapPage } from '@/app/learn/_components/map-page'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
 import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/availability.server'
@@ -133,6 +138,8 @@ let container: HTMLDivElement
 beforeEach(() => {
 	vi.resetAllMocks()
 	activeGate = null
+	vi.mocked(getSubscriberForGating).mockResolvedValue(null)
+	vi.mocked(hasKnownReaderIdentity).mockResolvedValue(false)
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 	vi.stubGlobal('fetch', mocks.fetch)
 	vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
@@ -182,6 +189,60 @@ async function submit() {
 		),
 	)
 }
+
+it('keeps the open List one-click survey through a refreshed subscriber gate', async () => {
+	vi.mocked(signupSurveyAvailableOnServer).mockResolvedValue(true)
+	vi.mocked(hasKnownReaderIdentity).mockResolvedValue(true)
+	vi.mocked(completeKnownConversionIntent).mockResolvedValueOnce({
+		success: true,
+		confirmationRequired: false,
+		surveyToken: 'list-token',
+	})
+	const render = async () => {
+		const cell = await ListClosingNewsletter()
+		await act(async () => root.render(cell))
+	}
+	await render()
+	await act(async () => button('Subscribe').click())
+	const heading = container.querySelector('h3')
+	expect(heading?.textContent).toBe(copy.questions[1])
+	vi.mocked(getSubscriberForGating).mockResolvedValue({
+		...subscriber,
+		state: 'active',
+	})
+	await render()
+	expect(container.querySelector('h3')).toBe(heading)
+	expect(container.textContent).toContain(copy.joined)
+	await act(async () => button(copy.skipAll).click())
+	expect(container.textContent).toContain(copy.joined)
+})
+
+it('retries a busy skip once after the lease without delaying the next question', async () => {
+	mocks.post.mockResolvedValue({
+		data: subscriber,
+		headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+	})
+	await act(async () => root.render(<SubscribeToConvertkitForm inlineSurvey />))
+	await submit()
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+	try {
+		mocks.fetch.mockImplementation(async (_url, init) =>
+			JSON.parse(init.body).action === 'skipped'
+				? new Response(null, { status: 503, headers: { 'Retry-After': '30' } })
+				: new Response(null, { status: 204 }),
+		)
+		await act(async () => button(copy.skip).click())
+		expect(container.textContent).toContain(copy.questions[2])
+		await act(async () => vi.advanceTimersByTimeAsync(29_999))
+		expect(requests('skipped')).toHaveLength(1)
+		await act(async () => vi.advanceTimersByTimeAsync(30_001))
+		expect(requests('skipped')).toEqual(
+			Array(2).fill({ action: 'skipped', step: 1 }),
+		)
+	} finally {
+		vi.useRealTimers()
+	}
+})
 
 function requests(action: string) {
 	return mocks.fetch.mock.calls

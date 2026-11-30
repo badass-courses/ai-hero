@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { redis } from '@/server/redis-client'
 
+import { SIGNUP_SURVEY_STEP_LEASE_SECONDS } from './contract'
+
 import {
 	SIGNUP_SURVEY_OWNERSHIP_SECONDS,
 	SIGNUP_SURVEY_TTL_SECONDS,
 } from './token'
 
 const MAX_REQUESTS_PER_GRANT = 40
-const PENDING_STEP_SECONDS = 30
 
 export const signupSurveyKitEvidenceKey = (sessionId: string) =>
 	`signup-survey:kit-evidence:${sessionId}`
@@ -84,7 +85,9 @@ export async function admitSignupSurveyStepOutcome(
 		[
 			action,
 			action === 'answered' ? claim : action,
-			action === 'answered' ? PENDING_STEP_SECONDS : SIGNUP_SURVEY_TTL_SECONDS,
+			action === 'answered'
+				? SIGNUP_SURVEY_STEP_LEASE_SECONDS
+				: SIGNUP_SURVEY_TTL_SECONDS,
 		],
 	)
 	if (outcome === 2) return { status: 'busy' } as const

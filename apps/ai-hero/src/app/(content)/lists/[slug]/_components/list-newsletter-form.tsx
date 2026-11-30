@@ -11,6 +11,8 @@ import { CheckCircle } from 'lucide-react'
 
 import { cn } from '@coursebuilder/ui/utils/cn'
 
+import { ListNewsletterCell } from './list-newsletter-cell'
+
 /**
  * The newsletter half of the overview's two-up footer.
  *
@@ -29,31 +31,35 @@ import { cn } from '@coursebuilder/ui/utils/cn'
 export function ListNewsletterForm({
 	knownIdentity = false,
 	inlineSurvey = false,
+	subscribed = false,
 }: {
 	/** Server-resolved: offer one click instead of an email form. */
 	knownIdentity?: boolean
 	inlineSurvey?: boolean
+	subscribed?: boolean
 }) {
 	const [oneClickResult, setOneClickResult] = React.useState<
 		'joined' | 'confirmation-required' | null
 	>(null)
 	const [requiresIdentityForm, setRequiresIdentityForm] = React.useState(false)
 	const [surveyToken, setSurveyToken] = React.useState<string>()
+	const [surveyStarted, setSurveyStarted] = React.useState(false)
 
+	if (subscribed && !surveyToken && !surveyStarted) return null
+
+	let content: React.ReactNode
 	if (oneClickResult) {
 		const confirmation =
 			oneClickResult === 'joined'
 				? SIGNUP_SURVEY_COPY.joined
 				: NEWSLETTER_CONFIRMATION_COPY
-		if (surveyToken)
-			return (
-				<SignupSurvey
-					token={surveyToken}
-					confirmation={confirmation}
-					confirmationRequired={oneClickResult === 'confirmation-required'}
-				/>
-			)
-		return (
+		content = surveyToken ? (
+			<SignupSurvey
+				token={surveyToken}
+				confirmation={confirmation}
+				confirmationRequired={oneClickResult === 'confirmation-required'}
+			/>
+		) : (
 			<p
 				className={cn(
 					TYPE.metaProse,
@@ -64,37 +70,51 @@ export function ListNewsletterForm({
 				{confirmation}
 			</p>
 		)
+	} else {
+		content = (
+			<div className="flex w-full max-w-[460px] flex-col gap-3">
+				{knownIdentity && !requiresIdentityForm ? (
+					<ConversionIntentButton
+						inlineSurvey={inlineSurvey}
+						intent={{ kind: 'newsletter' }}
+						surface="list-closing"
+						label="Subscribe"
+						className="bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill-hover focus-visible:ring-ring inline-flex h-[50px] w-full cursor-pointer items-center justify-center rounded-[9px] text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-60 desk:h-11"
+						onSuccess={({ confirmationRequired, surveyToken }) => {
+							if (surveyToken) setSurveyToken(surveyToken)
+							setOneClickResult(
+								confirmationRequired ? 'confirmation-required' : 'joined',
+							)
+						}}
+						onNotIdentified={() => setRequiresIdentityForm(true)}
+					/>
+				) : (
+					<ConversionIntentForm
+						intent={{ kind: 'newsletter' }}
+						surface="list-closing"
+						actionLabel="Subscribe"
+						inlineSurvey={inlineSurvey}
+						onSuccess={(_subscriber, _email, started) => {
+							if (started) {
+								setSurveyStarted(true)
+								setRequiresIdentityForm(true)
+							}
+						}}
+						className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_input]:border-border [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-3 desk:grid-cols-2 [&_button]:col-span-full [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-4 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:hidden"
+					/>
+				)}
+				<p className={cn(TYPE.command, 'text-[color:var(--ah-fg-faint)]')}>
+					No spam. Unsubscribe anytime.
+				</p>
+			</div>
+		)
 	}
-
 	return (
-		<div className="flex w-full max-w-[460px] flex-col gap-3">
-			{knownIdentity && !requiresIdentityForm ? (
-				<ConversionIntentButton
-					inlineSurvey={inlineSurvey}
-					intent={{ kind: 'newsletter' }}
-					surface="list-closing"
-					label="Subscribe"
-					className="bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill-hover focus-visible:ring-ring inline-flex h-[50px] w-full cursor-pointer items-center justify-center rounded-[9px] text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-60 desk:h-11"
-					onSuccess={({ confirmationRequired, surveyToken }) => {
-						if (surveyToken) setSurveyToken(surveyToken)
-						setOneClickResult(
-							confirmationRequired ? 'confirmation-required' : 'joined',
-						)
-					}}
-					onNotIdentified={() => setRequiresIdentityForm(true)}
-				/>
-			) : (
-				<ConversionIntentForm
-					intent={{ kind: 'newsletter' }}
-					surface="list-closing"
-					actionLabel="Subscribe"
-					inlineSurvey={inlineSurvey}
-					className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_input]:border-border [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-3 desk:grid-cols-2 [&_button]:col-span-full [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-4 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:hidden"
-				/>
-			)}
-			<p className={cn(TYPE.command, 'text-[color:var(--ah-fg-faint)]')}>
-				No spam. Unsubscribe anytime.
-			</p>
-		</div>
+		<ListNewsletterCell>
+			<h2 className={cn(TYPE.subhead, 'text-balance')}>
+				New lessons the day they land
+			</h2>
+			{content}
+		</ListNewsletterCell>
 	)
 }

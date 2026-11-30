@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { GOAL_ROLES } from '@/lib/subscriber-marketing/survey-interest-facts'
 
+export const SIGNUP_SURVEY_STEP_LEASE_SECONDS = 30
 export const SIGNUP_SURVEY_PATH = '/api/signup-survey'
 export const SIGNUP_SURVEY_ID = 'signup-survey-inline'
 export const SIGNUP_SURVEY_AVAILABILITY_TAG = 'signup-survey-availability'

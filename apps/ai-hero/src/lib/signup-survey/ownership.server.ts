@@ -28,7 +28,7 @@ export async function bindAcceptedConfirmation(
 	cookies: readonly { name: string; value: string }[],
 ) {
 	const candidates = cookies.filter(({ name }) => name === SIGNUP_SURVEY_COOKIE)
-	if (!candidates.length) return
+	if (!candidates.length || !(await signupSurveyEnabled())) return
 	const [version, payload, signature, extra] = acceptedToken.split('.')
 	let decoded: unknown
 	try {
@@ -53,17 +53,28 @@ export async function bindAcceptedConfirmation(
 			.catch(() => undefined)
 		return
 	}
-	if (!(await signupSurveyEnabled())) return
 	for (const { name, value } of candidates) {
 		const grant = readConfirmationCookie(env.NEXTAUTH_SECRET, name, value)
 		if (grant?.contactId !== claims.data.c || grant.formId !== claims.data.f)
 			continue
-		await markSignupSurveyOwnership(grant.sessionId, grant.contactId)
+		// A confirmation is grant-level; use Q1 as the reference step.
+		const link = { step: 1 as const, placement: grant.placement }
+		if (
+			(await markSignupSurveyOwnership(grant.sessionId, grant.contactId)) ===
+			'OK'
+		)
+			await log
+				.info('signup-survey.link.bound', {
+					...link,
+					contactId: grant.contactId,
+				})
+				.catch(() => undefined)
 		await attachSignupSurveyContact(
 			grant.sessionId,
 			grant.contactId,
 			grant.formId,
 			enqueueGoalInterestFact,
+			link,
 		)
 	}
 }
