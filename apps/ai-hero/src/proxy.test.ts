@@ -20,6 +20,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 
+import { FEATURED_PROMO } from '@/components/navigation/promo-config'
 import proxy, { config, hasSessionCookie, SESSION_COOKIE_PREFIXES } from './proxy'
 
 const doesProxyMatch = (url: string) =>
@@ -79,11 +80,78 @@ describe('proxy matcher', () => {
 		'/workshops',
 		'/workshops/agentic-coding/lesson-one',
 		'/api/trpc/cohorts.get',
+		'/api/auth/callback/github?code=oauth-fixture&state=fixture',
+		'/api/auth/callback/discord?code=oauth-fixture',
+		'/api/auth/callback/email?code=email-fixture&token=fixture',
+		'/robots.txt?code=ordinary',
 		'/_next/static/chunks/app.js',
 		'/favicon.ico',
 		'/robots.txt',
 	])('excludes %s', (url) => {
 		expect(doesProxyMatch(url)).toBe(false)
+	})
+})
+
+describe('private cohort entry', () => {
+	it('exchanges only the C5 shortlink after the featured promo changes', async () => {
+		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
+		const originalHref = FEATURED_PROMO.navHref
+		FEATURED_PROMO.navHref = '/cohorts/next-promo'
+		try {
+			const code = `c5comp_${'a'.repeat(40)}`
+			const next = await runProxy(new NextRequest(`https://example.test/c/next-promo?code=${code}`))
+			expect(next.headers.get('x-middleware-next')).toBe('1')
+			expect(next.headers.getSetCookie()).toEqual([])
+			const c5 = await runProxy(new NextRequest(`https://example.test/c/software-factories-for-real-engineers-xdy1m?code=${code}`))
+			expect(c5.status).toBe(303)
+			expect(c5.headers.get('location')).toBe('https://example.test/cohorts/software-factories-for-real-engineers-xdy1m')
+			expect(c5.cookies.get('aih-c5-comp')?.path).toBe('/cohorts/software-factories-for-real-engineers-xdy1m')
+		} finally {
+			FEATURED_PROMO.navHref = originalHref
+			vi.unstubAllEnvs()
+		}
+	})
+
+	it.each([
+		['true', '/c/ordinary-shortlink'],
+		['', '/c/ordinary-shortlink'],
+		['', '/c/software-factories-for-real-engineers-xdy1m'],
+	])('keeps unrelated or disabled short entries untouched (flag=%s)', async (flag, path) => {
+		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', flag)
+		if (!flag) delete process.env.AIH_COUPON_BATCH_ENABLED
+		try {
+			const code = `c5comp_${'a'.repeat(40)}`
+			const response = await runProxy(new NextRequest(`https://example.test${path}?code=${code}`))
+			expect(response.headers.get('x-middleware-next')).toBe('1')
+			expect(response.headers.get('location')).toBeNull()
+			expect(response.headers.getSetCookie()).toEqual([])
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+
+	it.each([
+		['/c/ai-coding/real-codebase-risk', '/cohorts/ai-coding-for-real-engineers-m0k0w'],
+		['/c/unknown-campaign/unknown-variant', '/cohorts/ai-coding-for-real-engineers-m0k0w'],
+		['/cohorts/SYNTHETIC-C5', '/cohorts/synthetic-c5'],
+		['/c/SOFTWARE-FACTORIES-FOR-REAL-ENGINEERS-XDY1M', '/cohorts/software-factories-for-real-engineers-xdy1m'],
+	])('exchanges a bearer on %s for narrowly scoped cookies', async (entry, target) => {
+		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
+		try {
+			const code = `c5comp_${'a'.repeat(40)}`
+			const response = await runProxy(new NextRequest(`https://example.test${entry}?code=${code}&utm_source=fixture`))
+			expect(response.status).toBe(303)
+			expect(response.headers.get('location')).toBe(`https://example.test${target}?utm_source=fixture`)
+			expect(response.headers.get('cache-control')).toBe('private, no-store')
+			expect(response.cookies.get('aih-c5-comp')).toMatchObject({
+				value: `${target}~${code}`, path: target, httpOnly: true,
+			})
+			expect(response.cookies.get('aih-c5-comp-redeem')).toMatchObject({
+				value: `${target}~${code}`, path: '/api/coursebuilder/redeem/coupon',
+			})
+		} finally {
+			vi.unstubAllEnvs()
+		}
 	})
 })
 

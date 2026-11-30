@@ -3,6 +3,8 @@ const bearer = /c5comp_[0-9a-f]{40}/gi
 const privatePath = /\/api\/commerce\/coupon-batches(?:[/?]|$)/
 const redeemPath = /\/api\/coursebuilder\/redeem(?:[/?]|$)/
 const hasBearer = /c5comp_[0-9a-f]{40}/i
+const compCookieKey = /^aih-c5-comp(?:-redeem)?$/i
+const hasCompCookie = /(?:^|;\s*)aih-c5-comp(?:-redeem)?\s*=/i
 const privateField =
 	/^(?:authorization|cookie|cookies|headers|body|data|query_string)$|(?:\.|_)body(?:\.|_|$)|\.header\./i
 
@@ -27,7 +29,10 @@ export function containsCouponTelemetry(
 	function test(node: unknown): boolean {
 		if (typeof node === 'string')
 			return (
-				hasBearer.test(node) || (includeBatchPath && privatePath.test(node))
+				hasBearer.test(node) ||
+				compCookieKey.test(node) ||
+				hasCompCookie.test(node) ||
+				(includeBatchPath && privatePath.test(node))
 			)
 		if (!node || typeof node !== 'object' || node instanceof Date) return false
 		if (node instanceof URL) return test(node.href)
@@ -88,8 +93,14 @@ export function scrubCouponTelemetry<T>(value: T, privateRequest = false): T {
 		const out: Record<string, unknown> = Object.create(null)
 		seen.set(node, out)
 		for (const [key, child] of source) {
-			if (!strip || !privateField.test(key))
-				out[redactCompBearer(key)] = walk(child, strip)
+			if (compCookieKey.test(key) || (strip && privateField.test(key))) continue
+			if (/^cookie$/i.test(key) && typeof child === 'string' && hasCompCookie.test(child)) {
+				out[key] = redactCompBearer(child.split(';').map((part) => part.trim())
+					.filter((part) => !compCookieKey.test(part.split('=', 1)[0]?.trim() ?? ''))
+					.join('; '))
+				continue
+			}
+			out[redactCompBearer(key)] = walk(child, strip)
 		}
 		return out
 	}
