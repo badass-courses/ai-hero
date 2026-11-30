@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { WAITLIST_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder } from '@/convertkit'
 import type { ConversionSurface } from '@/lib/cta/conversion-intent'
@@ -72,7 +73,7 @@ export function WaitlistForm({
 			<p className={cn(TYPE.meta, 'text-primary')}>
 				{completed === 'joined'
 					? "You're on the waitlist."
-					: 'Check your inbox to confirm your subscription.'}
+					: WAITLIST_CONFIRMATION_COPY}
 			</p>
 		)
 	}
