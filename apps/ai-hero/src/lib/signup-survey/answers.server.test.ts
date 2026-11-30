@@ -74,7 +74,7 @@ describe('signup survey writes', () => {
 			{ contactId: grant.contactId, formId: grant.formId },
 		)
 		expect([...rows.values()][0]).toMatchObject({
-			respondentKey: 'contact:local-contact',
+			respondentKey: 'signup-session:session-1',
 			surveyId: 'signup-survey-inline',
 		})
 	})

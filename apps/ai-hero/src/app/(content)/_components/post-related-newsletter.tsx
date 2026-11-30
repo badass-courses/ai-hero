@@ -104,11 +104,7 @@ export function PostRelatedNewsletter({
 		>
 			{hasRelated && (
 				<div className="bg-background px-[18px] py-10 sm:px-11">
-					<h2
-						className={cn(TYPE.groupLabel, 'mb-5')}
-					>
-						{heading}
-					</h2>
+					<h2 className={cn(TYPE.groupLabel, 'mb-5')}>{heading}</h2>
 					<ul className="flex flex-col gap-2.5">
 						{items.map((item) => (
 							<li key={item.id}>
@@ -118,12 +114,7 @@ export function PostRelatedNewsletter({
 									className="border-input hover:border-foreground/25 focus-visible:ring-ring group flex items-center gap-4 rounded-md border px-4 py-3.5 transition-colors focus-visible:outline-none focus-visible:ring-2"
 								>
 									<span className="min-w-0">
-										<span
-											className={cn(
-												TYPE.metaMark,
-												'mb-1.5 block',
-											)}
-										>
+										<span className={cn(TYPE.metaMark, 'mb-1.5 block')}>
 											{item.meta}
 										</span>
 										{/* `cardTitle` (700), not `bodyTight` (500). These rows are
@@ -131,9 +122,7 @@ export function PostRelatedNewsletter({
 										    reader is choosing between, so it should carry the same
 										    weight as every other card title on the site — at 500 it
 										    sat level with the prose it was competing against. */}
-										<span
-											className={cn(TYPE.cardTitle, 'block text-pretty')}
-										>
+										<span className={cn(TYPE.cardTitle, 'block text-pretty')}>
 											{item.title}
 										</span>
 									</span>
@@ -179,6 +168,7 @@ export function PostNewsletterCell({
 	subscriberCount,
 	trackParams,
 	knownIdentity = false,
+	inlineSurvey = false,
 }: {
 	/**
 	 * The live count, rendered on the server (`<SubscriberCount />`) and passed
@@ -191,6 +181,7 @@ export function PostNewsletterCell({
 	/** Server-resolved: this reader's address is already known, so the cell
 	 *  offers one click instead of an email form. */
 	knownIdentity?: boolean
+	inlineSurvey?: boolean
 }) {
 	return (
 		<NewsletterCell>
@@ -210,6 +201,7 @@ export function PostNewsletterCell({
 			<PostNewsletterForm
 				trackParams={trackParams}
 				knownIdentity={knownIdentity}
+				inlineSurvey={inlineSurvey}
 			/>
 		</NewsletterCell>
 	)

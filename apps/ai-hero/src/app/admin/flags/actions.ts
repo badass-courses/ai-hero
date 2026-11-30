@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { FLAGS } from '@/flags'
+import { SIGNUP_SURVEY_INLINE } from '@/flags/flag-definitions'
 import { getFlagKey } from '@/flags/flags-adapter'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
@@ -71,6 +72,14 @@ export async function toggleFlag(key: string, value: boolean) {
 		await redis.set(redisKey, value.toString())
 
 		revalidatePath('/admin/flags')
+		if (key === SIGNUP_SURVEY_INLINE) {
+			// These pages can serve a prerendered survey availability prop.
+			revalidatePath('/newsletter')
+			revalidatePath('/learn')
+			revalidatePath('/ai-coding-dictionary')
+			revalidatePath('/ai-coding-dictionary/[slug]', 'page')
+			revalidatePath('/[post]', 'page')
+		}
 
 		await log.info('admin.flag.updated', {
 			flagKey: key,

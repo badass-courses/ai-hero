@@ -14,12 +14,25 @@ import {
 
 import { SIGNUP_SURVEY_COPY as copy } from './signup-survey-copy'
 
+async function fetchSignupSurvey(url: string, init: RequestInit) {
+	if (typeof AbortSignal.timeout === 'function') {
+		return fetch(url, { ...init, signal: AbortSignal.timeout(5000) })
+	}
+	const controller = new AbortController()
+	const timeout = setTimeout(() => controller.abort(), 5000)
+	try {
+		return await fetch(url, { ...init, signal: controller.signal })
+	} finally {
+		clearTimeout(timeout)
+	}
+}
+
 async function send(token: string, event: SignupSurveyEvent) {
 	// Kit identity provisioning runs after signup. Retry only its explicit
 	// not-ready response, not a failed or ambiguous answer write.
-	for (const wait of [0, 250, 750, 1500]) {
+	for (const wait of [0, 250, 750, 1500, 2500, 5000, 5000, 5000]) {
 		if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
-		const response = await fetch(SIGNUP_SURVEY_PATH, {
+		const response = await fetchSignupSurvey(SIGNUP_SURVEY_PATH, {
 			method: 'POST',
 			headers: {
 				'content-type': 'application/json',
@@ -27,7 +40,6 @@ async function send(token: string, event: SignupSurveyEvent) {
 			},
 			body: JSON.stringify(event),
 			keepalive: true,
-			signal: AbortSignal.timeout(5000),
 		})
 		if (response.ok) return
 		if (response.status !== 425) break
@@ -42,7 +54,13 @@ const nextStep = { 1: 2, 2: 3, 3: 'done' } as const
 
 // A step advances after a confirmed save or an explicit skip. A failed save
 // stays on that step; the signup confirmation sits outside the step state.
-export function SignupSurvey({ token }: { token: string }) {
+export function SignupSurvey({
+	token,
+	confirmation,
+}: {
+	token: string
+	confirmation: string
+}) {
 	const [step, setStep] = useState<SignupSurveyStep | 'done' | 'dismissed'>(1)
 	const [other, setOther] = useState(false)
 	const [text, setText] = useState('')
@@ -100,7 +118,7 @@ export function SignupSurvey({ token }: { token: string }) {
 				className={`${TYPE.metaProse} font-semibold text-foreground`}
 				role="status"
 			>
-				{copy.confirm}
+				{confirmation}
 			</p>
 			{step === 'done' && (
 				<p className={TYPE.metaProse} role="status">

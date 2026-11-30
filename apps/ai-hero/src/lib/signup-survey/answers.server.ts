@@ -4,9 +4,13 @@ import { isMysqlDuplicateEntryError } from '@/lib/mysql-primary-key-retry'
 import { GOAL_QUESTION_ID } from '@/lib/subscriber-marketing/survey-interest-facts'
 import { scheduleGoalInterestFact } from '@/lib/subscriber-marketing/survey-interest-facts-live'
 import { log } from '@/server/logger'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 
-import { signupSurveyRole, type SignupSurveyAnswer } from './contract'
+import {
+	SIGNUP_SURVEY_ID,
+	signupSurveyRole,
+	type SignupSurveyAnswer,
+} from './contract'
 import { signupSurveyAnswerId, type SignupSurveyGrant } from './token'
 
 const questionIds = {
@@ -31,8 +35,10 @@ export async function saveSignupSurveyAnswer(
 	const createdAt = new Date(Math.floor(Date.now() / 1000) * 1000)
 	const answer = 'text' in event ? event.text : event.role
 	const fields = event.step === 1 ? { answer, role: event.role } : { answer }
-	const respondentKey = `contact:${contactId}`
-	const surveyId = 'signup-survey-inline'
+	// An inbox address entered at signup is not proof of ownership. Keep raw
+	// answers in a session cohort, not in any contact's answer history.
+	const respondentKey = `signup-session:${grant.sessionId}`
+	const surveyId = SIGNUP_SURVEY_ID
 	let saved = { fields, createdAt }
 	let outcome: 'inserted' | 'duplicate' = 'inserted'
 
@@ -52,7 +58,10 @@ export async function saveSignupSurveyAnswer(
 		// Read the winner, not the retry's payload. The primary key serializes
 		// concurrent taps; an ambiguous HTTP failure can retry the fact enqueue.
 		const existing = await db.query.questionResponse.findFirst({
-			where: eq(questionResponse.id, id),
+			where: and(
+				eq(questionResponse.id, id),
+				eq(questionResponse.surveyId, surveyId),
+			),
 			columns: {
 				surveyId: true,
 				respondentKey: true,

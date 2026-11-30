@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/enabled.server'
 import { C5SaleCta } from '@/components/c5-sale-cta'
 import { C5SaleSwitch } from '@/components/c5-sale-switch'
 import LayoutClient from '@/components/layout-client'
@@ -14,10 +15,7 @@ import {
 	type ResolvedItem,
 } from '@/lib/goal-sections-query'
 
-import {
-	MapPage,
-	type ResolvedGoalSection,
-} from './_components/map-page'
+import { MapPage, type ResolvedGoalSection } from './_components/map-page'
 
 export const metadata: Metadata = {
 	title: 'Map | AI Hero',
@@ -63,6 +61,7 @@ export default async function LearnPage() {
 		<LayoutClient withContainer withFooter={false}>
 			<HubLayout sidebarFooter={<AskAIHeroBotCard />}>
 				<MapPage
+					inlineSurvey={await signupSurveyAvailableOnServer()}
 					goalSections={goalSections}
 					whatsNew={whatsNew}
 					tocItems={TOC_ITEMS}

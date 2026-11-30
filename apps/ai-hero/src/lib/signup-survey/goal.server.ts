@@ -1,5 +1,8 @@
 import { readDrovrListState } from '@/lib/subscriber-marketing/drovr-list-state'
-import { drovrApiKeyForTenant } from '@/lib/subscriber-marketing/drovr-shadow-emitter'
+import {
+	drovrApiKeyForTenant,
+	DROVR_SKILLS_COURSE_JOURNEY_ID,
+} from '@/lib/subscriber-marketing/drovr-shadow-emitter'
 import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubscribe-page'
 import { goalInterestFact } from '@/lib/subscriber-marketing/survey-interest-facts'
 import {
@@ -60,8 +63,10 @@ export async function recordSignupSurveyGoal(args: {
 				)
 				if (
 					state?.state === 'stopped' ||
-					state?.stops.some(({ scope }) =>
-						['all', 'value-path-skills-course'].includes(scope),
+					// This goal feeds the Skills value-path pitch, not unrelated journeys.
+					state?.stops.some(
+						({ scope }) =>
+							scope === 'all' || scope === DROVR_SKILLS_COURSE_JOURNEY_ID,
 					)
 				)
 					return 'stopped'
@@ -77,7 +82,7 @@ export async function recordSignupSurveyGoal(args: {
 					!(await signupSurveyEnabled())
 				)
 					return 'disabled'
-				await recordInterestFacts({ facts: [fact], config })
+				await recordInterestFacts({ facts: [fact], config, firstWins: true })
 				return 'recorded'
 			},
 		)

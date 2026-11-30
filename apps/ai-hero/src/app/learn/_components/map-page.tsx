@@ -35,6 +35,7 @@ export interface ResolvedGoalSection {
 }
 
 export interface MapPageProps {
+	inlineSurvey?: boolean
 	/** Goal sections with resolved item cards, in config order. */
 	goalSections: ResolvedGoalSection[]
 	/** Most-recent published posts for the What's New featured row. */
@@ -185,7 +186,12 @@ function WhatsNewSection({ items }: { items: ResolvedItem[] }) {
 	)
 }
 
-export function MapPage({ goalSections, whatsNew, tocItems }: MapPageProps) {
+export function MapPage({
+	goalSections,
+	whatsNew,
+	tocItems,
+	inlineSurvey,
+}: MapPageProps) {
 	return (
 		<div>
 			{/* Hero — single column (the hub content column is too narrow for a
@@ -238,6 +244,7 @@ export function MapPage({ goalSections, whatsNew, tocItems }: MapPageProps) {
 			    way onward. Same shader and settings as `/newsletter`, at half
 			    strength, edge to edge. */}
 			<PrimaryNewsletterCta
+				inlineSurvey={inlineSurvey}
 				className="py-16 md:py-24"
 				title={<PrimaryNewsletterTitle />}
 				titleElement="h2"

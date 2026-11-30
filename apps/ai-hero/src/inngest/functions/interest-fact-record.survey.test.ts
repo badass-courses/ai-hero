@@ -17,6 +17,7 @@ vi.mock('@/inngest/inngest.server', () => ({
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-shadow-emitter', () => ({
 	drovrApiKeyForTenant: () => 'key',
+	DROVR_SKILLS_COURSE_JOURNEY_ID: 'value-path-skills-course',
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-unsubscribe-page', () => ({
 	resolveDrovrApiBaseUrl: () => 'https://drovr.test',
@@ -175,6 +176,36 @@ describe('interest-fact-record survey goal facts', () => {
 		expect(fetcher).toHaveBeenCalledTimes(
 			expected === 'disabled' ? 0 : expected === 'already-confirmed' ? 1 : 5,
 		)
+	})
+
+	it.each(['all', 'value-path-skills-course'])(
+		'honors the %s stop without a fact write',
+		async (scope) => {
+			const state = await listState('unconfirmed').json()
+			state.stops = [
+				{
+					scope,
+					reason: 'unsubscribed',
+					createdAt: '2026-10-28T17:20:00.000Z',
+				},
+			]
+			const fetcher = vi.fn().mockResolvedValue(Response.json(state))
+			vi.stubGlobal('fetch', fetcher)
+			await expect(handler({ event: { data: signup }, step })).resolves.toEqual(
+				{ survey: 'stopped' },
+			)
+			expect(fetcher).toHaveBeenCalledTimes(1)
+		},
+	)
+
+	it('throws on an unavailable flag instead of completing the durable step as disabled', async () => {
+		const fetcher = vi.fn()
+		vi.stubGlobal('fetch', fetcher)
+		mocks.enabled.mockRejectedValueOnce(new Error('temporary Redis outage'))
+		await expect(handler({ event: { data: signup }, step })).rejects.toThrow(
+			'temporary Redis outage',
+		)
+		expect(fetcher).not.toHaveBeenCalled()
 	})
 
 	it('checks the survey rollback again after confirmation, before sending a goal', async () => {

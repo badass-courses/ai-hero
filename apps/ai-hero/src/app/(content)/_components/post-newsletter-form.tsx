@@ -4,9 +4,11 @@ import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { SignupSurvey } from '@/components/cta/signup-survey'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder } from '@/convertkit'
+import { setSubscriberIdFromUrl } from '@/lib/convertkit'
 import { type Subscriber } from '@/schemas/subscriber'
 import { track } from '@/utils/analytics'
 import { CheckCircle } from 'lucide-react'
@@ -41,10 +43,12 @@ import { cn } from '@coursebuilder/utils/cn'
 export function PostNewsletterForm({
 	trackParams,
 	knownIdentity = false,
+	inlineSurvey = false,
 }: {
 	trackParams?: Record<string, string>
 	/** Server-resolved: offer one click instead of an email form. */
 	knownIdentity?: boolean
+	inlineSurvey?: boolean
 }) {
 	const router = useRouter()
 	const [oneClickResult, setOneClickResult] = React.useState<
@@ -56,16 +60,24 @@ export function PostNewsletterForm({
 	const handleOnSuccess = (
 		subscriber: Subscriber | undefined,
 		_email?: string,
-		inlineSurvey?: true,
+		surveyOffered?: true,
 	) => {
 		if (!subscriber) return
 		track('subscribed', trackParams)
-		if (inlineSurvey) return
+		if (surveyOffered) {
+			if (subscriber.id) return setSubscriberIdFromUrl(String(subscriber.id))
+			return
+		}
 		router.push(redirectUrlBuilder(subscriber, '/confirm'))
 	}
 
-	if (surveyToken) return <SignupSurvey token={surveyToken} />
 	if (oneClickResult) {
+		const confirmation =
+			oneClickResult === 'joined'
+				? 'You’re on the list.'
+				: NEWSLETTER_CONFIRMATION_COPY
+		if (surveyToken)
+			return <SignupSurvey token={surveyToken} confirmation={confirmation} />
 		return (
 			<p
 				className={cn(
@@ -74,9 +86,7 @@ export function PostNewsletterForm({
 				)}
 			>
 				<CheckCircle aria-hidden className="text-primary size-4 flex-none" />
-				{oneClickResult === 'joined'
-					? 'You’re on the list.'
-					: 'Check your inbox to confirm.'}
+				{confirmation}
 			</p>
 		)
 	}
@@ -85,7 +95,7 @@ export function PostNewsletterForm({
 		<div className="w-full max-w-[520px]">
 			{knownIdentity && !requiresIdentityForm ? (
 				<ConversionIntentButton
-					inlineSurvey
+					inlineSurvey={inlineSurvey}
 					intent={{ kind: 'newsletter' }}
 					surface="post-closing"
 					label="Subscribe"
@@ -104,7 +114,7 @@ export function PostNewsletterForm({
 					intent={{ kind: 'newsletter' }}
 					surface="post-closing"
 					actionLabel="Subscribe"
-					inlineSurvey
+					inlineSurvey={inlineSurvey}
 					onSuccess={handleOnSuccess}
 					className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_input]:border-input [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-2.5 desk:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)_auto] [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:px-[18px] [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:min-w-0 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-3.5 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:hidden"
 				/>

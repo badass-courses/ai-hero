@@ -124,7 +124,8 @@ export const interestFactRecord = inngest.createFunction(
 		if (data.survey) {
 			const survey = data.survey
 			if (survey.signupDoi) {
-				const { recordSignupSurveyGoal } = await import('@/lib/signup-survey/goal.server')
+				const { recordSignupSurveyGoal } =
+					await import('@/lib/signup-survey/goal.server')
 				const outcome = await recordSignupSurveyGoal({
 					rowId: survey.rowId,
 					questionId: survey.questionId,
@@ -134,7 +135,10 @@ export const interestFactRecord = inngest.createFunction(
 					step,
 				})
 				await step.run('log-signup-survey-goal', () =>
-					log.info('survey.interest_fact.recorded', { rowId: survey.rowId, outcome }),
+					log.info('survey.interest_fact.recorded', {
+						rowId: survey.rowId,
+						outcome,
+					}),
 				)
 				return { survey: outcome }
 			}

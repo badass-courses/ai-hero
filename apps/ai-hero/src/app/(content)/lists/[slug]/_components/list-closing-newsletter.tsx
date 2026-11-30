@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { TYPE } from '@/components/landing/type'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/enabled.server'
 import { isOnEmailList } from '@/lib/cta-gating'
 import {
 	getSubscriberForGating,
@@ -52,6 +53,7 @@ export async function ListClosingNewsletter() {
 				New lessons the day they land
 			</h2>
 			<ListNewsletterForm
+				inlineSurvey={await signupSurveyAvailableOnServer()}
 				knownIdentity={await hasKnownReaderIdentity(subscriber)}
 			/>
 		</Cell>

@@ -21,7 +21,9 @@ vi.mock('next/server', async (original) => ({
 vi.mock('@/server/redis-client', () => ({ redis: { set: mocks.set } }))
 vi.mock('@/db/client', () => ({ db: {} }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
-	DrizzleCaptureMarketingRepository: class {},
+	DrizzleCaptureMarketingRepository: class {
+		findProviderIdentity = vi.fn().mockResolvedValue(undefined)
+	},
 }))
 vi.mock('@/lib/subscriber-marketing/capture-contact-event', () => ({
 	resolveOrCreateCaptureIdentity: mocks.resolve,
@@ -105,6 +107,19 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 		)
 	})
 
+	it('preserves every pre-existing Set-Cookie, including same names at different paths', async () => {
+		const response = Response.json({ ok: true })
+		response.headers.append('Set-Cookie', 'reader=signup; Path=/; HttpOnly')
+		response.headers.append(
+			'Set-Cookie',
+			'reader=source; Path=/ref; SameSite=Lax',
+		)
+		const before = response.headers.getSetCookie()
+		const result = await withSignupSurvey(ask, response, resolve)
+		expect(result.headers.getSetCookie().slice(0, 2)).toEqual(before)
+		expect(result.headers.getSetCookie()).toHaveLength(3)
+	})
+
 	it('grants the canonical contact without changing the signup body', async () => {
 		const payload = { state: 'awaiting-confirmation' }
 		const response = await withSignupSurvey(
@@ -118,7 +133,7 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 		expect(cookie).toContain(`Path=${SIGNUP_SURVEY_PATH}`)
 		expect(cookie).toContain('HttpOnly')
 		expect(cookie).toContain('Secure')
-		expect(cookie).toContain('SameSite=strict')
+		expect(cookie).toContain('SameSite=Strict')
 		const proof = cookie.split(';')[0]?.split('=')[1]
 		expect(
 			readSignupSurveyToken({

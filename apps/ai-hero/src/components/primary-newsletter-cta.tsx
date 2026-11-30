@@ -4,6 +4,7 @@ import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder, SubscribeToConvertkitForm } from '@/convertkit'
+import { setSubscriberIdFromUrl } from '@/lib/convertkit'
 import { useCtaGate } from '@/hooks/use-cta-gate'
 import { isOnEmailList } from '@/lib/cta-gating'
 import { Subscriber } from '@/schemas/subscriber'
@@ -16,6 +17,7 @@ import common from '../text/common'
 
 type PrimaryNewsletterCtaProps = {
 	onSuccess?: () => void
+	inlineSurvey?: boolean
 	/**
 	 * Accepts a ReactNode so SERVER call sites can pass the live-count title
 	 * (`title={<PrimaryNewsletterTitle />}` from subscriber-count.tsx). The
@@ -93,6 +95,7 @@ export const PrimaryNewsletterCta: React.FC<
 	formId,
 	fields,
 	onSuccess,
+	inlineSurvey = false,
 	backdrop,
 }) => {
 	const router = useRouter()
@@ -101,11 +104,14 @@ export const PrimaryNewsletterCta: React.FC<
 	const handleOnSuccess = (
 		subscriber: Subscriber | undefined,
 		_email?: string,
-		inlineSurvey?: true,
+		surveyOffered?: true,
 	) => {
 		if (subscriber) {
 			track(trackProps.event as string, trackProps.params)
-			if (inlineSurvey) return
+			if (surveyOffered) {
+				if (subscriber.id) return setSubscriberIdFromUrl(String(subscriber.id))
+				return
+			}
 			const redirectUrl = redirectUrlBuilder(subscriber, '/confirm')
 			router.push(redirectUrl)
 		}
@@ -180,10 +186,7 @@ export const PrimaryNewsletterCta: React.FC<
 				<div className="not-prose mt-5">
 					{isSubscribed ? (
 						<p
-							className={cn(
-								TYPE.metaProse,
-								'text-[color:var(--ah-fg-muted)]',
-							)}
+							className={cn(TYPE.metaProse, 'text-[color:var(--ah-fg-muted)]')}
 						>
 							You&rsquo;re subscribed, thanks.{' '}
 							{session?.user
@@ -193,7 +196,7 @@ export const PrimaryNewsletterCta: React.FC<
 					) : (
 						<>
 							<SubscribeToConvertkitForm
-								inlineSurvey={!onSuccess}
+								inlineSurvey={inlineSurvey && !onSuccess}
 								onSuccess={onSuccess ? onSuccess : handleOnSuccess}
 								actionLabel={actionLabel}
 								formId={formId}

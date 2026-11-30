@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { SignupSurvey } from '@/components/cta/signup-survey'
 import { TYPE } from '@/components/landing/type'
 import { CheckCircle } from 'lucide-react'
@@ -26,9 +27,11 @@ import { cn } from '@coursebuilder/ui/utils/cn'
  */
 export function ListNewsletterForm({
 	knownIdentity = false,
+	inlineSurvey = false,
 }: {
 	/** Server-resolved: offer one click instead of an email form. */
 	knownIdentity?: boolean
+	inlineSurvey?: boolean
 }) {
 	const [oneClickResult, setOneClickResult] = React.useState<
 		'joined' | 'confirmation-required' | null
@@ -36,8 +39,13 @@ export function ListNewsletterForm({
 	const [requiresIdentityForm, setRequiresIdentityForm] = React.useState(false)
 	const [surveyToken, setSurveyToken] = React.useState<string>()
 
-	if (surveyToken) return <SignupSurvey token={surveyToken} />
 	if (oneClickResult) {
+		const confirmation =
+			oneClickResult === 'joined'
+				? 'You’re on the list.'
+				: NEWSLETTER_CONFIRMATION_COPY
+		if (surveyToken)
+			return <SignupSurvey token={surveyToken} confirmation={confirmation} />
 		return (
 			<p
 				className={cn(
@@ -46,9 +54,7 @@ export function ListNewsletterForm({
 				)}
 			>
 				<CheckCircle aria-hidden className="text-primary size-4 flex-none" />
-				{oneClickResult === 'joined'
-					? 'You’re on the list.'
-					: 'Check your inbox to confirm.'}
+				{confirmation}
 			</p>
 		)
 	}
@@ -57,7 +63,7 @@ export function ListNewsletterForm({
 		<div className="flex w-full max-w-[460px] flex-col gap-3">
 			{knownIdentity && !requiresIdentityForm ? (
 				<ConversionIntentButton
-					inlineSurvey
+					inlineSurvey={inlineSurvey}
 					intent={{ kind: 'newsletter' }}
 					surface="list-closing"
 					label="Subscribe"
@@ -75,7 +81,7 @@ export function ListNewsletterForm({
 					intent={{ kind: 'newsletter' }}
 					surface="list-closing"
 					actionLabel="Subscribe"
-					inlineSurvey
+					inlineSurvey={inlineSurvey}
 					className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_input]:border-border [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-3 desk:grid-cols-2 [&_button]:col-span-full [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-4 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:hidden"
 				/>
 			)}

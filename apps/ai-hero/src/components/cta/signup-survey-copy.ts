@@ -3,8 +3,6 @@ import type { z } from 'zod'
 import type { signupSurveyRole } from '@/lib/signup-survey/contract'
 
 export const SIGNUP_SURVEY_COPY = {
-	confirm:
-		"New here? Check your inbox to confirm. Already subscribed? You're all set.",
 	progress: {
 		1: 'Question 1 of 3',
 		2: 'Question 2 of 3',

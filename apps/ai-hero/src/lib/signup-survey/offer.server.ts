@@ -1,5 +1,6 @@
 import { after, NextResponse } from 'next/server'
 import { env } from '@/env.mjs'
+import { emailEquivalenceKey } from '@/lib/subscriber-marketing/contact-email-equivalence'
 import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
 
@@ -30,8 +31,9 @@ export async function prepareSignupSurvey(
 	grantContact: () => OfferIdentity | undefined,
 ) {
 	const secret = env.NEXTAUTH_SECRET
-	if (!secret || !(await signupSurveyEnabled())) return
+	if (!secret) return
 	try {
+		if (!(await signupSurveyEnabled())) return
 		const identity = grantContact()
 		if (!identity) return
 		const { token, proof, cookieName, sessionId } = issueSignupSurveyToken(
@@ -88,11 +90,17 @@ export async function withSignupSurvey(
 	const result = new NextResponse(response.body, response)
 	result.headers.set(SIGNUP_SURVEY_HEADER, offer.token)
 	result.headers.set('Cache-Control', 'no-store')
-	result.cookies.set(offer.cookie)
+	// Append verbatim: cookie-map mutation can collapse same-name cookies on
+	// different paths and reserialize unrelated signup cookies.
+	const { name, value, maxAge, path, secure } = offer.cookie
+	result.headers.append(
+		'Set-Cookie',
+		`${name}=${value}; Max-Age=${maxAge}; Path=${path}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`,
+	)
 	return result
 }
 
-async function resolveSignupSurveyKitContact(subscriber: KitSubscriber) {
+export async function resolveSignupSurveyKitContact(subscriber: KitSubscriber) {
 	const [
 		{ db },
 		{ DrizzleCaptureMarketingRepository },
@@ -106,9 +114,25 @@ async function resolveSignupSurveyKitContact(subscriber: KitSubscriber) {
 	])
 	const externalId = String(subscriber.id)
 	const now = new Date().toISOString()
+	const repository = new DrizzleCaptureMarketingRepository(db)
+	// Use the same provider identity as DOI intake. Don't merge arbitrary
+	// duplicate email rows or reassign an existing Kit identity.
+	if (!(await repository.findProviderIdentity('kit', externalId))) {
+		const doiIdentity = await repository.findProviderIdentity(
+			'ai-hero',
+			`doi-email:${emailEquivalenceKey(subscriber.email_address)}`,
+		)
+		if (doiIdentity) {
+			const existing = await repository.findContactById(doiIdentity.contactId)
+			// Reuse for this grant without joining or mutating provider identities.
+			return sameKitEmail(existing?.email, subscriber.email_address)
+				? existing?.id
+				: undefined
+		}
+	}
 	// The helper consumes identity evidence only. No ContactEvent is emitted.
 	const { contact } = await resolveOrCreateCaptureIdentity({
-		repository: new DrizzleCaptureMarketingRepository(db),
+		repository,
 		now,
 		creationOptions: { suppressBirthDelivery: true },
 		event: normalizeContactEvent({
@@ -123,10 +147,9 @@ async function resolveSignupSurveyKitContact(subscriber: KitSubscriber) {
 			privacyLevel: 'internal',
 		}),
 	})
-	if (
-		contact.email?.trim().toLowerCase() ===
-		subscriber.email_address.trim().toLowerCase()
-	) {
-		return contact.id
-	}
+	if (sameKitEmail(contact.email, subscriber.email_address)) return contact.id
+}
+
+function sameKitEmail(stored: string | null | undefined, accepted: string) {
+	return stored?.trim().toLowerCase() === accepted.trim().toLowerCase()
 }

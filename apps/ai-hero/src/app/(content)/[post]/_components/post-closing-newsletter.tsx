@@ -16,10 +16,12 @@ import { useSession } from 'next-auth/react'
 export function PostClosingNewsletter({
 	postSlug,
 	subscriberCount,
+	inlineSurvey = false,
 }: {
 	postSlug: string
 	/** Server-rendered `<SubscriberCount />`, passed through to the cell. */
 	subscriberCount: ReactNode
+	inlineSurvey?: boolean
 }) {
 	const { subscriber, isResolved } = useCtaGate()
 	const { data: session, status: sessionStatus } = useSession()
@@ -32,6 +34,7 @@ export function PostClosingNewsletter({
 
 	return (
 		<PostNewsletterCell
+			inlineSurvey={inlineSurvey}
 			subscriberCount={subscriberCount}
 			trackParams={{ post: postSlug, location: 'post' }}
 			knownIdentity={

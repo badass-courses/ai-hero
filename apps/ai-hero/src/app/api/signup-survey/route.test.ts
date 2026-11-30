@@ -174,6 +174,7 @@ describe('signup survey endpoint', () => {
 		const kit = issueSignupSurveyToken({ secret, source: 'kit' })
 		const answer = { action: 'answered', step: 2, text: 'synthetic' }
 		expect((await send(kit, answer)).status).toBe(425)
+		expect(mocks.admit).not.toHaveBeenCalled()
 		expect(mocks.save).not.toHaveBeenCalled()
 		mocks.identity.mockResolvedValue('local-kit-contact')
 		expect((await send(kit, answer)).status).toBe(204)
@@ -182,6 +183,13 @@ describe('signup survey endpoint', () => {
 			'local-kit-contact',
 			answer,
 		)
+	})
+
+	it('returns retryable 503 for unknown flag state without writing', async () => {
+		mocks.enabled.mockRejectedValueOnce(new Error('redis unavailable'))
+		expect((await send(grant())).status).toBe(503)
+		expect(mocks.admit).not.toHaveBeenCalled()
+		expect(mocks.save).not.toHaveBeenCalled()
 	})
 
 	it('redacts the write error and leaves the client free to retry or skip', async () => {

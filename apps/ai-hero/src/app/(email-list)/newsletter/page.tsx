@@ -5,6 +5,7 @@ import { CompanyLogoGrid } from '@/components/landing/company-logo-grid'
 import { HeroShader } from '@/components/landing/hero-shader'
 import LayoutClient from '@/components/layout-client'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/enabled.server'
 import { PrimaryNewsletterTitle } from '@/components/subscriber-count'
 
 const newsletterThumbnail =
@@ -68,6 +69,7 @@ export default async function NewsletterPage() {
 				</div>
 				<div className="relative z-10 flex flex-1 items-center justify-center">
 					<PrimaryNewsletterCta
+						inlineSurvey={await signupSurveyAvailableOnServer()}
 						title={<PrimaryNewsletterTitle />}
 						titleElement="h1"
 						// The one place that keeps the confirmation. Everywhere else the

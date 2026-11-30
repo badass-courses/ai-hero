@@ -1,4 +1,5 @@
 import { Suspense } from 'react'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/enabled.server'
 import { type Metadata, type ResolvingMetadata } from 'next'
 import { unstable_cache } from 'next/cache'
 import Link from 'next/link'
@@ -311,23 +312,23 @@ export default async function PostPage(props: {
 						    body, newsletter, next-up all intact); these are the only
 						    skill-specific additions, appended below the body. */}
 						{isSkillPost && (
-						<SkillExtras
-							post={post}
-							// Same rule the closing newsletter follows below: when the
-							// body already carried the course ask, this band does not
-							// repeat it.
-							//
-							// "Carried", not "was configured to carry". `PostBody` returns
-							// null for a post with no body, taking the CTA with it, so a
-							// bodyless skill post would suppress this cell against an ask
-							// that never rendered and offer the course nowhere at all.
-							// Dropping a duplicate is the point; dropping the last one is
-							// not.
-							showFreeLesson={
-								resolvedCta.kind !== 'course' || !post.fields?.body
-							}
-						/>
-					)}
+							<SkillExtras
+								post={post}
+								// Same rule the closing newsletter follows below: when the
+								// body already carried the course ask, this band does not
+								// repeat it.
+								//
+								// "Carried", not "was configured to carry". `PostBody` returns
+								// null for a post with no body, taking the CTA with it, so a
+								// bodyless skill post would suppress this cell against an ask
+								// that never rendered and offer the course nowhere at all.
+								// Dropping a duplicate is the point; dropping the last one is
+								// not.
+								showFreeLesson={
+									resolvedCta.kind !== 'course' || !post.fields?.body
+								}
+							/>
+						)}
 						{/* {listSlugFromParam && (
 									<PostProgressToggle
 										className="flex w-full items-center justify-center"
@@ -385,9 +386,7 @@ export default async function PostPage(props: {
 								// normally carries the write is absent or behind the reader.
 								// A post that merely hangs off a list gets no tick for
 								// leaving — same distinction `isListFinale` draws above.
-								completesResourceId={
-									isPositionedInList ? post.id : undefined
-								}
+								completesResourceId={isPositionedInList ? post.id : undefined}
 								newsletter={
 									// The body already ended on an email ask when the post
 									// declares the course, so the closing grid drops its own
@@ -397,6 +396,7 @@ export default async function PostPage(props: {
 									resolvedCta.kind === 'course' ? null : (
 										<Suspense fallback={<PostNewsletterCellSkeleton />}>
 											<PostClosingNewsletter
+												inlineSurvey={await signupSurveyAvailableOnServer()}
 												postSlug={post.fields.slug}
 												subscriberCount={<SubscriberCount />}
 											/>
@@ -787,7 +787,9 @@ async function PostHead({
 					{(position || metaLine) && (
 						<div className="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1">
 							{position && (
-								<span className={cn(TYPE.badge, BADGE_OUTLINE, 'inline-flex w-fit')}>
+								<span
+									className={cn(TYPE.badge, BADGE_OUTLINE, 'inline-flex w-fit')}
+								>
 									{position}
 								</span>
 							)}

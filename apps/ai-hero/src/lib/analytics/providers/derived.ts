@@ -1,4 +1,5 @@
 import { db } from '@/db'
+import { excludeUnverifiedSignupResponses } from '@/lib/signup-survey/answer-visibility.server'
 import {
 	contentResource,
 	contentResourceResource,
@@ -230,10 +231,10 @@ export async function getSurveyRevenueCorrelation(
 
 	// 6. Baseline conversion rate (non-respondent users)
 	const [totalUsersResult] = await db
-			.select({ count: count() })
-			.from(users)
-			// Synthetic test principals (#36T) are not users of the product.
-			.where(notLike(users.id, SYNTHETIC_PRINCIPAL_ID_LIKE))
+		.select({ count: count() })
+		.from(users)
+		// Synthetic test principals (#36T) are not users of the product.
+		.where(notLike(users.id, SYNTHETIC_PRINCIPAL_ID_LIKE))
 	const totalUserCount = totalUsersResult?.count ?? 0
 	const nonRespondentCount = totalUserCount - totalRespondents
 
@@ -474,6 +475,9 @@ export async function getProductSurveyRevenueCorrelation(
 ): Promise<ProductSurveyRevenueCorrelation> {
 	const since = rangeToDate(range)
 	const responseConditions = []
+	// Inline signup responses have no verified owner. Never use them for
+	// respondent, product or revenue attribution, even on an explicit filter.
+	responseConditions.push(excludeUnverifiedSignupResponses())
 	if (since) responseConditions.push(gte(questionResponse.createdAt, since))
 	if (filters.surveyId)
 		responseConditions.push(eq(questionResponse.surveyId, filters.surveyId))

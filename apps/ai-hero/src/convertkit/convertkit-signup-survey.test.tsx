@@ -7,6 +7,7 @@ import {
 	SIGNUP_SURVEY_HEADER,
 	SIGNUP_SURVEY_PATH,
 } from '@/lib/signup-survey/contract'
+import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { SIGNUP_SURVEY_COPY as copy } from '@/components/cta/signup-survey-copy'
 
 const mocks = vi.hoisted(() => ({ post: vi.fn(), fetch: vi.fn() }))
@@ -80,14 +81,12 @@ function requests(action: string) {
 
 describe('the email form and its inline survey', () => {
 	it('keeps the existing successful form and callback when the server offers no survey', async () => {
-		// Leave the advisory GET unresolved: signup must not wait or send the header.
-		mocks.fetch.mockReturnValueOnce(new Promise(() => {}))
 		mocks.post.mockResolvedValue({ data: subscriber })
 		const onSuccess = vi.fn()
 		await act(async () =>
 			root.render(
 				<SubscribeToConvertkitForm
-					inlineSurvey
+					inlineSurvey={false}
 					onSuccess={onSuccess}
 					successMessage="Old success"
 				/>,
@@ -96,10 +95,10 @@ describe('the email form and its inline survey', () => {
 		await submit()
 		expect(container.textContent).toContain('Old success')
 		expect(container.querySelector('input[type=email]')).not.toBeNull()
-		expect(container.textContent).not.toContain(copy.confirm)
+		expect(container.textContent).not.toContain(NEWSLETTER_CONFIRMATION_COPY)
 		expect(onSuccess).toHaveBeenCalledTimes(1)
 		expect(onSuccess).toHaveBeenCalledWith(subscriber, subscriber.email_address)
-		expect(mocks.fetch).toHaveBeenCalledTimes(1)
+		expect(mocks.fetch).not.toHaveBeenCalled()
 		expect(mocks.post).toHaveBeenCalledWith(expect.any(String), {
 			email: subscriber.email_address,
 			name: '',
@@ -127,7 +126,7 @@ describe('the email form and its inline survey', () => {
 			true,
 		)
 		expect(container.querySelector('input[type=email]')).toBeNull()
-		expect(container.textContent).toContain(copy.confirm)
+		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 		expect(container.textContent).toContain(copy.questions[1])
 		await act(async () => {
 			const option = button(copy.roles.team_workflows)
@@ -142,7 +141,7 @@ describe('the email form and its inline survey', () => {
 		await input(field, 'A synthetic answer')
 		await act(async () => button(copy.finish).click())
 		expect(container.textContent).toContain(copy.thanks)
-		expect(container.textContent).toContain(copy.confirm)
+		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 		expect(requests('shown').map(({ step }) => step)).toEqual([1, 2, 3])
 		expect(requests('skipped')).toEqual([{ action: 'skipped', step: 2 }])
 		expect(requests('answered')).toEqual([
@@ -157,6 +156,55 @@ describe('the email form and its inline survey', () => {
 				}),
 			}),
 		)
+	})
+
+	it('keeps retrying a 425 until a slow Kit identity becomes ready', async () => {
+		mocks.post.mockResolvedValue({
+			data: subscriber,
+			headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+		})
+		await act(async () =>
+			root.render(<SubscribeToConvertkitForm inlineSurvey />),
+		)
+		await submit()
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+		try {
+			const readyAt = Date.now() + 14_000
+			mocks.fetch.mockImplementation(
+				async () =>
+					new Response(null, { status: Date.now() >= readyAt ? 204 : 425 }),
+			)
+			await act(async () => button(copy.roles.team_workflows).click())
+			await act(async () => vi.advanceTimersByTimeAsync(15_000))
+			expect(container.textContent).toContain(copy.questions[2])
+			expect(requests('answered')).toHaveLength(7)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('saves answers when AbortSignal.timeout is not available', async () => {
+		const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout')
+		Object.defineProperty(AbortSignal, 'timeout', {
+			configurable: true,
+			value: undefined,
+		})
+		try {
+			mocks.post.mockResolvedValue({
+				data: subscriber,
+				headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+			})
+			await act(async () =>
+				root.render(<SubscribeToConvertkitForm inlineSurvey />),
+			)
+			await submit()
+			await act(async () => button(copy.roles.team_workflows).click())
+			expect(container.textContent).toContain(copy.questions[2])
+			expect(mocks.fetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
+		} finally {
+			if (descriptor) Object.defineProperty(AbortSignal, 'timeout', descriptor)
+			else Reflect.deleteProperty(AbortSignal, 'timeout')
+		}
 	})
 
 	it('keeps confirmation visible while a write is pending, after failure, and after skipping the whole survey', async () => {
@@ -175,16 +223,16 @@ describe('the email form and its inline survey', () => {
 		const failedSave = Promise.withResolvers<Response>()
 		mocks.fetch.mockReturnValueOnce(failedSave.promise)
 		await act(async () => button(copy.next).click())
-		expect(container.textContent).toContain(copy.confirm)
+		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 		await act(async () =>
 			failedSave.resolve(new Response(null, { status: 503 })),
 		)
 		expect(container.querySelector('[role=alert]')?.textContent).toBe(
 			copy.saveFailed,
 		)
-		expect(container.textContent).toContain(copy.confirm)
+		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 		await act(async () => button(copy.skipAll).click())
-		expect(container.textContent).toContain(copy.confirm)
+		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 		expect(container.textContent).not.toContain(copy.questions[2])
 		expect(requests('dismissed')).toEqual([{ action: 'dismissed', step: 1 }])
 	})

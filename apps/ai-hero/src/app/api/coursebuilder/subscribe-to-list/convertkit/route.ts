@@ -25,9 +25,7 @@ import {
 	withSignupSurvey,
 } from '@/lib/signup-survey/offer.server'
 import { guardSubscribe } from '@/lib/subscribe-bot-defense.server'
-import {
-	pendingSubscribeResponse,
-} from '@/lib/pending-subscribe-response'
+import { pendingSubscribeResponse } from '@/lib/pending-subscribe-response'
 import {
 	reconcileAiHeroEmailOptInWithKit,
 	routeReturningUnsubscriberWithKit,
@@ -67,7 +65,9 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 	// Read the request body before passing to coursebuilder
 	const body = await req.json()
 	const email = body.email
-	const wantsSurvey = req.headers.get(SIGNUP_SURVEY_HEADER) === '1' && isPlainNewsletterAsk(body.fields)
+	const wantsSurvey =
+		req.headers.get(SIGNUP_SURVEY_HEADER) === '1' &&
+		isPlainNewsletterAsk(body.fields)
 	const rejection = await guardSubscribe(body, req.headers)
 	if (rejection) return rejection
 	if (waitlistOffKitEnabled()) return await offKitSignup(req, body, wantsSurvey)
@@ -433,12 +433,11 @@ async function returningUnsubscriberSignup(
 			),
 			entry: 'form' as const,
 		}
-		const result =
-			wantsSurvey
-				? await routeReturningUnsubscriberWithKit(args, (id) => {
-						contactId = id
-					})
-				: await routeReturningUnsubscriberWithKit(args)
+		const result = wantsSurvey
+			? await routeReturningUnsubscriberWithKit(args, (id) => {
+					contactId = id
+				})
+			: await routeReturningUnsubscriberWithKit(args)
 		if (result.status === 'not-unsubscribed') return {}
 		// Consent lookup unreadable: carry on with the sign-up, but never untag.
 		if (result.status === 'lookup-failed') return { lookupFailed: true }
@@ -447,11 +446,7 @@ async function returningUnsubscriberSignup(
 			if (!wantsSurvey || !contactId || !formId) return { response }
 			const identity = { contactId, formId, source: 'drovr' as const }
 			return {
-				response: await withSignupSurvey(
-					req,
-					response,
-					() => identity,
-				),
+				response: await withSignupSurvey(req, response, () => identity),
 			}
 		}
 		if (result.status === 'blocked') {
