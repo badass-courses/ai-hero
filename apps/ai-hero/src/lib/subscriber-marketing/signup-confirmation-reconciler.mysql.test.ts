@@ -307,8 +307,18 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			read: reads,
 			now: () => Date.parse(observedAt),
 		}
-		await observeDrovrSignupConfirmations(input)
-		await observeDrovrSignupConfirmations(input)
+		const firstPoll = await observeDrovrSignupConfirmations(input)
+		expect(firstPoll.counts).toMatchObject({
+			confirmed: 2,
+			confirmedProviderDated: 1,
+			confirmedProxyDated: 1,
+		})
+		const replay = await observeDrovrSignupConfirmations(input)
+		expect(replay.counts).toMatchObject({
+			confirmed: 0,
+			confirmedProviderDated: 0,
+			confirmedProxyDated: 0,
+		})
 		expect(reads.mock.calls.map(([id]) => id).sort()).toEqual([
 			'contact-1',
 			'contact-2',
@@ -790,7 +800,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		expect(read.mock.calls.flat()).toEqual([broken, broken, stopped, allowed])
 	})
 
-	it('recovers a real duplicate insert and continues past a failed event and missing identity or contact', async () => {
+	it('holds the exact row through sustained database write failures and recovers real duplicate inserts', async () => {
 		const { observeDrovrSignupConfirmations } =
 			await import('./drovr-signup-confirmation-metrics.server')
 		const { DrizzleCaptureMarketingRepository } =
@@ -822,45 +832,80 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		)
 		const onSubjectError = vi.fn()
 		const key = `ai-hero:skills-newsletter.confirmed:${duplicate}`
+		const read = vi.fn(async (contactId: string) => {
+			if (contactId === duplicate) {
+				await repository.createContactEvent({
+					...normalizeContactEvent({
+						provider: 'ai-hero',
+						providerEventId: 'concurrent-confirm',
+						eventType: 'skills-newsletter.confirmed',
+						occurredAt: '2026-11-27T00:15:00Z',
+						message: '',
+					}),
+					contactId,
+					providerIdentityId: 'identity-race-1',
+					semanticIdempotencyKey: key,
+				})
+			}
+			return confirmedListState(contactId)
+		})
+		const input = {
+			database,
+			to: metricsTo,
+			tier: 'recent' as const,
+			onSubjectError,
+			read,
+		}
 		try {
-			const result = await observeDrovrSignupConfirmations({
-				database,
-				to: metricsTo,
-				tier: 'recent',
-				onSubjectError,
-				read: async (contactId) => {
-					if (contactId === duplicate) {
-						await repository.createContactEvent({
-							...normalizeContactEvent({
-								provider: 'ai-hero',
-								providerEventId: 'concurrent-confirm',
-								eventType: 'skills-newsletter.confirmed',
-								occurredAt: '2026-11-27T00:15:00Z',
-								message: '',
-							}),
-							contactId,
-							providerIdentityId: 'identity-race-1',
-							semanticIdempotencyKey: key,
-						})
-					}
-					return confirmedListState(contactId)
+			const first = await observeDrovrSignupConfirmations(input)
+			expect(first).toMatchObject({
+				refusal: {},
+				counts: {
+					confirmed: 1,
+					failed: 1,
+					unavailable: 2,
+					unavailableBeforeRead: 2,
 				},
+				unavailableByReason: { 'no-identity': 2 },
 			})
-			expect(result.counts).toMatchObject({
-				confirmed: 1,
-				duplicates: 1,
-				failed: 1,
-				unavailable: 2,
-				unavailableBeforeRead: 2,
+			expect(first.cursor?.sweep).toMatchObject({
+				after: { requestedAt: '2026-11-27T03:00:00.000Z' },
+				blocked: { requestedAt: '2026-11-27T02:00:00.000Z' },
 			})
-			expect(result.unavailableByReason).toEqual({ 'no-identity': 2 })
-			expect(lookup).toHaveBeenCalledWith(key)
-			expect(onSubjectError.mock.calls).toEqual([
+			for (let remaining = 2; remaining > 0; remaining--) {
+				const retry = await observeDrovrSignupConfirmations({
+					...input,
+					cursor: first.cursor,
+				})
+				expect(retry).toMatchObject({
+					refusal: {},
+					counts: { read: 1, confirmed: 0, failed: 1 },
+				})
+				expect(retry.cursor).toEqual(first.cursor)
+			}
+			expect(read.mock.calls.flat()).toEqual([valid, broken, broken, broken])
+			expect(onSubjectError.mock.calls.slice(0, 2)).toEqual([
 				[{ contactId: missingIdentity, reason: 'no-identity' }],
 				[{ contactId: missingContact, reason: 'no-identity' }],
-				[{ contactId: broken, reason: 'event-write-failed' }],
-				[{ contactId: duplicate, reason: 'confirmation-already-recorded' }],
 			])
+			await pool.query('DROP TRIGGER tally_confirm_failure')
+			const recovered = await observeDrovrSignupConfirmations({
+				...input,
+				cursor: first.cursor,
+			})
+			expect(recovered).toMatchObject({
+				refusal: null,
+				counts: { confirmed: 1, duplicates: 1 },
+			})
+			expect(read.mock.calls.flat()).toEqual([
+				valid,
+				broken,
+				broken,
+				broken,
+				broken,
+				duplicate,
+			])
+			expect(lookup).toHaveBeenCalledWith(key)
 			await expect(
 				repository.findContactEventBySemanticKey(key),
 			).resolves.toMatchObject({ providerEventId: 'concurrent-confirm' })
@@ -871,7 +916,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			).resolves.not.toBeNull()
 		} finally {
 			lookup.mockRestore()
-			await pool.query('DROP TRIGGER tally_confirm_failure')
+			await pool.query('DROP TRIGGER IF EXISTS tally_confirm_failure')
 		}
 	})
 

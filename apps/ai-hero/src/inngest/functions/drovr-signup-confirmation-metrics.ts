@@ -30,6 +30,14 @@ import {
 import { redis } from '@/server/redis-client'
 import { SKILLS_CONFIRMATION_POLL_CRON } from './skills-newsletter-confirmation-reconciler'
 
+// Prefix the raw Redis members on the way out so the REST SDK cannot
+// reinterpret malformed JSON members. ZREM needs the exact stored bytes.
+const READ_DUE_RECHECKS = `
+local rows = redis.call('ZRANGE', KEYS[1], 0, ARGV[1], 'BYSCORE', 'LIMIT', 0, ARGV[2])
+for i, row in ipairs(rows) do rows[i] = 'raw:' .. row end
+return rows
+`
+
 function sumCounts<T extends string>(
 	a: Partial<Record<T, number>>,
 	b: Partial<Record<T, number>>,
@@ -121,27 +129,34 @@ export const drovrSignupConfirmationMetrics = inngest.createFunction(
 						tier,
 						...failure,
 					})
-			const due = await redis.zrange<string[]>(
-				DROVR_CONFIRMATION_RECHECK_KEY,
-				0,
-				now,
-				{
-					byScore: true,
-					offset: 0,
-					count: RECHECK_READ_CAP,
-				},
+			const due = await redis.eval<[number, number], string[]>(
+				READ_DUE_RECHECKS,
+				[DROVR_CONFIRMATION_RECHECK_KEY],
+				[now, RECHECK_READ_CAP],
 			)
+			const invalidMembers: string[] = []
 			const rechecks = due.flatMap((member) => {
-				const separator = member.indexOf('|')
-				const position = confirmationPositionSchema.safeParse({
-					requestedAt: member.slice(0, separator),
-					id: member.slice(separator + 1),
-				})
-				const complete = async () => {
-					await redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, member)
+				const encoded = member.slice('raw:'.length)
+				const separator = encoded.indexOf('|')
+				const position = confirmationPositionSchema.safeParse(
+					separator < 0
+						? null
+						: {
+								requestedAt: encoded.slice(0, separator),
+								id: encoded.slice(separator + 1),
+							},
+				)
+				if (!position.success) {
+					invalidMembers.push(encoded)
+					return []
 				}
-				return position.success ? [{ position: position.data, complete }] : []
+				const complete = async () => {
+					await redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, encoded)
+				}
+				return [{ position: position.data, complete }]
 			})
+			if (invalidMembers.length > 0)
+				await redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, ...invalidMembers)
 			const recent = await observeDrovrSignupConfirmations({
 				rechecks,
 				onUnconfirmed: async ({ requestedAt, id }) => {

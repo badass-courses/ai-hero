@@ -1,4 +1,3 @@
-import { Redis } from '@upstash/redis'
 import {
 	confirmationCoverage,
 	confirmationHold,
@@ -7,8 +6,6 @@ import {
 	DROVR_CONFIRMATION_COVERAGE_KEY,
 	DROVR_CONFIRMATION_HOLD_KEY,
 } from './drovr-confirmation-poll-state'
-
-let coverageReader: Redis | undefined
 
 /** A Redis incident must not turn a metrics read into an error or imply completeness. */
 export async function readConfirmationCoverage(end: Date) {
@@ -23,11 +20,8 @@ export async function readConfirmationCoverage(end: Date) {
 		})
 	let metadata: unknown[]
 	try {
-		coverageReader ??= Redis.fromEnv({
-			signal: () => AbortSignal.timeout(750),
-			retry: false,
-		})
-		metadata = await coverageReader.mget<unknown[]>(
+		const { redis } = await import('@/server/redis-client')
+		metadata = await redis.mget<unknown[]>(
 			DROVR_CONFIRMATION_COVERAGE_KEY,
 			DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
 			DROVR_CONFIRMATION_HOLD_KEY,

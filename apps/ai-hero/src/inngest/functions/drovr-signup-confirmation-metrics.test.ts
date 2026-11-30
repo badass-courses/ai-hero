@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
 	confirmationQuarterKey,
@@ -19,7 +20,7 @@ const { createFunction, observe, redis } = vi.hoisted(() => ({
 		mget: vi.fn(),
 		set: vi.fn(),
 		del: vi.fn(),
-		zrange: vi.fn(),
+		eval: vi.fn(),
 		zadd: vi.fn(),
 		zrem: vi.fn(),
 	},
@@ -59,6 +60,8 @@ const receipt = (
 		selected: 0,
 		read: 0,
 		confirmed: 0,
+		confirmedProviderDated: 0,
+		confirmedProxyDated: 0,
 		duplicates: 0,
 		failed: 0,
 		unavailable: 0,
@@ -80,7 +83,7 @@ beforeEach(() => {
 	now = Date.parse('2026-11-29T08:02:00Z')
 	vi.spyOn(Date, 'now').mockImplementation(() => now)
 	vi.stubEnv('AIH_DROVR_CONFIRMATION_METRICS_ENABLED', 'true')
-	redis.zrange.mockResolvedValue([])
+	redis.eval.mockResolvedValue([])
 	vi.stubEnv('DROVR_API_BASE_URL', 'https://drovr.example.test')
 	vi.stubEnv('DROVR_API_KEY_ORG_AIHERO', 'tenant-test-key')
 	observe.mockResolvedValue(receipt())
@@ -146,7 +149,7 @@ it('persists a deduplicated 24-hour recheck, loads at most ten due, and removes 
 	)
 	await expect(redis.zrem).not.toHaveBeenCalled()
 	now = dueAt + 60_000
-	redis.zrange.mockResolvedValueOnce([member])
+	redis.eval.mockResolvedValueOnce([`raw:${member}`])
 	observe.mockImplementationOnce(async ({ rechecks, maxReads }) => {
 		expect(maxReads).toBe(40)
 		expect(
@@ -156,11 +159,10 @@ it('persists a deduplicated 24-hour recheck, loads at most ten due, and removes 
 		return receipt({ read: 1 })
 	})
 	await run()
-	expect(redis.zrange).toHaveBeenLastCalledWith(
-		DROVR_CONFIRMATION_RECHECK_KEY,
-		0,
-		now,
-		{ byScore: true, offset: 0, count: 10 },
+	expect(redis.eval).toHaveBeenLastCalledWith(
+		expect.stringContaining("'BYSCORE', 'LIMIT', 0, ARGV[2]"),
+		[DROVR_CONFIRMATION_RECHECK_KEY],
+		[now, 10],
 	)
 	expect(redis.zrem).toHaveBeenCalledWith(
 		DROVR_CONFIRMATION_RECHECK_KEY,
@@ -168,31 +170,90 @@ it('persists a deduplicated 24-hour recheck, loads at most ten due, and removes 
 	)
 })
 
-it('holds both lanes through a sustained outage and retries the saved cursor after each hold', async () => {
-	const cursor = {
-		sweep: {
-			after: null,
-			blocked: { id: 'ce-2', requestedAt: '2026-11-29T08:00:00.000Z' },
-		},
-	}
-	for (const reason of ['transport', 'timeout', 'invalid-body']) {
-		const prior = data.get(DROVR_CONFIRMATION_HOLD_KEY) as
-			| { failures: number }
-			| undefined
-		observe.mockImplementationOnce(async (input) => {
-			expect(input.cursor).toEqual(prior ? cursor : null)
-			await input.onPage(cursor)
-			return receipt({ read: 1, unavailable: 1 }, {}, { [reason]: 1 })
-		})
-		const failures = (prior?.failures ?? 0) + 1
-		const retryAt = now + QUARTER_MS * 2 ** (failures - 1)
-		await run()
-		expect(data.get(DROVR_CONFIRMATION_HOLD_KEY)).toEqual({ retryAt, failures })
-		await expect(run()).resolves.toEqual({ status: 'backoff', retryAt })
-		now = retryAt
-	}
-	expect(observe).toHaveBeenCalledTimes(3)
+it('ZREMs schema-invalid recheck members verbatim before running the good ones', async () => {
+	const invalid = ['garbage', ' { "oops": 1 } ', '2026-11-28T08:00:00.000Z|']
+	const requestedAt = '2026-11-28T08:00:00.000Z'
+	redis.eval.mockResolvedValueOnce(
+		[...invalid, `${requestedAt}|good`].map((member) => `raw:${member}`),
+	)
+	observe.mockImplementationOnce(async ({ rechecks }) => {
+		expect(redis.zrem).toHaveBeenCalledWith(
+			DROVR_CONFIRMATION_RECHECK_KEY,
+			...invalid,
+		)
+		expect(
+			rechecks.map(({ position }: { position: unknown }) => position),
+		).toEqual([{ requestedAt, id: 'good' }])
+		return receipt()
+	})
+	await run()
 })
+
+it('sums new provider-dated and proxy-dated writes separately in the poll log', async () => {
+	observe.mockResolvedValueOnce(
+		receipt({
+			read: 2,
+			confirmed: 2,
+			confirmedProviderDated: 1,
+			confirmedProxyDated: 1,
+		}),
+	)
+	observe.mockResolvedValueOnce(
+		receipt({ read: 1, confirmed: 1, confirmedProxyDated: 1 }),
+	)
+	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+	await run(logger)
+	expect(logger.info).toHaveBeenCalledWith(
+		'subscriber_funnel.drovr_signup_metrics_observed',
+		expect.objectContaining({
+			counts: expect.objectContaining({
+				confirmed: 3,
+				confirmedProviderDated: 1,
+				confirmedProxyDated: 2,
+			}),
+		}),
+	)
+})
+
+it.each([
+	['provider', ['transport', 'timeout', 'invalid-body']],
+	[
+		'database',
+		['event-write-failed', 'event-write-failed', 'event-write-failed'],
+	],
+] as const)(
+	'holds both lanes through a sustained %s outage and retries the saved cursor after each hold',
+	async (_backend, reasons) => {
+		const cursor = {
+			sweep: {
+				after: null,
+				blocked: { id: 'ce-2', requestedAt: '2026-11-29T08:00:00.000Z' },
+			},
+		}
+		for (const reason of reasons) {
+			const prior = data.get(DROVR_CONFIRMATION_HOLD_KEY) as
+				| { failures: number }
+				| undefined
+			observe.mockImplementationOnce(async (input) => {
+				expect(input.cursor).toEqual(prior ? cursor : null)
+				await input.onPage(cursor)
+				return reason === 'event-write-failed'
+					? receipt({ read: 1, failed: 1 }, {})
+					: receipt({ read: 1, unavailable: 1 }, {}, { [reason]: 1 })
+			})
+			const failures = (prior?.failures ?? 0) + 1
+			const retryAt = now + QUARTER_MS * 2 ** (failures - 1)
+			await run()
+			expect(data.get(DROVR_CONFIRMATION_HOLD_KEY)).toEqual({
+				retryAt,
+				failures,
+			})
+			await expect(run()).resolves.toEqual({ status: 'backoff', retryAt })
+			now = retryAt
+		}
+		expect(observe).toHaveBeenCalledTimes(3)
+	},
+)
 
 it('uses one cron, with one wall-quarter claim and 50 combined reads', async () => {
 	expect(metricsTriggers).toEqual([{ cron: '2,17,32,47 * * * *' }])
@@ -334,21 +395,31 @@ it('round-trips cursor and backoff with the production Redis.fromEnv client defa
 	vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic')
 	const wire = new Map<string, string>()
 	const requests: unknown[] = []
+	// Opt in with a disposable Unix-socket Redis; never use a remote backend.
+	const socket = process.env.AIH_DISPOSABLE_REDIS_TEST_SOCKET
+	const encode = (value: unknown): unknown =>
+		Array.isArray(value)
+			? value.map(encode)
+			: typeof value === 'string'
+				? Buffer.from(value).toString('base64')
+				: value
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async (url, init) => {
 			const commands = JSON.parse(String(init.body))
 			const batched = String(url).endsWith('/pipeline')
 			expect(new Headers(init.headers).get('Upstash-Encoding')).toBe('base64')
-			const encode = (value: string | null) =>
-				value === null ? null : Buffer.from(value).toString('base64')
-			const command = ([op, key, value, ...rest]: [
-				string,
-				string,
-				string,
-				...unknown[],
-			]) => {
-				requests.push([op, key, ...rest])
+			const command = (args: [string, string, string, ...unknown[]]) => {
+				const [op, key, value, ...rest] = args
+				requests.push(args)
+				if (socket) {
+					const reply = execFileSync(
+						'redis-cli',
+						['-s', socket, '--json', ...args.map(String)],
+						{ encoding: 'utf8', timeout: 500 },
+					)
+					return { result: encode(JSON.parse(reply)) }
+				}
 				if (op === 'set') {
 					wire.set(key, value)
 					return { result: encode('OK') }
@@ -379,9 +450,53 @@ it('round-trips cursor and backoff with the production Redis.fromEnv client defa
 	expect(requests).toContainEqual([
 		'set',
 		DROVR_CONFIRMATION_HOLD_KEY,
+		JSON.stringify(hold),
 		'px',
 		60_000,
 	])
+	if (!socket) return
+
+	const key = DROVR_CONFIRMATION_RECHECK_KEY
+	const member = `${new Date(now - 86_400_000).toISOString()}|on-time`
+	const bad = ' { "invalid": true } '
+	await client.del(key)
+	try {
+		expect(
+			await client.zadd(key, { nx: true }, { score: now - 1, member }),
+		).toBe(1)
+		expect(
+			await client.zadd(key, { nx: true }, { score: now + 1, member }),
+		).toBe(0)
+		await client.zadd(
+			key,
+			{ score: now - 2, member: bad },
+			{ score: now + 1, member: 'future' },
+		)
+		expect(
+			await client.zrange(key, 0, now, { byScore: true, offset: 1, count: 1 }),
+		).toEqual([member])
+		redis.eval.mockImplementation((script, keys, args) =>
+			client.eval(script, keys, args),
+		)
+		redis.zrem.mockImplementation((key, ...members) =>
+			client.zrem(key, ...members),
+		)
+		observe.mockImplementationOnce(async ({ rechecks }) => {
+			expect(rechecks).toHaveLength(1)
+			await rechecks[0].complete()
+			return receipt({ read: 1 })
+		})
+		await run()
+		expect(redis.zrem).toHaveBeenCalledWith(key, bad)
+		expect(redis.zrem).toHaveBeenCalledWith(key, member)
+		expect(await client.zrange(key, 0, -1)).toEqual(['future'])
+	} finally {
+		await client.del(
+			key,
+			DROVR_CONFIRMATION_BACKFILL_CURSOR,
+			DROVR_CONFIRMATION_HOLD_KEY,
+		)
+	}
 })
 
 it('logs missing config before any work', async () => {

@@ -93,6 +93,8 @@ export async function observeDrovrSignupConfirmations(args: {
 		selected: 0,
 		read: 0,
 		confirmed: 0,
+		confirmedProviderDated: 0,
+		confirmedProxyDated: 0,
 		duplicates: 0,
 		unavailable: 0,
 		unavailableBeforeRead: 0,
@@ -245,6 +247,7 @@ export async function observeDrovrSignupConfirmations(args: {
 				next = passed
 				continue
 			}
+			const previous = next
 			next = passed
 			if (state.state === 'unknown') {
 				unavailable(contactId, state.unknownReason ?? 'unknown-state')
@@ -308,9 +311,15 @@ export async function observeDrovrSignupConfirmations(args: {
 				if (duplicate) {
 					counts.duplicates++
 					warn(contactId, 'confirmation-already-recorded')
-				} else counts.confirmed++
+				} else {
+					counts.confirmed++
+					if (form.confirmedAt) counts.confirmedProviderDated++
+					else counts.confirmedProxyDated++
+				}
 			} catch {
 				failed(contactId, 'event-write-failed')
+				control.refusal = {}
+				return { ...previous, blocked: passed.after }
 			}
 		}
 		return rows.length === ROW_SCAN_CAP ? next : null

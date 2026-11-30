@@ -91,6 +91,27 @@ describe('skills newsletter confirmation reconciler registration', () => {
 	})
 })
 
+it('logs legacy drovr observations when the reconciler reports them', async () => {
+	const owned = {
+		owner: 'drovr-confirm-fold-and-outbox',
+		counts: { confirmed: 2 },
+	}
+	reconcile.mockImplementationOnce(async (args) => {
+		args.onDrovrObserved?.(owned)
+		return { tier: 'recent' }
+	})
+	const logger = { info: vi.fn(), warn: vi.fn() }
+	await registered.handler({
+		event: { data: poll },
+		step: { run: async (_: string, work: () => unknown) => work() },
+		logger,
+	})
+	expect(logger.info).toHaveBeenCalledWith(
+		'subscriber_funnel.drovr_confirmations_observed',
+		owned,
+	)
+})
+
 describe('the daily tier’s leftovers are loud (row 211 round 2, option d)', () => {
 	const runWith = async (tier: 'daily' | 'recent', deferred: number) => {
 		reconcile.mockResolvedValueOnce({
