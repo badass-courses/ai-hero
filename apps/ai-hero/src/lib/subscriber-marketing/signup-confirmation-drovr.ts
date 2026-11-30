@@ -10,6 +10,17 @@ export function confirmationReconcilerOffKitEnabled(
 	return env[CONFIRM_RECONCILER_OFF_KIT_FLAG] === 'true'
 }
 
+/** Rotate through the cohort without exceeding 50 reads per poll. */
+export function drovrConfirmationPage<T>(subjects: readonly T[], runIndex: number) {
+	const cap = 50
+	if (!subjects.length) return []
+	const offset = (runIndex * cap) % subjects.length
+	const end = offset + Math.min(cap, subjects.length)
+	return subjects
+		.slice(offset, end)
+		.concat(subjects.slice(0, Math.max(0, end - subjects.length)))
+}
+
 /** Persisted intake evidence, not today's DROVR_DOI_FORMS setting. */
 export type DrovrConfirmationSubject = {
 	contactId: string
@@ -49,18 +60,10 @@ export async function reconcileDrovrConfirmations(args: {
 			at >= Date.parse(args.window.from) && at <= Date.parse(args.window.to)
 		)
 	})
-	// Bound reads without dropping older subjects: rotate every poll. The
-	// daily tier also covers requests outside the recent window.
-	const cap = 50
-	const offset = subjects.length
-		? ((args.runIndex ?? Math.floor(Date.parse(args.window.to) / 900_000)) *
-				cap) %
-			subjects.length
-		: 0
-	const selected = [
-		...subjects.slice(offset),
-		...subjects.slice(0, offset),
-	].slice(0, cap)
+	const selected = drovrConfirmationPage(
+		subjects,
+		args.runIndex ?? Math.floor(Date.parse(args.window.to) / 900_000),
+	)
 	const counts = {
 		selected: selected.length,
 		unkeyed: args.subjects.filter((row) => !row.emailKey).length,

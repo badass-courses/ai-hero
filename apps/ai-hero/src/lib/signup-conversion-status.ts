@@ -7,6 +7,7 @@ import {
 } from '@/db/schema'
 import { prepareGoogleAdsSignupConversion } from '@/lib/google-ads-signup-conversion-upload'
 import type { OptInAttribution } from '@/lib/subscriber-marketing/opt-in-attribution'
+import { SKILLS_SIGNUP_CONVERSION_EVENTS } from '@/lib/subscriber-marketing/signup-conversion-events'
 import { and, count, countDistinct, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 
 type LedgerStatus = 'processing' | 'uploaded' | 'failed' | 'validated'
@@ -43,9 +44,9 @@ export async function getLocalSignupConversionStatus(options: {
 	startAt: Date
 	endAt: Date
 	limit?: number
-}) {
+}, database: Pick<typeof db, 'select'> = db) {
 	const limit = options.limit ?? 5000
-	const rows = await db
+	const rows = await database
 		.select({
 			contactId: contact.id,
 			attribution: contactState.optInAttribution,
@@ -77,7 +78,7 @@ export async function getLocalSignupConversionStatus(options: {
 		),
 	]
 	const ledgerRows = realGclidContactIds.length
-		? await db
+		? await database
 				.select({
 					contactId: googleAdsSignupConversionUpload.contactId,
 					status: googleAdsSignupConversionUpload.status,
@@ -91,7 +92,7 @@ export async function getLocalSignupConversionStatus(options: {
 				)
 				.orderBy(desc(googleAdsSignupConversionUpload.updatedAt))
 		: []
-	const [allSource] = await db
+	const [allSource] = await database
 		.select({
 			events: count(),
 			uniqueLearners: countDistinct(contactEvent.contactId),
@@ -99,7 +100,7 @@ export async function getLocalSignupConversionStatus(options: {
 		.from(contactEvent)
 		.where(
 			and(
-				eq(contactEvent.eventType, 'skills-newsletter.subscribed'),
+				inArray(contactEvent.eventType, SKILLS_SIGNUP_CONVERSION_EVENTS),
 				gte(contactEvent.occurredAt, options.startAt),
 				sql`${contactEvent.occurredAt} < ${options.endAt}`,
 			),
@@ -119,7 +120,7 @@ export async function getLocalSignupConversionStatus(options: {
 			events: Number(allSource?.events ?? 0),
 			uniqueLearners: Number(allSource?.uniqueLearners ?? 0),
 			countTypes: {
-				events: 'skills-newsletter.subscribed ContactEvent records',
+				events: 'raw subscription and DOI confirmation ContactEvent records',
 				uniqueLearners: 'distinct ContactEvent.contactId values',
 			},
 		},

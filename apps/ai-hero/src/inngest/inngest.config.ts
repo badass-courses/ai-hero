@@ -99,6 +99,7 @@ import { shortlinkAttribution } from './functions/shortlink-attribution'
 import { signupAttribution } from './functions/signup-attribution'
 import { skillChangelogBroadcast } from './functions/skill-changelog-broadcast'
 import { skillsCourseLessonOneRecovery } from './functions/skills-course-lesson-one-recovery'
+import { drovrSignupConfirmationMetrics } from './functions/drovr-signup-confirmation-metrics'
 import { skillsNewsletterConfirmationReconciler } from './functions/skills-newsletter-confirmation-reconciler'
 import { skillsNewsletterPathEntry } from './functions/skills-newsletter-path-entry'
 import { emailCourseShadowAnswer } from './functions/email-course-shadow-answer'
@@ -235,6 +236,7 @@ const allFunctions = [
 	workshopInterestSync,
 	interestFactRecord,
 	skillsNewsletterConfirmationReconciler,
+	drovrSignupConfirmationMetrics,
 	notifyOnPostCreated,
 	generateArtwork,
 	pickVariant,

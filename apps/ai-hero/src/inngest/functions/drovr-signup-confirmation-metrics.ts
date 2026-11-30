@@ -1,0 +1,64 @@
+import { inngest } from '@/inngest/inngest.server'
+import { parseDrovrSignupDeliveryConfig } from '@/lib/subscriber-marketing/drovr-doi-signup'
+import { readDrovrListStateOutcome } from '@/lib/subscriber-marketing/drovr-list-state'
+import { observeDrovrSignupConfirmations } from '@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server'
+import { redis } from '@/server/redis-client'
+import {
+	SKILLS_CONFIRMATION_DAILY_CRON,
+	SKILLS_CONFIRMATION_POLL_CRON,
+	skillsConfirmationTierOf,
+} from './skills-newsletter-confirmation-reconciler'
+
+const BACKOFF_KEY = 'ai-hero:drovr-signup-confirmation-metrics:retry-at'
+
+export const drovrSignupConfirmationMetrics = inngest.createFunction(
+	{
+		id: 'drovr-signup-confirmation-metrics',
+		name: 'Drovr Signup Confirmation Metrics',
+		concurrency: 1,
+		// The next scheduled page retries unknowns by rotation, not by burst.
+		retries: 0,
+	},
+	[
+		{ cron: SKILLS_CONFIRMATION_POLL_CRON },
+		{ cron: SKILLS_CONFIRMATION_DAILY_CRON },
+	],
+	async ({ event, step, logger }) => {
+		const tier = skillsConfirmationTierOf(event)
+		return step.run('record-drovr-signup-confirmations', async () => {
+			const config = parseDrovrSignupDeliveryConfig({
+				DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
+				DROVR_SHADOW_INGEST_URL: process.env.DROVR_SHADOW_INGEST_URL,
+				DROVR_API_KEY_ORG_AIHERO: process.env.DROVR_API_KEY_ORG_AIHERO,
+			})
+			if (!config) {
+				logger.warn('subscriber_funnel.drovr_signup_metrics_unconfigured', {
+					tier,
+				})
+				return { status: 'unconfigured' }
+			}
+			const retryAt = await redis.get<number>(BACKOFF_KEY)
+			if (retryAt !== null && retryAt > Date.now()) {
+				logger.info('subscriber_funnel.drovr_signup_metrics_backoff', {
+					tier,
+					retryAt,
+				})
+				return { status: 'backoff', retryAt }
+			}
+			const receipt = await observeDrovrSignupConfirmations({
+				tier,
+				to: new Date(event.ts ?? Date.now()).toISOString(),
+				read: (contactId) => readDrovrListStateOutcome({ contactId }, config),
+			})
+			if (receipt.retryAt !== null && receipt.retryAt > Date.now())
+				await redis.set(BACKOFF_KEY, receipt.retryAt, {
+					px: Math.max(1, receipt.retryAt - Date.now()),
+				})
+			logger.info('subscriber_funnel.drovr_signup_metrics_observed', {
+				tier,
+				...receipt,
+			})
+			return receipt
+		})
+	},
+)

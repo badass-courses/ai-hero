@@ -74,6 +74,8 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		)
 		for (const migration of [
 			'20260504_ai_hero_subscriber_marketing_gate_a.sql',
+			'20260714_ai_hero_optin_attribution.sql',
+			'20260714_ai_hero_signup_conversion_upload.sql',
 			// The canonical email key (prod has it; the plan is its DDL).
 			'plans/20260908_contact_email_equivalence.sql',
 		])
@@ -166,18 +168,19 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		return row
 	}
 
-	async function captured(row: KitRow) {
+	async function captured(row: KitRow, subscribed = true) {
 		const contactId = `contact-${row.id}`
 		await contactRow(contactId, row.email)
 		await pool.query(
 			"INSERT INTO AI_ProviderIdentity (id, contactId, provider, externalId, evidence) VALUES (?, ?, 'kit', ?, '{}')",
 			[`identity-${row.id}`, contactId, row.id],
 		)
-		await event(
-			row,
-			'skills-newsletter.subscribed',
-			`skills-form:${SKILLS_NEWSLETTER_FORM_ID}:subscriber:${row.id}`,
-		)
+		if (subscribed)
+			await event(
+				row,
+				'skills-newsletter.subscribed',
+				`skills-form:${SKILLS_NEWSLETTER_FORM_ID}:subscriber:${row.id}`,
+			)
 		return contactId
 	}
 
@@ -247,6 +250,62 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			'value-path:ai-hero-skills-workflow',
 		)
 	}
+
+	it('records only matching drovr DOI confirmations once and counts the union in both metrics', async () => {
+		const { observeDrovrSignupConfirmations } = await import('./drovr-signup-confirmation-metrics.server')
+		const { getAdsCourseFunnelMetrics } = await import('@/lib/ads-course-metrics')
+		const { getLocalSignupConversionStatus } = await import('@/lib/signup-conversion-status')
+		const { mapDrovrShadowFact } = await import('./drovr-shadow-emitter')
+		const { DrizzleCaptureMarketingRepository } = await import('./drizzle-capture-repository')
+		vi.stubEnv('AIH_CONFIRM_RECONCILER_OFF_KIT_ENABLED', 'false')
+		const to = '2026-11-28T14:00:00.000Z'
+		for (const id of ['1', '2', '3', '4']) {
+			const row = { id, email: `learner-${id}@example.test`, addedAt: '2026-11-28T08:00:00Z' }
+			await captured(row, id === '1' || id === '4')
+			if (id !== '4') await event(row, 'skills-newsletter.doi-requested', `doi-${id}`)
+		}
+		const reads = vi.fn(async (contactId: string) => ({
+			contactId: contactId === 'contact-3' ? 'mismatched' : contactId,
+			kitSubscriberId: null,
+			tenantId: 'org-aihero' as const,
+			scope: 'all' as const,
+			state: 'confirmed' as const,
+			forms: [{
+				formId: 'skills-newsletter',
+				state: 'confirmed' as const,
+				...(contactId === 'contact-2' ? { confirmedAt: '2026-11-28T09:00:00.000Z' } : {}),
+			}],
+			stops: [],
+			unknownReason: null,
+		}))
+		const observedAt = '2026-11-28T13:55:00.000Z'
+		const input = { database, to, tier: 'recent' as const, read: reads, now: () => Date.parse(observedAt) }
+		await observeDrovrSignupConfirmations(input)
+		await observeDrovrSignupConfirmations(input)
+		expect(reads.mock.calls.map(([id]) => id).sort()).toEqual(['contact-1', 'contact-2', 'contact-3', 'contact-3'])
+		const repository = new DrizzleCaptureMarketingRepository(database)
+		const confirmed = await repository.findContactEventBySemanticKey('ai-hero:skills-newsletter.confirmed:contact-1')
+		expect(confirmed).toMatchObject({ eventType: 'skills-newsletter.confirmed', occurredAt: observedAt })
+		expect(confirmed && mapDrovrShadowFact({ kind: 'contact-event', event: confirmed })).toEqual([])
+		const [rows] = await pool.query("SELECT COUNT(*) AS count FROM AI_ContactEvent WHERE eventType = 'skills-newsletter.confirmed'")
+		expect(rows).toEqual([{ count: 2 }])
+		await expect(repository.findContactEventBySemanticKey('ai-hero:skills-newsletter.confirmed:contact-2')).resolves.toMatchObject({
+			occurredAt: '2026-11-28T09:00:00.000Z',
+		})
+		const retryAt = Date.parse(to) + 600_000
+		const refused = vi.fn(async () => ({ retryAt }))
+		await expect(observeDrovrSignupConfirmations({ ...input, read: refused })).resolves.toMatchObject({
+			retryAt,
+			counts: { read: 1, confirmed: 0 },
+		})
+		expect(refused).toHaveBeenCalledTimes(1)
+		const funnel = await getAdsCourseFunnelMetrics({ now: new Date(to) }, database)
+		expect(funnel.stages.signups.range).toBe(3)
+		expect(funnel.stages.uniqueLearners.range).toBe(3)
+		expect(funnel.stages.events.range).toBe(4)
+		const status = await getLocalSignupConversionStatus({ startAt: new Date('2026-11-28T00:00:00Z'), endAt: new Date(to) }, database)
+		expect(status.allSourceSignups).toMatchObject({ events: 4, uniqueLearners: 3 })
+	})
 
 	const plannedIds = (plan: {
 		events: Array<{ data: { kitSubscriberId: string } }>

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { parseRetryAfterMs } from './drovr-retry-after'
 
 export const DrovrListStateReply = z.object({
 	contactId: z.string().nullable(),
@@ -10,6 +11,7 @@ export const DrovrListStateReply = z.object({
 		z.object({
 			formId: z.string(),
 			state: z.enum(['confirmed', 'unconfirmed']),
+			confirmedAt: z.string().datetime({ offset: true }).nullish().catch(undefined),
 		}),
 	),
 	stops: z.array(
@@ -23,11 +25,23 @@ export const DrovrListStateReply = z.object({
 })
 export type DrovrListState = z.infer<typeof DrovrListStateReply>
 
-/** Existing drovr list-state REST read. A refusal, bad body or timeout is unknown. */
+type ListStateIdentity = { contactId: string } | { kitSubscriberId: string }
+type ListStateConfig = { baseUrl: string; apiKey: string; fetch?: typeof fetch }
+
+/** Existing callers treat refusals, bad bodies and timeouts as unknown. */
 export async function readDrovrListState(
-	identity: { contactId: string } | { kitSubscriberId: string },
-	config: { baseUrl: string; apiKey: string; fetch?: typeof fetch } | undefined,
+	identity: ListStateIdentity,
+	config: ListStateConfig | undefined,
 ): Promise<DrovrListState | null> {
+	const result = await readDrovrListStateOutcome(identity, config)
+	return result && !('retryAt' in result) ? result : null
+}
+
+/** The batch reader also needs a refusal's deadline to stop issuing reads. */
+export async function readDrovrListStateOutcome(
+	identity: ListStateIdentity,
+	config: ListStateConfig | undefined,
+): Promise<DrovrListState | { retryAt: number } | null> {
 	if (!config) return null
 	const entries = Object.entries(identity)
 	if (
@@ -55,7 +69,16 @@ export async function readDrovrListState(
 						cache: 'no-store',
 					},
 				)
-				if (!response.ok) return null
+				if (!response.ok) {
+					const now = Date.now()
+					const retryAfter = parseRetryAfterMs(response.headers.get('retry-after'), now)
+					if (retryAfter !== undefined && Number.isFinite(retryAfter))
+						return { retryAt: now + retryAfter }
+					// Shed the rest of this batch even without a usable header.
+					if (response.status === 429 || response.status === 503)
+						return { retryAt: now + 15 * 60_000 }
+					return null
+				}
 				const result = DrovrListStateReply.parse(await response.json())
 				if ('contactId' in identity && result.contactId !== identity.contactId)
 					return null
