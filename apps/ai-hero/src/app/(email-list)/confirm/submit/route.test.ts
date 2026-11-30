@@ -1,7 +1,14 @@
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const bind = vi.hoisted(() => vi.fn())
+const { bind, after } = vi.hoisted(() => ({
+	bind: vi.fn(),
+	after: vi.fn<[task: () => Promise<void>], void>(),
+}))
+vi.mock('next/server', async (importOriginal) => ({
+	...(await importOriginal<typeof import('next/server')>()),
+	after,
+}))
 vi.mock('@/lib/signup-survey/ownership.server', () => ({
 	bindAcceptedConfirmation: bind,
 }))
@@ -78,6 +85,7 @@ describe('POST /confirm/submit: the only place a double opt-in is confirmed', ()
 		for (const status of ['confirmed', 'already-confirmed']) {
 			fetcher.mockResolvedValueOnce(Response.json({ status }))
 			expect((await submit({ t: token }, headers)).status).toBe(303)
+			await after.mock.lastCall?.[0]()
 		}
 		expect(bind.mock.calls).toEqual(
 			Array(2).fill([token, [{ name: 'aih_signup_survey', value: 'proof' }]]),
@@ -86,6 +94,26 @@ describe('POST /confirm/submit: the only place a double opt-in is confirmed', ()
 		await submit({ t: token }, headers)
 		await submit({ t: token })
 		expect(bind).toHaveBeenCalledTimes(2)
+		expect(after).toHaveBeenCalledTimes(2)
+	})
+
+	it('returns the confirm redirect without waiting for a slow proof attachment', async () => {
+		const pending = Promise.withResolvers<void>()
+		bind.mockReturnValueOnce(pending.promise)
+		const response = await submit(
+			{ t: token },
+			{
+				origin: 'https://www.aihero.dev',
+				cookie: 'aih_signup_survey=proof',
+			},
+		)
+		expect(response.status).toBe(303)
+		expect(bind).not.toHaveBeenCalled()
+		expect(after).toHaveBeenCalledOnce()
+		const task = after.mock.lastCall?.[0]()
+		await vi.waitFor(() => expect(bind).toHaveBeenCalledOnce())
+		pending.resolve()
+		await task
 	})
 
 	it('asks for a new link on action=resend', async () => {

@@ -499,8 +499,57 @@ describe('the email form and its inline survey', () => {
 		},
 	)
 
+	it.each([
+		'awaiting-confirmation',
+		'inactive',
+		'cancelled',
+		'bounced',
+		'complained',
+		'unknown',
+		undefined,
+	])(
+		'asks the reader to check their inbox for non-active state %s',
+		async (state) => {
+			mocks.post.mockResolvedValue({
+				data: { ...subscriber, state },
+				headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+			})
+			await act(async () =>
+				root.render(<SubscribeToConvertkitForm inlineSurvey />),
+			)
+			await submit()
+			expect(container.textContent).not.toContain(copy.joined)
+			const heading = container.querySelector('h3')
+			const confirmationId = heading?.getAttribute('aria-describedby')
+			expect(document.getElementById(confirmationId ?? '')?.textContent).toBe(
+				NEWSLETTER_CONFIRMATION_COPY,
+			)
+		},
+	)
+
+	it.each([503, 429, 404])(
+		'ignores a %s from shown telemetry',
+		async (status) => {
+			mocks.post.mockResolvedValue({
+				data: subscriber,
+				headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+			})
+			mocks.fetch.mockResolvedValueOnce(new Response(null, { status }))
+			await act(async () =>
+				root.render(<SubscribeToConvertkitForm inlineSurvey />),
+			)
+			await submit()
+			expect(requests('shown')).toHaveLength(1)
+			expect(container.textContent).toContain(copy.questions[1])
+			mocks.fetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
+			await act(async () => button(copy.skip).click())
+			expect(container.textContent).toContain(copy.questions[2])
+			expect(container.textContent).not.toContain(copy.saveFailed)
+		},
+	)
+
 	it.each([404, 410, 429, 503])(
-		'quietly closes on flag rollback or a second service failure (%s)',
+		'only closes on a definite terminal answer response (%s)',
 		async (status) => {
 			mocks.post.mockResolvedValue({
 				data: subscriber,
@@ -522,8 +571,10 @@ describe('the email form and its inline survey', () => {
 				await act(async () => vi.advanceTimersByTimeAsync(1))
 				expect(requests('answered')).toHaveLength(status === 503 ? 2 : 1)
 				expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
-				expect(container.textContent).not.toContain(copy.saveFailed)
-				expect(container.querySelector('h3')).toBeNull()
+				expect(container.textContent?.includes(copy.saveFailed)).toBe(
+					status !== 410,
+				)
+				expect(container.querySelector('h3') === null).toBe(status === 410)
 			} finally {
 				vi.useRealTimers()
 			}
@@ -550,6 +601,37 @@ describe('the email form and its inline survey', () => {
 			await act(async () => vi.advanceTimersByTimeAsync(15_000))
 			expect(container.textContent).toContain(copy.questions[2])
 			expect(requests('answered')).toHaveLength(7)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it.each([401, 425])('retains the write-in after %s', async (status) => {
+		mocks.post.mockResolvedValue({
+			data: subscriber,
+			headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+		})
+		await act(async () =>
+			root.render(<SubscribeToConvertkitForm inlineSurvey />),
+		)
+		await submit()
+		await act(async () => button(copy.other).click())
+		const field = container.querySelector('textarea')
+		if (!field) throw new Error('No write-in field')
+		await input(field, 'My answer is still here')
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+		try {
+			mocks.fetch.mockImplementation(async () => new Response(null, { status }))
+			await act(async () => button(copy.next).click())
+			await act(async () => vi.advanceTimersByTimeAsync(20_000))
+			expect(container.querySelector('textarea')?.value).toBe(
+				'My answer is still here',
+			)
+			expect(container.querySelector('[role=alert]')?.textContent).toBe(
+				status === 401 ? copy.expired : copy.saveFailed,
+			)
+			expect(button(copy.next).disabled).toBe(status === 401)
+			expect(requests('answered')).toHaveLength(status === 401 ? 1 : 8)
 		} finally {
 			vi.useRealTimers()
 		}

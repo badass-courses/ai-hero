@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import type { signupSurveyRole } from '@/lib/signup-survey/contract'
 
 export const SIGNUP_SURVEY_COPY = {
+	expired: 'This survey has expired.',
 	joined: 'You’re on the list.',
 	inboxHelp:
 		'Click the link in the email to confirm. If it hasn’t arrived, check spam and other folders.',

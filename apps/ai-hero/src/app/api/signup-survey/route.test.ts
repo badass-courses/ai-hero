@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 	warn: vi.fn(),
 	admit: vi.fn(),
 	outcome: vi.fn(),
+	settle: vi.fn(),
 	claim: vi.fn(),
 	identity: vi.fn(),
 	evidence: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock('@/lib/signup-survey/answers.server', () => ({
 vi.mock('@/lib/signup-survey/request-state.server', () => ({
 	admitSignupSurveyRequest: mocks.admit,
 	admitSignupSurveyStepOutcome: mocks.outcome,
+	settleSignupSurveyAnswer: mocks.settle,
 	claimSignupSurveyTelemetry: mocks.claim,
 	readSignupSurveyOwnership: mocks.readOwnership,
 	markSignupSurveyOwnership: mocks.markOwnership,
@@ -101,8 +103,21 @@ describe('signup survey endpoint', () => {
 		const outcomes = new Map<string, string>()
 		mocks.outcome.mockImplementation(async (id, step, action) => {
 			const key = `${id}:${step}`
-			if (!outcomes.has(key)) outcomes.set(key, action)
-			return outcomes.get(key) === action
+			const current = outcomes.get(key)
+			if (current === 'pending') return { status: 'busy' }
+			if (current)
+				return { status: current === action ? 'admitted' : 'ignored' }
+			outcomes.set(key, action === 'answered' ? 'pending' : action)
+			return {
+				status: 'admitted',
+				claim: action === 'answered' ? 'pending' : undefined,
+			}
+		})
+		mocks.settle.mockImplementation(async (id, step, claim, saved) => {
+			const key = `${id}:${step}`
+			if (outcomes.get(key) !== claim) return
+			if (saved) outcomes.set(key, 'answered')
+			else outcomes.delete(key)
 		})
 		mocks.info.mockResolvedValue(undefined)
 		mocks.warn.mockResolvedValue(undefined)
@@ -212,8 +227,6 @@ describe('signup survey endpoint', () => {
 		expect((await send(kit, answer)).status).toBe(429)
 		expect(mocks.evidence).not.toHaveBeenCalled()
 		expect((await send(kit, answer)).status).toBe(425)
-		mocks.evidence.mockResolvedValueOnce('failed')
-		expect((await send(kit, answer)).status).toBe(410)
 		expect(mocks.save).not.toHaveBeenCalled()
 		expect((await send(kit)).status).toBe(204)
 		expect(mocks.identity).not.toHaveBeenCalled()
@@ -247,6 +260,25 @@ describe('signup survey endpoint', () => {
 			placement: 'newsletter',
 			contactId: 'local-kit-contact',
 		})
+	})
+
+	it('saves a Kit answer unlinked when receipt staging failed', async () => {
+		const kit = issueSignupSurveyToken({
+			secret,
+			source: 'kit',
+			placement: 'newsletter',
+		})
+		const answer = { action: 'answered', step: 2, text: 'synthetic' }
+		mocks.evidence.mockResolvedValue('failed')
+		mocks.sessionEmail.mockResolvedValue('reader@example.test')
+		expect((await send(kit, answer)).status).toBe(204)
+		expect(mocks.save).toHaveBeenCalledWith(
+			expect.objectContaining({ sessionId: kit.sessionId, source: 'kit' }),
+			answer,
+			undefined,
+		)
+		expect(mocks.identity).not.toHaveBeenCalled()
+		expect(mocks.attach).not.toHaveBeenCalled()
 	})
 
 	it.each(['answered', 'skipped'] as const)(
@@ -301,7 +333,8 @@ describe('signup survey endpoint', () => {
 		mocks.save.mockRejectedValue(
 			new Error('query with synthetic customer data'),
 		)
-		const result = await send(grant(), {
+		const a = grant()
+		const result = await send(a, {
 			action: 'answered',
 			step: 2,
 			text: 'synthetic answer',
@@ -312,5 +345,11 @@ describe('signup survey endpoint', () => {
 			['signup-survey.save.failed', { step: 2, placement: 'newsletter' }],
 		])
 		expect(mocks.info).not.toHaveBeenCalled()
+		expect(mocks.settle).toHaveBeenCalledWith(a.sessionId, 2, 'pending', false)
+		expect((await send(a, { action: 'skipped', step: 2 })).status).toBe(204)
+		expect(mocks.info).toHaveBeenCalledWith('signup-survey.step.skipped', {
+			step: 2,
+			placement: 'newsletter',
+		})
 	})
 })

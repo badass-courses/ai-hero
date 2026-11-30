@@ -66,28 +66,64 @@ describe.skipIf(!url)('signup survey on Redis', () => {
 		if (rest) await new Promise<void>((resolve) => rest.close(() => resolve()))
 	})
 
-	it('elects one step outcome atomically even when answer and skip race', async () => {
-		const { admitSignupSurveyStepOutcome } =
+	it('elects one step outcome, and only the reservation owner can release it', async () => {
+		const { admitSignupSurveyStepOutcome, settleSignupSurveyAnswer } =
 			await import('./request-state.server')
 		const session = randomUUID()
-		const actions = ['answered', 'skipped'] as const
-		const results = await Promise.all(
-			actions.map((action) => admitSignupSurveyStepOutcome(session, 1, action)),
-		)
-		expect(results.filter(Boolean)).toHaveLength(1)
-		const winner = actions[results[0] ? 0 : 1]
-		expect(await admitSignupSurveyStepOutcome(session, 1, winner)).toBe(true)
+		const admit = (action: 'answered' | 'skipped') =>
+			admitSignupSurveyStepOutcome(session, 1, action)
+		const [answer, skip] = await Promise.all([
+			admit('answered'),
+			admit('skipped'),
+		])
 		expect(
-			await admitSignupSurveyStepOutcome(
-				session,
-				1,
-				winner === 'answered' ? 'skipped' : 'answered',
-			),
-		).toBe(false)
+			[answer, skip].filter(({ status }) => status === 'admitted'),
+		).toHaveLength(1)
+		if (answer.status === 'admitted' && answer.claim) {
+			expect(skip.status).toBe('busy')
+			await settleSignupSurveyAnswer(session, 1, 'not-the-owner', false)
+			expect((await admit('skipped')).status).toBe('busy')
+			await settleSignupSurveyAnswer(session, 1, answer.claim, true)
+			expect((await admit('skipped')).status).toBe('ignored')
+			expect(await admit('answered')).toEqual({
+				status: 'admitted',
+				claim: undefined,
+			})
+		} else {
+			expect(answer.status).toBe('ignored')
+		}
 		expect(
 			await command('TTL', `signup-survey:step:${session}:1`),
 		).toBeGreaterThan(0)
+
+		const failed = await admitSignupSurveyStepOutcome(session, 2, 'answered')
+		if (failed.status !== 'admitted' || !failed.claim)
+			throw new Error('No reservation')
+		await settleSignupSurveyAnswer(session, 2, failed.claim, false)
+		expect(
+			(await admitSignupSurveyStepOutcome(session, 2, 'skipped')).status,
+		).toBe('admitted')
+		expect(
+			(await admitSignupSurveyStepOutcome(session, 2, 'answered')).status,
+		).toBe('ignored')
 	})
+
+	it.each(['12345678901234567890', '0001234'])(
+		'keeps digit-only identity %s exact through Upstash deserialization',
+		async (id) => {
+			const {
+				markSignupSurveyOwnership,
+				readSignupSurveyOwnership,
+				readSignupSurveyIdentity,
+				signupSurveyIdentityKey,
+			} = await import('./request-state.server')
+			const session = randomUUID()
+			await markSignupSurveyOwnership(session, id)
+			await redis.set(signupSurveyIdentityKey(session), id)
+			expect(await readSignupSurveyOwnership(session)).toBe(id)
+			expect(await readSignupSurveyIdentity(session)).toBe(id)
+		},
+	)
 
 	it('caps one grant atomically, expires its keys, claims NX once and reads a stored identity', async () => {
 		const {

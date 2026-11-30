@@ -39,7 +39,7 @@ async function send(
 	token: string,
 	event: SignupSurveyEvent,
 	signal?: AbortSignal,
-): Promise<'saved' | 'closed'> {
+): Promise<'saved' | 'abandoned' | 'expired' | 'closed'> {
 	// Retry an explicit not-ready receipt or retry-once service response. Once the page is hidden or
 	// leaving, never replay the answer in the background.
 	let left = document.visibilityState === 'hidden'
@@ -56,9 +56,9 @@ async function send(
 		let retried503 = false
 		let wait = 0
 		for (;;) {
-			if (left || signal?.aborted) return 'closed'
+			if (left || signal?.aborted) return 'abandoned'
 			if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
-			if (left || signal?.aborted) return 'closed'
+			if (left || signal?.aborted) return 'abandoned'
 			const response = await fetchSignupSurvey(SIGNUP_SURVEY_PATH, {
 				method: 'POST',
 				headers: {
@@ -70,13 +70,15 @@ async function send(
 				signal,
 			})
 			if (response.ok) return 'saved'
-			if ([404, 401, 410, 429].includes(response.status)) return 'closed'
+			if (event.action === 'shown' || event.action === 'dismissed') break
+			if (response.status === 401) return 'expired'
+			if (response.status === 410) return 'closed'
 			if (response.status === 503) {
-				if (retried503 || event.action !== 'answered') return 'closed'
+				if (retried503) break
 				retried503 = true
 				wait = retryAfterMs(response.headers.get('Retry-After'))
 				// Don't replay an answer long after the reader has moved on.
-				if (wait > 5000 || left) return 'closed'
+				if (wait > 5000 || left) break
 				continue
 			}
 			const next = waits.shift()
@@ -109,7 +111,10 @@ export function SignupSurvey({
 	const [step, setStep] = useState<SignupSurveyStep | 'done' | 'dismissed'>(1)
 	const [other, setOther] = useState(false)
 	const [text, setText] = useState('')
-	const [status, setStatus] = useState<'idle' | 'saving' | 'failed'>('idle')
+	const [status, setStatus] = useState<
+		'idle' | 'saving' | 'failed' | 'expired'
+	>('idle')
+	const answerDisabled = status === 'saving' || status === 'expired'
 	const saving = useRef<AbortController | null>(null)
 	const shown = useRef(new Set<SignupSurveyStep>())
 	const heading = useRef<HTMLHeadingElement>(null)
@@ -125,16 +130,7 @@ export function SignupSurvey({
 		if (shown.current.has(step)) return
 		shown.current.add(step)
 		heading.current?.focus()
-		let active = true
-		void send(token, { action: 'shown', step })
-			.then((result) => {
-				if (active && result === 'closed' && !saving.current)
-					setStep('dismissed')
-			})
-			.catch(() => undefined)
-		return () => {
-			active = false
-		}
+		void send(token, { action: 'shown', step }).catch(() => undefined)
 	}, [step, token])
 
 	useEffect(() => {
@@ -149,14 +145,16 @@ export function SignupSurvey({
 	}
 
 	async function answer(event: SignupSurveyAnswer) {
-		if (saving.current) return
+		if (saving.current || status === 'expired') return
 		const pending = new AbortController()
 		saving.current = pending
 		setStatus('saving')
 		try {
 			const result = await send(token, event, pending.signal)
-			if (!pending.signal.aborted)
-				advance(result === 'closed' ? 'dismissed' : event.step)
+			if (pending.signal.aborted) return
+			if (result === 'expired') setStatus('expired')
+			else if (result === 'abandoned') setStatus('idle')
+			else advance(result === 'closed' ? 'dismissed' : event.step)
 		} catch {
 			if (!pending.signal.aborted) setStatus('failed')
 		} finally {
@@ -168,16 +166,18 @@ export function SignupSurvey({
 		if (step === 'done' || step === 'dismissed') return
 		saving.current?.abort()
 		saving.current = null
-		void send(token, { action: all ? 'dismissed' : 'skipped', step }).catch(
-			() => undefined,
-		)
-		advance(all ? 'dismissed' : step)
+		if (status !== 'expired')
+			void send(token, { action: all ? 'dismissed' : 'skipped', step }).catch(
+				() => undefined,
+			)
+		advance(all || status === 'expired' ? 'dismissed' : step)
 	}
 
 	return (
 		<div className="not-prose w-full space-y-4 text-left">
 			<p
 				className={`${TYPE.metaProse} font-semibold text-foreground`}
+				id={`${id}-confirmation`}
 				ref={confirmationRef}
 				tabIndex={-1}
 			>
@@ -204,6 +204,7 @@ export function SignupSurvey({
 					<h3
 						id={id}
 						ref={heading}
+						aria-describedby={step === 1 ? `${id}-confirmation` : undefined}
 						tabIndex={-1}
 						className={`${TYPE.panelTitle} text-foreground`}
 					>
@@ -216,7 +217,7 @@ export function SignupSurvey({
 									key={role}
 									type="button"
 									className={choice}
-									disabled={status === 'saving'}
+									disabled={answerDisabled}
 									onClick={() =>
 										void answer({ action: 'answered', step, role })
 									}
@@ -229,7 +230,7 @@ export function SignupSurvey({
 								aria-expanded={other}
 								aria-controls={`${id}-input`}
 								className={choice}
-								disabled={status === 'saving'}
+								disabled={answerDisabled}
 								onClick={() => setOther(!other)}
 							>
 								{copy.other}
@@ -272,12 +273,12 @@ export function SignupSurvey({
 								onChange={(event) => setText(event.target.value)}
 								maxLength={SURVEY_TEXT_LIMIT}
 								rows={3}
-								readOnly={status === 'saving'}
+								readOnly={answerDisabled}
 								className={`${control} w-full border border-input bg-background py-3 text-foreground`}
 							/>
 							<button
 								type="submit"
-								disabled={!text.trim() || status === 'saving'}
+								disabled={!text.trim() || answerDisabled}
 								className={`${control} w-fit bg-accent-fill font-bold text-accent-fill-foreground hover:bg-accent-fill-hover disabled:opacity-60`}
 							>
 								{step === 3 ? copy.finish : copy.next}
@@ -289,15 +290,21 @@ export function SignupSurvey({
 							{copy.saving}
 						</p>
 					)}
-					{status === 'failed' && (
+					{(status === 'failed' || status === 'expired') && (
 						<p role="alert" className={`${TYPE.meta} text-destructive`}>
-							{copy.saveFailed}
+							{status === 'expired' ? copy.expired : copy.saveFailed}
 						</p>
 					)}
 					<div className="flex flex-wrap gap-2">
-						<button type="button" className={quiet} onClick={() => skip(false)}>
-							{copy.skip}
-						</button>
+						{status !== 'expired' && (
+							<button
+								type="button"
+								className={quiet}
+								onClick={() => skip(false)}
+							>
+								{copy.skip}
+							</button>
+						)}
 						<button type="button" className={quiet} onClick={() => skip(true)}>
 							{copy.skipAll}
 						</button>

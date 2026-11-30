@@ -91,9 +91,7 @@ export function useConvertkitForm({
 						surveyToken
 							? {
 									surveyToken,
-									surveyConfirmationRequired:
-										subscriber.state === 'awaiting-confirmation' ||
-										subscriber.state === 'inactive',
+									surveyConfirmationRequired: subscriber?.state !== 'active',
 								}
 							: subscriber
 								? 'success'
@@ -124,6 +122,6 @@ export function useConvertkitForm({
 		errors,
 		touched,
 		surveyToken,
-		surveyConfirmationRequired: status?.surveyConfirmationRequired === true,
+		surveyConfirmationRequired: status?.surveyConfirmationRequired !== false,
 	}
 }

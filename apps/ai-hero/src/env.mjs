@@ -2,16 +2,22 @@ import { createEnv } from '@t3-oss/env-nextjs'
 import { z } from 'zod'
 import { parseNewsletterExitFlag } from './lib/subscriber-marketing/newsletter-exit-flags.mjs'
 
-const newsletterExitFlag = z.string().optional().transform(value => parseNewsletterExitFlag(value) ? 'true' : 'false')
+const newsletterExitFlag = z
+	.string()
+	.optional()
+	.transform((value) => (parseNewsletterExitFlag(value) ? 'true' : 'false'))
 
-const integrationTokenKeySchema = z.string().refine((value) => {
-	try {
-		const decoded = atob(value)
-		return decoded.length === 32 && btoa(decoded) === value
-	} catch {
-		return false
-	}
-}, 'INTEGRATION_TOKEN_KEY must be 32 bytes encoded as base64').optional()
+const integrationTokenKeySchema = z
+	.string()
+	.refine((value) => {
+		try {
+			const decoded = atob(value)
+			return decoded.length === 32 && btoa(decoded) === value
+		} catch {
+			return false
+		}
+	}, 'INTEGRATION_TOKEN_KEY must be 32 bytes encoded as base64')
+	.optional()
 
 // Validate this secret when present even if general env validation is skipped
 // for a build. Also reject a present empty key before emptyStringAsUndefined.
@@ -395,10 +401,14 @@ export const env = createEnv({
 		AIH_SUBSCRIBER_COUNT_OWNED_ENABLED:
 			process.env.AIH_SUBSCRIBER_COUNT_OWNED_ENABLED,
 		AIH_ENTITLEMENT_EVENTS_ENABLED: process.env.AIH_ENTITLEMENT_EVENTS_ENABLED,
-		AIH_SHADOW_NEWSLETTER_EXIT_PRODUCER_READY: process.env.AIH_SHADOW_NEWSLETTER_EXIT_PRODUCER_READY,
-		AIH_SHADOW_NEWSLETTER_EXIT_RULE_READY: process.env.AIH_SHADOW_NEWSLETTER_EXIT_RULE_READY,
-		AIH_SHADOW_NEWSLETTER_EXISTING_EXIT_GATE_ENABLED: process.env.AIH_SHADOW_NEWSLETTER_EXISTING_EXIT_GATE_ENABLED,
-		KIT_SHADOW_NEWSLETTER_EXIT_TAG_ID: process.env.KIT_SHADOW_NEWSLETTER_EXIT_TAG_ID,
+		AIH_SHADOW_NEWSLETTER_EXIT_PRODUCER_READY:
+			process.env.AIH_SHADOW_NEWSLETTER_EXIT_PRODUCER_READY,
+		AIH_SHADOW_NEWSLETTER_EXIT_RULE_READY:
+			process.env.AIH_SHADOW_NEWSLETTER_EXIT_RULE_READY,
+		AIH_SHADOW_NEWSLETTER_EXISTING_EXIT_GATE_ENABLED:
+			process.env.AIH_SHADOW_NEWSLETTER_EXISTING_EXIT_GATE_ENABLED,
+		KIT_SHADOW_NEWSLETTER_EXIT_TAG_ID:
+			process.env.KIT_SHADOW_NEWSLETTER_EXIT_TAG_ID,
 		KIT_V4_API_KEY: process.env.KIT_V4_API_KEY,
 		KIT_WEBHOOK_SECRET: process.env.KIT_WEBHOOK_SECRET,
 		LOG_LEVEL: process.env.LOG_LEVEL,

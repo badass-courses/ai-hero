@@ -60,7 +60,10 @@ export async function recordInterestFacts(args: {
 	 * first fact for it, which stands; anything else is still refused. */
 	firstWins?: boolean
 }) {
-	if (args.facts.length === 0 || args.facts.length > MAX_INTEREST_FACTS_PER_BATCH)
+	if (
+		args.facts.length === 0 ||
+		args.facts.length > MAX_INTEREST_FACTS_PER_BATCH
+	)
 		throw new Error('invalid-fact-batch-size')
 	const response = await (args.fetcher ?? fetch)(
 		`${args.config.baseUrl.replace(/\/+$/, '')}/record_interest_facts`,
@@ -113,7 +116,11 @@ export async function recordScopeInterestFactBatches(args: {
 	fetcher?: typeof fetch
 }) {
 	const readback = { batches: 0, inserted: 0, duplicates: 0, conflicts: 0 }
-	for (let start = 0; start < args.facts.length; start += MAX_INTEREST_FACTS_PER_BATCH) {
+	for (
+		let start = 0;
+		start < args.facts.length;
+		start += MAX_INTEREST_FACTS_PER_BATCH
+	) {
 		const facts = args.facts.slice(start, start + MAX_INTEREST_FACTS_PER_BATCH)
 		try {
 			const ack = await recordInterestFacts({ ...args, facts, firstWins: true })
@@ -171,7 +178,12 @@ export function scheduleGoalInterestFact(
 	logger: Logger,
 	signupDoi?: NonNullable<InterestFactRequested['data']['survey']>['signupDoi'],
 ) {
-	if (!(signupDoi ? signupSurveyGoalForwardingEnabled() : drovrSurveyInterestFactsEnabled())) return
+	if (
+		!(signupDoi
+			? signupSurveyGoalForwardingEnabled()
+			: drovrSurveyInterestFactsEnabled())
+	)
+		return
 	if (!goalInterestFact({ ...row, contactId: 'validation-only' })) return
 	if (!row.email) {
 		void logFailure(logger, row.id, 'missing-email')

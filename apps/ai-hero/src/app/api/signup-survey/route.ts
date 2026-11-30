@@ -22,6 +22,7 @@ import {
 	claimSignupSurveyTelemetry,
 	markSignupSurveyOwnership,
 	readSignupSurveyOwnership,
+	settleSignupSurveyAnswer,
 } from '@/lib/signup-survey/request-state.server'
 import { readSignupSurveyToken } from '@/lib/signup-survey/token'
 import { log } from '@/server/logger'
@@ -37,6 +38,7 @@ export const POST = withSkill(async (req: NextRequest) => {
 	let context:
 		| { contactId?: string; step: number; placement: typeof grant.placement }
 		| undefined
+	let reservation: { step: number; claim: string } | undefined
 	try {
 		if (!(await signupSurveyEnabled()))
 			return new Response(null, { status: 404 })
@@ -53,7 +55,6 @@ export const POST = withSkill(async (req: NextRequest) => {
 			grant.source === 'kit' && event.action === 'answered'
 				? await readKitSignupEvidence(grant.sessionId)
 				: undefined
-		if (evidence === 'failed') return new Response(null, { status: 410 })
 		if (grant.source === 'kit' && event.action === 'answered' && !evidence) {
 			if (await claimSignupSurveyTelemetry(grant.sessionId, 'evidence-pending'))
 				await log
@@ -64,15 +65,22 @@ export const POST = withSkill(async (req: NextRequest) => {
 					.catch(() => undefined)
 			return new Response(null, { status: 425 })
 		}
-		if (
-			(event.action === 'answered' || event.action === 'skipped') &&
-			!(await admitSignupSurveyStepOutcome(
+		if (event.action === 'answered' || event.action === 'skipped') {
+			const admission = await admitSignupSurveyStepOutcome(
 				grant.sessionId,
 				event.step,
 				event.action,
-			))
-		)
-			return new Response(null, { status: 204 })
+			)
+			if (admission.status === 'ignored')
+				return new Response(null, { status: 204 })
+			if (admission.status === 'busy')
+				return new Response(null, {
+					status: 503,
+					headers: { 'Retry-After': '1' },
+				})
+			if (admission.claim)
+				reservation = { step: event.step, claim: admission.claim }
+		}
 
 		context = { step: event.step, placement: grant.placement }
 		if (
@@ -90,7 +98,7 @@ export const POST = withSkill(async (req: NextRequest) => {
 					await markSignupSurveyOwnership(grant.sessionId, contactId)
 				if ((await readSignupSurveyOwnership(grant.sessionId)) === contactId)
 					verifiedContactId = contactId
-			} else if (evidence) {
+			} else if (evidence && evidence !== 'failed') {
 				if (matchesSignupSurveyEmail(evidence.email_address, email)) {
 					contactId = await resolveKitAnswerContact(grant.sessionId, evidence)
 					verifiedContactId = contactId
@@ -113,6 +121,15 @@ export const POST = withSkill(async (req: NextRequest) => {
 				event,
 				verifiedContactId,
 			)
+			const saved = reservation
+			reservation = undefined
+			if (saved)
+				await settleSignupSurveyAnswer(
+					grant.sessionId,
+					saved.step,
+					saved.claim,
+					true,
+				)
 			// Confirmation can overlap the insert. Whichever completes last sees
 			// the other half, so a racing answer doesn't miss the association.
 			const verifiedAfterSave =
@@ -146,6 +163,14 @@ export const POST = withSkill(async (req: NextRequest) => {
 			.catch(() => undefined)
 		return new Response(null, { status: 204 })
 	} catch {
+		if (reservation) {
+			await settleSignupSurveyAnswer(
+				grant.sessionId,
+				reservation.step,
+				reservation.claim,
+				false,
+			).catch(() => undefined)
+		}
 		await log
 			.warn('signup-survey.save.failed', context ?? {})
 			.catch(() => undefined)

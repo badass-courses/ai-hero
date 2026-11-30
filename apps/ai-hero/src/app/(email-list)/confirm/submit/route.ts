@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from 'next/server'
+import { after, NextResponse, type NextRequest } from 'next/server'
 
 import { env } from '@/env.mjs'
 import { isSameOriginPost } from '@/lib/http/same-origin-post'
@@ -44,15 +44,17 @@ export const POST = withSkill(async (request: NextRequest) => {
 		const cookie = request.cookies.get(SIGNUP_SURVEY_COOKIE)
 		// Keep a proof-store failure off the confirmation success path.
 		if (cookie) {
-			try {
-				const { bindAcceptedConfirmation } =
-					await import('@/lib/signup-survey/ownership.server')
-				await bindAcceptedConfirmation(token, [cookie])
-			} catch {
-				await log
-					.warn('signup-survey.confirmation.proof_failed')
-					.catch(() => undefined)
-			}
+			after(async () => {
+				try {
+					const { bindAcceptedConfirmation } =
+						await import('@/lib/signup-survey/ownership.server')
+					await bindAcceptedConfirmation(token, [cookie])
+				} catch {
+					await log
+						.warn('signup-survey.confirmation.proof_failed')
+						.catch(() => undefined)
+				}
+			})
 		}
 	}
 
