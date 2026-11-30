@@ -27,6 +27,7 @@ import {
 } from '@/lib/subscriber-marketing/drovr-confirmation-poll-state'
 import {
 	confirmationPositionSchema,
+	ConfirmationScanReadError,
 	drovrConfirmationCursor,
 	observeDrovrSignupConfirmations,
 } from '@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server'
@@ -310,6 +311,16 @@ export async function runDrovrSignupConfirmationMetrics(
 		logger.info('subscriber_funnel.drovr_signup_metrics_observed', summary)
 		return summary
 	} catch (error) {
+		if (error instanceof ConfirmationScanReadError) {
+			// The recovery hold was armed before querying. Leave it to expire
+			// without modifying the last saved cursor or claiming coverage.
+			const retryAt = recoveryRetryAt ?? null
+			logger.warn('subscriber_funnel.drovr_signup_metrics_database_backoff', {
+				phase: 'scan-select',
+				retryAt,
+			})
+			return { status: 'database-backoff', retryAt }
+		}
 		if (!(error instanceof PollRedisError)) throw error
 		// An in-flight request may have committed before losing its response;
 		// paired state is transactional. Never advance another page after this.

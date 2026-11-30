@@ -31,7 +31,7 @@ const { createFunction, observe, redis, execTransaction } = vi.hoisted(() => ({
 vi.mock('@/inngest/inngest.server', () => ({ inngest: { createFunction } }))
 vi.mock(
 	'@/lib/subscriber-marketing/signup-confirmation-reconciler.server',
-	() => ({}),
+	() => ({ SKILLS_CONFIRMATION_RECONCILIATION_START: '2026-09-25T00:00:00.000Z' }),
 )
 vi.mock(
 	'@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server',
@@ -194,6 +194,49 @@ it('returns a shared backoff after Redis fails post-insert without advancing cov
 	now += QUARTER_MS
 	await run()
 	expect(observe.mock.calls[1]?.[0].cursor).toEqual(cursor)
+})
+
+it('backs off on a thrown scan select without moving the saved cursor', async () => {
+	const { observeDrovrSignupConfirmations } = await vi.importActual<
+		typeof import('@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server')
+	>('@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server')
+	const cursor = {
+		sweep: {
+			after: { id: 'existing', requestedAt: '2026-11-28T08:00:00.000Z' },
+		},
+	}
+	data.set(DROVR_CONFIRMATION_RECENT_CURSOR, cursor)
+	const select = vi.fn(() => {
+		throw new Error('selection outage')
+	})
+	const read = vi.fn()
+	observe.mockImplementationOnce((input) =>
+		observeDrovrSignupConfirmations({
+			...input,
+			database: { select },
+			read,
+		}),
+	)
+	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+	const retryAt = now + 90_000 + QUARTER_MS
+	await expect(run(logger)).resolves.toEqual({
+		status: 'database-backoff',
+		retryAt,
+	})
+	expect(select).toHaveBeenCalledOnce()
+	expect(read).not.toHaveBeenCalled()
+	expect(data.get(DROVR_CONFIRMATION_RECENT_CURSOR)).toEqual(cursor)
+	expect(data.has(DROVR_CONFIRMATION_COVERAGE_KEY)).toBe(false)
+	expect(logger.warn).toHaveBeenCalledWith(
+		'subscriber_funnel.drovr_signup_metrics_database_backoff',
+		{ phase: 'scan-select', retryAt },
+	)
+	now += QUARTER_MS
+	await expect(run()).resolves.toEqual({ status: 'backoff', retryAt })
+	now += QUARTER_MS
+	await run()
+	expect(observe.mock.calls[1]?.[0].cursor).toEqual(cursor)
+	expect(data.has(DROVR_CONFIRMATION_HOLD_KEY)).toBe(false)
 })
 
 it('keeps the recovery hold if the blocked cursor and provider hold cannot commit together', async () => {

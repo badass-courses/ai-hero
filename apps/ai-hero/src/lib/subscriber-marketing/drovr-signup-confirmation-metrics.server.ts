@@ -44,6 +44,12 @@ type Position = z.infer<typeof confirmationPositionSchema>
 type Lane = z.infer<typeof laneSchema>
 type Cursor = z.infer<typeof drovrConfirmationCursor>
 type Refusal = { httpStatus?: number; retryAt?: number }
+
+export class ConfirmationScanReadError extends Error {
+	constructor() {
+		super('Confirmation scan query failed')
+	}
+}
 type Unavailable =
 	| DrovrListStateUnavailable
 	| 'list-state-read-failed'
@@ -129,67 +135,71 @@ export async function observeDrovrSignupConfirmations(args: {
 		// Drive the bounded range by the DOI (type, occurredAt, id) index.
 		// Keep skipped rows in the page so the keyset always advances contiguously.
 		// The correlated probe uses the (type, contactId) index, not a global sort.
-		const rows = await database
-			.select({
-				id: contactEvent.id,
-				contactId: contactEvent.contactId,
-				requestedAt: contactEvent.occurredAt,
-				contactExists: contact.id,
-				providerIdentityId: providerIdentity.id,
-				alreadyConfirmed: confirmed.id,
-				repeatedRequest: sql<number>`exists (select 1 from ${contactEvent} as ${sql.identifier('newer_request')}
+		const selectPage = async () =>
+			database
+				.select({
+					id: contactEvent.id,
+					contactId: contactEvent.contactId,
+					requestedAt: contactEvent.occurredAt,
+					contactExists: contact.id,
+					providerIdentityId: providerIdentity.id,
+					alreadyConfirmed: confirmed.id,
+					repeatedRequest: sql<number>`exists (select 1 from ${contactEvent} as ${sql.identifier('newer_request')}
 				where ${newer.eventType} = ${DOI_REQUESTED_EVENT_TYPE}
 				and ${newer.contactId} = ${contactEvent.contactId}
 				and ${newer.occurredAt} <= ${to}
 				and (${newer.occurredAt} > ${contactEvent.occurredAt}
 					or (${newer.occurredAt} = ${contactEvent.occurredAt} and ${newer.id} > ${contactEvent.id})))`,
-			})
-			.from(contactEvent)
-			.leftJoin(contact, eq(contact.id, contactEvent.contactId))
-			.leftJoin(
-				providerIdentity,
-				and(
-					eq(providerIdentity.id, contactEvent.providerIdentityId),
-					eq(providerIdentity.contactId, contactEvent.contactId),
-				),
-			)
-			.leftJoin(
-				confirmed,
-				eq(
-					confirmed.semanticIdempotencyKey,
-					sql`CONCAT(${keyPrefix}, ${contactEvent.contactId})`,
-				),
-			)
-			.where(
-				and(
-					eq(contactEvent.eventType, DOI_REQUESTED_EVENT_TYPE),
-					recheck ? eq(contactEvent.id, recheck.id) : undefined,
-					gte(contactEvent.occurredAt, from),
-					exclusiveUpper
-						? lt(contactEvent.occurredAt, upperBound)
-						: lte(contactEvent.occurredAt, upperBound),
-					after && lane.after
-						? or(
-								lt(contactEvent.occurredAt, after),
-								and(
-									eq(contactEvent.occurredAt, after),
-									lt(contactEvent.id, lane.after.id),
-								),
-							)
-						: undefined,
-					blockedAt && lane.blocked
-						? or(
-								lt(contactEvent.occurredAt, blockedAt),
-								and(
-									eq(contactEvent.occurredAt, blockedAt),
-									lte(contactEvent.id, lane.blocked.id),
-								),
-							)
-						: undefined,
-				),
-			)
-			.orderBy(desc(contactEvent.occurredAt), desc(contactEvent.id))
-			.limit(ROW_SCAN_CAP)
+				})
+				.from(contactEvent)
+				.leftJoin(contact, eq(contact.id, contactEvent.contactId))
+				.leftJoin(
+					providerIdentity,
+					and(
+						eq(providerIdentity.id, contactEvent.providerIdentityId),
+						eq(providerIdentity.contactId, contactEvent.contactId),
+					),
+				)
+				.leftJoin(
+					confirmed,
+					eq(
+						confirmed.semanticIdempotencyKey,
+						sql`CONCAT(${keyPrefix}, ${contactEvent.contactId})`,
+					),
+				)
+				.where(
+					and(
+						eq(contactEvent.eventType, DOI_REQUESTED_EVENT_TYPE),
+						recheck ? eq(contactEvent.id, recheck.id) : undefined,
+						gte(contactEvent.occurredAt, from),
+						exclusiveUpper
+							? lt(contactEvent.occurredAt, upperBound)
+							: lte(contactEvent.occurredAt, upperBound),
+						after && lane.after
+							? or(
+									lt(contactEvent.occurredAt, after),
+									and(
+										eq(contactEvent.occurredAt, after),
+										lt(contactEvent.id, lane.after.id),
+									),
+								)
+							: undefined,
+						blockedAt && lane.blocked
+							? or(
+									lt(contactEvent.occurredAt, blockedAt),
+									and(
+										eq(contactEvent.occurredAt, blockedAt),
+										lte(contactEvent.id, lane.blocked.id),
+									),
+								)
+							: undefined,
+					),
+				)
+				.orderBy(desc(contactEvent.occurredAt), desc(contactEvent.id))
+				.limit(ROW_SCAN_CAP)
+		const rows = await selectPage().catch(() => {
+			throw new ConfirmationScanReadError()
+		})
 		counts.selected += rows.length
 		let next = lane
 		const readLimit = counts.read + maxReads

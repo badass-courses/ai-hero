@@ -11,6 +11,7 @@ vi.mock("./drovr-shadow-dispatch", () => ({
 }));
 
 import { DrizzleCaptureMarketingRepository } from "./drizzle-capture-repository";
+import { mapDrovrShadowFact } from "./drovr-shadow-emitter";
 import type { ContactEventRecord } from "./types";
 
 type Input = Omit<ContactEventRecord, "id" | "createdAt">;
@@ -125,6 +126,22 @@ describe("the owner-assignment (birth) dispatch", () => {
     );
     expect(dispatch.safely).toHaveBeenCalledOnce();
     expect(dispatch.awaited).not.toHaveBeenCalled();
+  });
+});
+
+it("keeps subscription births flowing through the shadow emitter while confirmations stay inert", async () => {
+  const store = repository();
+  await store.createContactEvent(contactEventInput("skills-newsletter.subscribed"));
+  await store.createContactEvent(contactEventInput("skills-newsletter.confirmed"));
+
+  const emitted = dispatch.safely.mock.calls.flatMap(([fact]) => mapDrovrShadowFact(fact));
+  expect(emitted).toEqual([
+    expect.objectContaining({ contactId: "contact-1", journeyId: "value-path-skills-course", type: "contact.created" }),
+  ]);
+  expect(dispatch.safely).toHaveBeenCalledTimes(1);
+  expect(dispatch.safely).toHaveBeenCalledWith({
+    kind: "contact-event",
+    event: expect.objectContaining({ eventType: "skills-newsletter.subscribed" }),
   });
 });
 
