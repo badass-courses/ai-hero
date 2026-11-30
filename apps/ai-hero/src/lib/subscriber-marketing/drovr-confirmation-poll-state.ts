@@ -8,6 +8,12 @@ const PREFIX = 'ai-hero:drovr-signup-confirmation-metrics'
 export const DROVR_CONFIRMATION_HOLD_KEY = `${PREFIX}:retry-at`
 export const DROVR_CONFIRMATION_STREAK_KEY = `${PREFIX}:zero-evidence-streak`
 export const DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY = `${PREFIX}:unavailable-streak`
+export const DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY = `${PREFIX}:permanent-refusal-sample`
+export const DROVR_CONFIRMATION_REFUSAL_SAMPLE_SIZE = 50
+export const DROVR_CONFIRMATION_REFUSAL_SAMPLE_TTL_MS = 2 * 60 * 60_000
+export const confirmationRefusalSample = z
+	.array(z.boolean())
+	.max(DROVR_CONFIRMATION_REFUSAL_SAMPLE_SIZE)
 export const DROVR_CONFIRMATION_COVERAGE_KEY = `${PREFIX}:coverage`
 export const DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY = `${PREFIX}:coverage:backfill`
 export const DROVR_CONFIRMATION_RECENT_CURSOR = `${PREFIX}:cursor:recent`

@@ -1,5 +1,9 @@
+import { Redis } from '@upstash/redis'
 import { NextRequest } from 'next/server'
 import { afterEach, expect, it, vi } from 'vitest'
+
+const { appRedisGet } = vi.hoisted(() => ({ appRedisGet: vi.fn() }))
+vi.mock('@/server/redis-client', () => ({ redis: { get: appRedisGet } }))
 
 vi.mock('@/db', async () => {
 	const { sql } = await import('drizzle-orm')
@@ -67,14 +71,39 @@ const unknownCoverage = {
 afterEach(() => {
 	vi.unstubAllEnvs()
 	vi.unstubAllGlobals()
+	vi.restoreAllMocks()
+	appRedisGet.mockReset()
 })
 
-it.each(['error', 'hang'] as const)(
-	'returns Analytics and operator metrics when Redis requests %s',
+it.each(['constructor-error', 'error', 'hang', 'healthy'] as const)(
+	'returns Analytics and operator metrics with Redis mode %s',
 	async (failure) => {
 		vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.fixture.test')
 		vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'fixture')
 		vi.stubEnv('AIH_SUPPORT_REPORT_READ_TOKEN', '')
+		const fromEnv =
+			failure === 'constructor-error'
+				? vi.spyOn(Redis, 'fromEnv').mockImplementation(() => {
+						throw new Error('missing Redis environment')
+					})
+				: null
+		const published = { state: 'fixture-report', snapshotDate: '2026-11-01' }
+		appRedisGet.mockImplementation(() => {
+			if (failure === 'healthy')
+				return new Promise((resolve) =>
+					setTimeout(
+						() =>
+							resolve({
+								schemaVersion: 'aih.learner-flow.published.v1',
+								publishedAt: '2026-11-01',
+								report: published,
+							}),
+						850,
+					),
+				)
+			if (failure === 'hang') return new Promise(() => {})
+			return Promise.reject(new Error('app Redis unavailable'))
+		})
 		let redisReads = 0
 		let aborts = 0
 		vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
@@ -84,6 +113,8 @@ it.each(['error', 'hang'] as const)(
 			if (host === 'googleads.googleapis.com') return Response.json([])
 			expect(host).toBe('redis.fixture.test')
 			redisReads++
+			if (failure === 'healthy')
+				return Response.json({ result: [null, null, null] })
 			if (failure === 'error')
 				return Response.json({ error: 'fixture failure' }, { status: 503 })
 			const signal = init?.signal
@@ -107,8 +138,11 @@ it.each(['error', 'hang'] as const)(
 				endAt: new Date('2026-11-02'),
 			}),
 		])
-		expect(redisReads).toBe(3) // two coverage reads plus the route's published learner-flow cache
-		expect(aborts).toBe(failure === 'hang' ? 3 : 0)
+		expect(appRedisGet).toHaveBeenCalledOnce()
+		expect(appRedisGet).toHaveBeenCalledWith('aih:learner-flow:current-report')
+		if (fromEnv) expect(fromEnv).toHaveBeenCalledTimes(2)
+		expect(redisReads).toBe(fromEnv ? 0 : 2)
+		expect(aborts).toBe(failure === 'hang' ? 2 : 0)
 		expect(response.status).toBe(200)
 		expect(await response.json()).toMatchObject({
 			ok: true,
@@ -118,7 +152,16 @@ it.each(['error', 'hang'] as const)(
 					confirmationCoverage: unknownCoverage,
 				},
 				ads: { totals: { allSourceSignups: 3 } },
-				flowReport: { state: 'unavailable' },
+				flowReport:
+					failure === 'healthy'
+						? published
+						: {
+								state: 'unavailable',
+								reason:
+									failure === 'hang'
+										? 'support_report_timeout'
+										: 'support_report_token_missing',
+							},
 			},
 		})
 		expect(status).toMatchObject({
@@ -126,4 +169,5 @@ it.each(['error', 'hang'] as const)(
 			confirmationCoverage: unknownCoverage,
 		})
 	},
+	8_000,
 )

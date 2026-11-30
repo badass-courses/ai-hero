@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdsCourseMetrics, type AdsMetricsRange } from '@/lib/ads-course-metrics'
 import { getLearnerFlowReport } from '@/lib/learner-flow-report'
-import { getConfirmationRedis } from '@/lib/subscriber-marketing/drovr-confirmation-redis.server'
 import { getLearnerFlowAggregateSummary } from '@/lib/subscriber-marketing/learner-flow-summary'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log } from '@/server/logger'
+import { redis } from '@/server/redis-client'
 import { withSkill } from '@/server/with-skill'
 
 const VALID_RANGES = new Set<AdsMetricsRange>(['today', 'yesterday', '7d', '30d'])
@@ -12,6 +12,22 @@ const corsHeaders = {
 	'Access-Control-Allow-Origin': '*',
 	'Access-Control-Allow-Methods': 'GET, OPTIONS',
 	'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+}
+
+// Keep the shared client's normal retry behavior. Only this route stops
+// waiting for the optional report if its cache or fallback stalls.
+async function readLearnerFlowReportForRoute() {
+	let timer: ReturnType<typeof setTimeout> | undefined
+	try {
+		return await Promise.race([
+			getLearnerFlowReport({ redis }),
+			new Promise<{ state: 'unavailable'; reason: 'support_report_timeout' }>((resolve) => {
+				timer = setTimeout(() => resolve({ state: 'unavailable', reason: 'support_report_timeout' }), 4_000)
+			}),
+		])
+	} finally {
+		if (timer !== undefined) clearTimeout(timer)
+	}
 }
 
 export const OPTIONS = () => NextResponse.json({}, { headers: corsHeaders })
@@ -81,9 +97,7 @@ export const GET = withSkill(async (request: NextRequest) => {
 	try {
 		const [metrics, flowReport, learnerFlow] = await Promise.all([
 			getAdsCourseMetrics({ productId, range }),
-			// Keep the optional report cache bounded too; otherwise a hung Redis
-			// request here can stall the response after coverage has fallen back.
-			getLearnerFlowReport({ redis: { get: (key) => getConfirmationRedis().get(key) } }),
+			readLearnerFlowReportForRoute(),
 			getLearnerFlowAggregateSummary(),
 		])
 		await log[learnerFlow.assertion.passed ? 'info' : 'warn'](

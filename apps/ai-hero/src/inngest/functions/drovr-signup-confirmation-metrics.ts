@@ -8,6 +8,7 @@ import {
 	confirmationCoverage,
 	confirmationHold,
 	confirmationQuarterKey,
+	confirmationRefusalSample,
 	confirmationTerminalBefore,
 	confirmationUnavailableStreak,
 	confirmationWindowOf,
@@ -18,6 +19,9 @@ import {
 	DROVR_CONFIRMATION_HOLD_KEY,
 	DROVR_CONFIRMATION_RECENT_CURSOR,
 	DROVR_CONFIRMATION_RECHECK_KEY,
+	DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY,
+	DROVR_CONFIRMATION_REFUSAL_SAMPLE_SIZE,
+	DROVR_CONFIRMATION_REFUSAL_SAMPLE_TTL_MS,
 	DROVR_CONFIRMATION_STREAK_KEY,
 	DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY,
 	drovrConfirmationMetricsEnabled,
@@ -139,6 +143,7 @@ export async function runDrovrSignupConfirmationMetrics(
 			savedStreak,
 			savedUnavailableStreak,
 			savedBackfillCoverage,
+			savedRefusalSample,
 		] = await useRedis('read-progress', () =>
 			redis.mget<unknown[]>(
 				DROVR_CONFIRMATION_RECENT_CURSOR,
@@ -146,6 +151,7 @@ export async function runDrovrSignupConfirmationMetrics(
 				DROVR_CONFIRMATION_STREAK_KEY,
 				DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY,
 				DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
+				DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY,
 			),
 		)
 		const recentCursor = drovrConfirmationCursor.safeParse(savedRecent)
@@ -187,10 +193,9 @@ export async function runDrovrSignupConfirmationMetrics(
 					}),
 				)
 			}
-		let providerReads = 0
-		let permanentRefusals = 0
+		const outcomes: boolean[] = []
 		const read = async (contactId: string) => {
-			providerReads++
+			const index = outcomes.push(false) - 1
 			const state = await readDrovrListStateOutcome({ contactId }, config)
 			if (
 				'unavailable' in state &&
@@ -198,7 +203,7 @@ export async function runDrovrSignupConfirmationMetrics(
 					state.httpStatus === 404 ||
 					state.httpStatus === 422)
 			)
-				permanentRefusals++
+				outcomes[index] = true
 			return state
 		}
 		const warn =
@@ -298,15 +303,35 @@ export async function runDrovrSignupConfirmationMetrics(
 					})
 				: null
 		const refusal = recent.refusal ?? backfill?.refusal
-		if (providerReads >= 10 && permanentRefusals * 2 > providerReads) {
+		const previousSample =
+			confirmationRefusalSample.safeParse(savedRefusalSample)
+		const sample = [
+			...(previousSample.success ? previousSample.data : []),
+			...outcomes,
+		].slice(-DROVR_CONFIRMATION_REFUSAL_SAMPLE_SIZE)
+		const permanentRefusals = outcomes.filter(Boolean).length
+		const sampledPermanentRefusals = sample.filter(Boolean).length
+		if (outcomes.length) {
+			await useRedis('save-refusal-sample', () =>
+				redis.set(DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY, sample, {
+					px: DROVR_CONFIRMATION_REFUSAL_SAMPLE_TTL_MS,
+				}),
+			)
+		}
+		if (
+			(outcomes.length >= 10 && permanentRefusals * 2 > outcomes.length) ||
+			(sample.length >= 10 && sampledPermanentRefusals * 2 > sample.length)
+		) {
 			// A broken endpoint can look like a missing contact on every row.
 			// Do not attest to coverage or drop rechecks on that evidence.
 			const next = nextConfirmationHold(Date.now(), hold, refusal?.retryAt)
 			logger.error(
 				'subscriber_funnel.drovr_signup_metrics_permanent_refusal_backoff',
 				{
-					providerReads,
+					providerReads: outcomes.length,
 					permanentRefusals,
+					sampledReads: sample.length,
+					sampledPermanentRefusals,
 					retryAt: next.retryAt,
 				},
 			)

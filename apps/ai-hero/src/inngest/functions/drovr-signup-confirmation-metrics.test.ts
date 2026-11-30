@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
 	confirmationQuarterKey,
@@ -9,6 +11,8 @@ import {
 	DROVR_CONFIRMATION_HOLD_KEY,
 	DROVR_CONFIRMATION_RECENT_CURSOR,
 	DROVR_CONFIRMATION_RECHECK_KEY,
+	DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY,
+	DROVR_CONFIRMATION_REFUSAL_SAMPLE_TTL_MS,
 	DROVR_CONFIRMATION_STREAK_KEY,
 	QUARTER_MS,
 } from '@/lib/subscriber-marketing/drovr-confirmation-poll-state'
@@ -50,10 +54,11 @@ vi.mock('@/lib/subscriber-marketing/drovr-confirmation-redis.server', () => ({
 
 const { drovrSignupConfirmationMetrics } =
 	await import('./drovr-signup-confirmation-metrics')
-const metricsTriggers = createFunction.mock.calls.find(
+const metricsRegistration = createFunction.mock.calls.find(
 	([config]) =>
 		(config as { id?: string }).id === 'drovr-signup-confirmation-metrics',
-)?.[1]
+)
+const metricsTriggers = metricsRegistration?.[1]
 const { drovrConfirmationCursor } =
 	await import('@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server')
 const data = new Map<string, unknown>()
@@ -212,6 +217,8 @@ it.each([1, 10])(
 		const priorCoverage = { completedThrough: '2026-11-28T09:00:00.000Z' }
 		data.set(DROVR_CONFIRMATION_RECENT_CURSOR, cursor)
 		data.set(DROVR_CONFIRMATION_COVERAGE_KEY, priorCoverage)
+		if (reads === 10)
+			data.set(DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY, Array(50).fill(false))
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async () => new Response(null, { status: 404 })),
@@ -241,7 +248,13 @@ it.each([1, 10])(
 			expect(data.has(DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY)).toBe(false)
 			expect(logger.error).toHaveBeenCalledWith(
 				'subscriber_funnel.drovr_signup_metrics_permanent_refusal_backoff',
-				{ providerReads: 10, permanentRefusals: 10, retryAt: now + QUARTER_MS },
+				{
+					providerReads: 10,
+					permanentRefusals: 10,
+					sampledReads: 50,
+					sampledPermanentRefusals: 10,
+					retryAt: now + QUARTER_MS,
+				},
 			)
 		} else {
 			expect(result).toMatchObject({ counts: { read: 1, unavailable: 1 } })
@@ -253,6 +266,75 @@ it.each([1, 10])(
 		}
 	},
 )
+
+it('registers exactly one confirmation cron in allFunctions with no retries and concurrency one', () => {
+	const source = ts.createSourceFile(
+		'inngest.config.ts',
+		readFileSync(new URL('../inngest.config.ts', import.meta.url), 'utf8'),
+		ts.ScriptTarget.Latest,
+		true,
+	)
+	const functions = source.statements
+		.filter(ts.isVariableStatement)
+		.flatMap((statement) => [...statement.declarationList.declarations])
+		.find(
+			(declaration) => declaration.name.getText(source) === 'allFunctions',
+		)?.initializer
+	if (!functions || !ts.isArrayLiteralExpression(functions))
+		throw new Error('Expected allFunctions array')
+	expect(
+		functions.elements.filter(
+			(element) => element.getText(source) === 'drovrSignupConfirmationMetrics',
+		),
+	).toHaveLength(1)
+	expect(metricsRegistration?.[0]).toMatchObject({ retries: 0, concurrency: 1 })
+})
+
+it('backs off on the third four-read 404 poll even when no single poll reaches ten', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => new Response(null, { status: 404 })),
+	)
+	observe.mockImplementation(async ({ tier, read, onPage }) => {
+		const count = tier === 'recent' ? 4 : 0
+		for (let n = 0; n < count; n++) await read(`test-${n}`)
+		await onPage(null)
+		return receipt({ read: count, unavailable: count }, null, {
+			'not-found': count,
+		})
+	})
+	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+	for (let poll = 0; poll < 2; poll++) {
+		await expect(run(logger)).resolves.toMatchObject({ counts: { read: 4 } })
+		expect(logger.error).not.toHaveBeenCalled()
+		now += QUARTER_MS
+	}
+	const recentCoverage = data.get(DROVR_CONFIRMATION_COVERAGE_KEY)
+	const terminalCoverage = data.get(DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY)
+	await expect(run(logger)).resolves.toEqual({
+		status: 'permanent-refusal-backoff',
+		retryAt: now + QUARTER_MS,
+	})
+	expect(data.get(DROVR_CONFIRMATION_COVERAGE_KEY)).toEqual(recentCoverage)
+	expect(data.get(DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY)).toEqual(
+		terminalCoverage,
+	)
+	expect(redis.set).toHaveBeenCalledWith(
+		DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY,
+		Array(12).fill(true),
+		{ px: DROVR_CONFIRMATION_REFUSAL_SAMPLE_TTL_MS },
+	)
+	expect(logger.error).toHaveBeenCalledWith(
+		'subscriber_funnel.drovr_signup_metrics_permanent_refusal_backoff',
+		{
+			providerReads: 4,
+			permanentRefusals: 4,
+			sampledReads: 12,
+			sampledPermanentRefusals: 12,
+			retryAt: now + QUARTER_MS,
+		},
+	)
+})
 
 it('uses the last completed terminal watermark as the next lower bound', async () => {
 	observe.mockImplementation(async ({ onPage }) => {

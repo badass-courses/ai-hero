@@ -414,6 +414,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 				DROVR_CONFIRMATION_STREAK_KEY,
 				DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY,
 				DROVR_CONFIRMATION_RECHECK_KEY,
+				DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY,
 				confirmationQuarterKey,
 				QUARTER_MS,
 			} = await import('./drovr-confirmation-poll-state')
@@ -435,6 +436,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 				DROVR_CONFIRMATION_STREAK_KEY,
 				DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY,
 				DROVR_CONFIRMATION_RECHECK_KEY,
+				DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY,
 				confirmationQuarterKey(now),
 				confirmationQuarterKey(now + 2 * QUARTER_MS),
 			]
@@ -515,6 +517,12 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 				).resolves.toMatchObject({ status: 'redis-backoff' })
 				expect(providerReads).toBe(1)
 				expect(await countFacts()).toEqual([{ count: 1 }])
+				expect(
+					JSON.parse(cli(['GET', DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY])),
+				).toBe('[false]')
+				expect(
+					Number(cli(['PTTL', DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY])),
+				).toBeGreaterThan(0)
 				expect(
 					JSON.parse(cli(['GET', DROVR_CONFIRMATION_COVERAGE_KEY])),
 				).toBeNull()
