@@ -5,7 +5,7 @@ import { bustSessionAccessForUser } from '@/server/session-access-runtime'
 import type { RequiredPricingAuthority } from '@coursebuilder/commerce/types'
 import type { AuthoritativePriceRequest } from '@coursebuilder/core/schemas'
 
-import { db } from './client'
+import { acquireDatabaseConnection, db } from './client'
 import { createAppCommerceAdapter } from './commerce-adapter'
 
 export {
@@ -20,6 +20,7 @@ export {
 const drizzleAdapter = createAppCommerceAdapter(
 	db,
 	bustSessionAccessForUser,
+	() => acquireDatabaseConnection(),
 	stripeProvider,
 )
 

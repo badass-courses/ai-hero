@@ -3,6 +3,9 @@ name: Evergreen Journey MySQL
 on:
   pull_request:
     paths:
+      - "apps/ai-hero/src/proxy.ts"
+      - "apps/ai-hero/scripts/commerce-rig/comp-browser.mjs"
+      - "apps/ai-hero/scripts/test-cohort-bearer-headers.mjs"
       - "apps/ai-hero/next.config.mjs"
       - "apps/ai-hero/scripts/test-mysql-schema.mjs"
       - "apps/ai-hero/src/app/(content)/cohorts/**"
@@ -126,6 +129,9 @@ on:
   push:
     branches: [main]
     paths:
+      - "apps/ai-hero/src/proxy.ts"
+      - "apps/ai-hero/scripts/commerce-rig/comp-browser.mjs"
+      - "apps/ai-hero/scripts/test-cohort-bearer-headers.mjs"
       - "apps/ai-hero/next.config.mjs"
       - "apps/ai-hero/scripts/test-mysql-schema.mjs"
       - "apps/ai-hero/src/app/(content)/cohorts/**"
@@ -332,10 +338,13 @@ jobs:
       - name: Run guarded coupon mint suite
         env:
           AIH_COUPON_MINT_MYSQL_URL: mysql://root:aih_test_password@127.0.0.1:3307/coupon_mint_test
+          AIH_PAID_COUPON_MYSQL_URL: mysql://root:aih_test_password@127.0.0.1:3307/paid_coupon_fixture
         run: |
-          mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE IF NOT EXISTS coupon_mint_test'
+          # Both suites exercise the same fixed C5 product and claim-stop row.
+          mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE IF NOT EXISTS coupon_mint_test; CREATE DATABASE IF NOT EXISTS paid_coupon_fixture'
           pnpm --filter ai-hero exec node scripts/test-mysql-schema.mjs "$AIH_COUPON_MINT_MYSQL_URL"
-          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/coupon-mint.mysql.test.ts src/lib/paid-coupon-usage.mysql.test.ts src/inngest/functions/count-paid-coupon-use.test.ts src/inngest/count-paid-coupon-use-registration.test.ts
+          pnpm --filter ai-hero exec node scripts/test-mysql-schema.mjs "$AIH_PAID_COUPON_MYSQL_URL"
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 --minWorkers=1 --maxWorkers=4 src/lib/coupon-mint.mysql.test.ts src/lib/paid-coupon-usage.mysql.test.ts src/inngest/functions/count-paid-coupon-use.test.ts src/inngest/count-paid-coupon-use-registration.test.ts
 
       # Capacity fixtures call the production invoice reader, whose workspace
       # pricing export resolves to dist rather than source.

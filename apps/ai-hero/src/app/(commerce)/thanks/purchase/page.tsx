@@ -2,8 +2,10 @@ import * as React from 'react'
 import { Suspense } from 'react'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
+import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
 import LayoutClient from '@/components/layout-client'
+import { maskEmail } from '@/lib/acceptance-link-view'
 import { purchaseArtwork } from '@/lib/purchase-artwork'
 import { DifferentAccountNotice } from '../../_components/different-account-notice'
 import { PostPurchaseShell } from '../../_components/post-purchase-shell'
@@ -15,7 +17,11 @@ import { readDelayedPaymentState } from './read-delayed-payment-state'
 import { getPurchaseThanksDetails } from './purchase-thanks-details'
 import { courseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
-import { isPurchaseOwner, thanksViewerState } from '@/lib/purchase-viewer'
+import {
+	isAnonymousReceiptFresh,
+	isPurchaseOwner,
+	thanksViewerState,
+} from '@/lib/purchase-viewer'
 import {
 	cancelPurchaseTransfer,
 	getPurchaseTransferForPurchaseId,
@@ -26,8 +32,10 @@ import { getServerAuthSession } from '@/server/auth'
 import { TYPE } from '@/components/landing/type'
 import { PurchaseStatusPoller } from './purchase-status-poller'
 import {
+	PURCHASE_GHOST_BUTTON,
 	PurchaseCard,
 	PurchaseCardSection,
+	PurchaseColumn,
 	PurchaseHeading,
 	PurchaseRows,
 } from '../../_components/post-purchase-parts'
@@ -37,6 +45,7 @@ import {
 	PurchaseTransferRow,
 } from '../../_components/post-purchase-receipt'
 
+import type { Purchase } from '@coursebuilder/core/schemas'
 import { cn } from '@coursebuilder/ui/utils/cn'
 import {
 	EXISTING_BULK_COUPON,
@@ -93,6 +102,15 @@ export default async function ThanksPurchasePage(props: {
 		return <PurchaseProcessingPage session_id={session_id} />
 	}
 
+	const token = await getServerAuthSession()
+	const viewerUser = token?.session?.user
+	if (
+		!viewerUser?.id &&
+		!isAnonymousReceiptFresh({ createdAt: purchase.createdAt, now: Date.now() })
+	) {
+		return <SignInToViewPurchase sessionId={session_id} />
+	}
+
 	// While the details load, the card already names what was bought, so a
 	// return from the waiting screen keeps the hand-over card it was showing.
 	const product = await courseBuilderAdapter.getProduct(purchase.productId)
@@ -106,7 +124,11 @@ export default async function ThanksPurchasePage(props: {
 				/>
 			}
 		>
-			<PurchaseThanksPageLoaded session_id={session_id} ready={ready === '1'} />
+			<PurchaseThanksPageLoaded
+				session_id={session_id}
+				ready={ready === '1'}
+				viewerUser={viewerUser}
+			/>
 		</Suspense>
 	)
 }
@@ -115,15 +137,41 @@ function PurchaseProcessingPage({ session_id }: { session_id: string }) {
 	return <PurchaseStatusPoller sessionId={session_id} />
 }
 
+function SignInToViewPurchase({ sessionId }: { sessionId: string }) {
+	const receipt = `/thanks/purchase?${new URLSearchParams({ session_id: sessionId })}`
+	const login = `/login?${new URLSearchParams({ callbackUrl: receipt })}`
+	return (
+		<LayoutClient withContainer>
+			<main>
+				<PurchaseColumn>
+					<PurchaseCard>
+						<PurchaseCardSection className="flex flex-col items-start gap-3">
+							<h1 className={cn(TYPE.panelTitle, 'text-balance')}>
+								Sign in to view your purchase
+							</h1>
+							<p className={cn(TYPE.metaProse, 'text-muted-foreground')}>
+								Use the email address you checked out with.
+							</p>
+							<Link href={login} className={PURCHASE_GHOST_BUTTON}>
+								Sign in
+							</Link>
+						</PurchaseCardSection>
+					</PurchaseCard>
+				</PurchaseColumn>
+			</main>
+		</LayoutClient>
+	)
+}
+
 async function PurchaseThanksPageLoaded({
 	session_id,
 	ready,
+	viewerUser,
 }: {
 	session_id: string
 	ready: boolean
+	viewerUser: { id?: string; email?: string | null } | null | undefined
 }) {
-	const token = await getServerAuthSession()
-
 	const result = await getPurchaseThanksDetails(session_id, {
 		maxRetries: ready ? 5 : 1,
 	})
@@ -156,10 +204,10 @@ async function PurchaseThanksPageLoaded({
 	} = result
 
 	const viewer = thanksViewerState({
-		viewerUserId: token?.session?.user?.id,
+		viewerUserId: viewerUser?.id,
 		isOwner: isPurchaseOwner({
-			viewerUserId: token?.session?.user?.id,
-			viewerEmail: token?.session?.user?.email,
+			viewerUserId: viewerUser?.id,
+			viewerEmail: viewerUser?.email,
 			purchaseOwnerId: purchase.userId,
 			purchaseEmail: email,
 		}),
@@ -170,7 +218,7 @@ async function PurchaseThanksPageLoaded({
 		return (
 			<LayoutClient withContainer>
 				<DifferentAccountNotice
-					viewerEmail={token?.session?.user?.email}
+					viewerEmail={viewerUser?.email}
 					signOutCallbackUrl={`/thanks/purchase?session_id=${encodeURIComponent(session_id)}`}
 				/>
 			</LayoutClient>
@@ -184,6 +232,25 @@ async function PurchaseThanksPageLoaded({
 			buyPathWaited: ready ? '1' : '0',
 		})
 		return redirect('/welcome?' + destination)
+	}
+
+	// The invite and invoice use client components. Don't serialize the buyer's
+	// user record or private purchase fields alongside the masked address.
+	const bulkCoupon: Purchase['bulkCoupon'] = purchase.bulkCoupon
+	const receiptPurchase: Purchase = {
+		id: purchase.id,
+		productId: purchase.productId,
+		createdAt: purchase.createdAt,
+		totalAmount: purchase.totalAmount,
+		status: purchase.status,
+		merchantChargeId: purchase.merchantChargeId,
+		fields: {},
+		bulkCoupon: bulkCoupon && {
+			...bulkCoupon,
+			fields: {},
+			bulkPurchases: [],
+			redeemedBulkCouponPurchases: [],
+		},
 	}
 
 	// Session-only authority: an anonymous post-purchase visitor sees no
@@ -253,13 +320,16 @@ async function PurchaseThanksPageLoaded({
 				</PurchaseCardSection>
 				{withInviteTeam ? (
 					<PurchaseCardSection>
-						<PurchaseInviteTeam purchase={purchase} disabled={!redemptionsLeft} />
+						<PurchaseInviteTeam
+							purchase={receiptPurchase}
+							disabled={!redemptionsLeft}
+						/>
 					</PurchaseCardSection>
 				) : null}
 				{withLoginLink ? (
 					<PurchaseCardSection>
 						<PostPurchaseLoginLink
-							email={email}
+							email={maskEmail(email)}
 							supportEmail={env.NEXT_PUBLIC_SUPPORT_EMAIL}
 						/>
 					</PurchaseCardSection>
@@ -267,7 +337,7 @@ async function PurchaseThanksPageLoaded({
 			</PurchaseCard>
 			<PurchaseRows>
 				<PurchaseInvoiceRow
-					purchase={{ product: { name: stripeProductName }, ...purchase }}
+					purchase={receiptPurchase}
 					productName={stripeProductName}
 				/>
 				{isTransferablePurchase(purchase) ? (

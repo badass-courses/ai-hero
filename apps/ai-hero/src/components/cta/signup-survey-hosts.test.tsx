@@ -103,8 +103,8 @@ it(
 		)
 		await act(async () => host.querySelector('button')?.click())
 		expect(fetch).not.toHaveBeenCalled()
-		expect(host.textContent).toContain('Check your inbox to confirm.')
-		expect(host.textContent).not.toContain(NEWSLETTER_CONFIRMATION_COPY)
+		expect(host.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
+		expect(host.textContent).not.toContain('Question 1 of 3')
 		expect(mocks.complete).toHaveBeenCalledWith({
 			intent: { kind: 'newsletter' },
 			surface: 'list-closing',

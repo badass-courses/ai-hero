@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { SIGNUP_SURVEY_COPY } from '@/components/cta/signup-survey-copy'
 import { SignupSurvey } from '@/components/cta/signup-survey'
 import { TYPE } from '@/components/landing/type'
@@ -62,7 +63,7 @@ export function ListNewsletterForm({
 				)}
 			>
 				<CheckCircle aria-hidden className="text-primary size-4 flex-none" />
-				{confirmation}
+				{oneClickResult === 'joined' ? confirmation : NEWSLETTER_CONFIRMATION_COPY}
 			</p>
 		)
 	}

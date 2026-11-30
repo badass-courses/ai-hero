@@ -1,18 +1,16 @@
 import 'server-only'
 import type { DbExecutor } from '@/db/client'
-import { coupon, purchases } from '@/db/schema'
-import { cloneAdapter } from '@/lib/paid-coupon-pricing-view'
+import { coupon, couponBatchControl, purchases } from '@/db/schema'
 import { log } from '@/server/logger'
-import type { CouponPort, PurchasePort } from '@coursebuilder/core/ports'
-import { couponSchema } from '@coursebuilder/core/schemas'
+import type { PurchasePort } from '@coursebuilder/core/ports'
 import { createPersonalOrganizationService } from '@coursebuilder/organizations'
 import { and, eq, getTableColumns, isNull, sql } from 'drizzle-orm'
 
 import {
+	CLAIM_CONTROL_ID,
 	PRODUCT,
 	TEMPLATE,
 	inRowNamespace,
-	inSelectorNamespace,
 } from './namespace'
 import {
 	activeCompClaimDigest,
@@ -28,6 +26,16 @@ const invalid = () => ({
 	error: { message: 'coupon-is-invalid' },
 })
 
+async function claimsEnabled(tx: DbExecutor, lock = false) {
+	if (process.env.AIH_COUPON_BATCH_ENABLED !== 'true') return false
+	const query = tx
+		.select({ enabled: couponBatchControl.claimsEnabled })
+		.from(couponBatchControl)
+		.where(eq(couponBatchControl.id, CLAIM_CONTROL_ID))
+	const [row] = lock ? await query.for('share') : await query
+	return row?.enabled === 1
+}
+
 function lookup(tx: DbExecutor, digest: string) {
 	return tx
 		.select({
@@ -41,6 +49,7 @@ function lookup(tx: DbExecutor, digest: string) {
 		.where(
 			and(
 				eq(coupon.code, digest),
+				sql`BINARY ${coupon.code} = BINARY ${digest}`,
 				eq(coupon.restrictedToProductId, PRODUCT),
 				eq(coupon.status, 1),
 				eq(coupon.default, false),
@@ -63,40 +72,22 @@ function isComp(row: typeof coupon.$inferSelect | undefined) {
 	)
 }
 
-/** Only the C5 free-claim page may present these coupons. The dialog carries
- * the original bearer in its existing `couponId` field; the real row ID is
- * not a redeemable value. Other product pages do not inherit the bypass. */
-export function c5CompPresentation<
-	T extends Pick<CouponPort, 'getCoupon'> & {
-		getCouponForDisplay?: CouponPort['getCoupon']
-	},
->(adapter: T, db: BatchCouponDb, productId: string): T {
-	if (productId !== PRODUCT) return adapter
-	const display = async (key: string) => {
-		if (inRowNamespace(key)) return null
-		if (!inSelectorNamespace(key))
-			return (adapter.getCouponForDisplay ?? adapter.getCoupon).call(
-				adapter,
-				key,
-			)
-		const digest = selectorDigest(key)
-		if (!digest) return null
+export async function c5CompAvailable(db: BatchCouponDb, code: string) {
+	const digest = selectorDigest(code)
+	if (!digest) return false
+	try {
+		if (!(await claimsEnabled(db))) return false
+		const [row] = await lookup(db, digest)
+		return Boolean(isComp(row))
+	} catch {
+		// Fail closed on the private offer, not on the public cohort page.
 		try {
-			const [row] = await lookup(db, digest)
-			if (!isComp(row)) return null
-			return couponSchema.parse({
-				...row,
-				id: key.toLowerCase(),
-				code: null,
-			})
+			await log.warn('c5_comp_lookup_unavailable')
 		} catch {
-			throw new Error('c5_comp_lookup_unavailable')
+			// The log sink cannot break the public page either.
 		}
+		return false
 	}
-	return Object.assign(cloneAdapter(adapter), {
-		getCoupon: display,
-		getCouponForDisplay: display,
-	})
 }
 
 /** The coupon row is locked on the normal app connection for the whole claim. */
@@ -121,7 +112,9 @@ export async function redeemPrivateComp(
 	const digest = activeCompClaimDigest()
 	if (!digest) return invalid()
 	try {
+		if (process.env.AIH_COUPON_BATCH_ENABLED !== 'true') return invalid()
 		return await db.transaction(async (tx) => {
+			if (!(await claimsEnabled(tx, true))) return invalid()
 			const [row] = await lookup(tx, digest).for('update')
 			if (!row || !isComp(row)) return invalid()
 			const txAdapter = adapterFor(tx)
@@ -133,8 +126,7 @@ export async function redeemPrivateComp(
 				error: { message: 'already-purchased-c5' },
 			}
 			if (!isNewUser) {
-				// The SDK hydrates the whole existing purchase before it can refuse
-				// a duplicate. Old rows need only meet its ownership predicate.
+				// Preserve the existing Valid-only duplicate-owner check.
 				const [owned] = await tx
 					.select({ id: purchases.id })
 					.from(purchases)

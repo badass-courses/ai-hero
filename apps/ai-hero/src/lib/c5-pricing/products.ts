@@ -2,6 +2,8 @@
 
 /** The one AI Hero product the in-process engine prices: Cohort 005. */
 export const C5_PRODUCT_ID = 'product-s00zs'
+/** Canonical cohort slug for this product, independent of promotion. */
+export const C5_COHORT_SLUG = 'software-factories-for-real-engineers-xdy1m'
 /** Products the authoritative-price hook prices; everything else is legacy. */
 export const AUTHORITATIVE_PRODUCT_IDS: ReadonlySet<string> = new Set([
 	C5_PRODUCT_ID,
