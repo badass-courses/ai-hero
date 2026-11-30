@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
+	confirmationHold,
 	confirmationQuarterKey,
 	confirmationTerminalBefore,
 	DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
@@ -334,6 +335,66 @@ it('backs off on the third four-read 404 poll even when no single poll reaches t
 			retryAt: now + QUARTER_MS,
 		},
 	)
+})
+
+it('advances past a persistent 404 cluster on attempt six and still alarms', async () => {
+	const cursor = {
+		sweep: { after: { id: 'saved', requestedAt: '2026-11-28T08:00:00.000Z' } },
+	}
+	const priorCoverage = { completedThrough: '2026-11-28T09:00:00.000Z' }
+	data.set(DROVR_CONFIRMATION_RECENT_CURSOR, cursor)
+	data.set(DROVR_CONFIRMATION_BACKFILL_CURSOR, cursor)
+	data.set(DROVR_CONFIRMATION_COVERAGE_KEY, priorCoverage)
+	const fetcher = vi.fn(async () => new Response(null, { status: 404 }))
+	vi.stubGlobal('fetch', fetcher)
+	observe.mockImplementation(async ({ tier, read, onPage }) => {
+		const count = tier === 'recent' ? 8 : 2
+		for (let i = 0; i < count; i++) await read(`${tier}-${i}`)
+		await onPage(null)
+		return receipt({ read: count, unavailable: count }, null, {
+			'not-found': count,
+		})
+	})
+	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+	for (let held = 0; held < 5; held++) {
+		await expect(run(logger)).resolves.toMatchObject({
+			status: 'permanent-refusal-backoff',
+		})
+		expect(data.get(DROVR_CONFIRMATION_RECENT_CURSOR)).toEqual(cursor)
+		expect(data.get(DROVR_CONFIRMATION_BACKFILL_CURSOR)).toEqual(cursor)
+		expect(data.get(DROVR_CONFIRMATION_COVERAGE_KEY)).toEqual(priorCoverage)
+		expect(data.has(DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY)).toBe(false)
+		now = confirmationHold.parse(data.get(DROVR_CONFIRMATION_HOLD_KEY)).retryAt
+	}
+	await expect(run(logger)).resolves.toMatchObject({
+		counts: { read: 10, unavailable: 10, confirmed: 0 },
+		unavailableByReason: { 'not-found': 10 },
+	})
+	expect(fetcher).toHaveBeenCalledTimes(60)
+	expect(data.has(DROVR_CONFIRMATION_RECENT_CURSOR)).toBe(false)
+	expect(data.has(DROVR_CONFIRMATION_BACKFILL_CURSOR)).toBe(false)
+	expect(data.get(DROVR_CONFIRMATION_COVERAGE_KEY)).toEqual({
+		completedThrough: new Date(now).toISOString(),
+	})
+	expect(data.get(DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY)).toEqual({
+		completedThrough: confirmationTerminalBefore(now),
+	})
+	expect(data.has(DROVR_CONFIRMATION_HOLD_KEY)).toBe(false)
+	expect(logger.error).toHaveBeenCalledWith(
+		'subscriber_funnel.drovr_signup_metrics_permanent_refusal_advanced',
+		expect.objectContaining({
+			permanentRefusalBackoffs: 5,
+			skippedUnavailable: 10,
+		}),
+	)
+
+	now += QUARTER_MS
+	await expect(run(logger)).resolves.toMatchObject({
+		status: 'permanent-refusal-backoff',
+	})
+	expect(data.get(DROVR_CONFIRMATION_HOLD_KEY)).toMatchObject({
+		permanentRefusalBackoffs: 1,
+	})
 })
 
 it('uses the last completed terminal watermark as the next lower bound', async () => {

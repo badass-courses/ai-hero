@@ -26,6 +26,7 @@ import {
 	DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY,
 	drovrConfirmationMetricsEnabled,
 	nextConfirmationHold,
+	PERMANENT_REFUSAL_ATTEMPT_LIMIT,
 	POLL_BUDGET_MS,
 	QUARTER_MS,
 	RECENT_READ_CAP,
@@ -318,22 +319,34 @@ export async function runDrovrSignupConfirmationMetrics(
 				}),
 			)
 		}
-		if (
+		const systemicPermanentRefusals =
 			(outcomes.length >= 10 && permanentRefusals * 2 > outcomes.length) ||
-			(sample.length >= 10 && sampledPermanentRefusals * 2 > sample.length)
+			(permanentRefusals > 0 &&
+				sample.length >= 10 &&
+				sampledPermanentRefusals * 2 > sample.length)
+		const permanentRefusalBackoffs = hold?.permanentRefusalBackoffs ?? 0
+		const refusalSummary = {
+			providerReads: outcomes.length,
+			permanentRefusals,
+			sampledReads: sample.length,
+			sampledPermanentRefusals,
+		}
+		if (
+			systemicPermanentRefusals &&
+			(refusal ||
+				permanentRefusalBackoffs + 1 < PERMANENT_REFUSAL_ATTEMPT_LIMIT)
 		) {
-			// A broken endpoint can look like a missing contact on every row.
-			// Do not attest to coverage or drop rechecks on that evidence.
-			const next = nextConfirmationHold(Date.now(), hold, refusal?.retryAt)
+			// Only this branch carries the count, and it never moves the cursors.
+			// Global refusals use their own hold and never spend this budget.
+			const next = {
+				...nextConfirmationHold(Date.now(), hold, refusal?.retryAt),
+				...(refusal
+					? {}
+					: { permanentRefusalBackoffs: permanentRefusalBackoffs + 1 }),
+			}
 			logger.error(
 				'subscriber_funnel.drovr_signup_metrics_permanent_refusal_backoff',
-				{
-					providerReads: outcomes.length,
-					permanentRefusals,
-					sampledReads: sample.length,
-					sampledPermanentRefusals,
-					retryAt: next.retryAt,
-				},
+				{ ...refusalSummary, retryAt: next.retryAt },
 			)
 			await useRedis('hold-permanent-refusals', () =>
 				redis.set(DROVR_CONFIRMATION_HOLD_KEY, next, holdOptions(next.retryAt)),
@@ -341,6 +354,16 @@ export async function runDrovrSignupConfirmationMetrics(
 			return { status: 'permanent-refusal-backoff', retryAt: next.retryAt }
 		}
 		for (const save of pendingProgress) await save()
+		if (systemicPermanentRefusals) {
+			logger.error(
+				'subscriber_funnel.drovr_signup_metrics_permanent_refusal_advanced',
+				{
+					...refusalSummary,
+					permanentRefusalBackoffs,
+					skippedUnavailable: permanentRefusals,
+				},
+			)
+		}
 		const counts = { ...recent.counts }
 		if (backfill)
 			for (const key of Object.keys(counts) as (keyof typeof counts)[])

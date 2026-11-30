@@ -10,6 +10,7 @@ export const DROVR_CONFIRMATION_STREAK_KEY = `${PREFIX}:zero-evidence-streak`
 export const DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY = `${PREFIX}:unavailable-streak`
 export const DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY = `${PREFIX}:permanent-refusal-sample`
 export const DROVR_CONFIRMATION_REFUSAL_SAMPLE_SIZE = 50
+export const PERMANENT_REFUSAL_ATTEMPT_LIMIT = 6
 export const DROVR_CONFIRMATION_REFUSAL_SAMPLE_TTL_MS = 2 * 60 * 60_000
 export const confirmationRefusalSample = z
 	.array(z.boolean())
@@ -32,6 +33,12 @@ const DAY_MS = 86_400_000
 export const confirmationHold = z.object({
 	retryAt: z.number().finite(),
 	failures: z.number().int().positive(),
+	permanentRefusalBackoffs: z
+		.number()
+		.int()
+		.positive()
+		.max(PERMANENT_REFUSAL_ATTEMPT_LIMIT - 1)
+		.optional(),
 })
 export type ConfirmationHold = z.infer<typeof confirmationHold>
 export const confirmationCoverage = z.object({
