@@ -1,16 +1,19 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { getCampaignLandingDestinationPath } from '@/lib/campaign-landings'
 import { inSelectorNamespace } from './namespace'
 
 export const COMP_COOKIE = 'aih-c5-comp'
 export const COMP_REDEEM_COOKIE = 'aih-c5-comp-redeem'
 export const COMP_REDEEM_PATH = '/api/coursebuilder/redeem/coupon'
 const cohortPath = /^\/cohorts\/[a-z0-9-]+\/?$/i
+const shortCohortPath = /^\/c\/([a-z0-9-]+)\/?$/i
+const campaignPath = /^\/c\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/i
 const selector = /^c5comp_[0-9a-f]{40}$/i
 const privateHeaders = {
 	'Cache-Control': 'private, no-store',
 	'Referrer-Policy': 'no-referrer',
 }
-const normalizePath = (path: string) => path.replace(/\/$/, '')
+const normalizePath = (path: string) => path.replace(/\/$/, '').toLowerCase()
 const browserCookieOptions = () => ({
 	httpOnly: true,
 	sameSite: 'lax' as const,
@@ -24,7 +27,17 @@ export function parseCompCookie(value: string | undefined) {
 		!extra.length &&
 		cohortPath.test(path) &&
 		selector.test(code)
-		? { path, code }
+		? { path: normalizePath(path), code }
+		: null
+}
+
+function compCohortPath(path: string) {
+	if (cohortPath.test(path)) return normalizePath(path)
+	const shortSlug = path.match(shortCohortPath)?.[1]
+	if (shortSlug) return normalizePath(`/cohorts/${shortSlug}`)
+	const campaign = path.match(campaignPath)
+	return campaign
+		? normalizePath(getCampaignLandingDestinationPath(campaign[1]!, campaign[2]!))
 		: null
 }
 
@@ -37,20 +50,22 @@ export function compDeliveryRedirect(request: NextRequest) {
 	for (const [key, value] of [...url.searchParams]) {
 		if (/c5comp_[0-9a-f]{40}/i.test(key + value)) url.searchParams.delete(key)
 	}
+	const requestPath = url.pathname
+	const [first] = codes
+	const code = codes.length === 1 && first && selector.test(first) ? first.toLowerCase() : null
+	const path = process.env.AIH_COUPON_BATCH_ENABLED === 'true' && code
+		? compCohortPath(requestPath)
+		: null
+	if (path) url.pathname = path
+
 	const response = NextResponse.redirect(url, {
 		status: 303,
 		headers: privateHeaders,
 	})
-	if (cohortPath.test(url.pathname) && codes.length > 1 && request.cookies.has(COMP_COOKIE))
-		return clearCompCookies(response, url.pathname)
-	if (
-		process.env.AIH_COUPON_BATCH_ENABLED === 'true' &&
-		cohortPath.test(url.pathname) &&
-		codes.length === 1 &&
-		selector.test(codes[0]!)
-	) {
-		const path = normalizePath(url.pathname)
-		const value = `${path}~${codes[0]!.toLowerCase()}`
+	if (cohortPath.test(requestPath) && codes.length > 1 && request.cookies.has(COMP_COOKIE))
+		return clearCompCookies(response, requestPath)
+	if (path && code) {
+		const value = `${path}~${code}`
 		const options = { ...browserCookieOptions(), maxAge: 3600 }
 		response.cookies.set(COMP_COOKIE, value, { ...options, path })
 		response.cookies.set(COMP_REDEEM_COOKIE, value, {

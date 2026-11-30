@@ -7,6 +7,9 @@ import { inRowNamespace, isPrivateCompReference } from './namespace'
 const outsideGeneratedAlphabet = /[^a-zA-Z0-9_-]/
 const COLLATION_LOOKUP_BUDGET_MS = 50
 
+type LookupFailure = 'error' | 'timeout'
+type LookupPath = 'paid_settlement' | 'free_claim'
+
 type Paths = Pick<
 	CouponPort,
 	'getCoupon' | 'getCouponWithBulkPurchases' | 'couponForIdOrCode'
@@ -21,30 +24,38 @@ export function guardC5CompSelectors<T extends Paths>(
 	adapter: T,
 	redeemComp: PurchasePort['redeemFullPriceCoupon'],
 	resolvesToComp: (key: string) => Promise<boolean>,
+	warn: (path: LookupPath, reason: LookupFailure) => void | Promise<unknown>,
 ): T {
 	const redeem = adapter.redeemFullPriceCoupon.bind(adapter)
 	const settle = adapter.createMerchantChargeAndPurchase.bind(adapter)
 	const getCoupon = adapter.getCoupon.bind(adapter)
 	const getBulk = adapter.getCouponWithBulkPurchases.bind(adapter)
 	const lookupLegacy = adapter.couponForIdOrCode.bind(adapter)
-	async function blockReference(key: string | undefined | null) {
-		if (!key) return false
-		if (isPrivateCompReference(key)) return true
-		if (!outsideGeneratedAlphabet.test(key)) return false
-		// Unknown attribution must not block payment, or let a private row be
-		// counted as paid. It also must not authorize an ordinary redemption.
+	async function classifyReference(key: string | undefined | null) {
+		if (!key) return 'legacy'
+		if (isPrivateCompReference(key)) return 'comp'
+		if (!outsideGeneratedAlphabet.test(key)) return 'legacy'
 		let timer: ReturnType<typeof setTimeout> | undefined
 		try {
 			return await Promise.race([
-				resolvesToComp(key),
-				new Promise<true>((resolve) => {
-					timer = setTimeout(() => resolve(true), COLLATION_LOOKUP_BUDGET_MS)
+				resolvesToComp(key).then((matched) => matched ? 'comp' as const : 'legacy' as const),
+				new Promise<'timeout'>((resolve) => {
+					timer = setTimeout(() => resolve('timeout'), COLLATION_LOOKUP_BUDGET_MS)
 				}),
 			])
 		} catch {
-			return true
+			return 'error'
 		} finally {
 			clearTimeout(timer)
+		}
+	}
+
+	function warnUnknown(path: LookupPath, reason: LookupFailure) {
+		// Never include the key or DB error, or wait for the log sink.
+		try {
+			void Promise.resolve(warn(path, reason)).catch(() => {})
+		} catch {
+			// Logging must not change the result of a payment or claim.
 		}
 	}
 	// MySQL's collation may resolve an accented or full-width key to a
@@ -55,7 +66,9 @@ export function guardC5CompSelectors<T extends Paths>(
 	) {
 		if (!row) return null
 		if (inRowNamespace(row.id))
-			return key === row.id ? { ...row, code: null } : null
+			return inRowNamespace(key) && key?.toLowerCase() === row.id.toLowerCase()
+				? { ...row, code: null }
+				: null
 		return inRowNamespace(key) ? null : row
 	}
 	return Object.assign(adapter, {
@@ -81,16 +94,20 @@ export function guardC5CompSelectors<T extends Paths>(
 		async createMerchantChargeAndPurchase(
 			input: Parameters<PurchasePort['createMerchantChargeAndPurchase']>[0],
 		) {
-			// Never attach a comp reference to settled money, even on webhook replay.
-			return (await blockReference(input.usedCouponId))
-				? settle({ ...input, usedCouponId: undefined })
-				: settle(input)
+			const reference = await classifyReference(input.usedCouponId)
+			if (reference === 'comp') return settle({ ...input, usedCouponId: undefined })
+			// Unconfirmed aliases must not silently lose paid attribution.
+			if (reference !== 'legacy') warnUnknown('paid_settlement', reference)
+			return settle(input)
 		},
 		async redeemFullPriceCoupon(
 			input: Parameters<PurchasePort['redeemFullPriceCoupon']>[0],
 		) {
-			if (await blockReference(input.couponId)) return redeemComp(input)
-			return redeem(input)
+			const reference = await classifyReference(input.couponId)
+			if (reference === 'legacy') return redeem(input)
+			if (reference === 'comp') return redeemComp(input)
+			warnUnknown('free_claim', reference)
+			return { purchase: null, error: 'coupon-is-invalid' }
 		},
 	})
 }

@@ -324,7 +324,7 @@ export async function loadCohortPageData(
 
 		if (product.id === COMP_PRODUCT && process.env.AIH_COUPON_BATCH_ENABLED === 'true') {
 			const entry = parseCompCookie((await cookies()).get(COMP_COOKIE)?.value)
-			if (entry?.path === `/cohorts/${cohortSlug}`) {
+			if (entry?.path === `/cohorts/${cohortSlug.toLowerCase()}`) {
 				const { c5CompAvailable } = await import('@/lib/coupon-batches/free-selector')
 				privateCompAvailable = await c5CompAvailable(db, entry.code)
 			}

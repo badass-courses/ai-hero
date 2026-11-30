@@ -79,18 +79,14 @@ try {
   let urlOrBodyLeak = false
   let checkedOut = false
   const entry = `${url}${path}?code=${selector}`
-  const signedEntry = `${url}${path}?code=${signedIn.selector.toUpperCase()}`
-  for (const query of [`code=${selector}`, `code=${selector}&code=ordinary`, `code=ordinary&code=${selector}`]) {
-    // /robots.txt does not match the cohort, static or legacy root entries.
-    const response = await page.request.get(`${url}/robots.txt?${query}`, { maxRedirects: 0 })
-    assert.equal(response.status(), 303)
-    assert.equal(new URL(response.headers().location, url).href, `${url}/robots.txt`)
-    assert(!response.headers()['set-cookie'])
+  const signedEntry = `${url}${path.replace('/cohorts/', '/c/').replace(/[^/]+$/, (slug) => slug.toUpperCase())}?code=${signedIn.selector.toUpperCase()}`
+  for (const query of [`code=${selector}&code=ordinary`, `code=ordinary&code=${selector}`]) {
+    const ambiguous = await page.request.get(`${url}${path}?${query}`, { maxRedirects: 0 })
+    assert.equal(ambiguous.status(), 303)
+    assert.equal(new URL(ambiguous.headers().location, url).href, `${url}${path}`)
+    assert(!ambiguous.headers()['set-cookie'])
   }
   assert.equal((await page.request.get(`${url}/robots.txt?code=ordinary`, { maxRedirects: 0 })).status(), 200)
-  const ambiguous = await page.request.get(`${entry}&code=ordinary`, { maxRedirects: 0 })
-  assert.equal(ambiguous.status(), 303)
-  assert(!ambiguous.headers()['set-cookie'])
   await page.route('**/*', (route) => {
     const req = route.request()
     for (const [link, secret] of [[entry, selector], [signedEntry, signedIn.selector]]) {

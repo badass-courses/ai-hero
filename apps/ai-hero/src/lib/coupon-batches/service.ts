@@ -784,7 +784,7 @@ export function createCouponBatchService(options: ServiceOptions) {
 				.orderBy(item.ordinal)
 				.limit(PAGE)
 			let codeCount = 0
-			const batchSecret = secret()
+			let batchSecret: string | undefined
 			const outcomes = page.map((row) => {
 				const outcome = itemOutcome(row)
 				if (
@@ -798,8 +798,10 @@ export function createCouponBatchService(options: ServiceOptions) {
 					)
 				)
 					return outcome
+				// Only a row with ciphertext inside its export window needs the key.
+				if (row.sealedCode) batchSecret ??= secret()
 				try {
-					if (row.sealedCode) {
+					if (row.sealedCode && batchSecret) {
 						const code = openSelector(
 							row.sealedCode,
 							batchSecret,

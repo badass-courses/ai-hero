@@ -79,11 +79,41 @@ describe('proxy matcher', () => {
 		'/workshops',
 		'/workshops/agentic-coding/lesson-one',
 		'/api/trpc/cohorts.get',
+		'/api/auth/callback/github?code=oauth-fixture&state=fixture',
+		'/api/auth/callback/discord?code=oauth-fixture',
+		'/api/auth/callback/email?code=email-fixture&token=fixture',
+		'/robots.txt?code=ordinary',
 		'/_next/static/chunks/app.js',
 		'/favicon.ico',
 		'/robots.txt',
 	])('excludes %s', (url) => {
 		expect(doesProxyMatch(url)).toBe(false)
+	})
+})
+
+describe('private cohort entry', () => {
+	it.each([
+		['/c/ai-coding/real-codebase-risk', '/cohorts/ai-coding-for-real-engineers-m0k0w'],
+		['/c/unknown-campaign/unknown-variant', '/cohorts/ai-coding-for-real-engineers-m0k0w'],
+		['/cohorts/SYNTHETIC-C5', '/cohorts/synthetic-c5'],
+		['/c/SYNTHETIC-C5', '/cohorts/synthetic-c5'],
+	])('exchanges a bearer on %s for narrowly scoped cookies', async (entry, target) => {
+		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
+		try {
+			const code = `c5comp_${'a'.repeat(40)}`
+			const response = await runProxy(new NextRequest(`https://example.test${entry}?code=${code}&utm_source=fixture`))
+			expect(response.status).toBe(303)
+			expect(response.headers.get('location')).toBe(`https://example.test${target}?utm_source=fixture`)
+			expect(response.headers.get('cache-control')).toBe('private, no-store')
+			expect(response.cookies.get('aih-c5-comp')).toMatchObject({
+				value: `${target}~${code}`, path: target, httpOnly: true,
+			})
+			expect(response.cookies.get('aih-c5-comp-redeem')).toMatchObject({
+				value: `${target}~${code}`, path: '/api/coursebuilder/redeem/coupon',
+			})
+		} finally {
+			vi.unstubAllEnvs()
+		}
 	})
 })
 

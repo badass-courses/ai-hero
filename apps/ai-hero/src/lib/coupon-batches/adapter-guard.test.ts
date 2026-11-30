@@ -4,23 +4,28 @@ import { guardC5CompSelectors } from './adapter-guard'
 type Adapter = Parameters<typeof guardC5CompSelectors>[0]
 type Settlement = Parameters<Adapter['createMerchantChargeAndPurchase']>[0]
 type Claim = Parameters<Adapter['redeemFullPriceCoupon']>[0]
-const unusualKey = 'bátch-coupon-synthetic'
+const unusualKey = 'legacy.sale+synthetic'
 
 function fixture(resolvesToComp: (key: string) => Promise<boolean>) {
 	const settle = vi.fn()
 	const redeem = vi.fn()
-	const refuse = vi.fn()
+	const privateRedeem = vi.fn()
+	const warn = vi.fn()
+	const receipt = { id: 'batch-coupon-synthetic', code: 'synthetic-digest' }
 	const adapter = guardC5CompSelectors({
 		createMerchantChargeAndPurchase: settle,
 		redeemFullPriceCoupon: redeem,
-		getCoupon: vi.fn(),
-		getCouponWithBulkPurchases: vi.fn(),
+		getCoupon: vi.fn().mockResolvedValue(receipt),
+		getCouponWithBulkPurchases: vi.fn().mockResolvedValue({ ...receipt, bulkPurchases: [] }),
 		couponForIdOrCode: vi.fn(),
-	}, refuse, resolvesToComp)
-	return { adapter, settle, redeem, refuse }
+	}, privateRedeem, resolvesToComp, warn)
+	return { adapter, settle, redeem, privateRedeem, warn }
 }
 
-afterEach(() => { vi.useRealTimers() })
+afterEach(() => {
+	vi.useRealTimers()
+	vi.unstubAllEnvs()
+})
 
 it('does not query for generated legacy keys, including with the feature flag off', async () => {
 	const query = vi.fn(async () => { throw new Error('unexpected alias query') })
@@ -34,31 +39,40 @@ it('does not query for generated legacy keys, including with the feature flag of
 	expect(redeem).toHaveBeenCalledWith(free)
 })
 
-it('settles money without unknown coupon attribution when the alias query throws', async () => {
-	const query = vi.fn(async () => { throw new Error('synthetic DB failure') })
-	const { adapter, settle } = fixture(query)
-	await adapter.createMerchantChargeAndPurchase({ usedCouponId: unusualKey } as Settlement)
-	expect(query).toHaveBeenCalledOnce()
-	expect(settle.mock.calls).toEqual([[{ usedCouponId: undefined }]])
-})
-
-it('never dispatches an ambiguous free claim to the legacy redeemer when the alias query throws', async () => {
-	const query = vi.fn(async () => { throw new Error('synthetic DB failure') })
-	const { adapter, redeem, refuse } = fixture(query)
-	const input = { couponId: unusualKey } as Claim
-	await adapter.redeemFullPriceCoupon(input)
-	expect(query).toHaveBeenCalledOnce()
-	expect(redeem).not.toHaveBeenCalled()
-	expect(refuse.mock.calls).toEqual([[input]])
-})
-
-it('never waits more than the bounded alias budget before settling money', async () => {
+it.each(['error', 'timeout'] as const)('keeps paid attribution but refuses an ambiguous free claim on alias lookup %s', async (reason) => {
+	vi.stubEnv('AIH_COUPON_BATCH_ENABLED', '')
+	delete process.env.AIH_COUPON_BATCH_ENABLED
 	vi.useFakeTimers()
-	const { adapter, settle } = fixture(() => new Promise(() => {}))
-	const result = adapter.createMerchantChargeAndPurchase({ usedCouponId: unusualKey } as Settlement)
-	await vi.advanceTimersByTimeAsync(49)
-	expect(settle).not.toHaveBeenCalled()
-	await vi.advanceTimersByTimeAsync(1)
-	await result
-	expect(settle.mock.calls).toEqual([[{ usedCouponId: undefined }]])
+	const query = vi.fn(() => reason === 'error'
+		? Promise.reject(new Error('synthetic DB failure with private details'))
+		: new Promise<boolean>(() => {}))
+	const { adapter, settle, redeem, privateRedeem, warn } = fixture(query)
+	const paid = { usedCouponId: unusualKey } as Settlement
+	const free = { couponId: unusualKey } as Claim
+	const settled = adapter.createMerchantChargeAndPurchase(paid)
+	const claimed = adapter.redeemFullPriceCoupon(free)
+	if (reason === 'timeout') {
+		await vi.advanceTimersByTimeAsync(49)
+		expect(settle).not.toHaveBeenCalled()
+		expect(warn).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(1)
+	}
+	await settled
+	expect.soft(await claimed).toEqual({ purchase: null, error: 'coupon-is-invalid' })
+	expect(query.mock.calls).toHaveLength(2)
+	expect.soft(settle.mock.calls).toEqual([[paid]])
+	expect(redeem).not.toHaveBeenCalled()
+	expect.soft(privateRedeem).not.toHaveBeenCalled()
+	expect.soft(warn.mock.calls).toEqual([
+		['paid_settlement', reason],
+		['free_claim', reason],
+	])
+})
+
+it('opens case-only comp receipt IDs but never exposes their stored code or accepts an alias', async () => {
+	const { adapter } = fixture(async () => false)
+	const upper = 'BATCH-COUPON-SYNTHETIC'
+	expect(await adapter.getCoupon(upper)).toMatchObject({ id: upper.toLowerCase(), code: null })
+	expect(await adapter.getCouponWithBulkPurchases(upper)).toMatchObject({ id: upper.toLowerCase(), code: null })
+	expect(await adapter.getCoupon('bátch-coupon-synthetic')).toBeNull()
 })

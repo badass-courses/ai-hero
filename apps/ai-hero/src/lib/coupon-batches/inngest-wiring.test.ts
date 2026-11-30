@@ -153,16 +153,31 @@ it('paced cron and admission wakes add no parked runs or continuation events', a
 	expect(queued).not.toHaveBeenCalled()
 })
 
-it('does not enqueue a continuation when the last step was paced', async () => {
-	let i = 0
-	fixture.runChunk.mockImplementation(async () =>
-		i++ % 2 === 0 ? { state: 'worked' } : { state: 'paced', waitMs: 250 },
-	)
-	const { result, step } = invoke('coupon-batch-drain')
-	await expect(result).resolves.toMatchObject({ state: 'paced' })
-	expect(fixture.runChunk).toHaveBeenCalledTimes(40)
-	expect(step.sleep).toHaveBeenCalledTimes(19)
-	expect(step.sendEvent).not.toHaveBeenCalled()
+it('sleeps on a paced last step and drains 41 chunks with continuation wakes alone', async () => {
+	let now = 0
+	let due = 0
+	let chunks = 0
+	fixture.runChunk.mockImplementation(async () => {
+		if (chunks === 41) return { state: 'idle' }
+		if (now < due) return { state: 'paced', waitMs: due - now }
+		chunks++
+		due = now + 250
+		return { state: 'worked' }
+	})
+	const pending: { name: string }[] = []
+	const queue = vi.fn((event: { name: string }) => { pending.push(event) })
+	const sleep = vi.fn(async (_id, ms) => { now += ms })
+	const first = invoke('coupon-batch-drain', queue, sleep)
+	await expect(first.result).resolves.toEqual({ state: 'continued' })
+	expect(chunks).toBe(20)
+	expect(first.step.sleep).toHaveBeenLastCalledWith('pace-39', 1000)
+	expect(pending).toHaveLength(1)
+	while (pending.shift()) {
+		expect(queue.mock.calls.length).toBeLessThanOrEqual(2)
+		await invoke('coupon-batch-drain', queue, sleep).result
+	}
+	expect(chunks).toBe(41)
+	expect(queue).toHaveBeenCalledTimes(2)
 })
 
 it('both cron handlers exit before steps on an untouched deployment', async () => {

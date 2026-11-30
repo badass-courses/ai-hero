@@ -18,6 +18,7 @@ import {
 	createPersonalAccessToken,
 	MintPersonalAccessTokenSchema,
 } from '../personal-access-tokens'
+import { guardC5CompSelectors } from './adapter-guard'
 import { couponBatchHandlers } from './http'
 import { CONTROL_ID, createCouponBatchService, pacificDay } from './service'
 import {
@@ -704,6 +705,63 @@ describe.skipIf(!uri)(
 				},
 			])
 			expect(JSON.stringify(audits)).not.toMatch(/c5comp_|sealedCode/)
+		})
+
+		it('preserves paid attribution but refuses an ambiguous free claim when the loopback database is slow', async () => {
+			const settle = vi.fn()
+			const redeem = vi.fn()
+			const privateRedeem = vi.fn()
+			const warn = vi.fn()
+			const slowRead = db.execute(sql`SELECT SLEEP(0.3)`)
+			const resolveAlias = vi.fn(async () => {
+				await slowRead
+				return false
+			})
+			const adapter = guardC5CompSelectors({
+				createMerchantChargeAndPurchase: settle,
+				redeemFullPriceCoupon: redeem,
+				getCoupon: vi.fn(),
+				getCouponWithBulkPurchases: vi.fn(),
+				couponForIdOrCode: vi.fn(),
+			}, privateRedeem, resolveAlias, warn)
+			const key = 'legacy.sale+fixture'
+			const paid = { usedCouponId: key }
+			try {
+				const [, claim] = await Promise.all([
+					adapter.createMerchantChargeAndPurchase(paid),
+					adapter.redeemFullPriceCoupon({ couponId: key }),
+				])
+				expect.soft(settle.mock.calls).toEqual([[paid]])
+				expect.soft(claim).toEqual({ purchase: null, error: 'coupon-is-invalid' })
+				expect(redeem).not.toHaveBeenCalled()
+				expect.soft(privateRedeem).not.toHaveBeenCalled()
+				expect.soft(warn.mock.calls).toEqual([
+					['paid_settlement', 'timeout'],
+					['free_claim', 'timeout'],
+				])
+			} finally {
+				await slowRead
+			}
+		})
+
+		it('exports and audits an empty terminal page without a batch secret', async () => {
+			envEnabled = true
+			await setControl({ enabled: 1 })
+			const body = await confirm(payload('empty-export-audit', 1))
+			const { batchId } = await api.submit(request(body, `empty-export-${run}`)).then((r) => r.json())
+			expect(await service.runChunk(batchId)).toMatchObject({ state: 'worked', finished: true })
+			const original = exportSecret
+			exportSecret = undefined
+			try {
+				const response = await api.exportPage(request({ batchId, cursor: 1 }))
+				expect(response.status).toBe(200)
+				expect(await response.json()).toMatchObject({ outcomes: [], nextCursor: null })
+				const audits = await db.select().from(schema.couponBatchExportAudit)
+					.where(eq(schema.couponBatchExportAudit.batchId, batchId))
+				expect(audits.map((row) => row.codeCount)).toEqual([0])
+			} finally {
+				exportSecret = original
+			}
 		})
 
 		it('the DB releases a dropped worker transaction so the kill switch can commit', async () => {

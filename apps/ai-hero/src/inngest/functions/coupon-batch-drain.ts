@@ -27,7 +27,7 @@ export const couponBatchDrain = inngest.createFunction(
 					// Only a run that just advanced the DB cursor may park once.
 					// Other wakes exit on their first paced step; if another run
 					// wins the next window, this one also yields instead of piling up.
-					if (!lastChunkWorked || i === 39) return result
+					if (!lastChunkWorked) return result
 					lastChunkWorked = false
 					await step.sleep(`pace-${i}`, Math.max(1000, result.waitMs))
 					break

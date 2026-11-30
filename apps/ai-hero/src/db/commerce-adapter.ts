@@ -4,6 +4,7 @@ import { ROW_PREFIX } from '@/lib/coupon-batches/namespace'
 import { withDefaultCouponInvalidation } from '@/lib/default-coupon-invalidation'
 import { guardLegendGiftCouponPaths } from '@/lib/legend-gift-coupon-guard'
 import { withPurchaseCountInvalidation } from '@/lib/purchase-count-invalidation'
+import { log } from '@/server/logger'
 import { withSessionAccessBusts } from '@/server/session-access-busts'
 import { DrizzleAdapter } from '@coursebuilder/adapter-drizzle'
 import { and, eq, or, sql } from 'drizzle-orm'
@@ -78,6 +79,7 @@ export function createAppCommerceAdapter(
 				.limit(1)
 			return row !== undefined
 		},
+		(path, reason) => log.warn('coupon_batch.alias_lookup_unavailable', { path, reason }),
 	)
 	return sessionWrites(
 		withDefaultCouponInvalidation(withPurchaseCountInvalidation(selectors)),
