@@ -458,6 +458,7 @@ export class DrizzleCaptureMarketingRepository implements CaptureMarketingReposi
 		input: Omit<ContactEventRecord, 'id' | 'createdAt'> & {
 			createdAt?: string
 		},
+		options?: { onExisting: () => void },
 	) {
 		const record: ContactEventRecord = {
 			id: this.newId('contact_event'),
@@ -492,7 +493,10 @@ export class DrizzleCaptureMarketingRepository implements CaptureMarketingReposi
 			const existing = await this.findContactEventBySemanticKey(
 				record.semanticIdempotencyKey,
 			)
-			if (existing) return existing
+			if (existing) {
+				options?.onExisting()
+				return existing
+			}
 			throw cause
 		}
 	}

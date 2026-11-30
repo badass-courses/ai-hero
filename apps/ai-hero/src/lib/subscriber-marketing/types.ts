@@ -48,6 +48,8 @@ export type ContactIdentityEvidence = {
 }
 
 export type PayloadSummary = {
+	/** Timestamp provenance for the local drovr confirmation metrics fact. */
+	confirmedAtSource?: 'provider' | 'doi-request-proxy'
 	/** App-authored newsletter admission provenance, persisted in the JSON summary. */
 	source?: 'drovr-owned-signup' | 'newsletter-veteran'
 	/**

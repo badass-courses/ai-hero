@@ -1,7 +1,10 @@
 import { inngest } from '@/inngest/inngest.server'
 import { parseDrovrSignupDeliveryConfig } from '@/lib/subscriber-marketing/drovr-doi-signup'
 import { readDrovrListStateOutcome } from '@/lib/subscriber-marketing/drovr-list-state'
-import { observeDrovrSignupConfirmations } from '@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server'
+import {
+	drovrConfirmationCursor,
+	observeDrovrSignupConfirmations,
+} from '@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server'
 import { redis } from '@/server/redis-client'
 import {
 	SKILLS_CONFIRMATION_DAILY_CRON,
@@ -32,8 +35,9 @@ export const drovrSignupConfirmationMetrics = inngest.createFunction(
 				DROVR_API_KEY_ORG_AIHERO: process.env.DROVR_API_KEY_ORG_AIHERO,
 			})
 			if (!config) {
-				logger.warn('subscriber_funnel.drovr_signup_metrics_unconfigured', {
+				logger.error('subscriber_funnel.drovr_signup_metrics_unconfigured', {
 					tier,
+					reason: 'missing-drovr-list-state-config',
 				})
 				return { status: 'unconfigured' }
 			}
@@ -45,8 +49,18 @@ export const drovrSignupConfirmationMetrics = inngest.createFunction(
 				})
 				return { status: 'backoff', retryAt }
 			}
+			const cursorKey = `ai-hero:drovr-signup-confirmation-metrics:cursor:${tier}`
+			const saved = drovrConfirmationCursor.safeParse(
+				await redis.get(cursorKey),
+			)
 			const receipt = await observeDrovrSignupConfirmations({
 				tier,
+				cursor: saved.success ? saved.data : null,
+				onSubjectError: (failure) =>
+					logger.warn('subscriber_funnel.drovr_signup_metrics_subject_failed', {
+						tier,
+						...failure,
+					}),
 				to: new Date(event.ts ?? Date.now()).toISOString(),
 				read: (contactId) => readDrovrListStateOutcome({ contactId }, config),
 			})
@@ -54,9 +68,12 @@ export const drovrSignupConfirmationMetrics = inngest.createFunction(
 				await redis.set(BACKOFF_KEY, receipt.retryAt, {
 					px: Math.max(1, receipt.retryAt - Date.now()),
 				})
+			if (receipt.cursor) await redis.set(cursorKey, receipt.cursor)
+			else await redis.del(cursorKey)
+			const { cursor: _cursor, ...summary } = receipt
 			logger.info('subscriber_funnel.drovr_signup_metrics_observed', {
 				tier,
-				...receipt,
+				...summary,
 			})
 			return receipt
 		})

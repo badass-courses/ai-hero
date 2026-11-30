@@ -98,6 +98,8 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		for (const table of [
 			'AI_SideEffectIntent',
 			'AI_ContactEvent',
+			'AI_ContactState',
+			'AI_GoogleAdsSignupConversionUpload',
 			'AI_ProviderIdentity',
 			'AI_Contact',
 		])
@@ -252,17 +254,26 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 	}
 
 	it('records only matching drovr DOI confirmations once and counts the union in both metrics', async () => {
-		const { observeDrovrSignupConfirmations } = await import('./drovr-signup-confirmation-metrics.server')
-		const { getAdsCourseFunnelMetrics } = await import('@/lib/ads-course-metrics')
-		const { getLocalSignupConversionStatus } = await import('@/lib/signup-conversion-status')
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const { getAdsCourseFunnelMetrics } =
+			await import('@/lib/ads-course-metrics')
+		const { getLocalSignupConversionStatus } =
+			await import('@/lib/signup-conversion-status')
 		const { mapDrovrShadowFact } = await import('./drovr-shadow-emitter')
-		const { DrizzleCaptureMarketingRepository } = await import('./drizzle-capture-repository')
+		const { DrizzleCaptureMarketingRepository } =
+			await import('./drizzle-capture-repository')
 		vi.stubEnv('AIH_CONFIRM_RECONCILER_OFF_KIT_ENABLED', 'false')
 		const to = '2026-11-28T14:00:00.000Z'
 		for (const id of ['1', '2', '3', '4']) {
-			const row = { id, email: `learner-${id}@example.test`, addedAt: '2026-11-28T08:00:00Z' }
+			const row = {
+				id,
+				email: `learner-${id}@example.test`,
+				addedAt: '2026-11-28T08:00:00Z',
+			}
 			await captured(row, id === '1' || id === '4')
-			if (id !== '4') await event(row, 'skills-newsletter.doi-requested', `doi-${id}`)
+			if (id !== '4')
+				await event(row, 'skills-newsletter.doi-requested', `doi-${id}`)
 		}
 		const reads = vi.fn(async (contactId: string) => ({
 			contactId: contactId === 'contact-3' ? 'mismatched' : contactId,
@@ -270,41 +281,279 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			tenantId: 'org-aihero' as const,
 			scope: 'all' as const,
 			state: 'confirmed' as const,
-			forms: [{
-				formId: 'skills-newsletter',
-				state: 'confirmed' as const,
-				...(contactId === 'contact-2' ? { confirmedAt: '2026-11-28T09:00:00.000Z' } : {}),
-			}],
+			forms: [
+				{
+					formId: 'skills-newsletter',
+					state: 'confirmed' as const,
+					...(contactId === 'contact-2'
+						? { confirmedAt: '2026-11-28T09:00:00.000Z' }
+						: {}),
+				},
+			],
 			stops: [],
 			unknownReason: null,
 		}))
 		const observedAt = '2026-11-28T13:55:00.000Z'
-		const input = { database, to, tier: 'recent' as const, read: reads, now: () => Date.parse(observedAt) }
+		const input = {
+			database,
+			to,
+			tier: 'recent' as const,
+			read: reads,
+			now: () => Date.parse(observedAt),
+		}
 		await observeDrovrSignupConfirmations(input)
 		await observeDrovrSignupConfirmations(input)
-		expect(reads.mock.calls.map(([id]) => id).sort()).toEqual(['contact-1', 'contact-2', 'contact-3', 'contact-3'])
+		expect(reads.mock.calls.map(([id]) => id).sort()).toEqual([
+			'contact-1',
+			'contact-2',
+			'contact-3',
+			'contact-3',
+		])
 		const repository = new DrizzleCaptureMarketingRepository(database)
-		const confirmed = await repository.findContactEventBySemanticKey('ai-hero:skills-newsletter.confirmed:contact-1')
-		expect(confirmed).toMatchObject({ eventType: 'skills-newsletter.confirmed', occurredAt: observedAt })
-		expect(confirmed && mapDrovrShadowFact({ kind: 'contact-event', event: confirmed })).toEqual([])
-		const [rows] = await pool.query("SELECT COUNT(*) AS count FROM AI_ContactEvent WHERE eventType = 'skills-newsletter.confirmed'")
+		const confirmed = await repository.findContactEventBySemanticKey(
+			'ai-hero:skills-newsletter.confirmed:contact-1',
+		)
+		expect(confirmed).toMatchObject({
+			eventType: 'skills-newsletter.confirmed',
+			occurredAt: '2026-11-28T08:00:00.000Z',
+			payloadSummary: { confirmedAtSource: 'doi-request-proxy' },
+		})
+		expect(
+			confirmed &&
+				mapDrovrShadowFact({ kind: 'contact-event', event: confirmed }),
+		).toEqual([])
+		const [rows] = await pool.query(
+			"SELECT COUNT(*) AS count FROM AI_ContactEvent WHERE eventType = 'skills-newsletter.confirmed'",
+		)
 		expect(rows).toEqual([{ count: 2 }])
-		await expect(repository.findContactEventBySemanticKey('ai-hero:skills-newsletter.confirmed:contact-2')).resolves.toMatchObject({
+		await expect(
+			repository.findContactEventBySemanticKey(
+				'ai-hero:skills-newsletter.confirmed:contact-2',
+			),
+		).resolves.toMatchObject({
 			occurredAt: '2026-11-28T09:00:00.000Z',
+			payloadSummary: { confirmedAtSource: 'provider' },
 		})
 		const retryAt = Date.parse(to) + 600_000
 		const refused = vi.fn(async () => ({ retryAt }))
-		await expect(observeDrovrSignupConfirmations({ ...input, read: refused })).resolves.toMatchObject({
+		await expect(
+			observeDrovrSignupConfirmations({ ...input, read: refused }),
+		).resolves.toMatchObject({
 			retryAt,
 			counts: { read: 1, confirmed: 0 },
 		})
 		expect(refused).toHaveBeenCalledTimes(1)
-		const funnel = await getAdsCourseFunnelMetrics({ now: new Date(to) }, database)
-		expect(funnel.stages.signups.range).toBe(3)
+		const funnel = await getAdsCourseFunnelMetrics(
+			{ now: new Date(to) },
+			database,
+		)
+		expect(funnel.stages.signups.range).toBe(2)
+		expect(funnel.stages.events.range).toBe(2)
+		expect(funnel.stages.uniqueSignups.range).toBe(3)
 		expect(funnel.stages.uniqueLearners.range).toBe(3)
-		expect(funnel.stages.events.range).toBe(4)
-		const status = await getLocalSignupConversionStatus({ startAt: new Date('2026-11-28T00:00:00Z'), endAt: new Date(to) }, database)
-		expect(status.allSourceSignups).toMatchObject({ events: 4, uniqueLearners: 3 })
+		expect(funnel.stages.conversionEvents.range).toBe(4)
+		const status = await getLocalSignupConversionStatus(
+			{ startAt: new Date('2026-11-28T00:00:00Z'), endAt: new Date(to) },
+			database,
+		)
+		expect(status.allSourceSignups).toMatchObject({
+			events: 4,
+			uniqueLearners: 3,
+		})
+	})
+
+	const metricsTo = '2026-11-28T14:00:00Z'
+	async function doi(id: string, addedAt: string) {
+		const row = { id, email: `doi-${id}@example.test`, addedAt }
+		await captured(row, false)
+		await event(
+			row,
+			'skills-newsletter.doi-requested',
+			`doi-request:skills-newsletter:${id}`,
+		)
+		return `contact-${id}`
+	}
+
+	function confirmedListState(
+		contactId: string,
+	): import('./drovr-list-state').DrovrListState {
+		return {
+			contactId,
+			kitSubscriberId: null,
+			tenantId: 'org-aihero',
+			scope: 'all',
+			state: 'confirmed',
+			forms: [{ formId: 'skills-newsletter', state: 'confirmed' }],
+			stops: [],
+			unknownReason: null,
+		}
+	}
+
+	it('puts an older confirm on the request day without adding any Ads upload candidate or ledger row', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const { fetchGoogleAdsSignupConversionCandidates } =
+			await import('@/lib/google-ads-signup-conversion-upload')
+		const { getAdsCourseFunnelMetrics } =
+			await import('@/lib/ads-course-metrics')
+		const old = await doi('old', '2026-10-28T13:00:00Z')
+		const recent = await doi('recent', '2026-10-29T00:00:00Z')
+		// Positive control: the real upload candidate reader sees attributed state.
+		await pool.query(
+			`
+			INSERT INTO AI_ContactState (id,contactId,lifecycle,primaryBucket,allBuckets,whySignals,whoSignals,confidence,rationale,reviewSignals,lastEventId,schemaVersion,optInAttribution)
+			VALUES ('state-control', ?, 'new', 'other-unclear', '[]','[]','[]',0,'[]','[]','intake-control',1,?)
+		`,
+			[
+				recent,
+				JSON.stringify({
+					gclid: 'example-click',
+					subscribedAt: '2026-10-29T00:00:00Z',
+				}),
+			],
+		)
+		const candidates = () =>
+			fetchGoogleAdsSignupConversionCandidates({ database })
+		const before = await candidates()
+		expect(before.map((row) => row.contactId)).toEqual([recent])
+		const read = vi.fn(async (id: string) => confirmedListState(id))
+		await observeDrovrSignupConfirmations({
+			database,
+			to: metricsTo,
+			tier: 'daily',
+			read,
+		})
+		expect(read.mock.calls).toEqual([[old]])
+		const [rows] = await pool.query(
+			"SELECT DATE_FORMAT(occurredAt,'%Y-%m-%d') AS day FROM AI_ContactEvent WHERE eventType = 'skills-newsletter.confirmed'",
+		)
+		expect(rows).toEqual([{ day: '2026-10-28' }])
+		const today = await getAdsCourseFunnelMetrics(
+			{ now: new Date(metricsTo) },
+			database,
+		)
+		expect(today.stages.uniqueSignups.range).toBe(0)
+		expect(await candidates()).toEqual(before)
+		const [ledger] = await pool.query(
+			'SELECT COUNT(*) AS count FROM AI_GoogleAdsSignupConversionUpload',
+		)
+		expect(ledger).toEqual([{ count: 0 }])
+	})
+
+	it('advances a bounded keyset page through refused or invalid subjects and wraps without skipping the tail', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const requestedAt = '2026-11-27T00:00:00Z'
+		for (let i = 0; i < 53; i++)
+			await doi(String(i).padStart(2, '0'), requestedAt)
+		const read = vi.fn(async (id: string) => {
+			const state = confirmedListState(id)
+			if (id === 'contact-00')
+				return { ...state, state: 'unconfirmed' as const, forms: [] }
+			if (id === 'contact-01')
+				return {
+					...state,
+					forms: [{ formId: 'other', state: 'confirmed' as const }],
+				}
+			return state
+		})
+		const input = { database, to: metricsTo, tier: 'recent' as const, read }
+		const first = await observeDrovrSignupConfirmations(input)
+		expect(first.counts.read).toBe(50)
+		expect(first.cursor).not.toBeNull()
+		const second = await observeDrovrSignupConfirmations({
+			...input,
+			cursor: first.cursor,
+		})
+		expect(second.counts.read).toBe(3)
+		expect(second.cursor).toBeNull()
+		expect(new Set(read.mock.calls.map(([id]) => id)).size).toBe(53)
+		const [rows] = await pool.query(
+			"SELECT COUNT(*) AS count FROM AI_ContactEvent WHERE eventType = 'skills-newsletter.confirmed'",
+		)
+		expect(rows).toEqual([{ count: 51 }])
+	})
+
+	it('recovers a real duplicate insert and continues past a failed event and missing identity or contact', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const { DrizzleCaptureMarketingRepository } =
+			await import('./drizzle-capture-repository')
+		const { normalizeContactEvent } = await import('./normalize-contact-event')
+		const [duplicate, broken, missingContact, missingIdentity, valid] =
+			await Promise.all([
+				doi('race-1', '2026-11-27T01:00:00Z'),
+				doi('race-2', '2026-11-27T02:00:00Z'),
+				doi('race-3', '2026-11-27T03:00:00Z'),
+				doi('race-4', '2026-11-27T04:00:00Z'),
+				doi('race-5', '2026-11-27T05:00:00Z'),
+			])
+		await pool.execute('DELETE FROM AI_Contact WHERE id = ?', [missingContact])
+		await pool.execute('DELETE FROM AI_ProviderIdentity WHERE contactId = ?', [
+			missingIdentity,
+		])
+		// Force the semantic key insert to fail for a reason other than a duplicate.
+		await pool.query(`CREATE TRIGGER tally_confirm_failure BEFORE INSERT ON AI_ContactEvent FOR EACH ROW
+			BEGIN
+				IF NEW.eventType = 'skills-newsletter.confirmed' AND NEW.contactId = 'contact-race-2' THEN
+					SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture insert failure';
+				END IF;
+			END`)
+		const repository = new DrizzleCaptureMarketingRepository(database)
+		const lookup = vi.spyOn(
+			DrizzleCaptureMarketingRepository.prototype,
+			'findContactEventBySemanticKey',
+		)
+		const onSubjectError = vi.fn()
+		const key = `ai-hero:skills-newsletter.confirmed:${duplicate}`
+		try {
+			const result = await observeDrovrSignupConfirmations({
+				database,
+				to: metricsTo,
+				tier: 'recent',
+				onSubjectError,
+				read: async (contactId) => {
+					if (contactId === duplicate) {
+						await repository.createContactEvent({
+							...normalizeContactEvent({
+								provider: 'ai-hero',
+								providerEventId: 'concurrent-confirm',
+								eventType: 'skills-newsletter.confirmed',
+								occurredAt: '2026-11-27T00:15:00Z',
+								message: '',
+							}),
+							contactId,
+							providerIdentityId: 'identity-race-1',
+							semanticIdempotencyKey: key,
+						})
+					}
+					return confirmedListState(contactId)
+				},
+			})
+			expect(result.counts).toMatchObject({
+				confirmed: 1,
+				duplicates: 1,
+				failed: 3,
+			})
+			expect(lookup).toHaveBeenCalledWith(key)
+			expect(onSubjectError.mock.calls).toEqual([
+				[{ contactId: duplicate, reason: 'confirmation-already-recorded' }],
+				[{ contactId: broken, reason: 'event-write-failed' }],
+				[{ contactId: missingContact, reason: 'contact-missing' }],
+				[{ contactId: missingIdentity, reason: 'provider-identity-missing' }],
+			])
+			await expect(
+				repository.findContactEventBySemanticKey(key),
+			).resolves.toMatchObject({ providerEventId: 'concurrent-confirm' })
+			await expect(
+				repository.findContactEventBySemanticKey(
+					`ai-hero:skills-newsletter.confirmed:${valid}`,
+				),
+			).resolves.not.toBeNull()
+		} finally {
+			lookup.mockRestore()
+			await pool.query('DROP TRIGGER tally_confirm_failure')
+		}
 	})
 
 	const plannedIds = (plan: {

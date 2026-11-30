@@ -14,11 +14,13 @@ import {
 	lt,
 	lte,
 	min,
+	ne,
 	or,
 	sql,
 } from 'drizzle-orm'
 
 import { DROVR_SUPPRESSION_SOURCE_PREFIX } from './drovr-suppression-pull'
+import { SKILLS_NEWSLETTER_CONFIRMED } from './signup-conversion-events'
 
 import { VALUE_PATH_LINK_REISSUE_EVERY_DAYS } from './value-path-link-anchor'
 import {
@@ -149,6 +151,8 @@ export function createDrizzleContactSyncStore(
 									),
 								)
 							: undefined,
+						// This reporting fact must not schedule a directory write, even as a late row.
+						ne(contactEvent.eventType, SKILLS_NEWSLETTER_CONFIRMED),
 						notDrovrSuppressionEcho,
 					),
 				)

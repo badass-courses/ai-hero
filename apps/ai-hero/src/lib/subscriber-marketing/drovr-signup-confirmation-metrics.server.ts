@@ -1,98 +1,165 @@
 import { db } from '@/db'
-import { contactEvent } from '@/db/schema'
-import { and, desc, eq, gte, lt, lte, notExists } from 'drizzle-orm'
+import { contact, contactEvent, providerIdentity } from '@/db/schema'
+import { and, asc, eq, gt, gte, lt, lte, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
+import { z } from 'zod'
 
 import { DrizzleCaptureMarketingRepository } from './drizzle-capture-repository'
 import { DOI_REQUESTED_EVENT_TYPE } from './drovr-doi-signup'
 import type { readDrovrListStateOutcome } from './drovr-list-state'
 import { normalizeContactEvent } from './normalize-contact-event'
-import { drovrConfirmationPage } from './signup-confirmation-drovr'
 import {
 	SKILLS_CONFIRMATION_RECONCILIATION_START,
-	skillsConfirmationDailyRunIndex,
 	type SkillsConfirmationTier,
 } from './signup-confirmation-reconciler.server'
 import { SKILLS_NEWSLETTER_CONFIRMED } from './signup-conversion-events'
 
 const DAY_MS = 86_400_000
+const PAGE_SIZE = 50
+// The HTTP adapter has a 1.5s timeout per GET. Stop starting work after
+// 90s even if DB calls are slow; the route's 800s cap is the hard backstop.
+const POLL_BUDGET_MS = 90_000
+export const drovrConfirmationCursor = z.object({
+	requestedAt: z.string().datetime(),
+	id: z.string().min(1),
+})
+type Cursor = z.infer<typeof drovrConfirmationCursor>
+type SubjectFailure =
+	| 'contact-missing'
+	| 'provider-identity-missing'
+	| 'list-state-read-failed'
+	| 'contact-mismatch'
+	| 'event-write-failed'
+	| 'confirmation-already-recorded'
+const keyPrefix = `ai-hero:${SKILLS_NEWSLETTER_CONFIRMED}:`
 
 /** Metrics only. No Kit reads, event sends, state folds or enrolment repairs. */
 export async function observeDrovrSignupConfirmations(args: {
 	database?: Pick<typeof db, 'select' | 'insert'>
 	to: string
 	tier: SkillsConfirmationTier
+	cursor?: Cursor | null
 	read: (contactId: string) => ReturnType<typeof readDrovrListStateOutcome>
+	onSubjectError?: (failure: {
+		contactId: string
+		reason: SubjectFailure
+	}) => void
 	now?: () => number
 }) {
 	const database = args.database ?? db
+	const now = args.now ?? Date.now
+	const deadline = now() + POLL_BUDGET_MS
 	const to = new Date(args.to)
-	// Cover 30 complete UTC days of DOI intake at the normal rotation rate.
-	// The daily tier spends its page on the older tail, not today's cohort.
 	const recentFrom = new Date(to)
 	recentFrom.setUTCHours(0, 0, 0, 0)
 	recentFrom.setTime(recentFrom.getTime() - 30 * DAY_MS)
 	const confirmed = alias(contactEvent, 'confirmed')
+	const from =
+		args.tier === 'daily'
+			? new Date(SKILLS_CONFIRMATION_RECONCILIATION_START)
+			: recentFrom
+	const cursor = args.cursor && new Date(args.cursor.requestedAt)
+	// Page the DOI event index, not the shrinking set of unrecorded contacts.
+	// The confirmation join is one lookup per row on the unique semantic key.
 	const rows = await database
 		.select({
+			id: contactEvent.id,
 			contactId: contactEvent.contactId,
-			providerIdentityId: contactEvent.providerIdentityId,
+			requestedAt: contactEvent.occurredAt,
+			contactExists: contact.id,
+			providerIdentityId: providerIdentity.id,
+			alreadyConfirmed: confirmed.id,
 		})
 		.from(contactEvent)
+		.leftJoin(contact, eq(contact.id, contactEvent.contactId))
+		.leftJoin(
+			providerIdentity,
+			and(
+				eq(providerIdentity.id, contactEvent.providerIdentityId),
+				eq(providerIdentity.contactId, contactEvent.contactId),
+			),
+		)
+		.leftJoin(
+			confirmed,
+			eq(
+				confirmed.semanticIdempotencyKey,
+				sql`CONCAT(${keyPrefix}, ${contactEvent.contactId})`,
+			),
+		)
 		.where(
 			and(
 				eq(contactEvent.eventType, DOI_REQUESTED_EVENT_TYPE),
-				lte(contactEvent.occurredAt, to),
+				gte(contactEvent.occurredAt, from),
 				args.tier === 'daily'
-					? and(
-							gte(
-								contactEvent.occurredAt,
-								new Date(SKILLS_CONFIRMATION_RECONCILIATION_START),
-							),
-							lt(contactEvent.occurredAt, recentFrom),
-						)
-					: gte(contactEvent.occurredAt, recentFrom),
-				notExists(
-					database
-						.select({ id: confirmed.id })
-						.from(confirmed)
-						.where(
+					? lt(contactEvent.occurredAt, recentFrom)
+					: lte(contactEvent.occurredAt, to),
+				cursor && args.cursor
+					? or(
+							gt(contactEvent.occurredAt, cursor),
 							and(
-								eq(confirmed.contactId, contactEvent.contactId),
-								eq(confirmed.eventType, SKILLS_NEWSLETTER_CONFIRMED),
+								eq(contactEvent.occurredAt, cursor),
+								gt(contactEvent.id, args.cursor.id),
 							),
-						),
-				),
+						)
+					: undefined,
 			),
 		)
-		.orderBy(desc(contactEvent.occurredAt), desc(contactEvent.id))
-	const subjects = new Map<string, (typeof rows)[number]>()
-	for (const row of rows) {
-		if (!subjects.has(row.contactId)) subjects.set(row.contactId, row)
-	}
-	const page = drovrConfirmationPage(
-		[...subjects.values()].sort((a, b) =>
-			a.contactId.localeCompare(b.contactId),
-		),
-		args.tier === 'daily'
-			? skillsConfirmationDailyRunIndex(args.to)
-			: Math.floor(to.getTime() / 900_000),
-	)
+		.orderBy(asc(contactEvent.occurredAt), asc(contactEvent.id))
+		.limit(PAGE_SIZE)
 	const repository = new DrizzleCaptureMarketingRepository(database)
-	const now = args.now ?? Date.now
+	const written = new Set<string>()
 	const counts = {
-		pending: subjects.size,
-		selected: page.length,
+		selected: rows.length,
 		read: 0,
 		confirmed: 0,
+		duplicates: 0,
 		unavailable: 0,
+		failed: 0,
 	}
-	for (const { contactId, providerIdentityId } of page) {
-		const state = await args.read(contactId)
+	let last = args.cursor ?? null
+	let scanned = 0
+	const failure = (contactId: string, reason: SubjectFailure) => {
+		counts.failed++
+		args.onSubjectError?.({ contactId, reason })
+	}
+	for (const row of rows) {
+		if (now() >= deadline) return { counts, cursor: last, retryAt: null }
+		const { contactId, contactExists, providerIdentityId } = row
+		const advance = () => {
+			last = { id: row.id, requestedAt: row.requestedAt.toISOString() }
+			scanned++
+		}
+		if (row.alreadyConfirmed || written.has(contactId)) {
+			advance()
+			continue
+		}
+		if (!contactExists || !providerIdentityId) {
+			failure(
+				contactId,
+				!contactExists ? 'contact-missing' : 'provider-identity-missing',
+			)
+			advance()
+			continue
+		}
 		counts.read++
-		if (state && 'retryAt' in state) return { counts, retryAt: state.retryAt }
-		if (!state || state.contactId !== contactId) {
+		let state: Awaited<ReturnType<typeof args.read>>
+		try {
+			state = await args.read(contactId)
+		} catch {
+			failure(contactId, 'list-state-read-failed')
+			advance()
+			continue
+		}
+		// Retry the refused row, not everything preceding it, after the hold.
+		if (state && 'retryAt' in state)
+			return { counts, cursor: last, retryAt: state.retryAt }
+		advance()
+		if (!state) {
 			counts.unavailable++
+			continue
+		}
+		if (state.contactId !== contactId) {
+			failure(contactId, 'contact-mismatch')
 			continue
 		}
 		if (state.state !== 'confirmed') continue
@@ -101,24 +168,51 @@ export async function observeDrovrSignupConfirmations(args: {
 				form.formId === 'skills-newsletter' && form.state === 'confirmed',
 		)
 		if (!form) continue
+		const occurredAt = form.confirmedAt
+			? new Date(form.confirmedAt).toISOString()
+			: row.requestedAt.toISOString()
 		const fact = normalizeContactEvent({
 			provider: 'ai-hero',
 			providerEventId: `${SKILLS_NEWSLETTER_CONFIRMED}:${contactId}`,
 			eventType: SKILLS_NEWSLETTER_CONFIRMED,
-			// The current list-state contract only returns the form's status.
-			occurredAt: new Date(form.confirmedAt ?? now()).toISOString(),
+			occurredAt,
 			privacyLevel: 'internal',
 			message:
 				'Observed skills newsletter DOI confirmation in drovr list state',
 		})
-		await repository.createContactEvent({
-			...fact,
-			contactId,
-			providerIdentityId,
-			identityEvidence: { source: 'ai-hero', strength: 'strong' },
-			semanticIdempotencyKey: `ai-hero:${SKILLS_NEWSLETTER_CONFIRMED}:${contactId}`,
-		})
-		counts.confirmed++
+		try {
+			let duplicate = false
+			await repository.createContactEvent(
+				{
+					...fact,
+					contactId,
+					providerIdentityId,
+					identityEvidence: { source: 'ai-hero', strength: 'weak' },
+					payloadSummary: {
+						...fact.payloadSummary,
+						confirmedAtSource: form.confirmedAt
+							? 'provider'
+							: 'doi-request-proxy',
+					},
+					semanticIdempotencyKey: `${keyPrefix}${contactId}`,
+				},
+				{
+					onExisting: () => {
+						duplicate = true
+					},
+				},
+			)
+			written.add(contactId)
+			if (duplicate) {
+				counts.duplicates++
+				args.onSubjectError?.({
+					contactId,
+					reason: 'confirmation-already-recorded',
+				})
+			} else counts.confirmed++
+		} catch {
+			failure(contactId, 'event-write-failed')
+		}
 	}
-	return { counts, retryAt: null }
+	return { counts, cursor: scanned === PAGE_SIZE ? last : null, retryAt: null }
 }
