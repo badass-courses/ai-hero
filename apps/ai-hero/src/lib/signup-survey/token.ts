@@ -13,7 +13,9 @@ import {
 } from './contract'
 
 export const SIGNUP_SURVEY_TTL_SECONDS = 15 * 60
-export const SIGNUP_SURVEY_OWNERSHIP_SECONDS = 24 * 60 * 60
+export const SIGNUP_SURVEY_CONFIRMATION_SECONDS = 24 * 60 * 60
+// The stored ownership must survive the 24-hour wait plus queue/retry delay.
+export const SIGNUP_SURVEY_OWNERSHIP_SECONDS = 48 * 60 * 60
 
 const id = z.string().min(1).max(255)
 const base = z.object({
@@ -76,7 +78,7 @@ export function issueSignupSurveyToken({
 			claims.source === 'drovr'
 				? signConfirmationCookie(secret, {
 						...claims,
-						expiresAt: issuedAt + SIGNUP_SURVEY_OWNERSHIP_SECONDS * 1000,
+						expiresAt: issuedAt + SIGNUP_SURVEY_CONFIRMATION_SECONDS * 1000,
 					})
 				: undefined,
 	}

@@ -96,6 +96,14 @@ describe.skipIf(!url)('signup survey on Redis', () => {
 			await command('TTL', `signup-survey:step:${session}:1`),
 		).toBeGreaterThan(0)
 
+		// If settlement is never delivered, the pending key is bounded
+		// independently of the 15-minute answer grant.
+		const abandoned = await admitSignupSurveyStepOutcome(session, 3, 'answered')
+		expect(abandoned.status).toBe('admitted')
+		const pendingTtl = await command('TTL', `signup-survey:step:${session}:3`)
+		expect(pendingTtl).toBeGreaterThan(0)
+		expect(pendingTtl).toBeLessThanOrEqual(30)
+
 		const failed = await admitSignupSurveyStepOutcome(session, 2, 'answered')
 		if (failed.status !== 'admitted' || !failed.claim)
 			throw new Error('No reservation')
@@ -119,6 +127,9 @@ describe.skipIf(!url)('signup survey on Redis', () => {
 			} = await import('./request-state.server')
 			const session = randomUUID()
 			await markSignupSurveyOwnership(session, id)
+			const ttl = await command('TTL', `signup-survey:ownership:${session}`)
+			expect(ttl).toBeGreaterThan(24 * 60 * 60)
+			expect(ttl).toBeLessThanOrEqual(48 * 60 * 60)
 			await redis.set(signupSurveyIdentityKey(session), id)
 			expect(await readSignupSurveyOwnership(session)).toBe(id)
 			expect(await readSignupSurveyIdentity(session)).toBe(id)

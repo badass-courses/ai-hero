@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { SIGNUP_SURVEY_OWNERSHIP_SECONDS } from '@/lib/signup-survey/token'
 
 const mocks = vi.hoisted(() => ({
 	createFunction: vi.fn(
@@ -154,6 +155,39 @@ describe('interest-fact-record survey goal facts', () => {
 				kind: 'survey.answer.stated.aih_value_path_next_path_interest',
 			}),
 		])
+	})
+
+	it('retains ownership through the last confirmation poll despite a late start', async () => {
+		const maxWait = 24 * 60 * 60
+		let elapsed = 90 // The queued event started 90 seconds after ownership was saved.
+		mocks.proof.mockImplementation(async () =>
+			elapsed < SIGNUP_SURVEY_OWNERSHIP_SECONDS ? 'doi-contact' : null,
+		)
+		const fetcher = vi.fn(async (url: string) =>
+			url.endsWith('/record_interest_facts')
+				? Response.json({ inserted: 1, duplicates: 0, conflicts: [] })
+				: listState(elapsed >= maxWait ? 'confirmed' : 'unconfirmed'),
+		)
+		vi.stubGlobal('fetch', fetcher)
+		const delays = new Map([
+			['10s', 10],
+			['290s', 290],
+			['55m', 3300],
+			['23h', 82800],
+		])
+		await expect(
+			handler({
+				event: { data: signup },
+				step: {
+					...step,
+					sleep: async (_id: string, delay: string) => {
+						elapsed += delays.get(delay) ?? 0
+					},
+				},
+			}),
+		).resolves.toEqual({ survey: 'recorded' })
+		expect(elapsed).toBe(maxWait + 90)
+		expect(fetcher).toHaveBeenCalledTimes(6)
 	})
 
 	it('never reads consent or posts for an answer from another browser', async () => {

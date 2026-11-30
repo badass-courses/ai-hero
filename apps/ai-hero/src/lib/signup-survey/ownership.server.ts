@@ -1,5 +1,6 @@
 import { env } from '@/env.mjs'
 import { DROVR_AUTHORITY_TENANT_ID } from '@/lib/subscriber-marketing/drovr-shadow-emitter'
+import { enqueueGoalInterestFact } from '@/lib/subscriber-marketing/survey-interest-facts-live'
 import { log } from '@/server/logger'
 import { z } from 'zod'
 
@@ -62,6 +63,7 @@ export async function bindAcceptedConfirmation(
 			grant.sessionId,
 			grant.contactId,
 			grant.formId,
+			enqueueGoalInterestFact,
 		)
 	}
 }

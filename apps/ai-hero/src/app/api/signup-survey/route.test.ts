@@ -327,7 +327,59 @@ describe('signup survey endpoint', () => {
 		expect((await send(grant())).status).toBe(503)
 		expect(mocks.admit).not.toHaveBeenCalled()
 		expect(mocks.save).not.toHaveBeenCalled()
+		expect(mocks.warn.mock.calls.map(([kind]) => kind)).toEqual([
+			'signup-survey.flag.unavailable',
+		])
 	})
+
+	it.each([
+		['rate_limit.unavailable', mocks.admit],
+		['shown.failed', mocks.claim],
+	] as const)('distinguishes %s from a failed save', async (kind, reject) => {
+		reject.mockRejectedValueOnce(new Error('unavailable'))
+		expect((await send(grant())).status).toBe(503)
+		expect(mocks.warn.mock.calls.map(([event]) => event)).toEqual([
+			`signup-survey.${kind}`,
+		])
+		expect(mocks.save).not.toHaveBeenCalled()
+	})
+
+	it.each(['attach', 'ownership-read', 'settle'] as const)(
+		'acknowledges and counts a committed answer even if %s fails',
+		async (operation) => {
+			if (operation === 'attach') {
+				mocks.readOwnership.mockResolvedValue('contact-a')
+				mocks.attach.mockRejectedValueOnce(new Error('unavailable'))
+			} else if (operation === 'ownership-read') {
+				mocks.readOwnership
+					.mockResolvedValueOnce(undefined)
+					.mockRejectedValueOnce(new Error('unavailable'))
+			} else {
+				mocks.settle.mockRejectedValueOnce(new Error('unavailable'))
+			}
+			expect(
+				(
+					await send(grant(), {
+						action: 'answered',
+						step: 2,
+						text: 'synthetic',
+					})
+				).status,
+			).toBe(204)
+			expect(mocks.info.mock.calls.map(([kind]) => kind)).toEqual([
+				'signup-survey.step.answered',
+			])
+			expect(mocks.warn.mock.calls.map(([kind]) => kind)).toEqual([
+				operation === 'settle'
+					? 'signup-survey.answer.settle_failed'
+					: 'signup-survey.answer.link_failed',
+			])
+			expect(mocks.info.mock.invocationCallOrder[0]).toBeLessThan(
+				mocks.warn.mock.invocationCallOrder[0]!,
+			)
+			expect(mocks.settle).toHaveBeenCalledOnce()
+		},
+	)
 
 	it('redacts the write error and leaves the client free to retry or skip', async () => {
 		mocks.save.mockRejectedValue(

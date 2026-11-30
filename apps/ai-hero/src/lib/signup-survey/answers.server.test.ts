@@ -130,16 +130,18 @@ describe('signup survey writes', () => {
 		expect(mocks.schedule).not.toHaveBeenCalled()
 	})
 
-	it('keeps the answer local if the signed contact disappears', async () => {
+	it('does not enqueue a stored Q1 if the proof-bearing contact disappears', async () => {
+		mocks.findAnswer.mockResolvedValue({
+			fields: { role: 'team_workflows' },
+			createdAt: new Date(),
+		})
 		mocks.findContact.mockResolvedValue(undefined)
-		await expect(
-			saveSignupSurveyAnswer(grant, {
-				action: 'answered',
-				step: 2,
-				text: 'synthetic',
-			}),
-		).resolves.toBe('inserted')
-		expect(mocks.values).toHaveBeenCalled()
+		await attachSignupSurveyContact(
+			grant.sessionId,
+			grant.contactId,
+			grant.formId,
+		)
+		expect(mocks.findContact).toHaveBeenCalledOnce()
 		expect(mocks.schedule).not.toHaveBeenCalled()
 	})
 })

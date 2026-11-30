@@ -15,7 +15,7 @@ import { signupSurveyEnabled } from './enabled.server'
 import { signupSurveyKitEvidenceKey } from './request-state.server'
 import {
 	issueSignupSurveyToken,
-	SIGNUP_SURVEY_OWNERSHIP_SECONDS,
+	SIGNUP_SURVEY_CONFIRMATION_SECONDS,
 	SIGNUP_SURVEY_TTL_SECONDS,
 	type SignupSurveyContact,
 } from './token'
@@ -99,7 +99,7 @@ export async function prepareSignupSurvey(
 						name: cookieName,
 						value: confirmationValue,
 						path: '/confirm/submit',
-						maxAge: SIGNUP_SURVEY_OWNERSHIP_SECONDS,
+						maxAge: SIGNUP_SURVEY_CONFIRMATION_SECONDS,
 					}
 				: undefined,
 		}

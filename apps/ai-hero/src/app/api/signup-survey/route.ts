@@ -35,103 +35,139 @@ export const POST = withSkill(async (req: NextRequest) => {
 		proof: (cookieName) => req.cookies.get(cookieName)?.value,
 	})
 	if (!grant) return new Response(null, { status: 401 })
-	let context:
-		| { contactId?: string; step: number; placement: typeof grant.placement }
-		| undefined
-	let reservation: { step: number; claim: string } | undefined
+	const unavailable = () =>
+		new Response(null, { status: 503, headers: { 'Retry-After': '1' } })
 	try {
 		if (!(await signupSurveyEnabled()))
 			return new Response(null, { status: 404 })
+	} catch {
+		await log
+			.warn('signup-survey.flag.unavailable', { placement: grant.placement })
+			.catch(() => undefined)
+		return unavailable()
+	}
 
-		// The request can describe a step but never choose a contact or an email.
-		const payload: unknown = await req.json().catch(() => null)
-		const parsed = signupSurveyEvent.safeParse(payload)
-		if (!parsed.success) return new Response(null, { status: 400 })
-		const event = parsed.data
+	const payload: unknown = await req.json().catch(() => null)
+	const parsed = signupSurveyEvent.safeParse(payload)
+	if (!parsed.success) return new Response(null, { status: 400 })
+	const event = parsed.data
+	const context: {
+		contactId?: string
+		step: number
+		placement: typeof grant.placement
+	} = { step: event.step, placement: grant.placement }
+	const warn = (kind: string) =>
+		log.warn(`signup-survey.${kind}`, context).catch(() => undefined)
+	try {
 		if (!(await admitSignupSurveyRequest(grant.sessionId)))
 			return new Response(null, { status: 429 })
+	} catch {
+		await warn('rate_limit.unavailable')
+		return unavailable()
+	}
 
+	let reservation: string | undefined
+	let failure =
+		event.action === 'answered'
+			? 'answer.prepare_failed'
+			: `${event.action}.failed`
+	try {
 		const evidence =
 			grant.source === 'kit' && event.action === 'answered'
 				? await readKitSignupEvidence(grant.sessionId)
 				: undefined
 		if (grant.source === 'kit' && event.action === 'answered' && !evidence) {
 			if (await claimSignupSurveyTelemetry(grant.sessionId, 'evidence-pending'))
-				await log
-					.warn('signup-survey.answer.evidence_pending', {
-						step: event.step,
-						placement: grant.placement,
-					})
-					.catch(() => undefined)
+				await warn('answer.evidence_pending')
 			return new Response(null, { status: 425 })
 		}
-		if (event.action === 'answered' || event.action === 'skipped') {
-			const admission = await admitSignupSurveyStepOutcome(
-				grant.sessionId,
-				event.step,
-				event.action,
+		if (event.action !== 'answered') {
+			if (event.action === 'skipped') {
+				const admission = await admitSignupSurveyStepOutcome(
+					grant.sessionId,
+					event.step,
+					'skipped',
+				)
+				if (admission.status === 'ignored')
+					return new Response(null, { status: 204 })
+				if (admission.status === 'busy') return unavailable()
+			}
+			if (
+				grant.source === 'drovr' &&
+				(await readSignupSurveyOwnership(grant.sessionId)) === grant.contactId
 			)
-			if (admission.status === 'ignored')
-				return new Response(null, { status: 204 })
-			if (admission.status === 'busy')
-				return new Response(null, {
-					status: 503,
-					headers: { 'Retry-After': '1' },
-				})
-			if (admission.claim)
-				reservation = { step: event.step, claim: admission.claim }
+				context.contactId = grant.contactId
+			const key =
+				event.action === 'dismissed'
+					? event.action
+					: (`${event.action}:${event.step}` as const)
+			if (await claimSignupSurveyTelemetry(grant.sessionId, key))
+				await log
+					.info(
+						event.action === 'dismissed'
+							? 'signup-survey.dismissed'
+							: `signup-survey.step.${event.action}`,
+						context,
+					)
+					.catch(() => undefined)
+			return new Response(null, { status: 204 })
 		}
 
-		context = { step: event.step, placement: grant.placement }
-		if (
-			grant.source === 'drovr' &&
-			(await readSignupSurveyOwnership(grant.sessionId)) === grant.contactId
-		)
-			context.contactId = grant.contactId
-		if (event.action === 'answered') {
-			const email = await signupSurveySessionEmail()
-			let verifiedContactId: string | undefined
-			let contactId: string | undefined
-			if (grant.source === 'drovr') {
-				contactId = grant.contactId
-				if (email && (await isSignedInForDrovrSurvey(contactId, email)))
-					await markSignupSurveyOwnership(grant.sessionId, contactId)
-				if ((await readSignupSurveyOwnership(grant.sessionId)) === contactId)
-					verifiedContactId = contactId
-			} else if (evidence && evidence !== 'failed') {
-				if (matchesSignupSurveyEmail(evidence.email_address, email)) {
-					contactId = await resolveKitAnswerContact(grant.sessionId, evidence)
-					verifiedContactId = contactId
-				}
-				if (
-					email &&
-					!contactId &&
-					(await claimSignupSurveyTelemetry(
-						grant.sessionId,
-						'identity-unresolved',
-					))
-				)
-					await log
-						.warn('signup-survey.answer.identity_unresolved', context)
-						.catch(() => undefined)
-			}
-			if (verifiedContactId) context.contactId = verifiedContactId
-			const result = await saveSignupSurveyAnswer(
-				grant,
-				event,
-				verifiedContactId,
+		const email = await signupSurveySessionEmail()
+		let verifiedContactId: string | undefined
+		if (grant.source === 'drovr') {
+			if (email && (await isSignedInForDrovrSurvey(grant.contactId, email)))
+				await markSignupSurveyOwnership(grant.sessionId, grant.contactId)
+			if (
+				(await readSignupSurveyOwnership(grant.sessionId)) === grant.contactId
 			)
-			const saved = reservation
-			reservation = undefined
-			if (saved)
-				await settleSignupSurveyAnswer(
+				verifiedContactId = grant.contactId
+		} else if (evidence && evidence !== 'failed') {
+			if (matchesSignupSurveyEmail(evidence.email_address, email))
+				verifiedContactId = await resolveKitAnswerContact(
 					grant.sessionId,
-					saved.step,
-					saved.claim,
-					true,
+					evidence,
 				)
-			// Confirmation can overlap the insert. Whichever completes last sees
-			// the other half, so a racing answer doesn't miss the association.
+			if (
+				email &&
+				!verifiedContactId &&
+				(await claimSignupSurveyTelemetry(
+					grant.sessionId,
+					'identity-unresolved',
+				))
+			)
+				await warn('answer.identity_unresolved')
+		}
+		if (verifiedContactId) context.contactId = verifiedContactId
+		const admission = await admitSignupSurveyStepOutcome(
+			grant.sessionId,
+			event.step,
+			'answered',
+		)
+		if (admission.status === 'ignored')
+			return new Response(null, { status: 204 })
+		if (admission.status === 'busy') return unavailable()
+		reservation = admission.claim
+		failure = 'save.failed'
+		const result = await saveSignupSurveyAnswer(grant, event, verifiedContactId)
+		const claim = reservation
+		reservation = undefined
+
+		// SQL is authoritative. Neither Redis settlement nor linking can turn
+		// a committed answer into a failed save.
+		if (result === 'inserted')
+			await log
+				.info('signup-survey.step.answered', context)
+				.catch(() => undefined)
+		if (claim)
+			await settleSignupSurveyAnswer(
+				grant.sessionId,
+				event.step,
+				claim,
+				true,
+			).catch(() => warn('answer.settle_failed'))
+		try {
+			// Whichever of confirmation and insert finishes last sees the other half.
 			const verifiedAfterSave =
 				verifiedContactId ??
 				(grant.source === 'drovr' &&
@@ -144,36 +180,19 @@ export const POST = withSkill(async (req: NextRequest) => {
 					verifiedAfterSave,
 					grant.source === 'drovr' ? grant.formId : undefined,
 				)
-			if (result === 'duplicate') return new Response(null, { status: 204 })
-		} else {
-			const key =
-				event.action === 'dismissed'
-					? event.action
-					: (`${event.action}:${event.step}` as const)
-			if (!(await claimSignupSurveyTelemetry(grant.sessionId, key)))
-				return new Response(null, { status: 204 })
+		} catch {
+			await warn('answer.link_failed')
 		}
-		await log
-			.info(
-				event.action === 'dismissed'
-					? 'signup-survey.dismissed'
-					: `signup-survey.step.${event.action}`,
-				context,
-			)
-			.catch(() => undefined)
 		return new Response(null, { status: 204 })
 	} catch {
-		if (reservation) {
+		if (reservation)
 			await settleSignupSurveyAnswer(
 				grant.sessionId,
-				reservation.step,
-				reservation.claim,
+				event.step,
+				reservation,
 				false,
-			).catch(() => undefined)
-		}
-		await log
-			.warn('signup-survey.save.failed', context ?? {})
-			.catch(() => undefined)
-		return new Response(null, { status: 503, headers: { 'Retry-After': '1' } })
+			).catch(() => warn('answer.settle_failed'))
+		await warn(failure)
+		return unavailable()
 	}
 })

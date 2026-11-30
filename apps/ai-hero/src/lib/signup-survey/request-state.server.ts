@@ -7,6 +7,7 @@ import {
 } from './token'
 
 const MAX_REQUESTS_PER_GRANT = 40
+const PENDING_STEP_SECONDS = 30
 
 export const signupSurveyKitEvidenceKey = (sessionId: string) =>
 	`signup-survey:kit-evidence:${sessionId}`
@@ -80,7 +81,11 @@ export async function admitSignupSurveyStepOutcome(
 		redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
 		return 1`,
 		[stepKey(sessionId, step)],
-		[action, action === 'answered' ? claim : action, SIGNUP_SURVEY_TTL_SECONDS],
+		[
+			action,
+			action === 'answered' ? claim : action,
+			action === 'answered' ? PENDING_STEP_SECONDS : SIGNUP_SURVEY_TTL_SECONDS,
+		],
 	)
 	if (outcome === 2) return { status: 'busy' } as const
 	if (outcome === 0) return { status: 'ignored' } as const
@@ -101,11 +106,11 @@ export async function settleSignupSurveyAnswer(
 	await redis.eval(
 		`if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 		if ARGV[2] == 'save' then
-			return redis.call('SET', KEYS[1], 'answered', 'KEEPTTL')
+			return redis.call('SET', KEYS[1], 'answered', 'EX', ARGV[3])
 		end
 		return redis.call('DEL', KEYS[1])`,
 		[stepKey(sessionId, step)],
-		[claim, saved ? 'save' : 'release'],
+		[claim, saved ? 'save' : 'release', SIGNUP_SURVEY_TTL_SECONDS],
 	)
 }
 

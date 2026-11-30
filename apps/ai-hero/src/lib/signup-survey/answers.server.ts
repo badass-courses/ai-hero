@@ -3,6 +3,7 @@ import { contact, questionResponse } from '@/db/schema'
 import { isMysqlDuplicateEntryError } from '@/lib/mysql-primary-key-retry'
 import { GOAL_QUESTION_ID } from '@/lib/subscriber-marketing/survey-interest-facts'
 import {
+	type enqueueGoalInterestFact,
 	scheduleGoalInterestFact,
 	signupSurveyGoalForwardingEnabled,
 } from '@/lib/subscriber-marketing/survey-interest-facts-live'
@@ -26,6 +27,9 @@ export async function attachSignupSurveyContact(
 	sessionId: string,
 	verifiedContactId: string,
 	formId?: string,
+	dispatchGoal:
+		| typeof scheduleGoalInterestFact
+		| typeof enqueueGoalInterestFact = scheduleGoalInterestFact,
 ) {
 	await db
 		.update(questionResponse)
@@ -58,7 +62,7 @@ export async function attachSignupSurveyContact(
 		columns: { email: true },
 	})
 	if (!owner) return
-	scheduleGoalInterestFact(
+	await dispatchGoal(
 		{
 			id,
 			questionId: GOAL_QUESTION_ID,

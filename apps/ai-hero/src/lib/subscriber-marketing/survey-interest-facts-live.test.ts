@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/server', () => ({ after: mocks.after }))
 vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: mocks.send } }))
 import {
+	enqueueGoalInterestFact,
 	recordGoalInterestFact,
 	recordInterestFacts,
 	recordScopeInterestFactBatches,
@@ -207,6 +208,19 @@ describe('live goal interest facts', () => {
 		).resolves.toBe('missing-email')
 		expect(fetcher).not.toHaveBeenCalled()
 	})
+	it('directly awaits the enqueue inside an existing after task', async () => {
+		const logger = { info: vi.fn() }
+		await enqueueGoalInterestFact(row, logger, {
+			contactId: 'contact',
+			formId: 'form',
+			sessionId: 'session',
+		})
+		expect(mocks.after).not.toHaveBeenCalled()
+		expect(mocks.send).toHaveBeenCalledWith(
+			expect.objectContaining({ id: `signup-survey-goal-fact:${row.id}` }),
+		)
+	})
+
 	it('sends the Inngest event after the response and never POSTs to drovr directly', async () => {
 		const fetcher = vi.fn()
 		vi.stubGlobal('fetch', fetcher)

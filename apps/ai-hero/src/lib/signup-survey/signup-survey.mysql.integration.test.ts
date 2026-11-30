@@ -189,6 +189,129 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 		}
 	})
 
+	it('excludes inline responses from revenue cohorts, timing, and answer breakdown even with a user ID', async () => {
+		const { db } = await import('@/db/client')
+		const { contentResource, purchases, users } = await import('@/db/schema')
+		const { getTableName } = await import('drizzle-orm')
+		const resourceTable = getTableName(contentResource)
+		const purchaseTable = getTableName(purchases)
+		const userTable = getTableName(users)
+		await pool.query(
+			`CREATE TABLE IF NOT EXISTS ?? (id varchar(255) PRIMARY KEY, type varchar(255), fields json)`,
+			[resourceTable],
+		)
+		await pool.query(
+			`CREATE TABLE IF NOT EXISTS ?? (id varchar(255) PRIMARY KEY, email varchar(255))`,
+			[userTable],
+		)
+		await pool.query(
+			`CREATE TABLE IF NOT EXISTS ?? (id varchar(255) PRIMARY KEY, userId varchar(255), totalAmount decimal(10,2), status varchar(32), createdAt datetime)`,
+			[purchaseTable],
+		)
+		vi.doMock('@/db', () => ({ db }))
+		const { getSurveyRevenueCorrelation } =
+			await import('@/lib/analytics/providers/derived')
+		const base = await getSurveyRevenueCorrelation('all', 100)
+		const key = randomUUID()
+		const regular = `reader-${key}`
+		const inlineOnly = `inline-${key}`
+		const publicQuestion = `public-${key}`
+		const privateQuestion = `private-${key}`
+		const purchaseAt = new Date()
+		try {
+			await pool.query('INSERT INTO ?? (id) VALUES (?), (?)', [
+				userTable,
+				regular,
+				inlineOnly,
+			])
+			await pool.query(
+				'INSERT INTO ?? (id, userId, totalAmount, status, createdAt) VALUES (?, ?, 12, ?, ?), (?, ?, 25, ?, ?)',
+				[
+					purchaseTable,
+					regular,
+					regular,
+					'Valid',
+					purchaseAt,
+					inlineOnly,
+					inlineOnly,
+					'Valid',
+					purchaseAt,
+				],
+			)
+			const insert = (
+				id: string,
+				surveyId: string,
+				questionId: string,
+				userId: string,
+				seconds: number,
+			) =>
+				pool.execute(
+					'INSERT INTO AI_QuestionResponse (id, surveyId, questionId, userId, surveySessionId, fields, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+					[
+						id,
+						surveyId,
+						questionId,
+						userId,
+						key,
+						JSON.stringify({ answer: 'synthetic' }),
+						new Date(purchaseAt.getTime() + seconds * 1000),
+						purchaseAt,
+					],
+				)
+			await insert(regular, key, publicQuestion, regular, 60)
+			await insert(
+				`hidden-${key}`,
+				'signup-survey-inline',
+				privateQuestion,
+				regular,
+				-60,
+			)
+			await insert(
+				inlineOnly,
+				'signup-survey-inline',
+				privateQuestion,
+				inlineOnly,
+				-60,
+			)
+			const result = await getSurveyRevenueCorrelation('all', 100)
+			expect(result.totalRespondents).toBe(Number(base.totalRespondents) + 1)
+			expect(result.respondentsWhoPurchased).toBe(
+				Number(base.respondentsWhoPurchased) + 1,
+			)
+			expect(result.totalRevenueFromRespondents).toBe(
+				Number(base.totalRevenueFromRespondents) + 12,
+			)
+			expect(result.prePurchaseRespondents).toBe(base.prePurchaseRespondents)
+			expect(result.postPurchaseRespondents).toBe(
+				Number(base.postPurchaseRespondents) + 1,
+			)
+			expect(result.byQuestion).toContainEqual(
+				expect.objectContaining({
+					questionId: publicQuestion,
+					postPurchaseCount: 1,
+				}),
+			)
+			expect(result.byQuestion).not.toContainEqual(
+				expect.objectContaining({ questionId: privateQuestion }),
+			)
+		} finally {
+			await pool.execute(
+				'DELETE FROM AI_QuestionResponse WHERE surveySessionId = ?',
+				[key],
+			)
+			await pool.query('DELETE FROM ?? WHERE id IN (?, ?)', [
+				purchaseTable,
+				regular,
+				inlineOnly,
+			])
+			await pool.query('DELETE FROM ?? WHERE id IN (?, ?)', [
+				userTable,
+				regular,
+				inlineOnly,
+			])
+		}
+	})
+
 	it('uses the real registered survey provider for counts, dedupe and pagination', async () => {
 		const { db } = await import('@/db/client')
 		const { getTableName } = await import('drizzle-orm')

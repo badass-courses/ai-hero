@@ -7,6 +7,7 @@ import { issueSignupSurveyToken, readSignupSurveyToken } from './token'
 const mocks = vi.hoisted(() => ({
 	mark: vi.fn(),
 	attach: vi.fn(),
+	enqueue: vi.fn(),
 	enabled: vi.fn(),
 	secret: 'survey-test',
 }))
@@ -17,6 +18,9 @@ vi.mock('./request-state.server', () => ({
 }))
 vi.mock('./answers.server', () => ({ attachSignupSurveyContact: mocks.attach }))
 vi.mock('./enabled.server', () => ({ signupSurveyEnabled: mocks.enabled }))
+vi.mock('@/lib/subscriber-marketing/survey-interest-facts-live', () => ({
+	enqueueGoalInterestFact: mocks.enqueue,
+}))
 
 function acceptedToken(overrides = {}) {
 	const claims = {
@@ -58,7 +62,7 @@ it('matches the same grant, contact, form and tenant after provider acceptance',
 	await bindAcceptedConfirmation(acceptedToken(), [c])
 	expect(mocks.mark.mock.calls).toEqual([[c.sessionId, 'contact-a']])
 	expect(mocks.attach.mock.calls).toEqual([
-		[c.sessionId, 'contact-a', 'form-a'],
+		[c.sessionId, 'contact-a', 'form-a', mocks.enqueue],
 	])
 })
 
