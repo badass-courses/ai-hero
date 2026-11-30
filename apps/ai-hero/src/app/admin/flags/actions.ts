@@ -75,14 +75,7 @@ export async function toggleFlag(key: string, value: boolean) {
 		revalidatePath('/admin/flags')
 		if (key === SIGNUP_SURVEY_INLINE) {
 			revalidateTag(SIGNUP_SURVEY_AVAILABILITY_TAG, { expire: 0 })
-			// These pages can serve a prerendered survey availability prop.
-			revalidatePath('/newsletter')
-			revalidatePath('/learn')
-			revalidatePath('/ai-coding-dictionary')
-			revalidatePath('/(content)/ai-coding-dictionary/[slug]', 'page')
-			revalidatePath('/lists/[slug]', 'page')
-			// Canonical list slugs are served by the same [post] page as articles.
-			revalidatePath('/(content)/[post]', 'page')
+			// Invalidate only routes that consumed the tagged data, not every article.
 		}
 
 		await log.info('admin.flag.updated', {

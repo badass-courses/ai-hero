@@ -47,7 +47,13 @@ export function ListNewsletterForm({
 					? SIGNUP_SURVEY_COPY.newsletterConfirmation
 					: 'Check your inbox to confirm.'
 		if (surveyToken)
-			return <SignupSurvey token={surveyToken} confirmation={confirmation} />
+			return (
+				<SignupSurvey
+					token={surveyToken}
+					confirmation={confirmation}
+					confirmationRequired={oneClickResult === 'confirmation-required'}
+				/>
+			)
 		return (
 			<p
 				className={cn(

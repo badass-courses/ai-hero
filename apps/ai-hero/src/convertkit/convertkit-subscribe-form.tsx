@@ -26,6 +26,7 @@ export type SubscribeFormProps = {
 		inlineSurvey?: true,
 	) => void | Promise<void>
 	inlineSurvey?: boolean
+	surveyPlacement?: import('@/lib/signup-survey/contract').SignupSurveyPlacement
 	formId?: number
 	subscribeApiURL?: string
 	id?: string
@@ -93,6 +94,7 @@ export const SubscribeToConvertkitForm: React.FC<
 	validationSchema,
 	validateOnChange,
 	inlineSurvey,
+	surveyPlacement,
 	...rest
 }) => {
 	const {
@@ -112,6 +114,7 @@ export const SubscribeToConvertkitForm: React.FC<
 		validationSchema,
 		validateOnChange,
 		requestSurvey: inlineSurvey === true,
+		surveyPlacement,
 	})
 
 	if (status === 'success' && surveyToken)

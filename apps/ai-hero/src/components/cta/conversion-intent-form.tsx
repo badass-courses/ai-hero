@@ -47,6 +47,11 @@ export function ConversionIntentForm({
 			{...props}
 			formId={contract.formId}
 			fields={contract.fields}
+			surveyPlacement={
+				surface === 'post-closing' || surface === 'list-closing'
+					? surface
+					: undefined
+			}
 			onSuccess={async (subscriber, email, inlineSurvey) => {
 				if (email && contract.tagName) {
 					// Primary fields were already accepted by Kit. Projection failure is

@@ -27,8 +27,18 @@ async function fetchSignupSurvey(url: string, init: RequestInit) {
 	}
 }
 
-async function send(token: string, event: SignupSurveyEvent) {
-	// Retry only an explicit not-ready receipt. Once the page is hidden or
+function retryAfterMs(header: string | null) {
+	if (header === null) return 1000
+	if (/^\d+$/.test(header)) return Number(header) * 1000
+	const at = Date.parse(header)
+	return Number.isFinite(at) ? Math.max(0, at - Date.now()) : 1000
+}
+
+async function send(
+	token: string,
+	event: SignupSurveyEvent,
+): Promise<'saved' | 'closed'> {
+	// Retry an explicit not-ready receipt or retry-once service response. Once the page is hidden or
 	// leaving, never replay the answer in the background.
 	let left = document.visibilityState === 'hidden'
 	const pageHide = () => {
@@ -40,12 +50,13 @@ async function send(token: string, event: SignupSurveyEvent) {
 	window.addEventListener('pagehide', pageHide)
 	document.addEventListener('visibilitychange', visibilityChange)
 	try {
-		for (const wait of [0, 250, 750, 1500, 2500, 5000, 5000, 5000]) {
-			if (wait) {
-				if (left) break
-				await new Promise((resolve) => setTimeout(resolve, wait))
-				if (left) break
-			}
+		const waits = [250, 750, 1500, 2500, 5000, 5000, 5000]
+		let retried503 = false
+		let wait = 0
+		for (;;) {
+			if (left) return 'closed'
+			if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+			if (left) return 'closed'
 			const response = await fetchSignupSurvey(SIGNUP_SURVEY_PATH, {
 				method: 'POST',
 				headers: {
@@ -55,8 +66,19 @@ async function send(token: string, event: SignupSurveyEvent) {
 				body: JSON.stringify(event),
 				keepalive: true,
 			})
-			if (response.ok) return
-			if (response.status !== 425) break
+			if (response.ok) return 'saved'
+			if (response.status === 404 || response.status === 401) return 'closed'
+			if (response.status === 503) {
+				if (retried503 || event.action !== 'answered') return 'closed'
+				retried503 = true
+				wait = retryAfterMs(response.headers.get('Retry-After'))
+				// Don't replay an answer long after the reader has moved on.
+				if (wait > 5000 || left) return 'closed'
+				continue
+			}
+			const next = waits.shift()
+			if (response.status !== 425 || next === undefined) break
+			wait = next
 		}
 		throw new Error('signup-survey-request-failed')
 	} finally {
@@ -75,9 +97,11 @@ const nextStep = { 1: 2, 2: 3, 3: 'done' } as const
 export function SignupSurvey({
 	token,
 	confirmation,
+	confirmationRequired = true,
 }: {
 	token: string
 	confirmation: string
+	confirmationRequired?: boolean
 }) {
 	const [step, setStep] = useState<SignupSurveyStep | 'done' | 'dismissed'>(1)
 	const [other, setOther] = useState(false)
@@ -86,15 +110,28 @@ export function SignupSurvey({
 	const saving = useRef(false)
 	const shown = useRef(new Set<SignupSurveyStep>())
 	const heading = useRef<HTMLHeadingElement>(null)
+	const confirmationRef = useRef<HTMLParagraphElement>(null)
 	const writeIn = useRef<HTMLTextAreaElement>(null)
 	const id = useId()
 
 	useEffect(() => {
-		if (step === 'done' || step === 'dismissed' || shown.current.has(step))
+		if (step === 'done' || step === 'dismissed') {
+			confirmationRef.current?.focus()
 			return
+		}
+		if (shown.current.has(step)) return
 		shown.current.add(step)
 		heading.current?.focus()
-		void send(token, { action: 'shown', step }).catch(() => undefined)
+		let active = true
+		void send(token, { action: 'shown', step })
+			.then((result) => {
+				if (active && result === 'closed' && !saving.current)
+					setStep('dismissed')
+			})
+			.catch(() => undefined)
+		return () => {
+			active = false
+		}
 	}, [step, token])
 
 	useEffect(() => {
@@ -113,8 +150,8 @@ export function SignupSurvey({
 		saving.current = true
 		setStatus('saving')
 		try {
-			await send(token, event)
-			advance(event.step)
+			const result = await send(token, event)
+			advance(result === 'closed' ? 'dismissed' : event.step)
 		} catch {
 			setStatus('failed')
 		} finally {
@@ -134,10 +171,16 @@ export function SignupSurvey({
 		<div className="not-prose w-full space-y-4 text-left">
 			<p
 				className={`${TYPE.metaProse} font-semibold text-foreground`}
-				role="status"
+				ref={confirmationRef}
+				tabIndex={-1}
 			>
 				{confirmation}
 			</p>
+			{confirmationRequired && (
+				<p className={`${TYPE.metaProse} text-muted-foreground`}>
+					{copy.inboxHelp}
+				</p>
+			)}
 			{step === 'done' && (
 				<p className={TYPE.metaProse} role="status">
 					{copy.thanks}

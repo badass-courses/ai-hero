@@ -45,6 +45,7 @@ beforeEach(() => {
 	vi.unstubAllGlobals()
 	vi.unstubAllEnvs()
 	vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'true')
+	vi.stubEnv('AIH_DROVR_SIGNUP_SURVEY_GOALS_ENABLED', 'true')
 })
 
 describe('live goal interest facts', () => {
@@ -54,8 +55,8 @@ describe('live goal interest facts', () => {
 		scheduleGoalInterestFact(row, { info: vi.fn() })
 		expect(mocks.after).not.toHaveBeenCalled()
 	})
-	it('honors the drovr kill switch for inline signup goals', () => {
-		vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'false')
+	it.each(['AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'AIH_DROVR_SIGNUP_SURVEY_GOALS_ENABLED'])('does not schedule inline signup goals without %s', (key) => {
+		delete process.env[key]
 		scheduleGoalInterestFact(
 			row,
 			{ info: vi.fn() },

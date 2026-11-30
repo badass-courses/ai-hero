@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import type { SignupSurveyPlacement } from '@/lib/signup-survey/contract'
 import { useRouter } from 'next/navigation'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder, SubscribeToConvertkitForm } from '@/convertkit'
@@ -17,7 +18,8 @@ import common from '../text/common'
 
 type PrimaryNewsletterCtaProps = {
 	onSuccess?: () => void
-	inlineSurvey?: boolean
+	inlineSurvey?: boolean | Promise<boolean>
+	surveyPlacement?: SignupSurveyPlacement
 	/**
 	 * Accepts a ReactNode so SERVER call sites can pass the live-count title
 	 * (`title={<PrimaryNewsletterTitle />}` from subscriber-count.tsx). The
@@ -96,6 +98,7 @@ export const PrimaryNewsletterCta: React.FC<
 	fields,
 	onSuccess,
 	inlineSurvey = false,
+	surveyPlacement,
 	backdrop,
 }) => {
 	const router = useRouter()
@@ -123,6 +126,20 @@ export const PrimaryNewsletterCta: React.FC<
 	// from them was hiding it from the people closest to saying yes.
 	const isSubscribed = isOnEmailList(subscriber)
 	const shouldHideForSubscriber = isHiddenForSubscribers && isSubscribed
+
+	// The visible placeholders lead the row, but sr-only labels still name
+	// both inputs for assistive technology.
+	const form = (enabled: boolean) => (
+		<SubscribeToConvertkitForm
+			inlineSurvey={enabled && !onSuccess}
+			surveyPlacement={surveyPlacement}
+			onSuccess={onSuccess ?? handleOnSuccess}
+			actionLabel={actionLabel}
+			formId={formId}
+			fields={fields}
+			className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_button]:shadow-none [&_input]:border-input [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-2.5 desk:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)_auto] [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:px-[18px] [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:min-w-0 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-3.5 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:sr-only"
+		/>
+	)
 
 	const Title = titleElement
 
@@ -198,20 +215,16 @@ export const PrimaryNewsletterCta: React.FC<
 						</p>
 					) : (
 						<>
-							<SubscribeToConvertkitForm
-								inlineSurvey={inlineSurvey && !onSuccess}
-								onSuccess={onSuccess ? onSuccess : handleOnSuccess}
-								actionLabel={actionLabel}
-								formId={formId}
-								fields={fields}
-								// The row is placeholder-led by design, so the ConvertKit
-								// labels are hidden — but `sr-only`, not `hidden`.
-								// `display: none` takes them out of the accessibility tree
-								// as well, and a placeholder is only a last-resort
-								// accessible name: screen readers were left announcing two
-								// unnamed text fields on the site's main conversion surface.
-								className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_button]:shadow-none [&_input]:border-input [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-2.5 desk:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)_auto] [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:px-[18px] [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:min-w-0 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-3.5 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:sr-only"
-							/>
+							{typeof inlineSurvey === 'boolean' ? (
+								form(inlineSurvey)
+							) : (
+								<React.Suspense fallback={<div inert>{form(false)}</div>}>
+									<ResolvedSurveyForm
+										availability={inlineSurvey}
+										render={form}
+									/>
+								</React.Suspense>
+							)}
 							<p
 								data-nospam=""
 								className={cn(
@@ -227,4 +240,14 @@ export const PrimaryNewsletterCta: React.FC<
 			</div>
 		</section>
 	)
+}
+
+function ResolvedSurveyForm({
+	availability,
+	render,
+}: {
+	availability: Promise<boolean>
+	render: (enabled: boolean) => React.ReactNode
+}) {
+	return render(React.use(availability))
 }

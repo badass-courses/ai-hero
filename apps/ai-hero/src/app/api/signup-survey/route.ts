@@ -32,7 +32,9 @@ export async function POST(req: NextRequest) {
 		proof: (cookieName) => req.cookies.get(cookieName)?.value,
 	})
 	if (!grant) return new Response(null, { status: 401 })
-	let context: { contactId?: string; step: number } | undefined
+	let context:
+		| { contactId?: string; step: number; placement: typeof grant.placement }
+		| undefined
 	try {
 		if (!(await signupSurveyEnabled()))
 			return new Response(null, { status: 404 })
@@ -53,6 +55,7 @@ export async function POST(req: NextRequest) {
 				await log
 					.warn('signup-survey.answer.identity_unresolved', {
 						step: event.step,
+						placement: grant.placement,
 					})
 					.catch(() => undefined)
 			return new Response(null, { status: 425 })
@@ -60,7 +63,12 @@ export async function POST(req: NextRequest) {
 		if (!(await admitSignupSurveyRequest(grant.sessionId)))
 			return new Response(null, { status: 429 })
 
-		context = { step: event.step }
+		context = { step: event.step, placement: grant.placement }
+		if (
+			grant.source === 'drovr' &&
+			(await readSignupSurveyOwnership(grant.sessionId)) === grant.contactId
+		)
+			context.contactId = grant.contactId
 		if (event.action === 'answered') {
 			const email = await signupSurveySessionEmail()
 			let verifiedContactId: string | undefined
@@ -72,10 +80,12 @@ export async function POST(req: NextRequest) {
 				if ((await readSignupSurveyOwnership(grant.sessionId)) === contactId)
 					verifiedContactId = contactId
 			} else if (evidence) {
-				contactId = await resolveKitAnswerContact(grant.sessionId, evidence)
-				if (matchesSignupSurveyEmail(evidence.email_address, email))
+				if (matchesSignupSurveyEmail(evidence.email_address, email)) {
+					contactId = await resolveKitAnswerContact(grant.sessionId, evidence)
 					verifiedContactId = contactId
+				}
 				if (
+					email &&
 					!contactId &&
 					(await claimSignupSurveyTelemetry(
 						grant.sessionId,

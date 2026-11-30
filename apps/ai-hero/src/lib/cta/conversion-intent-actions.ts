@@ -7,6 +7,7 @@ import { kitMirrorWritesEnabled } from '@/lib/kit-mirror-writes'
 import { resolveEnrolmentIdentity } from '@/lib/enrolment-identity'
 import {
 	prepareSignupSurvey,
+	recordSignupSurveyOffer,
 	signupSurveyKitIdentity,
 } from '@/lib/signup-survey/offer.server'
 import { cookies } from 'next/headers'
@@ -131,7 +132,7 @@ export async function completeKnownConversionIntent({
 			intent.kind === 'newsletter' &&
 			updated?.email_address?.trim().toLowerCase() ===
 				identity.email.trim().toLowerCase()
-				? await offerKnownNewsletterSurvey(subscribed)
+				? await offerKnownNewsletterSurvey(subscribed, surface)
 				: {}
 
 		if (subscribed.state !== 'active') {
@@ -165,15 +166,18 @@ export async function completeKnownConversionIntent({
 
 async function offerKnownNewsletterSurvey(
 	subscriber: ReturnType<typeof SubscriberSchema.parse>,
+	placement: 'post-closing' | 'list-closing',
 ): Promise<{ surveyToken?: string }> {
 	if (!subscriber.email_address) return {}
 	const email = subscriber.email_address
 	try {
-		const offer = await prepareSignupSurvey(() =>
-			signupSurveyKitIdentity({ ...subscriber, email_address: email }),
+		const offer = await prepareSignupSurvey(
+			() => signupSurveyKitIdentity({ ...subscriber, email_address: email }),
+			placement,
 		)
 		if (!offer) return {}
 		;(await cookies()).set(offer.cookie)
+		recordSignupSurveyOffer(placement)
 		return { surveyToken: offer.token }
 	} catch {
 		// The signup already succeeded. The extra cookie is optional.

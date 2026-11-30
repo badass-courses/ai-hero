@@ -14,7 +14,10 @@ import {
 	type ResolvedItem,
 } from '@/lib/goal-sections-query'
 
-import { MapPage, type ResolvedGoalSection } from './_components/map-page'
+import {
+	MapPage,
+	type ResolvedGoalSection,
+} from './_components/map-page'
 
 export const metadata: Metadata = {
 	title: 'Map | AI Hero',

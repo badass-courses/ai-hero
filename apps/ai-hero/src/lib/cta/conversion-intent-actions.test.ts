@@ -47,6 +47,7 @@ vi.mock('next/headers', () => ({
 
 vi.mock('@/lib/signup-survey/offer.server', () => ({
 	prepareSignupSurvey: mocks.prepareSignupSurvey,
+	recordSignupSurveyOffer: vi.fn(),
 	signupSurveyKitIdentity: vi.fn(),
 }))
 

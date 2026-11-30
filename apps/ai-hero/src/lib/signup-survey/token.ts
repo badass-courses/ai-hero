@@ -6,7 +6,11 @@ import {
 } from 'node:crypto'
 import { z } from 'zod'
 
-import { SIGNUP_SURVEY_COOKIE } from './contract'
+import {
+	SIGNUP_SURVEY_COOKIE,
+	signupSurveyPlacement,
+	type SignupSurveyPlacement,
+} from './contract'
 
 export const SIGNUP_SURVEY_TTL_SECONDS = 15 * 60
 export const SIGNUP_SURVEY_OWNERSHIP_SECONDS = 24 * 60 * 60
@@ -15,6 +19,7 @@ const id = z.string().min(1).max(255)
 const base = z.object({
 	sessionId: z.string().regex(/^[\w-]{32}$/),
 	expiresAt: z.number().int(),
+	placement: signupSurveyPlacement.default('newsletter'),
 })
 const claimsSchema = z.discriminatedUnion('source', [
 	base.extend({ source: z.literal('kit') }),
@@ -25,8 +30,8 @@ export type SignupSurveyContact =
 	| { source: 'kit' }
 	| { source: 'drovr'; contactId: string; formId: string }
 
-export const signupSurveyCookie = (sessionId: string) =>
-	`${SIGNUP_SURVEY_COOKIE}_${sessionId}`
+// The latest offer replaces the proof on each path, bounding browser state.
+export const signupSurveyCookie = () => SIGNUP_SURVEY_COOKIE
 
 function mac({
 	secret,
@@ -46,7 +51,11 @@ export function issueSignupSurveyToken({
 	secret,
 	now,
 	...identity
-}: SignupSurveyContact & { secret: string; now?: number }) {
+}: SignupSurveyContact & {
+	secret: string
+	now?: number
+	placement?: SignupSurveyPlacement
+}) {
 	const claims = claimsSchema.parse({
 		...identity,
 		sessionId: randomBytes(24).toString('base64url'),
@@ -58,7 +67,7 @@ export function issueSignupSurveyToken({
 	return {
 		proof,
 		sessionId: claims.sessionId,
-		cookieName: signupSurveyCookie(claims.sessionId),
+		cookieName: signupSurveyCookie(),
 		token: `${payload}.${signature}`,
 	}
 }
@@ -88,7 +97,7 @@ export function readSignupSurveyToken(args: {
 			return null
 		const proof =
 			typeof args.proof === 'function'
-				? args.proof(signupSurveyCookie(claims.data.sessionId))
+				? args.proof(signupSurveyCookie())
 				: args.proof
 		if (!proof || !/^[\w-]{43}$/.test(proof)) return null
 		const given = Buffer.from(signature, 'base64url')
@@ -121,8 +130,7 @@ export function readConfirmationCookie(
 			Date.now() -
 			(SIGNUP_SURVEY_OWNERSHIP_SECONDS - SIGNUP_SURVEY_TTL_SECONDS) * 1000,
 	})
-	return grant?.source === 'drovr' &&
-		signupSurveyCookie(grant.sessionId) === name
+	return grant?.source === 'drovr' && signupSurveyCookie() === name
 		? grant
 		: null
 }

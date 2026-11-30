@@ -5,8 +5,18 @@ import { GOAL_ROLES } from '@/lib/subscriber-marketing/survey-interest-facts'
 export const SIGNUP_SURVEY_PATH = '/api/signup-survey'
 export const SIGNUP_SURVEY_ID = 'signup-survey-inline'
 export const SIGNUP_SURVEY_AVAILABILITY_TAG = 'signup-survey-availability'
+export const SIGNUP_SURVEY_PLACEMENT_HEADER = 'x-aihero-signup-survey-placement'
 export const SIGNUP_SURVEY_HEADER = 'x-aihero-signup-survey'
 export const SIGNUP_SURVEY_COOKIE = 'aih_signup_survey'
+export const signupSurveyPlacement = z.enum([
+	'newsletter',
+	'learn-bookend',
+	'dictionary-index',
+	'dictionary-entry',
+	'post-closing',
+	'list-closing',
+])
+export type SignupSurveyPlacement = z.infer<typeof signupSurveyPlacement>
 export const SURVEY_TEXT_LIMIT = 500
 
 export const signupSurveyRole = z.enum(GOAL_ROLES)

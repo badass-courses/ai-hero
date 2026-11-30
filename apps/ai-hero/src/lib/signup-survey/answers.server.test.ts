@@ -31,6 +31,7 @@ const grant = {
 	source: 'drovr',
 	sessionId: 'session-1',
 	expiresAt: Date.now() + 60000,
+	placement: 'newsletter',
 } satisfies SignupSurveyGrant
 
 describe('signup survey writes', () => {
@@ -111,6 +112,7 @@ describe('signup survey writes', () => {
 					source: 'kit',
 					sessionId: grant.sessionId,
 					expiresAt: grant.expiresAt,
+					placement: 'newsletter',
 				},
 				grant.contactId,
 				{ action: 'answered', step: 1, role: 'team_workflows' },

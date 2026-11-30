@@ -242,6 +242,7 @@ export function MapPage({ goalSections, whatsNew, tocItems }: MapPageProps) {
 				{(enabled) => (
 					<PrimaryNewsletterCta
 						inlineSurvey={enabled}
+						surveyPlacement="learn-bookend"
 						className="py-16 md:py-24"
 						title={<PrimaryNewsletterTitle />}
 						titleElement="h2"

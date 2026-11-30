@@ -4,7 +4,7 @@ import { QueryBuilder } from 'drizzle-orm/mysql-core'
 
 import { SIGNUP_SURVEY_ID } from './contract'
 
-export const excludeUnverifiedSignupResponses = () =>
+export const excludeInlineSignupSurveyResponses = () =>
 	ne(questionResponse.surveyId, SIGNUP_SURVEY_ID)
 
 // The shared survey provider aggregates some views without a surveyId filter.
@@ -13,6 +13,6 @@ export function responsesForRegisteredSurveyAnalytics() {
 	return new QueryBuilder()
 		.select()
 		.from(questionResponse)
-		.where(excludeUnverifiedSignupResponses())
+		.where(excludeInlineSignupSurveyResponses())
 		.as('registered_survey_responses')
 }

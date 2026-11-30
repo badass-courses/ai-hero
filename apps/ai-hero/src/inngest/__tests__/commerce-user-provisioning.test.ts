@@ -16,7 +16,6 @@ const state = vi.hoisted(() => ({
 // Only the persistence and event/provider boundaries are replaced. The app
 // identity helper, provisioning boundary and personal-org policy run for real.
 vi.mock('@/db', () => ({
-	rawCourseBuilderAdapter: {},
 	courseBuilderAdapter: {
 		findOrCreateUser: async (email: string) => ({
 			user: { id: 'synthetic-buyer', email },

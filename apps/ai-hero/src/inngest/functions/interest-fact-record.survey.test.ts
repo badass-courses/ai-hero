@@ -69,6 +69,7 @@ beforeEach(() => {
 	vi.unstubAllGlobals()
 	vi.unstubAllEnvs()
 	vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'true')
+	vi.stubEnv('AIH_DROVR_SIGNUP_SURVEY_GOALS_ENABLED', 'true')
 	mocks.enabled.mockResolvedValue(true)
 	mocks.proof.mockResolvedValue('doi-contact')
 })

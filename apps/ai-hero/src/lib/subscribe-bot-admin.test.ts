@@ -78,15 +78,7 @@ describe('admin-to-subscribe flag integration', () => {
 			expect(mocks.expire.mock.calls).toEqual([
 				['signup-survey-availability', { expire: 0 }],
 			])
-			expect(mocks.refresh.mock.calls).toEqual([
-				['/admin/flags'],
-				['/newsletter'],
-				['/learn'],
-				['/ai-coding-dictionary'],
-				['/(content)/ai-coding-dictionary/[slug]', 'page'],
-				['/lists/[slug]', 'page'],
-				['/(content)/[post]', 'page'],
-			])
+			expect(mocks.refresh.mock.calls).toEqual([['/admin/flags']])
 			expect(
 				await redisAdapter().decide({
 					key: getEnvKey(SIGNUP_SURVEY_INLINE),

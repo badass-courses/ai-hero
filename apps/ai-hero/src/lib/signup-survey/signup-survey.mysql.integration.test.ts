@@ -35,7 +35,7 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 		await pool?.end()
 	})
 
-	it('reuses a drovr contact, provisions a new Kit contact without birth, writes no ContactEvent, and saves the first answer only', async () => {
+	it('reuses a drovr contact, never provisions a new Kit contact or event, and saves the first answer only', async () => {
 		const { db } = await import('@/db/client')
 		const { DrizzleCaptureMarketingRepository } =
 			await import('@/lib/subscriber-marketing/drizzle-capture-repository')
@@ -79,20 +79,19 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 			id: `kit-new-${key}`,
 			email_address: newEmail,
 		})
-		if (!newId) throw new Error('Kit contact did not resolve')
-		expect(newId).not.toBe(reusedId)
+		expect(newId).toBeUndefined()
+		expect(
+			await repo.findProviderIdentity('kit', `kit-new-${key}`),
+		).toBeUndefined()
 		expect(dispatch).not.toHaveBeenCalled()
 		const [people] = await pool.execute<RowDataPacket[]>(
 			'SELECT id FROM AI_Contact WHERE email IN (?, ?)',
 			[knownEmail, newEmail],
 		)
-		expect(new Set(people.map((row) => row.id))).toEqual(
-			new Set([reusedId, newId]),
-		)
-		expect(people).toHaveLength(2)
+		expect(people.map(({ id }) => id)).toEqual([reusedId])
 		const [events] = await pool.execute<RowDataPacket[]>(
 			'SELECT id FROM AI_ContactEvent WHERE contactId IN (?, ?)',
-			[reusedId ?? '', newId],
+			[reusedId ?? '', 'unused-contact'],
 		)
 		expect(events).toEqual([])
 
@@ -104,9 +103,10 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 			sessionId,
 			source: 'kit' as const,
 			expiresAt: Date.now() + 60_000,
+			placement: 'newsletter' as const,
 		}
 		await expect(
-			saveSignupSurveyAnswer(grant, newId, {
+			saveSignupSurveyAnswer(grant, undefined, {
 				action: 'answered',
 				step: 2,
 				text: 'first',
@@ -232,6 +232,23 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 				'private',
 				when(4),
 			)
+			await pool.execute(
+				"UPDATE AI_QuestionResponse SET fields = JSON_SET(fields, '$.verifiedContactId', ?) WHERE id = ?",
+				['proved-fixture-contact', `hidden-${key}`],
+			)
+			const { getProductSurveyRevenueCorrelation } =
+				await import('@/lib/analytics/providers/derived')
+			expect(
+				await getProductSurveyRevenueCorrelation('all', 20, {
+					surveyId: 'signup-survey-inline',
+					questionId: question,
+				}),
+			).toMatchObject({ totalResponses: 0, uniqueRespondents: 0 })
+			expect(
+				await getProductSurveyRevenueCorrelation('all', 20, {
+					surveyId: survey,
+				}),
+			).toMatchObject({ uniqueRespondents: 2 })
 			const summary = await provider.getSurveySummary('all')
 			expect(summary).toMatchObject({
 				totalSurveys: base.totalSurveys + 1,

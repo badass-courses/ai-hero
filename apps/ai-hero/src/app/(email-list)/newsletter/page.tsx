@@ -5,7 +5,7 @@ import { CompanyLogoGrid } from '@/components/landing/company-logo-grid'
 import { HeroShader } from '@/components/landing/hero-shader'
 import LayoutClient from '@/components/layout-client'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
-import { SignupSurveyAvailability } from '@/components/cta/signup-survey-availability'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/availability.server'
 import { PrimaryNewsletterTitle } from '@/components/subscriber-count'
 
 const newsletterThumbnail =
@@ -68,27 +68,24 @@ export default async function NewsletterPage() {
 					<div className="bg-linear-to-b to-background absolute inset-0 from-transparent" />
 				</div>
 				<div className="relative z-10 flex flex-1 items-center justify-center">
-					<SignupSurveyAvailability>
-						{(enabled) => (
-							<PrimaryNewsletterCta
-								inlineSurvey={enabled}
-								title={<PrimaryNewsletterTitle />}
-								titleElement="h1"
-								// The one place that keeps the confirmation. Everywhere else the
-								// newsletter is an aside and a subscriber should simply not see
-								// it, which is now the default — but this route is nothing BUT
-								// the ask, and hiding it would answer someone who deliberately
-								// navigated to /newsletter with an empty page.
-								isHiddenForSubscribers={false}
-								trackProps={{
-									event: 'subscribed',
-									params: {
-										location: 'newsletter',
-									},
-								}}
-							/>
-						)}
-					</SignupSurveyAvailability>
+					<PrimaryNewsletterCta
+						inlineSurvey={signupSurveyAvailableOnServer()}
+						surveyPlacement="newsletter"
+						title={<PrimaryNewsletterTitle />}
+						titleElement="h1"
+						// The one place that keeps the confirmation. Everywhere else the
+						// newsletter is an aside and a subscriber should simply not see
+						// it, which is now the default — but this route is nothing BUT
+						// the ask, and hiding it would answer someone who deliberately
+						// navigated to /newsletter with an empty page.
+						isHiddenForSubscribers={false}
+						trackProps={{
+							event: 'subscribed',
+							params: {
+								location: 'newsletter',
+							},
+						}}
+					/>
 				</div>
 				<C5SaleSecondaryLink />
 			</main>

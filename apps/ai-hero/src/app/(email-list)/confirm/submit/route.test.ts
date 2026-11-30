@@ -73,17 +73,14 @@ describe('POST /confirm/submit: the only place a double opt-in is confirmed', ()
 	it('binds the matching browser cookie only after a confirmed or already-confirmed POST', async () => {
 		const headers = {
 			origin: 'https://www.aihero.dev',
-			cookie: 'aih_signup_survey_fixture=proof',
+			cookie: 'aih_signup_survey=proof',
 		}
 		for (const status of ['confirmed', 'already-confirmed']) {
 			fetcher.mockResolvedValueOnce(Response.json({ status }))
 			expect((await submit({ t: token }, headers)).status).toBe(303)
 		}
 		expect(bind.mock.calls).toEqual(
-			Array(2).fill([
-				token,
-				[{ name: 'aih_signup_survey_fixture', value: 'proof' }],
-			]),
+			Array(2).fill([token, [{ name: 'aih_signup_survey', value: 'proof' }]]),
 		)
 		fetcher.mockResolvedValueOnce(new Response(null, { status: 410 }))
 		await submit({ t: token }, headers)

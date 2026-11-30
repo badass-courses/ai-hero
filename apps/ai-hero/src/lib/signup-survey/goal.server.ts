@@ -6,7 +6,7 @@ import {
 import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubscribe-page'
 import { goalInterestFact } from '@/lib/subscriber-marketing/survey-interest-facts'
 import {
-	drovrSurveyInterestFactsEnabled,
+	signupSurveyGoalForwardingEnabled,
 	recordInterestFacts,
 } from '@/lib/subscriber-marketing/survey-interest-facts-live'
 
@@ -48,7 +48,7 @@ export async function recordSignupSurveyGoal(args: {
 			`signup-consent-check-${index}`,
 			async () => {
 				if (
-					!drovrSurveyInterestFactsEnabled() ||
+					!signupSurveyGoalForwardingEnabled() ||
 					!(await signupSurveyEnabled())
 				)
 					return 'disabled'
@@ -67,7 +67,7 @@ export async function recordSignupSurveyGoal(args: {
 				)
 				if (
 					state?.state === 'stopped' ||
-					// This goal feeds the Skills value-path pitch, not unrelated journeys.
+					// The goal can shape Skills campaign audiences, not unrelated journeys.
 					state?.stops.some(
 						({ scope }) =>
 							scope === 'all' || scope === DROVR_SKILLS_COURSE_JOURNEY_ID,
@@ -81,7 +81,7 @@ export async function recordSignupSurveyGoal(args: {
 				if (!fact) return 'ignored'
 				// A consent read can outlast rollback. Recheck at the write boundary.
 				if (
-					!drovrSurveyInterestFactsEnabled() ||
+					!signupSurveyGoalForwardingEnabled() ||
 					!(await signupSurveyEnabled())
 				)
 					return 'disabled'

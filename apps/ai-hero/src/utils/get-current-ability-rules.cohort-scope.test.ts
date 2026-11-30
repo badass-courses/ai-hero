@@ -26,7 +26,6 @@ const mocks = vi.hoisted(() => ({
 	getHeaders: vi.fn(),
 }))
 vi.mock('@/db', () => ({
-	rawCourseBuilderAdapter: {},
 	db: {
 		query: {
 			organizationMemberships: { findMany: mocks.findMemberships },

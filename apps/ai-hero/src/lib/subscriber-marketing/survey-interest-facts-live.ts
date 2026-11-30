@@ -35,6 +35,11 @@ async function logFailure(logger: Logger, rowId: string, reason: string) {
 
 const MAX_INTEREST_FACTS_PER_BATCH = 500
 
+// A survey rollout must not opt the reader into campaign segmentation.
+export const signupSurveyGoalForwardingEnabled = () =>
+	process.env.AIH_DROVR_SIGNUP_SURVEY_GOALS_ENABLED === 'true' &&
+	drovrSurveyInterestFactsEnabled()
+
 export const drovrSurveyInterestFactsEnabled = () =>
 	process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED === 'true'
 
@@ -166,7 +171,7 @@ export function scheduleGoalInterestFact(
 	logger: Logger,
 	signupDoi?: NonNullable<InterestFactRequested['data']['survey']>['signupDoi'],
 ) {
-	if (!drovrSurveyInterestFactsEnabled()) return
+	if (!(signupDoi ? signupSurveyGoalForwardingEnabled() : drovrSurveyInterestFactsEnabled())) return
 	if (!goalInterestFact({ ...row, contactId: 'validation-only' })) return
 	if (!row.email) {
 		void logFailure(logger, row.id, 'missing-email')

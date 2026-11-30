@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { bindAcceptedConfirmation } from './ownership.server'
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	enabled: vi.fn(),
 	secret: 'survey-test',
 }))
+vi.mock('@/server/logger', () => ({ log: { warn: async () => undefined } }))
 vi.mock('@/env.mjs', () => ({ env: { NEXTAUTH_SECRET: mocks.secret } }))
 vi.mock('./request-state.server', () => ({
 	markSignupSurveyOwnership: mocks.mark,
@@ -18,13 +20,17 @@ vi.mock('./enabled.server', () => ({ signupSurveyEnabled: mocks.enabled }))
 
 function acceptedToken(overrides = {}) {
 	const claims = {
+		c: 'contact-a',
+		exp: 1796000000 + 7 * 24 * 60 * 60,
+		f: 'form-a',
+		iat: 1796000000,
 		p: 'confirm',
 		t: 'org-aihero',
-		c: 'contact-a',
-		f: 'form-a',
 		...overrides,
 	}
-	return `c1.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.verified-by-provider`
+	// Same serialization and synthetic HMAC as drovr's confirm minter.
+	const body = `c1.${Buffer.from(JSON.stringify(claims)).toString('base64url')}`
+	return `${body}.${createHmac('sha256', 'drovr-fixture-only').update(body).digest('base64url')}`
 }
 
 function cookie(now = Date.now()) {
@@ -62,8 +68,9 @@ it('keeps another browser, contact, form, expired or swapped grants local', asyn
 	await bindAcceptedConfirmation(acceptedToken({ f: 'form-b' }), [a])
 	await bindAcceptedConfirmation(acceptedToken({ t: 'wrong-tenant' }), [a])
 	await bindAcceptedConfirmation(acceptedToken(), [
-		{ name: a.name, value: b.value },
+		{ name: 'wrong-cookie', value: b.value },
 	])
+	await bindAcceptedConfirmation(acceptedToken().replace(/^c1/, 's3'), [a])
 	await bindAcceptedConfirmation(acceptedToken(), [
 		cookie(Date.now() - 24 * 60 * 60 * 1000),
 	])

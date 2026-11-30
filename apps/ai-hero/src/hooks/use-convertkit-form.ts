@@ -1,4 +1,8 @@
-import { SIGNUP_SURVEY_HEADER } from '@/lib/signup-survey/contract'
+import {
+	SIGNUP_SURVEY_HEADER,
+	SIGNUP_SURVEY_PLACEMENT_HEADER,
+	type SignupSurveyPlacement,
+} from '@/lib/signup-survey/contract'
 import { type Subscriber } from '@/schemas/subscriber'
 import axios from 'axios'
 import { useFormik } from 'formik'
@@ -15,6 +19,7 @@ export function useConvertkitForm({
 	validationSchema,
 	validateOnChange = false,
 	requestSurvey = false,
+	surveyPlacement,
 }: {
 	submitUrl?: string
 	formId?: number
@@ -28,6 +33,7 @@ export function useConvertkitForm({
 	validationSchema?: Yup.ObjectSchema<any>
 	validateOnChange?: boolean
 	requestSurvey?: boolean
+	surveyPlacement?: SignupSurveyPlacement
 }): {
 	surveyToken?: string
 	isSubmitting: boolean
@@ -66,7 +72,12 @@ export function useConvertkitForm({
 					}
 					const response = requestSurvey
 						? await axios.post(submitUrl, data, {
-								headers: { [SIGNUP_SURVEY_HEADER]: '1' },
+								headers: {
+									[SIGNUP_SURVEY_HEADER]: '1',
+									...(surveyPlacement && {
+										[SIGNUP_SURVEY_PLACEMENT_HEADER]: surveyPlacement,
+									}),
+								},
 							})
 						: await axios.post(submitUrl, data)
 					const subscriber: Subscriber = response.data

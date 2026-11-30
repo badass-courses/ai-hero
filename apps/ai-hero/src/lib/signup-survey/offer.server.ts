@@ -4,7 +4,13 @@ import { emailEquivalenceKey } from '@/lib/subscriber-marketing/contact-email-eq
 import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
 
-import { SIGNUP_SURVEY_HEADER, SIGNUP_SURVEY_PATH } from './contract'
+import {
+	SIGNUP_SURVEY_HEADER,
+	SIGNUP_SURVEY_PATH,
+	SIGNUP_SURVEY_PLACEMENT_HEADER,
+	signupSurveyPlacement,
+	type SignupSurveyPlacement,
+} from './contract'
 import { signupSurveyEnabled } from './enabled.server'
 import { signupSurveyKitEvidenceKey } from './request-state.server'
 import {
@@ -31,6 +37,7 @@ export const signupSurveyKitIdentity = (subscriber: KitSubscriber) =>
 
 export async function prepareSignupSurvey(
 	grantContact: () => OfferIdentity | undefined,
+	placement: SignupSurveyPlacement = 'newsletter',
 ) {
 	const secret = env.NEXTAUTH_SECRET
 	if (!secret) return
@@ -40,8 +47,8 @@ export async function prepareSignupSurvey(
 		if (!identity) return
 		const { token, proof, cookieName, sessionId } = issueSignupSurveyToken(
 			identity.source === 'kit'
-				? { secret, source: 'kit' }
-				: { secret, ...identity },
+				? { secret, source: 'kit', placement }
+				: { secret, ...identity, placement },
 		)
 		if (identity.source === 'kit') {
 			// Record the provider receipt, not a local contact. A passive reader
@@ -63,6 +70,7 @@ export async function prepareSignupSurvey(
 		}
 		return {
 			token,
+			placement,
 			cookie: {
 				name: cookieName,
 				value: proof,
@@ -93,7 +101,13 @@ export async function withSignupSurvey(
 	grantContact: () => OfferIdentity | undefined,
 ) {
 	if (req.headers.get(SIGNUP_SURVEY_HEADER) !== '1') return response
-	const offer = await prepareSignupSurvey(grantContact)
+	const placement = signupSurveyPlacement.safeParse(
+		req.headers.get(SIGNUP_SURVEY_PLACEMENT_HEADER),
+	)
+	const offer = await prepareSignupSurvey(
+		grantContact,
+		placement.success ? placement.data : 'newsletter',
+	)
 	if (!offer) return response
 	const result = new NextResponse(response.body, response)
 	result.headers.set(SIGNUP_SURVEY_HEADER, offer.token)
@@ -115,57 +129,31 @@ export async function withSignupSurvey(
 			].join('; '),
 		)
 	}
+	recordSignupSurveyOffer(offer.placement)
 	return result
 }
 
+export function recordSignupSurveyOffer(placement: SignupSurveyPlacement) {
+	void Promise.resolve()
+		.then(() => log.info('signup-survey.offered', { placement }))
+		.catch(() => undefined)
+}
+
 export async function resolveSignupSurveyKitContact(subscriber: KitSubscriber) {
-	const [
-		{ db },
-		{ DrizzleCaptureMarketingRepository },
-		{ resolveOrCreateCaptureIdentity },
-		{ normalizeContactEvent },
-	] = await Promise.all([
+	const [{ db }, { DrizzleCaptureMarketingRepository }] = await Promise.all([
 		import('@/db/client'),
 		import('@/lib/subscriber-marketing/drizzle-capture-repository'),
-		import('@/lib/subscriber-marketing/capture-contact-event'),
-		import('@/lib/subscriber-marketing/normalize-contact-event'),
 	])
-	const externalId = String(subscriber.id)
-	const now = new Date().toISOString()
 	const repository = new DrizzleCaptureMarketingRepository(db)
-	// Use the same provider identity as DOI intake. Don't merge arbitrary
-	// duplicate email rows or reassign an existing Kit identity.
-	if (!(await repository.findProviderIdentity('kit', externalId))) {
-		const doiIdentity = await repository.findProviderIdentity(
+	const identity =
+		(await repository.findProviderIdentity('kit', String(subscriber.id))) ??
+		(await repository.findProviderIdentity(
 			'ai-hero',
 			`doi-email:${emailEquivalenceKey(subscriber.email_address)}`,
-		)
-		if (doiIdentity) {
-			const existing = await repository.findContactById(doiIdentity.contactId)
-			// Reuse for this grant without joining or mutating provider identities.
-			return sameKitEmail(existing?.email, subscriber.email_address)
-				? existing?.id
-				: undefined
-		}
-	}
-	// The helper consumes identity evidence only. No ContactEvent is emitted.
-	const { contact } = await resolveOrCreateCaptureIdentity({
-		repository,
-		now,
-		creationOptions: { suppressBirthDelivery: true },
-		event: normalizeContactEvent({
-			provider: 'kit',
-			providerEventId: `signup-survey:${externalId}`,
-			eventType: 'signup-survey.identity',
-			occurredAt: now,
-			email: subscriber.email_address,
-			name: subscriber.first_name ?? undefined,
-			externalId,
-			message: 'Signup survey contact identity from a successful Kit signup.',
-			privacyLevel: 'internal',
-		}),
-	})
-	if (sameKitEmail(contact.email, subscriber.email_address)) return contact.id
+		))
+	if (!identity) return
+	const contact = await repository.findContactById(identity.contactId)
+	if (sameKitEmail(contact?.email, subscriber.email_address)) return contact?.id
 }
 
 function sameKitEmail(stored: string | null | undefined, accepted: string) {

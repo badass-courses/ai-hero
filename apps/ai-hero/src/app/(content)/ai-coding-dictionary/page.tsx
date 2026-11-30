@@ -116,6 +116,7 @@ export default async function DictionaryPage() {
 						{(enabled) => (
 							<PrimaryNewsletterCta
 								inlineSurvey={enabled}
+								surveyPlacement="dictionary-index"
 								title="Want more than vocabulary?"
 								byline="Join AI Hero for practical skills, thinking on AI engineering, and resources that keep you ahead of the curve."
 								id="dictionary-newsletter-cta"

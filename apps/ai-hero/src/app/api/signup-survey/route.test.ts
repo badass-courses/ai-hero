@@ -152,9 +152,9 @@ describe('signup survey endpoint', () => {
 		mocks.save.mockResolvedValue('duplicate')
 		expect((await send(a, answer)).status).toBe(204)
 		expect(mocks.info.mock.calls).toEqual([
-			['signup-survey.step.shown', { step: 1 }],
-			['signup-survey.step.skipped', { step: 1 }],
-			['signup-survey.step.answered', { step: 2 }],
+			['signup-survey.step.shown', { step: 1, placement: 'newsletter' }],
+			['signup-survey.step.skipped', { step: 1, placement: 'newsletter' }],
+			['signup-survey.step.answered', { step: 2, placement: 'newsletter' }],
 		])
 	})
 
@@ -173,19 +173,20 @@ describe('signup survey endpoint', () => {
 		])
 	})
 
-	it('keeps two grants usable in the same browser and limits by grant', async () => {
+	it('reuses one browser cookie and limits the current grant', async () => {
 		const a = grant()
 		const b = grant('contact-b')
-		const cookie = `${a.cookieName}=${a.proof}; ${b.cookieName}=${b.proof}`
-		expect(a.cookieName).not.toBe(b.cookieName)
+		const cookie = `${b.cookieName}=${b.proof}`
+		expect(a.cookieName).toBe(b.cookieName)
 		mocks.admit.mockImplementation(async (id) => id !== a.sessionId)
-		expect((await send({ token: a.token, cookie })).status).toBe(429)
+		expect((await send({ token: a.token, cookie })).status).toBe(401)
+		expect((await send(a)).status).toBe(429)
 		expect((await send({ token: b.token, cookie })).status).toBe(204)
 		expect(mocks.info.mock.calls).toEqual([
-			['signup-survey.step.shown', { step: 1 }],
+			['signup-survey.step.shown', { step: 1, placement: 'newsletter' }],
 		])
 		mocks.admit.mockResolvedValue(true)
-		expect((await send({ token: a.token, cookie })).status).toBe(204)
+		expect((await send(a)).status).toBe(204)
 	})
 
 	it('waits for server-owned Kit identity and never treats an unprovisioned grant as a contact', async () => {
@@ -198,20 +199,36 @@ describe('signup survey endpoint', () => {
 		expect(mocks.identity).not.toHaveBeenCalled()
 		expect(mocks.warn).toHaveBeenCalledWith(
 			'signup-survey.answer.identity_unresolved',
-			{ step: 2 },
+			{ step: 2, placement: 'newsletter' },
 		)
 		mocks.evidence.mockResolvedValue({
 			id: 42,
 			email_address: 'reader@example.test',
 		})
 		mocks.identity.mockResolvedValue('local-kit-contact')
+		mocks.sessionEmail.mockResolvedValue('different@example.test')
 		expect((await send(kit, answer)).status).toBe(204)
+		expect(mocks.identity).not.toHaveBeenCalled()
 		expect(mocks.save).toHaveBeenCalledWith(
 			expect.objectContaining({ source: 'kit' }),
-			'local-kit-contact',
+			undefined,
 			answer,
 			undefined,
 		)
+		mocks.sessionEmail.mockResolvedValue('reader@example.test')
+		expect((await send(kit, answer)).status).toBe(204)
+		expect(mocks.identity).toHaveBeenCalledOnce()
+		expect(mocks.save).toHaveBeenLastCalledWith(
+			expect.anything(),
+			'local-kit-contact',
+			answer,
+			'local-kit-contact',
+		)
+		expect(mocks.info).toHaveBeenLastCalledWith('signup-survey.step.answered', {
+			step: 2,
+			placement: 'newsletter',
+			contactId: 'local-kit-contact',
+		})
 	})
 
 	it('links a DOI answer only for the matching authenticated session', async () => {
@@ -255,7 +272,7 @@ describe('signup survey endpoint', () => {
 		expect(result.status).toBe(503)
 		expect(await result.text()).toBe('')
 		expect(mocks.warn.mock.calls).toEqual([
-			['signup-survey.save.failed', { step: 2 }],
+			['signup-survey.save.failed', { step: 2, placement: 'newsletter' }],
 		])
 		expect(mocks.info).not.toHaveBeenCalled()
 	})

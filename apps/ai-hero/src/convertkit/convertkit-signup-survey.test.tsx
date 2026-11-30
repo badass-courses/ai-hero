@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
 	SIGNUP_SURVEY_HEADER,
+	SIGNUP_SURVEY_PLACEMENT_HEADER,
 	SIGNUP_SURVEY_PATH,
 } from '@/lib/signup-survey/contract'
 import {
@@ -80,6 +81,8 @@ vi.mock('@/components/navigation/map-toc', () => ({
 vi.mock('@/components/skills/skill-card', () => ({ SkillCard: () => null }))
 
 import { MapPage } from '@/app/learn/_components/map-page'
+import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/availability.server'
 import NewsletterPage from '@/app/(email-list)/newsletter/page'
 import DictionaryPage from '@/app/(content)/ai-coding-dictionary/page'
 import DictionaryEntryPage from '@/app/(content)/ai-coding-dictionary/[slug]/page'
@@ -155,6 +158,7 @@ function requests(action: string) {
 function pageForm(node: ReactNode, enabled: boolean): ReactNode {
 	for (const child of Children.toArray(node)) {
 		if (!isValidElement(child)) continue
+		if (child.type === PrimaryNewsletterCta) return child
 		if (child.type === SignupSurveyAvailability) {
 			return (
 				child as ReactElement<{
@@ -174,22 +178,29 @@ function pageForm(node: ReactNode, enabled: boolean): ReactNode {
 it.each([
 	[
 		'newsletter (no custom success handler)',
-		(on: boolean) => NewsletterPage().then((page) => pageForm(page, on)),
+		'newsletter',
+		(on: boolean) => {
+			vi.mocked(signupSurveyAvailableOnServer).mockResolvedValue(on)
+			return NewsletterPage().then((page) => pageForm(page, on))
+		},
 		undefined,
 	],
 	[
 		'learn bookend',
+		'learn-bookend',
 		(on: boolean) =>
 			pageForm(MapPage({ goalSections: [], whatsNew: [], tocItems: [] }), on),
 		undefined,
 	],
 	[
 		'dictionary index',
+		'dictionary-index',
 		(on: boolean) => DictionaryPage().then((page) => pageForm(page, on)),
 		'aihero_dictionary_page',
 	],
 	[
 		'dictionary entry',
+		'dictionary-entry',
 		(on: boolean) =>
 			DictionaryEntryPage({
 				params: Promise.resolve({ slug: 'fixture' }),
@@ -198,17 +209,19 @@ it.each([
 	],
 	[
 		'post closing',
+		'post-closing',
 		(on: boolean) => <PostNewsletterForm inlineSurvey={on} />,
 		'aihero_post_closing',
 	],
 	[
 		'list closing',
+		'list-closing',
 		(on: boolean) => <ListNewsletterForm inlineSurvey={on} />,
 		'aihero_list_closing',
 	],
 ] as const)(
 	'posts a plain newsletter ask and offers the survey on %s',
-	async (_, renderForm, source) => {
+	async (_, expectedPlacement, renderForm, source) => {
 		mocks.post.mockImplementation(async (_url, body, config) => ({
 			data: subscriber,
 			headers:
@@ -227,6 +240,9 @@ it.each([
 			const [, payload, config] = mocks.post.mock.calls.at(-1)!
 			expect(payload.fields?.source).toBe(source)
 			expect(isPlainNewsletterAsk(payload.fields)).toBe(true)
+			expect(config?.headers?.[SIGNUP_SURVEY_PLACEMENT_HEADER]).toBe(
+				enabled ? expectedPlacement : undefined,
+			)
 			expect(config?.headers?.[SIGNUP_SURVEY_HEADER]).toBe(
 				enabled ? '1' : undefined,
 			)
@@ -284,20 +300,28 @@ describe('the email form and its inline survey', () => {
 		)
 		expect(container.querySelector('input[type=email]')).toBeNull()
 		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
-		expect(container.textContent).toContain(copy.questions[1])
+		expect(document.activeElement?.textContent).toBe(copy.questions[1])
 		await act(async () => {
 			const option = button(copy.roles.team_workflows)
 			option.click()
 			option.click()
 		})
-		expect(container.textContent).toContain(copy.questions[2])
+		expect(document.activeElement?.textContent).toBe(copy.questions[2])
 		await act(async () => button(copy.skip).click())
-		expect(container.textContent).toContain(copy.questions[3])
+		expect(document.activeElement?.textContent).toBe(copy.questions[3])
 		const field = container.querySelector('textarea')
 		if (!field) throw new Error('No free-text field')
+		expect(
+			document.getElementById(field.getAttribute('aria-labelledby')!)
+				?.textContent,
+		).toBe(copy.questions[3])
 		await input(field, 'A synthetic answer')
 		await act(async () => button(copy.finish).click())
 		expect(container.textContent).toContain(copy.thanks)
+		expect(container.querySelectorAll('[role=status]')).toHaveLength(1)
+		expect(document.activeElement?.textContent).toBe(
+			NEWSLETTER_CONFIRMATION_COPY,
+		)
 		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 		expect(requests('shown').map(({ step }) => step)).toEqual([1, 2, 3])
 		expect(requests('skipped')).toEqual([{ action: 'skipped', step: 2 }])
@@ -314,6 +338,37 @@ describe('the email form and its inline survey', () => {
 			}),
 		)
 	})
+
+	it.each([404, 503])(
+		'quietly closes on flag rollback or a second service failure (%s)',
+		async (status) => {
+			mocks.post.mockResolvedValue({
+				data: subscriber,
+				headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+			})
+			await act(async () =>
+				root.render(<SubscribeToConvertkitForm inlineSurvey />),
+			)
+			await submit()
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+			try {
+				mocks.fetch.mockImplementation(
+					async () =>
+						new Response(null, { status, headers: { 'Retry-After': '2' } }),
+				)
+				await act(async () => button(copy.roles.team_workflows).click())
+				await act(async () => vi.advanceTimersByTimeAsync(1999))
+				expect(requests('answered')).toHaveLength(1)
+				await act(async () => vi.advanceTimersByTimeAsync(1))
+				expect(requests('answered')).toHaveLength(status === 404 ? 1 : 2)
+				expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
+				expect(container.textContent).not.toContain(copy.saveFailed)
+				expect(container.querySelector('h3')).toBeNull()
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
 
 	it('keeps retrying a 425 until a slow Kit identity becomes ready', async () => {
 		mocks.post.mockResolvedValue({
@@ -367,7 +422,7 @@ describe('the email form and its inline survey', () => {
 				)
 				await act(async () => vi.advanceTimersByTimeAsync(20_000))
 				expect(requests('answered')).toHaveLength(1)
-				expect(container.textContent).toContain(copy.saveFailed)
+				expect(container.textContent).not.toContain(copy.saveFailed)
 			} finally {
 				visibility.mockRestore()
 				vi.useRealTimers()
@@ -417,7 +472,7 @@ describe('the email form and its inline survey', () => {
 		await act(async () => button(copy.next).click())
 		expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 		await act(async () =>
-			failedSave.resolve(new Response(null, { status: 503 })),
+			failedSave.resolve(new Response(null, { status: 500 })),
 		)
 		expect(container.querySelector('[role=alert]')?.textContent).toBe(
 			copy.saveFailed,

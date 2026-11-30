@@ -7,6 +7,8 @@ export const NEWSLETTER_CONFIRMATION_COPY =
 	"New here? Check your inbox to confirm. Already subscribed? You're all set."
 
 export const SIGNUP_SURVEY_COPY = {
+	inboxHelp:
+		'Click the link in the email to confirm. If it hasn’t arrived, check spam and other folders.',
 	newsletterConfirmation: NEWSLETTER_CONFIRMATION_COPY,
 	saving: 'Saving your answer…',
 	progress: {

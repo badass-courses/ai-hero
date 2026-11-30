@@ -1,5 +1,5 @@
 import { db } from '@/db'
-import { excludeUnverifiedSignupResponses } from '@/lib/signup-survey/answer-visibility.server'
+import { excludeInlineSignupSurveyResponses } from '@/lib/signup-survey/answer-visibility.server'
 import {
 	contentResource,
 	contentResourceResource,
@@ -475,9 +475,9 @@ export async function getProductSurveyRevenueCorrelation(
 ): Promise<ProductSurveyRevenueCorrelation> {
 	const since = rangeToDate(range)
 	const responseConditions = []
-	// Inline signup responses have no verified owner. Never use them for
+	// Inline signup responses are outside product analytics, even with verified ownership. Never use them for
 	// respondent, product or revenue attribution, even on an explicit filter.
-	responseConditions.push(excludeUnverifiedSignupResponses())
+	responseConditions.push(excludeInlineSignupSurveyResponses())
 	if (since) responseConditions.push(gte(questionResponse.createdAt, since))
 	if (filters.surveyId)
 		responseConditions.push(eq(questionResponse.surveyId, filters.surveyId))

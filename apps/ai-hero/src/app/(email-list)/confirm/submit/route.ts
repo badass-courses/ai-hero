@@ -41,15 +41,13 @@ export const POST = withSkill(async (request: NextRequest) => {
 		token &&
 		(result === 'confirmed' || result === 'already-confirmed')
 	) {
-		const cookies = request.cookies.getAll()
+		const cookie = request.cookies.get(SIGNUP_SURVEY_COOKIE)
 		// Keep a proof-store failure off the confirmation success path.
-		if (
-			cookies.some(({ name }) => name.startsWith(`${SIGNUP_SURVEY_COOKIE}_`))
-		) {
+		if (cookie) {
 			try {
 				const { bindAcceptedConfirmation } =
 					await import('@/lib/signup-survey/ownership.server')
-				await bindAcceptedConfirmation(token, cookies)
+				await bindAcceptedConfirmation(token, [cookie])
 			} catch {
 				await log
 					.warn('signup-survey.confirmation.proof_failed')
