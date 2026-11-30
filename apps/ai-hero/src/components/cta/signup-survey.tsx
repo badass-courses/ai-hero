@@ -73,7 +73,7 @@ async function send(
 			if (response.ok) return 'saved'
 			if (event.action === 'shown' || event.action === 'dismissed') break
 			if (response.status === 401) return 'expired'
-			if (response.status === 410) return 'closed'
+			if (response.status === 404 || response.status === 410) return 'closed'
 			if (response.status === 503) {
 				if (retried503) break
 				retried503 = true

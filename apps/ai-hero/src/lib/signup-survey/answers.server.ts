@@ -61,7 +61,7 @@ export async function attachSignupSurveyContact(
 				sql`NOT (JSON_UNQUOTE(JSON_EXTRACT(${questionResponse.fields}, '$.verifiedContactId')) <=> ${verifiedContactId})`,
 			),
 		)
-	const rows = update?.rowsAffected ?? 0
+	const rows = affectedRows(update)
 	if (link && rows > 0)
 		await log
 			.info('signup-survey.link.attached', {
@@ -101,6 +101,22 @@ export async function attachSignupSurveyContact(
 		log,
 		{ contactId: verifiedContactId, formId, sessionId },
 	)
+}
+
+// mysql2 returns [ResultSetHeader, fields]; the PlanetScale HTTP driver
+// and our wrapped TCP client expose rowsAffected on the result itself.
+function affectedRows(result: unknown): number {
+	if (!result || typeof result !== 'object') return 0
+	if ('rowsAffected' in result && typeof result.rowsAffected === 'number') {
+		return result.rowsAffected
+	}
+	const header: unknown = Array.isArray(result) ? result[0] : undefined
+	return header &&
+		typeof header === 'object' &&
+		'affectedRows' in header &&
+		typeof header.affectedRows === 'number'
+		? header.affectedRows
+		: 0
 }
 
 export async function saveSignupSurveyAnswer(

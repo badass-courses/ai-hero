@@ -1,3 +1,4 @@
+import { Client } from '@planetscale/database'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GOAL_QUESTION_ID } from '@/lib/subscriber-marketing/survey-interest-facts'
@@ -6,6 +7,8 @@ const mocks = vi.hoisted(() => ({
 	findContact: vi.fn(),
 	findAnswer: vi.fn(),
 	values: vi.fn(),
+	update: vi.fn(),
+	info: vi.fn(),
 	schedule: vi.fn(),
 }))
 vi.mock('@/db/client', () => ({
@@ -15,14 +18,14 @@ vi.mock('@/db/client', () => ({
 			questionResponse: { findFirst: mocks.findAnswer },
 		},
 		insert: () => ({ values: mocks.values }),
-		update: () => ({ set: () => ({ where: async () => undefined }) }),
+		update: () => ({ set: () => ({ where: mocks.update }) }),
 	},
 }))
 vi.mock('@/lib/subscriber-marketing/survey-interest-facts-live', () => ({
 	scheduleGoalInterestFact: mocks.schedule,
 	signupSurveyGoalForwardingEnabled: () => true,
 }))
-vi.mock('@/server/logger', () => ({ log: { info: vi.fn() } }))
+vi.mock('@/server/logger', () => ({ log: { info: mocks.info } }))
 
 import {
 	attachSignupSurveyContact,
@@ -42,7 +45,33 @@ const grant = {
 describe('signup survey writes', () => {
 	beforeEach(() => {
 		vi.resetAllMocks()
+		mocks.info.mockResolvedValue(undefined)
 		mocks.findContact.mockResolvedValue({ email: 'reader@example.test' })
+	})
+
+	it('counts updated rows from the unwrapped PlanetScale HTTP client', async () => {
+		const client = new Client({
+			host: 'example.test',
+			username: 'test',
+			password: 'test',
+			fetch: async () => Response.json({ result: { rowsAffected: '2' } }),
+		})
+		mocks.update.mockResolvedValueOnce(
+			await client.connection().execute('UPDATE synthetic SET marker = 1'),
+		)
+		const link = { step: 1, placement: 'post-closing' } as const
+		await attachSignupSurveyContact(
+			grant.sessionId,
+			grant.contactId,
+			undefined,
+			undefined,
+			link,
+		)
+		expect(mocks.info).toHaveBeenCalledWith('signup-survey.link.attached', {
+			...link,
+			contactId: grant.contactId,
+			rows: 2,
+		})
 	})
 
 	it('uses a stable per-session per-step primary key; concurrent writes keep the first answer', async () => {

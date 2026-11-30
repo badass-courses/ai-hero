@@ -47,12 +47,14 @@ export function PostNewsletterForm({
 	knownIdentity = false,
 	inlineSurvey = false,
 	onSurveyStarted,
+	onOneClickPendingChange,
 }: {
 	trackParams?: Record<string, string>
 	/** Server-resolved: offer one click instead of an email form. */
 	knownIdentity?: boolean
 	inlineSurvey?: boolean
 	onSurveyStarted?: () => void
+	onOneClickPendingChange?: (pending: boolean) => void
 }) {
 	const router = useRouter()
 	const [oneClickResult, setOneClickResult] = React.useState<
@@ -124,6 +126,7 @@ export function PostNewsletterForm({
 							confirmationRequired ? 'confirmation-required' : 'joined',
 						)
 					}}
+					onPendingChange={onOneClickPendingChange}
 					onNotIdentified={() => setRequiresIdentityForm(true)}
 				/>
 			) : (

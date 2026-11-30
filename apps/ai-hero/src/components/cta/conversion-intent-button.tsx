@@ -20,6 +20,7 @@ export function ConversionIntentButton({
 	className,
 	onSuccess,
 	onNotIdentified,
+	onPendingChange,
 	inlineSurvey = false,
 }: {
 	intent: GenericKnownConversionIntent
@@ -34,6 +35,7 @@ export function ConversionIntentButton({
 		surveyToken?: string
 	}) => void | Promise<void>
 	onNotIdentified?: () => void
+	onPendingChange?: (pending: boolean) => void
 	inlineSurvey?: boolean
 }) {
 	const [isPending, startTransition] = React.useTransition()
@@ -47,6 +49,7 @@ export function ConversionIntentButton({
 				className={className}
 				onClick={() => {
 					setError(null)
+					onPendingChange?.(true)
 					startTransition(async () => {
 						try {
 							const result = await completeKnownConversionIntent({
@@ -70,6 +73,8 @@ export function ConversionIntentButton({
 							setError('Something went wrong. Please try again.')
 						} catch {
 							setError('Something went wrong. Please try again.')
+						} finally {
+							onPendingChange?.(false)
 						}
 					})
 				}}

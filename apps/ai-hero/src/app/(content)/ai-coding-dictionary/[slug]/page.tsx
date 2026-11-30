@@ -241,8 +241,7 @@ export async function generateMetadata(
 
 	const title = `${entry.title} | ${AI_CODING_DICTIONARY_TITLE}`
 	const description = metaDescription(
-		(entry.plainDescription ?? entry.description) ||
-			AI_CODING_DICTIONARY_DESCRIPTION,
+		(entry.plainDescription ?? entry.description) || AI_CODING_DICTIONARY_DESCRIPTION,
 		155,
 		{ plainText: entry.plainDescription !== undefined },
 	)

@@ -207,7 +207,10 @@ export const PrimaryNewsletterCta: React.FC<
 				<div className="not-prose mt-5">
 					{isSubscribed ? (
 						<p
-							className={cn(TYPE.metaProse, 'text-[color:var(--ah-fg-muted)]')}
+							className={cn(
+								TYPE.metaProse,
+								'text-[color:var(--ah-fg-muted)]',
+							)}
 						>
 							You&rsquo;re subscribed, thanks.{' '}
 							{session?.user
@@ -216,16 +219,13 @@ export const PrimaryNewsletterCta: React.FC<
 						</p>
 					) : (
 						<>
-							{typeof inlineSurvey === 'boolean' ? (
-								form(inlineSurvey)
-							) : (
-								<React.Suspense fallback={<div inert>{form(false)}</div>}>
-									<ResolvedSurveyForm
-										availability={inlineSurvey}
-										render={form}
-									/>
-								</React.Suspense>
-							)}
+							<React.Suspense fallback={<div inert>{form(false)}</div>}>
+								<ResolvedSurveyForm
+									availability={inlineSurvey}
+									started={surveyStarted}
+									render={form}
+								/>
+							</React.Suspense>
 							<p
 								data-nospam=""
 								className={cn(
@@ -245,10 +245,17 @@ export const PrimaryNewsletterCta: React.FC<
 
 function ResolvedSurveyForm({
 	availability,
+	started,
 	render,
 }: {
-	availability: Promise<boolean>
+	availability: boolean | Promise<boolean>
+	started: boolean
 	render: (enabled: boolean) => React.ReactNode
 }) {
-	return render(React.use(availability))
+	// A cookie refresh can pass a fresh pending promise. An open survey
+	// already has a grant; don't hide its form behind the fallback again.
+	if (started) return render(true)
+	return render(
+		typeof availability === 'boolean' ? availability : React.use(availability),
+	)
 }

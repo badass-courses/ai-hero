@@ -50,16 +50,12 @@ beforeEach(() => {
 })
 
 describe('live goal interest facts', () => {
-	it.each([undefined, 'false', '1'])(
-		'does not schedule when the rollout flag is %s',
-		(flag) => {
-			if (flag === undefined)
-				delete process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED
-			else vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', flag)
-			scheduleGoalInterestFact(row, { info: vi.fn() })
-			expect(mocks.after).not.toHaveBeenCalled()
-		},
-	)
+	it.each([undefined, 'false', '1'])('does not schedule when the rollout flag is %s', (flag) => {
+		if (flag === undefined) delete process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED
+		else vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', flag)
+		scheduleGoalInterestFact(row, { info: vi.fn() })
+		expect(mocks.after).not.toHaveBeenCalled()
+	})
 	it.each([
 		'AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED',
 		'AIH_DROVR_SIGNUP_SURVEY_GOALS_ENABLED',
@@ -311,16 +307,12 @@ describe('scope fact write readback', () => {
 		const facts = scopeFacts(501)
 		const fetcher = vi
 			.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
-			.mockResolvedValueOnce(
-				Response.json({
-					inserted: 497,
-					duplicates: 2,
-					conflicts: [facts[0]?.sourceId],
-				}),
-			)
-			.mockResolvedValueOnce(
-				Response.json({ inserted: 0, duplicates: 1, conflicts: [] }),
-			)
+			.mockResolvedValueOnce(Response.json({
+				inserted: 497,
+				duplicates: 2,
+				conflicts: [facts[0]?.sourceId],
+			}))
+			.mockResolvedValueOnce(Response.json({ inserted: 0, duplicates: 1, conflicts: [] }))
 		await expect(
 			recordScopeInterestFactBatches({ facts, config, fetcher }),
 		).resolves.toEqual({
@@ -330,26 +322,17 @@ describe('scope fact write readback', () => {
 			conflicts: 1,
 			failedBatch: null,
 		})
-		expect(
-			fetcher.mock.calls.map(
-				([, init]) => JSON.parse(String(init?.body)).facts,
-			),
-		).toEqual([facts.slice(0, 500), facts.slice(500)])
+		expect(fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).facts))
+			.toEqual([facts.slice(0, 500), facts.slice(500)])
 	})
 
 	it('stops on the first unacknowledged batch and keeps only the earlier readback', async () => {
 		const fetcher = vi
 			.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
-			.mockResolvedValueOnce(
-				Response.json({ inserted: 490, duplicates: 10, conflicts: [] }),
-			)
+			.mockResolvedValueOnce(Response.json({ inserted: 490, duplicates: 10, conflicts: [] }))
 			.mockRejectedValueOnce(new Error('private provider exception'))
 		await expect(
-			recordScopeInterestFactBatches({
-				facts: scopeFacts(1001),
-				config,
-				fetcher,
-			}),
+			recordScopeInterestFactBatches({ facts: scopeFacts(1001), config, fetcher }),
 		).resolves.toEqual({
 			batches: 1,
 			inserted: 490,
@@ -363,20 +346,13 @@ describe('scope fact write readback', () => {
 	it('rejects conflicts on a source outside the current batch even with first-wins enabled', async () => {
 		const fetcher = vi
 			.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
-			.mockResolvedValueOnce(
-				Response.json({
-					inserted: 0,
-					duplicates: 0,
-					conflicts: ['unknown-source'],
-				}),
-			)
+			.mockResolvedValueOnce(Response.json({
+				inserted: 0,
+				duplicates: 0,
+				conflicts: ['unknown-source'],
+			}))
 		await expect(
-			recordInterestFacts({
-				facts: scopeFacts(1),
-				config,
-				firstWins: true,
-				fetcher,
-			}),
+			recordInterestFacts({ facts: scopeFacts(1), config, firstWins: true, fetcher }),
 		).rejects.toThrow('interest-fact-not-acknowledged')
 	})
 })

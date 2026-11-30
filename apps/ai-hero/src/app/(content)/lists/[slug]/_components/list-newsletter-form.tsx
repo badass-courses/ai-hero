@@ -45,7 +45,10 @@ export function ListNewsletterForm({
 	const [surveyToken, setSurveyToken] = React.useState<string>()
 	const [surveyStarted, setSurveyStarted] = React.useState(false)
 
-	if (subscribed && !surveyToken && !surveyStarted) return null
+	const [oneClickPending, setOneClickPending] = React.useState(false)
+
+	if (subscribed && !surveyToken && !surveyStarted && !oneClickPending)
+		return null
 
 	let content: React.ReactNode
 	if (oneClickResult) {
@@ -73,7 +76,7 @@ export function ListNewsletterForm({
 	} else {
 		content = (
 			<div className="flex w-full max-w-[460px] flex-col gap-3">
-				{knownIdentity && !requiresIdentityForm ? (
+				{(knownIdentity || oneClickPending) && !requiresIdentityForm ? (
 					<ConversionIntentButton
 						inlineSurvey={inlineSurvey}
 						intent={{ kind: 'newsletter' }}
@@ -86,6 +89,7 @@ export function ListNewsletterForm({
 								confirmationRequired ? 'confirmation-required' : 'joined',
 							)
 						}}
+						onPendingChange={inlineSurvey ? setOneClickPending : undefined}
 						onNotIdentified={() => setRequiresIdentityForm(true)}
 					/>
 				) : (

@@ -181,6 +181,7 @@ export function PostNewsletterCell({
 	knownIdentity = false,
 	inlineSurvey = false,
 	onSurveyStarted,
+	onOneClickPendingChange,
 }: {
 	/**
 	 * The live count, rendered on the server (`<SubscriberCount />`) and passed
@@ -195,6 +196,7 @@ export function PostNewsletterCell({
 	knownIdentity?: boolean
 	inlineSurvey?: boolean
 	onSurveyStarted?: () => void
+	onOneClickPendingChange?: (pending: boolean) => void
 }) {
 	return (
 		<NewsletterCell>
@@ -216,6 +218,7 @@ export function PostNewsletterCell({
 				knownIdentity={knownIdentity}
 				inlineSurvey={inlineSurvey}
 				onSurveyStarted={onSurveyStarted}
+				onOneClickPendingChange={onOneClickPendingChange}
 			/>
 		</NewsletterCell>
 	)

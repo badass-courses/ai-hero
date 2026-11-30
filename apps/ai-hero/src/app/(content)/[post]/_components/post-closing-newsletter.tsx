@@ -24,23 +24,28 @@ export function PostClosingNewsletter({
 	inlineSurvey?: boolean
 }) {
 	const [surveyStarted, setSurveyStarted] = useState(false)
+	const [oneClickPending, setOneClickPending] = useState(false)
+	const keepCell = surveyStarted || oneClickPending
 	const { subscriber, isResolved } = useCtaGate()
 	const { data: session, status: sessionStatus } = useSession()
 
-	if (!surveyStarted && (!isResolved || sessionStatus === 'loading')) {
+	if (!keepCell && (!isResolved || sessionStatus === 'loading')) {
 		return <PostNewsletterCellSkeleton />
 	}
 
-	if (!surveyStarted && isOnEmailList(subscriber)) return null
+	if (!keepCell && isOnEmailList(subscriber)) return null
 
 	return (
 		<PostNewsletterCell
 			inlineSurvey={inlineSurvey}
 			onSurveyStarted={() => setSurveyStarted(true)}
+			onOneClickPendingChange={inlineSurvey ? setOneClickPending : undefined}
 			subscriberCount={subscriberCount}
 			trackParams={{ post: postSlug, location: 'post' }}
 			knownIdentity={
-				subscriber?.hasIdentity === true || Boolean(session?.user?.email)
+				oneClickPending ||
+				subscriber?.hasIdentity === true ||
+				Boolean(session?.user?.email)
 			}
 		/>
 	)

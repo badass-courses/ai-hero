@@ -26,7 +26,11 @@ const mocks = vi.hoisted(() => ({
 	cookieSet: vi.fn(),
 }))
 const gateListeners = new Set<() => void>()
-let activeGate: { state: 'active'; fields: {}; hasIdentity: true } | null = null
+let activeGate: {
+	state: 'active' | 'inactive'
+	fields: {}
+	hasIdentity: true
+} | null = null
 function subscribeGate(listener: () => void) {
 	gateListeners.add(listener)
 	return () => gateListeners.delete(listener)
@@ -215,6 +219,72 @@ it('keeps the open List one-click survey through a refreshed subscriber gate', a
 	expect(container.textContent).toContain(copy.joined)
 	await act(async () => button(copy.skipAll).click())
 	expect(container.textContent).toContain(copy.joined)
+})
+
+it('keeps Post one-click mounted when the active gate refreshes before the action returns', async () => {
+	const render = async () =>
+		act(async () =>
+			root.render(
+				<PostClosingNewsletter
+					postSlug="fixture"
+					subscriberCount={100}
+					inlineSurvey
+				/>,
+			),
+		)
+	let finish!: (
+		result: Awaited<ReturnType<typeof completeKnownConversionIntent>>,
+	) => void
+	vi.mocked(completeKnownConversionIntent).mockReturnValueOnce(
+		new Promise((resolve) => {
+			finish = resolve
+		}),
+	)
+	const gate = async (state: 'active' | 'inactive') =>
+		act(async () => {
+			activeGate = { state, fields: {}, hasIdentity: true }
+			for (const listener of gateListeners) listener()
+		})
+	await gate('inactive')
+	await render()
+	await act(async () => button('Subscribe').click())
+	await gate('active')
+	await render()
+	expect(button('Adding you…').disabled).toBe(true)
+	await act(async () =>
+		finish({
+			success: true,
+			confirmationRequired: false,
+			surveyToken: 'post-token',
+		}),
+	)
+	expect(container.querySelector('h3')?.textContent).toBe(copy.questions[1])
+	expect(container.textContent).toContain(copy.joined)
+})
+
+it('keeps an open primary survey visible and usable when the cookie refresh passes a fresh promise', async () => {
+	const cta = (availability: Promise<boolean>) => (
+		<PrimaryNewsletterCta inlineSurvey={availability} isHiddenForSubscribers />
+	)
+	const available = Promise.resolve(true)
+	mocks.post.mockResolvedValue({
+		data: subscriber,
+		headers: { [SIGNUP_SURVEY_HEADER]: 'primary-token' },
+	})
+	mocks.cookieSet.mockImplementation((name: string) => {
+		if (name !== 'ck_subscriber_id') return
+		activeGate = { state: 'active', fields: {}, hasIdentity: true }
+		for (const listener of gateListeners) listener()
+		root.render(cta(new Promise<boolean>(() => {})))
+	})
+	await act(async () => root.render(cta(available)))
+	await submit()
+	expect(mocks.cookieSet).toHaveBeenCalled()
+	expect(container.querySelector('[inert]')).toBeNull()
+	expect(document.activeElement?.textContent).toBe(copy.questions[1])
+	await act(async () => button(copy.roles.team_workflows).click())
+	expect(container.querySelector('h3')?.textContent).toBe(copy.questions[2])
+	expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 })
 
 it('retries a busy skip once after the lease without delaying the next question', async () => {
@@ -610,7 +680,7 @@ describe('the email form and its inline survey', () => {
 	)
 
 	it.each([404, 410, 429, 503])(
-		'only closes on a definite terminal answer response (%s)',
+		'closes on rollback (404) or a gone survey (410), not transient answer errors (%s)',
 		async (status) => {
 			mocks.post.mockResolvedValue({
 				data: subscriber,
@@ -633,9 +703,11 @@ describe('the email form and its inline survey', () => {
 				expect(requests('answered')).toHaveLength(status === 503 ? 2 : 1)
 				expect(container.textContent).toContain(NEWSLETTER_CONFIRMATION_COPY)
 				expect(container.textContent?.includes(copy.saveFailed)).toBe(
-					status !== 410,
+					status !== 404 && status !== 410,
 				)
-				expect(container.querySelector('h3') === null).toBe(status === 410)
+				expect(container.querySelector('h3') === null).toBe(
+					status === 404 || status === 410,
+				)
 			} finally {
 				vi.useRealTimers()
 			}

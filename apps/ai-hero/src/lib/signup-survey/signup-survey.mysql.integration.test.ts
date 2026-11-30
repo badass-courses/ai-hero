@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { preserveQueryResultShape } from '@/db/mysql-query-client'
 import { drizzle } from 'drizzle-orm/mysql2'
 import { createPool, type Pool, type RowDataPacket } from 'mysql2/promise'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -29,7 +28,7 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 		) {
 			throw new Error('Use an isolated loopback signup_survey_test database')
 		}
-		pool = preserveQueryResultShape(createPool(url!))
+		pool = createPool(url!)
 	})
 
 	afterAll(async () => {
