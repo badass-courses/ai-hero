@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { FEATURED_PROMO } from '@/components/navigation/promo-config'
+import { C5_COHORT_SLUG } from '@/lib/c5-pricing/products'
 import { getCampaignLandingDestinationPath } from '@/lib/campaign-landings'
 import { inSelectorNamespace } from './namespace'
 
@@ -36,9 +36,8 @@ function compCohortPath(path: string) {
 	if (cohortPath.test(path)) return normalizePath(path).toLowerCase()
 	const shortSlug = path.match(shortCohortPath)?.[1]
 	if (shortSlug) {
-		const canonical = FEATURED_PROMO.navHref
-		return canonical?.toLowerCase() === `/cohorts/${shortSlug.toLowerCase()}`
-			? canonical
+		return shortSlug.toLowerCase() === C5_COHORT_SLUG
+			? `/cohorts/${C5_COHORT_SLUG}`
 			: null
 	}
 	const campaign = path.match(campaignPath)

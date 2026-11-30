@@ -6,7 +6,7 @@ type Settlement = Parameters<Adapter['createMerchantChargeAndPurchase']>[0]
 type Claim = Parameters<Adapter['redeemFullPriceCoupon']>[0]
 const unusualKey = 'ｃ５ｈａｓｈ＿synthetic'
 
-function fixture(resolvesToComp: (key: string) => Promise<boolean>) {
+function fixture(resolvesToComp: (key: string, signal: AbortSignal) => Promise<boolean>) {
 	const settle = vi.fn()
 	const redeem = vi.fn()
 	const privateRedeem = vi.fn()
@@ -39,12 +39,28 @@ it('does not query for generated legacy keys, including with the feature flag of
 	expect(redeem).toHaveBeenCalledWith(free)
 })
 
+it('keeps #820 paid settlement behavior without querying unusual keys when off', async () => {
+	vi.stubEnv('AIH_COUPON_BATCH_ENABLED', '')
+	delete process.env.AIH_COUPON_BATCH_ENABLED
+	const query = vi.fn(async () => true)
+	const { adapter, settle, warn } = fixture(query)
+	const input = { usedCouponId: 'legacy.sale+synthetic' } as Settlement
+	const receipt = { id: 'synthetic-paid-receipt' }
+	settle.mockResolvedValue(receipt)
+	expect(await adapter.createMerchantChargeAndPurchase(input)).toBe(receipt)
+	expect(await adapter.createMerchantChargeAndPurchase({ usedCouponId: 'c5hash_synthetic' } as Settlement)).toBe(receipt)
+	expect(settle.mock.calls).toEqual([[input], [{ usedCouponId: undefined }]])
+	expect(query).not.toHaveBeenCalled()
+	expect(warn).not.toHaveBeenCalled()
+})
+
 it.each(['error', 'timeout'] as const)('keeps paid attribution but refuses an ambiguous flag-on free claim on alias lookup %s', async (reason) => {
 	vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
 	vi.useFakeTimers()
-	const query = vi.fn(() => reason === 'error'
+	const cancel = vi.fn()
+	const query = vi.fn((_key: string, signal?: AbortSignal) => reason === 'error'
 		? Promise.reject(new Error('synthetic DB failure with private details'))
-		: new Promise<boolean>(() => {}))
+		: new Promise<boolean>(() => { signal?.addEventListener('abort', cancel) }))
 	const { adapter, settle, redeem, privateRedeem, warn } = fixture(query)
 	const paid = { usedCouponId: unusualKey } as Settlement
 	const free = { couponId: unusualKey } as Claim
@@ -59,6 +75,7 @@ it.each(['error', 'timeout'] as const)('keeps paid attribution but refuses an am
 	await settled
 	expect.soft(await claimed).toEqual({ purchase: null, redeemingForCurrentUser: false, error: { message: 'coupon-is-invalid' } })
 	expect(query.mock.calls).toHaveLength(2)
+	expect(cancel).toHaveBeenCalledTimes(reason === 'timeout' ? 2 : 0)
 	expect.soft(settle.mock.calls).toEqual([[paid]])
 	expect(redeem).not.toHaveBeenCalled()
 	expect.soft(privateRedeem).not.toHaveBeenCalled()

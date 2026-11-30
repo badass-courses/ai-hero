@@ -167,6 +167,7 @@ suite('coupon minting against real MySQL', () => {
 		adapter = createAppCommerceAdapter(
 			db as unknown as typeof import('@/db/client').db,
 			bustUser,
+			() => pool.getConnection(),
 		)
 		state.adapter = adapter
 		await db.insert(schema.products).values({

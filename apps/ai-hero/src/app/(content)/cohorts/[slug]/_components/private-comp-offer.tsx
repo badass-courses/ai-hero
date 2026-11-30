@@ -1,9 +1,14 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { BROWSER_COMP_CLAIM } from '@/lib/coupon-batches/namespace'
+
+// The JSON claim handler must be attached before a form can be submitted.
+const subscribeToHydration = () => () => {}
+const clientSnapshot = () => true
+const serverSnapshot = () => false
 
 export function PrivateCompOffer({
 	productId,
@@ -15,6 +20,11 @@ export function PrivateCompOffer({
 	email?: string | null
 }) {
 	const router = useRouter()
+	const hydrated = useSyncExternalStore(
+		subscribeToHydration,
+		clientSnapshot,
+		serverSnapshot,
+	)
 	const [pending, setPending] = useState(false)
 	const [error, setError] = useState(false)
 	async function claim(event: FormEvent<HTMLFormElement>) {
@@ -55,24 +65,28 @@ export function PrivateCompOffer({
 		<section data-private-comp-offer="" className="flex flex-col gap-4 p-5">
 			<h2 className="text-xl font-semibold">Complimentary enrollment</h2>
 			<p className="text-2xl font-semibold">$0</p>
-			<form method="post" onSubmit={claim} className="flex flex-col gap-2">
-				<label htmlFor="private-comp-email">Email address</label>
-				<input
-					className="rounded border px-3 py-2"
-					id="private-comp-email"
-					name="email"
-					type="email"
-					defaultValue={email ?? ''}
-					required
-				/>
-				<button
-					className="bg-primary text-primary-foreground rounded px-4 py-2 font-semibold"
-					type="submit"
-					disabled={pending}
-				>
-					{pending ? 'Claiming…' : 'Claim your seat'}
-				</button>
-			</form>
+			{hydrated ? (
+				<form method="post" onSubmit={claim} className="flex flex-col gap-2">
+					<label htmlFor="private-comp-email">Email address</label>
+					<input
+						className="rounded border px-3 py-2"
+						id="private-comp-email"
+						name="email"
+						type="email"
+						defaultValue={email ?? ''}
+						required
+					/>
+					<button
+						className="bg-primary text-primary-foreground rounded px-4 py-2 font-semibold"
+						type="submit"
+						disabled={pending}
+					>
+						{pending ? 'Claiming…' : 'Claim your seat'}
+					</button>
+				</form>
+			) : (
+				<p>Loading claim form…</p>
+			)}
 			{error ? (
 				<p role="alert">
 					This seat could not be claimed. If you already enrolled, check your

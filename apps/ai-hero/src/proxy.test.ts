@@ -20,6 +20,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 
+import { FEATURED_PROMO } from '@/components/navigation/promo-config'
 import proxy, { config, hasSessionCookie, SESSION_COOKIE_PREFIXES } from './proxy'
 
 const doesProxyMatch = (url: string) =>
@@ -92,6 +93,25 @@ describe('proxy matcher', () => {
 })
 
 describe('private cohort entry', () => {
+	it('exchanges only the C5 shortlink after the featured promo changes', async () => {
+		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
+		const originalHref = FEATURED_PROMO.navHref
+		FEATURED_PROMO.navHref = '/cohorts/next-promo'
+		try {
+			const code = `c5comp_${'a'.repeat(40)}`
+			const next = await runProxy(new NextRequest(`https://example.test/c/next-promo?code=${code}`))
+			expect(next.headers.get('x-middleware-next')).toBe('1')
+			expect(next.headers.getSetCookie()).toEqual([])
+			const c5 = await runProxy(new NextRequest(`https://example.test/c/software-factories-for-real-engineers-xdy1m?code=${code}`))
+			expect(c5.status).toBe(303)
+			expect(c5.headers.get('location')).toBe('https://example.test/cohorts/software-factories-for-real-engineers-xdy1m')
+			expect(c5.cookies.get('aih-c5-comp')?.path).toBe('/cohorts/software-factories-for-real-engineers-xdy1m')
+		} finally {
+			FEATURED_PROMO.navHref = originalHref
+			vi.unstubAllEnvs()
+		}
+	})
+
 	it.each([
 		['true', '/c/ordinary-shortlink'],
 		['', '/c/ordinary-shortlink'],

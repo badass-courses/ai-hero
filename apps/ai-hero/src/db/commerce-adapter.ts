@@ -1,4 +1,8 @@
 import { mysqlTable } from '@/db/mysql-table'
+import {
+	withCouponAliasConnection,
+	type AcquireCouponAliasConnection,
+} from '@/lib/coupon-batches/alias-connection'
 import { guardC5CompSelectors } from '@/lib/coupon-batches/adapter-guard'
 import { ROW_PREFIX } from '@/lib/coupon-batches/namespace'
 import { withDefaultCouponInvalidation } from '@/lib/default-coupon-invalidation'
@@ -9,6 +13,7 @@ import { withSessionAccessBusts } from '@/server/session-access-busts'
 import { DrizzleAdapter } from '@coursebuilder/adapter-drizzle'
 import { and, eq, or, sql } from 'drizzle-orm'
 import type { MySqlDatabase } from 'drizzle-orm/mysql-core'
+import { drizzle } from 'drizzle-orm/mysql2'
 
 import type { db, DbExecutor } from './client'
 import { coupon, organizationMemberships } from './schema'
@@ -16,6 +21,7 @@ import { coupon, organizationMemberships } from './schema'
 export function createAppCommerceAdapter(
 	database: typeof db,
 	bustUser: (userId: string) => Promise<void>,
+	acquireAliasConnection: AcquireCouponAliasConnection,
 	paymentProvider?: Parameters<typeof DrizzleAdapter>[2],
 ) {
 	const base = (executor: DbExecutor) =>
@@ -64,10 +70,10 @@ export function createAppCommerceAdapter(
 			}
 			return result
 		},
-		async (key) => {
+		(key, signal) => withCouponAliasConnection(acquireAliasConnection, signal, async (connection) => {
 			// Match with the same collation as the shared adapter, but test the
 			// stored ID namespace exactly. Do not hydrate coupons or log the key.
-			const [row] = await database
+			const [row] = await drizzle(connection)
 				.select({ id: coupon.id })
 				.from(coupon)
 				.where(
@@ -78,7 +84,7 @@ export function createAppCommerceAdapter(
 				)
 				.limit(1)
 			return row !== undefined
-		},
+		}),
 		(path, reasonCode) => log.error('coupon_batch.alias_lookup_failed', {
 			path,
 			reasonCode,

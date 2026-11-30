@@ -478,11 +478,43 @@ describe.skipIf(!uri)(
 			expect((await adapter().getCoupon(id))?.usedCount).toBe(2)
 		})
 
+		it('replaces a timed-out alias connection without waiting for the slow query', async () => {
+			const { createPool } = await import('mysql2/promise')
+			const { withCouponAliasConnection } = await import('@/lib/coupon-batches/alias-connection')
+			const pool = createPool({ uri: safeTestUrl(uri!), connectionLimit: 1 })
+			const controller = new AbortController()
+			let started!: (threadId: number) => void
+			const startedQuery = new Promise<number>((resolve) => { started = resolve })
+			const lookup = withCouponAliasConnection(() => pool.getConnection(), controller.signal, (connection) => {
+				const pending = connection.query('SELECT SLEEP(2)')
+				started(connection.threadId)
+				return pending
+			})
+			void lookup.catch(() => {})
+			try {
+				const abandonedThread = await startedQuery
+				controller.abort()
+				const result = await Promise.race([
+					pool.getConnection().then((connection) => {
+						try { return connection.threadId } finally { connection.release() }
+					}),
+					new Promise<'slow query finished'>((resolve) => {
+						void lookup.then(() => resolve('slow query finished'), () => {})
+					}),
+				])
+				expect(result).toEqual(expect.any(Number))
+				expect(result).not.toBe(abandonedThread)
+			} finally {
+				await pool.end()
+			}
+		})
+
 		it('emits a countable error for each failed comp alias lookup without logging the key', async () => {
 			vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
 			const { log } = await import('@/server/logger')
 			vi.mocked(log.error).mockClear()
-			const lookup = vi.spyOn(runtime.db, 'select').mockImplementation(() => {
+			const client = await import('@/db/client')
+			const lookup = vi.spyOn(client, 'acquireDatabaseConnection').mockImplementation(() => {
 				throw new Error('synthetic private query details')
 			})
 			try {
@@ -1173,6 +1205,7 @@ describe.skipIf(!uri)(
 			const digestAlias = digest.replace('c5hash_', 'ｃ５ｈａｓｈ＿')
 			const [matchedByCode] = await runtime.db.select({ id: coupon.id }).from(coupon).where(eq(coupon.code, digestAlias))
 			expect(matchedByCode?.id).toBe(digestRef)
+			vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
 			const aliases = [
 				...['batch-coupon-', 'bátch-coupon-', 'ｂａｔｃｈ-coupon-'].map((p) => noPaidRef.replace('batch-coupon-', p)),
 				digestAlias,

@@ -33,7 +33,7 @@ type Paths = Pick<
 export function guardC5CompSelectors<T extends Paths>(
 	adapter: T,
 	redeemComp: PurchasePort['redeemFullPriceCoupon'],
-	resolvesToComp: (key: string) => Promise<boolean>,
+	resolvesToComp: (key: string, signal: AbortSignal) => Promise<boolean>,
 	warn: (path: LookupPath, reason: LookupFailure) => void | Promise<unknown>,
 ): T {
 	const redeem = adapter.redeemFullPriceCoupon.bind(adapter)
@@ -45,12 +45,16 @@ export function guardC5CompSelectors<T extends Paths>(
 		if (!key) return 'legacy'
 		if (isPrivateCompReference(key)) return 'comp'
 		if (!outsideGeneratedAlphabet.test(key)) return 'legacy'
+		const controller = new AbortController()
 		let timer: ReturnType<typeof setTimeout> | undefined
 		try {
 			return await Promise.race([
-				resolvesToComp(key).then((matched) => matched ? 'comp' as const : 'legacy' as const),
+				resolvesToComp(key, controller.signal).then((matched) => matched ? 'comp' as const : 'legacy' as const),
 				new Promise<'timeout'>((resolve) => {
-					timer = setTimeout(() => resolve('timeout'), COLLATION_LOOKUP_BUDGET_MS)
+					timer = setTimeout(() => {
+						resolve('timeout')
+						controller.abort()
+					}, COLLATION_LOOKUP_BUDGET_MS)
 				}),
 			])
 		} catch {
@@ -101,14 +105,19 @@ export function guardC5CompSelectors<T extends Paths>(
 			const row = await lookupLegacy(input)
 			return inRowNamespace(row?.id) ? null : row
 		},
-		async createMerchantChargeAndPurchase(
+		createMerchantChargeAndPurchase(
 			input: Parameters<PurchasePort['createMerchantChargeAndPurchase']>[0],
 		) {
-			const reference = await classifyReference(input.usedCouponId)
-			if (reference === 'comp') return settle({ ...input, usedCouponId: undefined })
-			// Unconfirmed aliases must not silently lose paid attribution.
-			if (reference !== 'legacy') warnUnknown('paid_settlement', reference)
-			return settle(input)
+			const key = input.usedCouponId
+			// #820 strips explicit private references without any database work.
+			if (isPrivateCompReference(key)) return settle({ ...input, usedCouponId: undefined })
+			if (process.env.AIH_COUPON_BATCH_ENABLED !== 'true') return settle(input)
+			return classifyReference(key).then((reference) => {
+				if (reference === 'comp') return settle({ ...input, usedCouponId: undefined })
+				// Unconfirmed aliases must not silently lose paid attribution.
+				if (reference !== 'legacy') warnUnknown('paid_settlement', reference)
+				return settle(input)
+			})
 		},
 		async redeemFullPriceCoupon(
 			input: Parameters<PurchasePort['redeemFullPriceCoupon']>[0],
