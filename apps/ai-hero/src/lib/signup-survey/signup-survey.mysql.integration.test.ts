@@ -146,4 +146,125 @@ describe.skipIf(!url)('signup survey on MySQL 8.4', () => {
 			},
 		])
 	})
+
+	it('uses the real registered survey provider for counts, dedupe and pagination', async () => {
+		const { db } = await import('@/db/client')
+		const { getTableName } = await import('drizzle-orm')
+		const { contentResource, contentResourceResource, users } =
+			await import('@/db/schema')
+		const cr = getTableName(contentResource)
+		const rel = getTableName(contentResourceResource)
+		const user = getTableName(users)
+		// Only the columns read by the shared provider are needed here.
+		await pool.query(
+			`CREATE TABLE IF NOT EXISTS ?? (id varchar(255) PRIMARY KEY, type varchar(255), fields json)`,
+			[cr],
+		)
+		await pool.query(
+			`CREATE TABLE IF NOT EXISTS ?? (resourceOfId varchar(255), resourceId varchar(255))`,
+			[rel],
+		)
+		await pool.query(
+			`CREATE TABLE IF NOT EXISTS ?? (id varchar(255) PRIMARY KEY, email varchar(255))`,
+			[user],
+		)
+		vi.doMock('@/db', () => ({ db }))
+		const provider = (await import('@/lib/analytics/providers/survey')).default
+		const base = await provider.getSurveySummary('all')
+		const key = randomUUID()
+		const survey = `registered-${key}`
+		const question = `question-${key}`
+		const recent = new Date()
+		// Distinct per-test times isolate these explicitly ordered rows from
+		// the older integration fixture's response and from one another.
+		const when = (seconds: number) =>
+			new Date(recent.getTime() + seconds * 1000)
+		try {
+			await pool.query(
+				'INSERT INTO ?? (id, type, fields) VALUES (?, ?, ?), (?, ?, ?)',
+				[
+					cr,
+					survey,
+					'survey',
+					JSON.stringify({ title: 'Fixture survey' }),
+					question,
+					'question',
+					JSON.stringify({ question: 'Fixture question' }),
+				],
+			)
+			const insert = (
+				id: string,
+				surveyId: string,
+				respondentKey: string | null,
+				session: string,
+				answer: string,
+				at: Date,
+			) =>
+				pool.execute(
+					'INSERT INTO AI_QuestionResponse (id, surveyId, questionId, respondentKey, surveySessionId, fields, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+					[
+						id,
+						surveyId,
+						question,
+						respondentKey,
+						session,
+						JSON.stringify({ answer }),
+						at,
+						at,
+					],
+				)
+			// Legacy null respondent keys dedupe via surveySessionId.
+			await insert(`older-${key}`, survey, null, key, 'old', when(1))
+			await insert(
+				`other-${key}`,
+				survey,
+				`person-${key}`,
+				key,
+				'other',
+				when(2),
+			)
+			await insert(`newer-${key}`, survey, null, key, 'new', when(3))
+			await insert(
+				`hidden-${key}`,
+				'signup-survey-inline',
+				`signup-session:${key}`,
+				key,
+				'private',
+				when(4),
+			)
+			const summary = await provider.getSurveySummary('all')
+			expect(summary).toMatchObject({
+				totalSurveys: base.totalSurveys + 1,
+				totalResponses: base.totalResponses + 2,
+				uniqueRespondents: base.uniqueRespondents + 2,
+			})
+			expect(await provider.getSurveyList('all')).toContainEqual(
+				expect.objectContaining({
+					surveyId: survey,
+					responses: 2,
+					uniqueRespondents: 2,
+				}),
+			)
+			expect(await provider.getSurveyResponses('all', 1, 0)).toEqual([
+				expect.objectContaining({ responseId: `newer-${key}`, answer: 'new' }),
+			])
+			expect(await provider.getSurveyResponses('all', 1, 1)).toEqual([
+				expect.objectContaining({
+					responseId: `other-${key}`,
+					answer: 'other',
+				}),
+			])
+		} finally {
+			await pool.execute(
+				'DELETE FROM AI_QuestionResponse WHERE surveySessionId = ?',
+				[key],
+			)
+			await pool.query('DELETE FROM ?? WHERE id IN (?, ?)', [
+				cr,
+				survey,
+				question,
+			])
+			vi.doUnmock('@/db')
+		}
+	})
 })

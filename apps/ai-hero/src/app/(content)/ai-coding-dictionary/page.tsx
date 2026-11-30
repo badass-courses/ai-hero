@@ -6,7 +6,7 @@ import { ContentReadTracker } from '@/components/content-read-tracker'
 import LayoutClient from '@/components/layout-client'
 import { HubLayout } from '@/components/navigation/hub-layout'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
-import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/enabled.server'
+import { SignupSurveyAvailability } from '@/components/cta/signup-survey-availability'
 import {
 	AI_CODING_DICTIONARY_DESCRIPTION,
 	AI_CODING_DICTIONARY_TITLE,
@@ -112,20 +112,24 @@ export default async function DictionaryPage() {
 						<C5SaleCta />
 					</C5SaleSwitch>
 
-					<PrimaryNewsletterCta
-						inlineSurvey={await signupSurveyAvailableOnServer()}
-						title="Want more than vocabulary?"
-						byline="Join AI Hero for practical skills, thinking on AI engineering, and resources that keep you ahead of the curve."
-						id="dictionary-newsletter-cta"
-						isHiddenForSubscribers
-						className="not-prose border-t py-16"
-						actionLabel="Get AI Hero updates"
-						fields={{ source: 'aihero_dictionary_page' }}
-						trackProps={{
-							event: 'subscribed',
-							params: { location: 'dictionary' },
-						}}
-					/>
+					<SignupSurveyAvailability>
+						{(enabled) => (
+							<PrimaryNewsletterCta
+								inlineSurvey={enabled}
+								title="Want more than vocabulary?"
+								byline="Join AI Hero for practical skills, thinking on AI engineering, and resources that keep you ahead of the curve."
+								id="dictionary-newsletter-cta"
+								isHiddenForSubscribers
+								className="not-prose border-t py-16"
+								actionLabel="Get AI Hero updates"
+								fields={{ source: 'aihero_dictionary_page' }}
+								trackProps={{
+									event: 'subscribed',
+									params: { location: 'dictionary' },
+								}}
+							/>
+						)}
+					</SignupSurveyAvailability>
 				</main>
 			</HubLayout>
 		</LayoutClient>

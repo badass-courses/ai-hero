@@ -1,6 +1,11 @@
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const bind = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/signup-survey/ownership.server', () => ({
+	bindAcceptedConfirmation: bind,
+}))
+
 const logs = vi.hoisted(() => ({
 	info: vi.fn(),
 	warn: vi.fn(),
@@ -63,6 +68,27 @@ describe('POST /confirm/submit: the only place a double opt-in is confirmed', ()
 			method: 'POST',
 			body: JSON.stringify({ token }),
 		})
+	})
+
+	it('binds the matching browser cookie only after a confirmed or already-confirmed POST', async () => {
+		const headers = {
+			origin: 'https://www.aihero.dev',
+			cookie: 'aih_signup_survey_fixture=proof',
+		}
+		for (const status of ['confirmed', 'already-confirmed']) {
+			fetcher.mockResolvedValueOnce(Response.json({ status }))
+			expect((await submit({ t: token }, headers)).status).toBe(303)
+		}
+		expect(bind.mock.calls).toEqual(
+			Array(2).fill([
+				token,
+				[{ name: 'aih_signup_survey_fixture', value: 'proof' }],
+			]),
+		)
+		fetcher.mockResolvedValueOnce(new Response(null, { status: 410 }))
+		await submit({ t: token }, headers)
+		await submit({ t: token })
+		expect(bind).toHaveBeenCalledTimes(2)
 	})
 
 	it('asks for a new link on action=resend', async () => {

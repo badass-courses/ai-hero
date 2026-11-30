@@ -71,7 +71,11 @@ describe('signup survey writes', () => {
 				email: 'reader@example.test',
 			}),
 			expect.anything(),
-			{ contactId: grant.contactId, formId: grant.formId },
+			{
+				contactId: grant.contactId,
+				formId: grant.formId,
+				sessionId: grant.sessionId,
+			},
 		)
 		expect([...rows.values()][0]).toMatchObject({
 			respondentKey: 'signup-session:session-1',
@@ -115,7 +119,7 @@ describe('signup survey writes', () => {
 		expect(mocks.schedule).not.toHaveBeenCalled()
 	})
 
-	it('does not write after the signed contact disappears', async () => {
+	it('keeps the answer local if the signed contact disappears', async () => {
 		mocks.findContact.mockResolvedValue(undefined)
 		await expect(
 			saveSignupSurveyAnswer(grant, grant.contactId, {
@@ -123,7 +127,8 @@ describe('signup survey writes', () => {
 				step: 2,
 				text: 'synthetic',
 			}),
-		).resolves.toBe('missing-contact')
-		expect(mocks.values).not.toHaveBeenCalled()
+		).resolves.toBe('inserted')
+		expect(mocks.values).toHaveBeenCalled()
+		expect(mocks.schedule).not.toHaveBeenCalled()
 	})
 })

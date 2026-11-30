@@ -7,6 +7,7 @@ import { NextRequest } from 'next/server'
 const mocks = vi.hoisted(() => {
 	const courseBuilderPOST = vi.fn()
 	const redisGet = vi.fn().mockResolvedValue(false)
+	const redisSet = vi.fn().mockResolvedValue('OK')
 	const checkBotId = vi.fn().mockResolvedValue({ isBot: false })
 	const recordSignupAttribution = vi.fn().mockResolvedValue('captured')
 	const createShortlinkAttribution = vi.fn().mockResolvedValue(undefined)
@@ -33,6 +34,7 @@ const mocks = vi.hoisted(() => {
 	return {
 		courseBuilderPOST,
 		redisGet,
+		redisSet,
 		checkBotId,
 		recordSignupAttribution,
 		createShortlinkAttribution,
@@ -73,7 +75,7 @@ vi.mock('@/coursebuilder/course-builder-config', () => ({
 }))
 
 vi.mock('@/env.mjs', () => ({ env: mocks.env }))
-vi.mock('@/server/redis-client', () => ({ redis: { get: mocks.redisGet } }))
+vi.mock('@/server/redis-client', () => ({ redis: { get: mocks.redisGet, set: mocks.redisSet } }))
 vi.mock('botid/server', () => ({ checkBotId: mocks.checkBotId }))
 
 vi.mock('@/db', () => ({ db: {} }))
@@ -288,6 +290,12 @@ describe('subscribe-to-list convertkit route attribution', () => {
 		expect(await response.json()).toEqual(payload)
 		expect(mocks.recordSignupAttribution).toHaveBeenCalled()
 		expect(mocks.after).toHaveBeenCalledTimes(1)
+		await mocks.after.mock.calls[0]?.[0]()
+		expect(mocks.redisSet).toHaveBeenCalledWith(
+			expect.stringContaining('signup-survey:kit-evidence:'),
+			expect.objectContaining({ id: 42, email_address: body.email }),
+			{ ex: 900 },
+		)
 		expect(response.headers.getSetCookie()[0]).toBe(original[0])
 		const proof = response.headers
 			.getSetCookie()[1]
@@ -733,11 +741,7 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 				fields: {},
 			}),
 		)
-	const signup = (
-		email = 'reader@example.com',
-		listId = 9376133,
-		offerSurvey = false,
-	) =>
+	const signup = (email = 'reader@example.com', listId = 9376133, offerSurvey = false) =>
 		POST(
 			new NextRequest(
 				'https://www.aihero.dev/api/coursebuilder/subscribe-to-list/convertkit',
@@ -855,20 +859,12 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 		const off = await signup('reader@example.test', 9376133, true)
 		expect(off.status).toBe(200)
 		expect(off.headers.get(SIGNUP_SURVEY_HEADER)).toBeNull()
-		mocks.redisGet.mockImplementation(
-			async (key: string) => key === getFlagKey(SIGNUP_SURVEY_INLINE),
-		)
+		mocks.redisGet.mockImplementation(async (key: string) => key === getFlagKey(SIGNUP_SURVEY_INLINE))
 		try {
 			const on = await signup('reader@example.test', 9376133, true)
 			const proof = on.headers.get('set-cookie')?.split(';')[0]?.split('=')[1]
 			expect(await on.json()).toEqual(await off.json())
-			expect(
-				readSignupSurveyToken({
-					secret: mocks.env.NEXTAUTH_SECRET,
-					proof,
-					token: on.headers.get(SIGNUP_SURVEY_HEADER),
-				}),
-			).toMatchObject({ contactId: 'contact-doi-1', source: 'drovr' })
+			expect(readSignupSurveyToken({ secret: mocks.env.NEXTAUTH_SECRET, proof, token: on.headers.get(SIGNUP_SURVEY_HEADER) })).toMatchObject({ contactId: 'contact-doi-1', source: 'drovr' })
 		} finally {
 			mocks.redisGet.mockResolvedValue(false)
 		}
@@ -876,25 +872,13 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 
 	it('ignores a survey header on the skills-course form, preserving course DOI', async () => {
 		drovrOn('9376133')
-		mocks.redisGet.mockImplementation(
-			async (key) => key === getFlagKey(SIGNUP_SURVEY_INLINE),
-		)
-		const response = await POST(
-			request(
-				{
-					email: 'reader@example.test',
-					listId: 9376133,
-					fields: { interest: 'skills' },
-				},
-				null,
-				true,
-			),
-		)
+		mocks.redisGet.mockImplementation(async (key) => key === getFlagKey(SIGNUP_SURVEY_INLINE))
+		const response = await POST(request({
+			email: 'reader@example.test', listId: 9376133, fields: { interest: 'skills' },
+		}, null, true))
 		expect((await response.json()).state).toBe('awaiting-confirmation')
 		expect(response.headers.get(SIGNUP_SURVEY_HEADER)).toBeNull()
-		expect(mocks.redisGet).not.toHaveBeenCalledWith(
-			getFlagKey(SIGNUP_SURVEY_INLINE),
-		)
+		expect(mocks.redisGet).not.toHaveBeenCalledWith(getFlagKey(SIGNUP_SURVEY_INLINE))
 		expect(drovrEvents()).toHaveLength(1)
 	})
 
@@ -1018,29 +1002,19 @@ describe('Kit form 8447166, the default form, through drovr double opt-in', () =
 			drovrOn()
 			kitAccepts()
 			const page = readFileSync(
-				new URL(
-					`../../../../(content)/ai-coding-dictionary/${file}`,
-					import.meta.url,
-				),
+				new URL(`../../../../(content)/ai-coding-dictionary/${file}`, import.meta.url),
 				'utf8',
 			)
-			const literal = page.match(
-				/<PrimaryNewsletterCta\b[\s\S]*?fields=\{\{([^}]+)\}\}/,
-			)?.[1]
+			const literal = page.match(/<PrimaryNewsletterCta\b[\s\S]*?fields=\{\{([^}]+)\}\}/)?.[1]
 			expect(literal).toContain('aihero_dictionary_')
 			const fields = Object.fromEntries(
-				Array.from(literal!.matchAll(/(\w+): '([^']+)'/g), ([, key, value]) => [
-					key,
-					value,
-				]),
+				Array.from(literal!.matchAll(/(\w+): '([^']+)'/g), ([, key, value]) => [key, value]),
 			)
 			const response = await post({ fields })
 
 			expect(mocks.courseBuilderPOST).not.toHaveBeenCalled()
 			expect(drovrEvents()).toHaveLength(1)
-			expect(await response.json()).toMatchObject({
-				state: 'awaiting-confirmation',
-			})
+			expect(await response.json()).toMatchObject({ state: 'awaiting-confirmation' })
 		},
 	)
 
@@ -1059,9 +1033,7 @@ describe('Kit form 8447166, the default form, through drovr double opt-in', () =
 
 		expect(drovrEvents()).toHaveLength(1)
 		expect(valuePathEvents()).toHaveLength(0)
-		expect(await response.json()).toMatchObject({
-			state: 'awaiting-confirmation',
-		})
+		expect(await response.json()).toMatchObject({ state: 'awaiting-confirmation' })
 	})
 
 	it('new contact: no Kit subscribe, one contact, one drovr skills-newsletter signup, "check your email"', async () => {
@@ -1236,31 +1208,21 @@ describe('returning unsubscriber (Kit or drovr)', () => {
 		})
 		const plain = await post()
 		expect(mocks.routeReturning.mock.calls[0]).toHaveLength(1)
-		expect(mocks.redisGet).not.toHaveBeenCalledWith(
-			getFlagKey(SIGNUP_SURVEY_INLINE),
-		)
+		expect(mocks.redisGet).not.toHaveBeenCalledWith(getFlagKey(SIGNUP_SURVEY_INLINE))
 		const body = { email: 'person@example.com', name: 'Pat', listId: 9376133 }
 		const off = await POST(request(body, null, true))
 		const payload = await plain.json()
 		expect(await off.json()).toEqual(payload)
 		expect(off.headers.get('set-cookie')).toBe(plain.headers.get('set-cookie'))
 		expect(off.headers.get(SIGNUP_SURVEY_HEADER)).toBeNull()
-		mocks.redisGet.mockImplementation(
-			async (key) => key === getFlagKey(SIGNUP_SURVEY_INLINE),
-		)
+		mocks.redisGet.mockImplementation(async (key) => key === getFlagKey(SIGNUP_SURVEY_INLINE))
 		const on = await POST(request(body, null, true))
 		expect(await on.json()).toEqual(payload)
-		expect(
-			readSignupSurveyToken({
-				secret: mocks.env.NEXTAUTH_SECRET,
-				token: on.headers.get(SIGNUP_SURVEY_HEADER),
-				proof: on.headers.get('set-cookie')?.split(';')[0]?.split('=')[1],
-			}),
-		).toMatchObject({
-			source: 'drovr',
-			contactId: 'returning-contact',
-			formId: 'skills-newsletter',
-		})
+		expect(readSignupSurveyToken({
+			secret: mocks.env.NEXTAUTH_SECRET,
+			token: on.headers.get(SIGNUP_SURVEY_HEADER),
+			proof: on.headers.get('set-cookie')?.split(';')[0]?.split('=')[1],
+		})).toMatchObject({ source: 'drovr', contactId: 'returning-contact', formId: 'skills-newsletter' })
 		expect(mocks.courseBuilderPOST).not.toHaveBeenCalled()
 		expect(mocks.reconcile).not.toHaveBeenCalled()
 	})
@@ -1530,9 +1492,7 @@ describe('subscribe bot defence', () => {
 	it('off SUCCESS preserves attribution, shortlink and Inngest writes', async () => {
 		const payload = { ...body, listId: 9376133 }
 		const activeResponse = { ...humanResponse, state: 'active' }
-		mocks.courseBuilderPOST.mockResolvedValueOnce(
-			subscriberResponse(activeResponse),
-		)
+		mocks.courseBuilderPOST.mockResolvedValueOnce(subscriberResponse(activeResponse))
 		delete mocks.env.DROVR_DOI_FORMS
 		mocks.reconcile.mockResolvedValue({ status: 'active' })
 		mocks.cookieGet.mockImplementation((key: string) =>

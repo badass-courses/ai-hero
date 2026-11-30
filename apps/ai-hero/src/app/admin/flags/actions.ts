@@ -1,9 +1,10 @@
 'use server'
 
-import { revalidatePath } from 'next/cache'
+import { revalidatePath, revalidateTag } from 'next/cache'
 import { FLAGS } from '@/flags'
 import { SIGNUP_SURVEY_INLINE } from '@/flags/flag-definitions'
 import { getFlagKey } from '@/flags/flags-adapter'
+import { SIGNUP_SURVEY_AVAILABILITY_TAG } from '@/lib/signup-survey/contract'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
@@ -73,12 +74,15 @@ export async function toggleFlag(key: string, value: boolean) {
 
 		revalidatePath('/admin/flags')
 		if (key === SIGNUP_SURVEY_INLINE) {
+			revalidateTag(SIGNUP_SURVEY_AVAILABILITY_TAG, { expire: 0 })
 			// These pages can serve a prerendered survey availability prop.
 			revalidatePath('/newsletter')
 			revalidatePath('/learn')
 			revalidatePath('/ai-coding-dictionary')
-			revalidatePath('/ai-coding-dictionary/[slug]', 'page')
-			revalidatePath('/[post]', 'page')
+			revalidatePath('/(content)/ai-coding-dictionary/[slug]', 'page')
+			revalidatePath('/lists/[slug]', 'page')
+			// Canonical list slugs are served by the same [post] page as articles.
+			revalidatePath('/(content)/[post]', 'page')
 		}
 
 		await log.info('admin.flag.updated', {

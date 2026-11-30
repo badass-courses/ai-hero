@@ -11,12 +11,13 @@ import {
 } from '@/lib/subscriber-marketing/survey-interest-facts-live'
 
 import { signupSurveyEnabled } from './enabled.server'
+import { readSignupSurveyOwnership } from './request-state.server'
 
 type Outcome =
 	| 'recorded'
 	| 'disabled'
 	| 'not-configured'
-	| 'already-confirmed'
+	| 'waiting-for-proof'
 	| 'stopped'
 	| 'pending'
 	| 'unknown'
@@ -26,10 +27,8 @@ type Steps = {
 	sleep: (id: string, duration: string) => Promise<unknown>
 }
 
-// A previously confirmed address is not proof the current visitor owns it.
-// Require observed pending on this form before accepting confirmed. Unknown
-// or still pending is normal, not a retriable Inngest error. A fact POST
-// failure still throws; the source ID makes a transport retry idempotent.
+// Provider state is not browser ownership. Check a separate, grant-bound
+// proof before reading consent or attempting an idempotent fact write.
 export async function recordSignupSurveyGoal(args: {
 	rowId: string
 	questionId: string
@@ -37,10 +36,13 @@ export async function recordSignupSurveyGoal(args: {
 	createdAt: Date
 	contactId: string
 	formId: string
+	sessionId?: string
 	step: Steps
 }) {
-	let sawPending = false
-	for (const [index, delay] of [null, '10s', '5m', '1h', '23h'].entries()) {
+	// Old events never carried proof and must not be upgraded.
+	if (!args.sessionId) return 'local-only-unverified'
+	const sessionId = args.sessionId
+	for (const [index, delay] of [null, '10s', '290s', '55m', '23h'].entries()) {
 		if (delay) await args.step.sleep(`signup-consent-wait-${index}`, delay)
 		const result = await args.step.run(
 			`signup-consent-check-${index}`,
@@ -50,6 +52,8 @@ export async function recordSignupSurveyGoal(args: {
 					!(await signupSurveyEnabled())
 				)
 					return 'disabled'
+				if ((await readSignupSurveyOwnership(sessionId)) !== args.contactId)
+					return 'waiting-for-proof'
 				const baseUrl = resolveDrovrApiBaseUrl({
 					DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
 					DROVR_SHADOW_INGEST_URL: process.env.DROVR_SHADOW_INGEST_URL,
@@ -73,7 +77,6 @@ export async function recordSignupSurveyGoal(args: {
 				const form = state?.forms.find(({ formId }) => formId === args.formId)
 				if (form?.state === 'unconfirmed') return 'pending'
 				if (form?.state !== 'confirmed') return 'unknown'
-				if (!sawPending) return 'already-confirmed'
 				const fact = goalInterestFact({ ...args, id: args.rowId })
 				if (!fact) return 'ignored'
 				// A consent read can outlast rollback. Recheck at the write boundary.
@@ -86,8 +89,12 @@ export async function recordSignupSurveyGoal(args: {
 				return 'recorded'
 			},
 		)
-		if (result === 'pending') sawPending = true
-		else if (result !== 'unknown') return result
+		if (
+			result !== 'pending' &&
+			result !== 'unknown' &&
+			result !== 'waiting-for-proof'
+		)
+			return result
 	}
-	return 'pending-confirmation'
+	return 'local-only-proof-or-consent-timeout'
 }

@@ -28,23 +28,41 @@ async function fetchSignupSurvey(url: string, init: RequestInit) {
 }
 
 async function send(token: string, event: SignupSurveyEvent) {
-	// Kit identity provisioning runs after signup. Retry only its explicit
-	// not-ready response, not a failed or ambiguous answer write.
-	for (const wait of [0, 250, 750, 1500, 2500, 5000, 5000, 5000]) {
-		if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
-		const response = await fetchSignupSurvey(SIGNUP_SURVEY_PATH, {
-			method: 'POST',
-			headers: {
-				'content-type': 'application/json',
-				[SIGNUP_SURVEY_HEADER]: token,
-			},
-			body: JSON.stringify(event),
-			keepalive: true,
-		})
-		if (response.ok) return
-		if (response.status !== 425) break
+	// Retry only an explicit not-ready receipt. Once the page is hidden or
+	// leaving, never replay the answer in the background.
+	let left = document.visibilityState === 'hidden'
+	const pageHide = () => {
+		left = true
 	}
-	throw new Error('signup-survey-request-failed')
+	const visibilityChange = () => {
+		if (document.visibilityState === 'hidden') left = true
+	}
+	window.addEventListener('pagehide', pageHide)
+	document.addEventListener('visibilitychange', visibilityChange)
+	try {
+		for (const wait of [0, 250, 750, 1500, 2500, 5000, 5000, 5000]) {
+			if (wait) {
+				if (left) break
+				await new Promise((resolve) => setTimeout(resolve, wait))
+				if (left) break
+			}
+			const response = await fetchSignupSurvey(SIGNUP_SURVEY_PATH, {
+				method: 'POST',
+				headers: {
+					'content-type': 'application/json',
+					[SIGNUP_SURVEY_HEADER]: token,
+				},
+				body: JSON.stringify(event),
+				keepalive: true,
+			})
+			if (response.ok) return
+			if (response.status !== 425) break
+		}
+		throw new Error('signup-survey-request-failed')
+	} finally {
+		window.removeEventListener('pagehide', pageHide)
+		document.removeEventListener('visibilitychange', visibilityChange)
+	}
 }
 
 const control = `min-h-11 rounded-[9px] px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${TYPE.meta}`
@@ -215,6 +233,11 @@ export function SignupSurvey({
 								{step === 3 ? copy.finish : copy.next}
 							</button>
 						</form>
+					)}
+					{status === 'saving' && (
+						<p role="status" className={TYPE.meta}>
+							{copy.saving}
+						</p>
 					)}
 					{status === 'failed' && (
 						<p role="alert" className={`${TYPE.meta} text-destructive`}>

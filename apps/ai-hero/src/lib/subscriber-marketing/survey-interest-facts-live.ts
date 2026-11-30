@@ -1,6 +1,9 @@
 import { after } from 'next/server'
 
-import { INTEREST_FACT_REQUESTED_EVENT, type InterestFactRequested } from '@/inngest/events/interest-fact'
+import {
+	INTEREST_FACT_REQUESTED_EVENT,
+	type InterestFactRequested,
+} from '@/inngest/events/interest-fact'
 
 import {
 	normalizeResolveEmail,

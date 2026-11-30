@@ -1,5 +1,4 @@
 import type { Metadata } from 'next'
-import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/enabled.server'
 import { C5SaleCta } from '@/components/c5-sale-cta'
 import { C5SaleSwitch } from '@/components/c5-sale-switch'
 import LayoutClient from '@/components/layout-client'
@@ -61,7 +60,6 @@ export default async function LearnPage() {
 		<LayoutClient withContainer withFooter={false}>
 			<HubLayout sidebarFooter={<AskAIHeroBotCard />}>
 				<MapPage
-					inlineSurvey={await signupSurveyAvailableOnServer()}
 					goalSections={goalSections}
 					whatsNew={whatsNew}
 					tocItems={TOC_ITEMS}

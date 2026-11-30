@@ -6,14 +6,16 @@ import { redis } from '@/server/redis-client'
 
 import { SIGNUP_SURVEY_HEADER, SIGNUP_SURVEY_PATH } from './contract'
 import { signupSurveyEnabled } from './enabled.server'
-import { signupSurveyIdentityKey } from './request-state.server'
+import { signupSurveyKitEvidenceKey } from './request-state.server'
 import {
+	confirmationCookieValue,
 	issueSignupSurveyToken,
+	SIGNUP_SURVEY_OWNERSHIP_SECONDS,
 	SIGNUP_SURVEY_TTL_SECONDS,
 	type SignupSurveyContact,
 } from './token'
 
-type KitSubscriber = {
+export type KitSubscriber = {
 	id: string | number | undefined
 	email_address: string
 	first_name?: string | null
@@ -42,21 +44,18 @@ export async function prepareSignupSurvey(
 				: { secret, ...identity },
 		)
 		if (identity.source === 'kit') {
+			// Record the provider receipt, not a local contact. A passive reader
+			// must never trigger contact creation.
 			after(async () => {
 				try {
 					if (!(await signupSurveyEnabled())) return
-					const contactId = await resolveSignupSurveyKitContact(
+					await redis.set(
+						signupSurveyKitEvidenceKey(sessionId),
 						identity.subscriber,
-					)
-					if (contactId) {
-						await redis.set(signupSurveyIdentityKey(sessionId), contactId, {
+						{
 							ex: SIGNUP_SURVEY_TTL_SECONDS,
-						})
-					} else {
-						await log
-							.warn('signup-survey.offer.identity_unresolved')
-							.catch(() => undefined)
-					}
+						},
+					)
 				} catch {
 					await log.warn('signup-survey.offer.failed').catch(() => undefined)
 				}
@@ -73,6 +72,15 @@ export async function prepareSignupSurvey(
 				path: SIGNUP_SURVEY_PATH,
 				maxAge: SIGNUP_SURVEY_TTL_SECONDS,
 			},
+			confirmationCookie:
+				identity.source === 'drovr'
+					? {
+							name: cookieName,
+							value: confirmationCookieValue(proof, token),
+							path: '/confirm/submit',
+							maxAge: SIGNUP_SURVEY_OWNERSHIP_SECONDS,
+						}
+					: undefined,
 		}
 	} catch {
 		void log.warn('signup-survey.offer.failed').catch(() => undefined)
@@ -92,11 +100,21 @@ export async function withSignupSurvey(
 	result.headers.set('Cache-Control', 'no-store')
 	// Append verbatim: cookie-map mutation can collapse same-name cookies on
 	// different paths and reserialize unrelated signup cookies.
-	const { name, value, maxAge, path, secure } = offer.cookie
-	result.headers.append(
-		'Set-Cookie',
-		`${name}=${value}; Max-Age=${maxAge}; Path=${path}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`,
-	)
+	for (const cookie of [offer.cookie, offer.confirmationCookie]) {
+		if (!cookie) continue
+		const { name, value, maxAge, path } = cookie
+		result.headers.append(
+			'Set-Cookie',
+			[
+				`${name}=${value}`,
+				`Max-Age=${maxAge}`,
+				`Path=${path}`,
+				'HttpOnly',
+				'SameSite=Strict',
+				...(offer.cookie.secure ? ['Secure'] : []),
+			].join('; '),
+		)
+	}
 	return result
 }
 

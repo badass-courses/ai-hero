@@ -17,7 +17,7 @@ export type InterestFactRequested = {
 			rowId: string
 			questionId: string
 			answer: string
-			signupDoi?: { contactId: string; formId: string }
+			signupDoi?: { contactId: string; formId: string; sessionId?: string }
 		}
 	}
 }

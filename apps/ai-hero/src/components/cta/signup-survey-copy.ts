@@ -2,7 +2,13 @@ import type { z } from 'zod'
 
 import type { signupSurveyRole } from '@/lib/signup-survey/contract'
 
+// Newsletter confirmation wording from #829 (691a7edaf1ec).
+export const NEWSLETTER_CONFIRMATION_COPY =
+	"New here? Check your inbox to confirm. Already subscribed? You're all set."
+
 export const SIGNUP_SURVEY_COPY = {
+	newsletterConfirmation: NEWSLETTER_CONFIRMATION_COPY,
+	saving: 'Saving your answer…',
 	progress: {
 		1: 'Question 1 of 3',
 		2: 'Question 2 of 3',

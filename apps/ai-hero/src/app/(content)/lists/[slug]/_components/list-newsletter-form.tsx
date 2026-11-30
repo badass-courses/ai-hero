@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
-import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
+import { SIGNUP_SURVEY_COPY } from '@/components/cta/signup-survey-copy'
 import { SignupSurvey } from '@/components/cta/signup-survey'
 import { TYPE } from '@/components/landing/type'
 import { CheckCircle } from 'lucide-react'
@@ -43,7 +43,9 @@ export function ListNewsletterForm({
 		const confirmation =
 			oneClickResult === 'joined'
 				? 'You’re on the list.'
-				: NEWSLETTER_CONFIRMATION_COPY
+				: surveyToken
+					? SIGNUP_SURVEY_COPY.newsletterConfirmation
+					: 'Check your inbox to confirm.'
 		if (surveyToken)
 			return <SignupSurvey token={surveyToken} confirmation={confirmation} />
 		return (

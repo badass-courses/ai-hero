@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
 	const values = new Map<string, unknown>()
-	return { values, read: vi.fn(async (key: string) => values.get(key) ?? null) }
+	return {
+		values,
+		refresh: vi.fn(),
+		expire: vi.fn(),
+		read: vi.fn(async (key: string) => values.get(key) ?? null),
+	}
 })
 vi.mock('@/server/redis-client', () => ({
 	redis: {
@@ -12,7 +17,11 @@ vi.mock('@/server/redis-client', () => ({
 		},
 	},
 }))
-vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('next/cache', () => ({
+	revalidatePath: mocks.refresh,
+	revalidateTag: mocks.expire,
+	unstable_cache: (fn: unknown) => fn,
+}))
 vi.mock('@/server/auth', () => ({
 	getServerAuthSession: async () => ({
 		session: { user: { id: 'synthetic-admin' } },
@@ -20,7 +29,12 @@ vi.mock('@/server/auth', () => ({
 	}),
 }))
 vi.mock('@/server/logger', () => ({
-	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+	log: {
+		info: vi.fn(),
+		warn: vi.fn().mockResolvedValue(undefined),
+		error: vi.fn(),
+		debug: vi.fn(),
+	},
 }))
 
 import { getEnvKey } from '@/flags/flags-env'
@@ -58,7 +72,21 @@ describe('admin-to-subscribe flag integration', () => {
 
 	it('uses the same key for the real admin toggle, adapter, and signup survey reader in both directions', async () => {
 		for (const enabled of [true, false]) {
+			mocks.refresh.mockClear()
+			mocks.expire.mockClear()
 			await toggleFlag(SIGNUP_SURVEY_INLINE, enabled)
+			expect(mocks.expire.mock.calls).toEqual([
+				['signup-survey-availability', { expire: 0 }],
+			])
+			expect(mocks.refresh.mock.calls).toEqual([
+				['/admin/flags'],
+				['/newsletter'],
+				['/learn'],
+				['/ai-coding-dictionary'],
+				['/(content)/ai-coding-dictionary/[slug]', 'page'],
+				['/lists/[slug]', 'page'],
+				['/(content)/[post]', 'page'],
+			])
 			expect(
 				await redisAdapter().decide({
 					key: getEnvKey(SIGNUP_SURVEY_INLINE),

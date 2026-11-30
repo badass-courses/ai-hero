@@ -56,13 +56,27 @@ describe('live goal interest facts', () => {
 	})
 	it('honors the drovr kill switch for inline signup goals', () => {
 		vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'false')
-		scheduleGoalInterestFact(row, { info: vi.fn() }, { contactId: 'contact-a', formId: 'skills-newsletter' })
+		scheduleGoalInterestFact(
+			row,
+			{ info: vi.fn() },
+			{
+				contactId: 'contact-a',
+				formId: 'skills-newsletter',
+			},
+		)
 		expect(mocks.after).not.toHaveBeenCalled()
 	})
 
 	it('cannot collide with the existing goal survey in Inngest even for the same row and email', async () => {
 		scheduleGoalInterestFact(row, { info: vi.fn() })
-		scheduleGoalInterestFact(row, { info: vi.fn() }, { contactId: 'contact-a', formId: 'skills-newsletter' })
+		scheduleGoalInterestFact(
+			row,
+			{ info: vi.fn() },
+			{
+				contactId: 'contact-a',
+				formId: 'skills-newsletter',
+			},
+		)
 		for (const [send] of mocks.after.mock.calls) await send()
 		expect(mocks.send.mock.calls.map(([sent]) => sent.data.fieldKey)).toEqual([
 			'survey_goal:response-1',

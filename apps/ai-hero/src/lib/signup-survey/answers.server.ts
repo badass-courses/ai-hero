@@ -4,7 +4,7 @@ import { isMysqlDuplicateEntryError } from '@/lib/mysql-primary-key-retry'
 import { GOAL_QUESTION_ID } from '@/lib/subscriber-marketing/survey-interest-facts'
 import { scheduleGoalInterestFact } from '@/lib/subscriber-marketing/survey-interest-facts-live'
 import { log } from '@/server/logger'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import {
 	SIGNUP_SURVEY_ID,
@@ -19,16 +19,36 @@ const questionIds = {
 	3: 'signup-survey-unlock',
 } as const
 
+export async function attachSignupSurveyContact(
+	sessionId: string,
+	verifiedContactId: string,
+) {
+	await db
+		.update(questionResponse)
+		.set({
+			fields: sql`JSON_SET(${questionResponse.fields}, '$.verifiedContactId', ${verifiedContactId})`,
+		})
+		.where(
+			and(
+				eq(questionResponse.surveyId, SIGNUP_SURVEY_ID),
+				eq(questionResponse.surveySessionId, sessionId),
+			),
+		)
+}
+
 export async function saveSignupSurveyAnswer(
 	grant: SignupSurveyGrant,
-	contactId: string,
+	contactId: string | undefined,
 	event: SignupSurveyAnswer,
+	verifiedContactId?: string,
 ) {
-	const owner = await db.query.contact.findFirst({
-		where: eq(contact.id, contactId),
-		columns: { email: true },
-	})
-	if (!owner) return 'missing-contact'
+	const owner =
+		grant.source === 'drovr' && contactId
+			? await db.query.contact.findFirst({
+					where: eq(contact.id, contactId),
+					columns: { email: true },
+				})
+			: undefined
 
 	const id = signupSurveyAnswerId(grant.sessionId, event.step)
 	const questionId = questionIds[event.step]
@@ -49,7 +69,7 @@ export async function saveSignupSurveyAnswer(
 			questionId,
 			respondentKey,
 			surveySessionId: grant.sessionId,
-			fields,
+			fields: { ...fields, ...(verifiedContactId && { verifiedContactId }) },
 			createdAt,
 			updatedAt: createdAt,
 		})
@@ -88,7 +108,7 @@ export async function saveSignupSurveyAnswer(
 	}
 
 	const role = signupSurveyRole.safeParse(saved.fields.role)
-	if (grant.source === 'drovr' && event.step === 1 && role.success) {
+	if (grant.source === 'drovr' && owner && event.step === 1 && role.success) {
 		scheduleGoalInterestFact(
 			{
 				id,
@@ -98,7 +118,11 @@ export async function saveSignupSurveyAnswer(
 				email: owner.email,
 			},
 			log,
-			{ contactId: grant.contactId, formId: grant.formId },
+			{
+				contactId: grant.contactId,
+				formId: grant.formId,
+				sessionId: grant.sessionId,
+			},
 		)
 	}
 	return outcome

@@ -1,0 +1,74 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+
+import { bindAcceptedConfirmation } from './ownership.server'
+import { confirmationCookieValue, issueSignupSurveyToken } from './token'
+
+const mocks = vi.hoisted(() => ({
+	mark: vi.fn(),
+	attach: vi.fn(),
+	enabled: vi.fn(),
+	secret: 'survey-test',
+}))
+vi.mock('@/env.mjs', () => ({ env: { NEXTAUTH_SECRET: mocks.secret } }))
+vi.mock('./request-state.server', () => ({
+	markSignupSurveyOwnership: mocks.mark,
+}))
+vi.mock('./answers.server', () => ({ attachSignupSurveyContact: mocks.attach }))
+vi.mock('./enabled.server', () => ({ signupSurveyEnabled: mocks.enabled }))
+
+function acceptedToken(overrides = {}) {
+	const claims = {
+		p: 'confirm',
+		t: 'org-aihero',
+		c: 'contact-a',
+		f: 'form-a',
+		...overrides,
+	}
+	return `c1.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.verified-by-provider`
+}
+
+function cookie(now = Date.now()) {
+	const grant = issueSignupSurveyToken({
+		source: 'drovr',
+		contactId: 'contact-a',
+		formId: 'form-a',
+		secret: mocks.secret,
+		now,
+	})
+	return {
+		sessionId: grant.sessionId,
+		name: grant.cookieName,
+		value: confirmationCookieValue(grant.proof, grant.token),
+	}
+}
+
+beforeEach(() => {
+	vi.clearAllMocks()
+	mocks.enabled.mockResolvedValue(true)
+})
+
+it('matches the same grant, contact, form and tenant after provider acceptance', async () => {
+	const c = cookie(Date.now() - 60 * 60 * 1000)
+	await bindAcceptedConfirmation(acceptedToken(), [c])
+	expect(mocks.mark.mock.calls).toEqual([[c.sessionId, 'contact-a']])
+	expect(mocks.attach.mock.calls).toEqual([[c.sessionId, 'contact-a']])
+})
+
+it('keeps another browser, contact, form, expired or swapped grants local', async () => {
+	const a = cookie()
+	const b = cookie()
+	await bindAcceptedConfirmation(acceptedToken(), [])
+	await bindAcceptedConfirmation(acceptedToken({ c: 'contact-b' }), [a])
+	await bindAcceptedConfirmation(acceptedToken({ f: 'form-b' }), [a])
+	await bindAcceptedConfirmation(acceptedToken({ t: 'wrong-tenant' }), [a])
+	await bindAcceptedConfirmation(acceptedToken(), [
+		{ name: a.name, value: b.value },
+	])
+	await bindAcceptedConfirmation(acceptedToken(), [
+		cookie(Date.now() - 24 * 60 * 60 * 1000),
+	])
+	mocks.enabled.mockResolvedValue(false)
+	await bindAcceptedConfirmation(acceptedToken(), [a])
+	expect(mocks.mark).not.toHaveBeenCalled()
+	expect(mocks.attach).not.toHaveBeenCalled()
+})

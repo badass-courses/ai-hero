@@ -186,7 +186,10 @@ export const PrimaryNewsletterCta: React.FC<
 				<div className="not-prose mt-5">
 					{isSubscribed ? (
 						<p
-							className={cn(TYPE.metaProse, 'text-[color:var(--ah-fg-muted)]')}
+							className={cn(
+								TYPE.metaProse,
+								'text-[color:var(--ah-fg-muted)]',
+							)}
 						>
 							You&rsquo;re subscribed, thanks.{' '}
 							{session?.user

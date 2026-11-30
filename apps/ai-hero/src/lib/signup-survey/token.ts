@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { SIGNUP_SURVEY_COOKIE } from './contract'
 
 export const SIGNUP_SURVEY_TTL_SECONDS = 15 * 60
+export const SIGNUP_SURVEY_OWNERSHIP_SECONDS = 24 * 60 * 60
 
 const id = z.string().min(1).max(255)
 const base = z.object({
@@ -98,6 +99,32 @@ export function readSignupSurveyToken(args: {
 	} catch {
 		return null
 	}
+}
+
+// The confirmation path gets a separately scoped copy of this grant's proof.
+// Only that path can accept it past the answer grant's fifteen-minute expiry.
+export function confirmationCookieValue(proof: string, token: string) {
+	return `${proof}.${token}`
+}
+
+export function readConfirmationCookie(
+	secret: string | undefined,
+	name: string,
+	value: string,
+) {
+	if (value.length > 2444 || value[43] !== '.') return null
+	const grant = readSignupSurveyToken({
+		secret,
+		proof: value.slice(0, 43),
+		token: value.slice(44),
+		now:
+			Date.now() -
+			(SIGNUP_SURVEY_OWNERSHIP_SECONDS - SIGNUP_SURVEY_TTL_SECONDS) * 1000,
+	})
+	return grant?.source === 'drovr' &&
+		signupSurveyCookie(grant.sessionId) === name
+		? grant
+		: null
 }
 
 export function signupSurveyAnswerId(sessionId: string, step: number) {

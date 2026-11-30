@@ -72,7 +72,7 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 		expect(mocks.warn.mock.calls).toEqual([['signup-survey.offer.failed']])
 	})
 
-	it('returns Kit signup before the identity write, then binds that grant to the verified local contact', async () => {
+	it('stores the Kit receipt without resolving or creating a contact', async () => {
 		const subscriber = { id: 42, email_address: 'reader@example.test' }
 		mocks.resolve.mockResolvedValue({
 			contact: { id: 'local-kit-id', email: subscriber.email_address },
@@ -92,17 +92,12 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 		expect(read).toMatchObject({ source: 'kit' })
 		expect(JSON.stringify(read)).not.toContain(subscriber.email_address)
 		expect(mocks.after).toHaveBeenCalledTimes(1)
-		expect(mocks.resolve).not.toHaveBeenCalled()
 		expect(mocks.set).not.toHaveBeenCalled()
 		await mocks.after.mock.calls[0]?.[0]()
-		expect(mocks.resolve).toHaveBeenCalledWith(
-			expect.objectContaining({
-				creationOptions: { suppressBirthDelivery: true },
-			}),
-		)
+		expect(mocks.resolve).not.toHaveBeenCalled()
 		expect(mocks.set).toHaveBeenCalledWith(
-			`signup-survey:identity:${read?.sessionId}`,
-			'local-kit-id',
+			`signup-survey:kit-evidence:${read?.sessionId}`,
+			subscriber,
 			{ ex: 900 },
 		)
 	})
@@ -117,7 +112,8 @@ describe('offer a survey only on an opted-in surface after signup', () => {
 		const before = response.headers.getSetCookie()
 		const result = await withSignupSurvey(ask, response, resolve)
 		expect(result.headers.getSetCookie().slice(0, 2)).toEqual(before)
-		expect(result.headers.getSetCookie()).toHaveLength(3)
+		expect(result.headers.getSetCookie()).toHaveLength(4)
+		expect(result.headers.getSetCookie()[3]).toContain('Path=/confirm/submit')
 	})
 
 	it('grants the canonical contact without changing the signup body', async () => {

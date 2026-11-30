@@ -1,6 +1,16 @@
 import { NextRequest } from 'next/server'
 import { env } from '@/env.mjs'
-import { saveSignupSurveyAnswer } from '@/lib/signup-survey/answers.server'
+import {
+	attachSignupSurveyContact,
+	saveSignupSurveyAnswer,
+} from '@/lib/signup-survey/answers.server'
+import {
+	isSignedInForDrovrSurvey,
+	matchesSignupSurveyEmail,
+	readKitSignupEvidence,
+	resolveKitAnswerContact,
+	signupSurveySessionEmail,
+} from '@/lib/signup-survey/answer-identity.server'
 import {
 	SIGNUP_SURVEY_HEADER,
 	signupSurveyEvent,
@@ -9,7 +19,8 @@ import { signupSurveyEnabled } from '@/lib/signup-survey/enabled.server'
 import {
 	admitSignupSurveyRequest,
 	claimSignupSurveyTelemetry,
-	readSignupSurveyIdentity,
+	markSignupSurveyOwnership,
+	readSignupSurveyOwnership,
 } from '@/lib/signup-survey/request-state.server'
 import { readSignupSurveyToken } from '@/lib/signup-survey/token'
 import { log } from '@/server/logger'
@@ -21,29 +32,77 @@ export async function POST(req: NextRequest) {
 		proof: (cookieName) => req.cookies.get(cookieName)?.value,
 	})
 	if (!grant) return new Response(null, { status: 401 })
-	let context: { contactId: string; step: number } | undefined
+	let context: { contactId?: string; step: number } | undefined
 	try {
 		if (!(await signupSurveyEnabled()))
 			return new Response(null, { status: 404 })
-
-		const contactId =
-			grant.source === 'drovr'
-				? grant.contactId
-				: await readSignupSurveyIdentity(grant.sessionId)
-		if (!contactId) return new Response(null, { status: 425 })
-		if (!(await admitSignupSurveyRequest(grant.sessionId)))
-			return new Response(null, { status: 429 })
 
 		// The request can describe a step but never choose a contact or an email.
 		const payload: unknown = await req.json().catch(() => null)
 		const parsed = signupSurveyEvent.safeParse(payload)
 		if (!parsed.success) return new Response(null, { status: 400 })
 		const event = parsed.data
-		context = { contactId, step: event.step }
+		const evidence =
+			grant.source === 'kit' && event.action === 'answered'
+				? await readKitSignupEvidence(grant.sessionId)
+				: undefined
+		if (grant.source === 'kit' && event.action === 'answered' && !evidence) {
+			if (
+				await claimSignupSurveyTelemetry(grant.sessionId, 'identity-unresolved')
+			)
+				await log
+					.warn('signup-survey.answer.identity_unresolved', {
+						step: event.step,
+					})
+					.catch(() => undefined)
+			return new Response(null, { status: 425 })
+		}
+		if (!(await admitSignupSurveyRequest(grant.sessionId)))
+			return new Response(null, { status: 429 })
+
+		context = { step: event.step }
 		if (event.action === 'answered') {
-			const result = await saveSignupSurveyAnswer(grant, contactId, event)
-			if (result === 'missing-contact')
-				return new Response(null, { status: 401 })
+			const email = await signupSurveySessionEmail()
+			let verifiedContactId: string | undefined
+			let contactId: string | undefined
+			if (grant.source === 'drovr') {
+				contactId = grant.contactId
+				if (email && (await isSignedInForDrovrSurvey(contactId, email)))
+					await markSignupSurveyOwnership(grant.sessionId, contactId)
+				if ((await readSignupSurveyOwnership(grant.sessionId)) === contactId)
+					verifiedContactId = contactId
+			} else if (evidence) {
+				contactId = await resolveKitAnswerContact(grant.sessionId, evidence)
+				if (matchesSignupSurveyEmail(evidence.email_address, email))
+					verifiedContactId = contactId
+				if (
+					!contactId &&
+					(await claimSignupSurveyTelemetry(
+						grant.sessionId,
+						'identity-unresolved',
+					))
+				)
+					await log
+						.warn('signup-survey.answer.identity_unresolved', context)
+						.catch(() => undefined)
+			}
+			if (verifiedContactId) context.contactId = verifiedContactId
+			const result = await saveSignupSurveyAnswer(
+				grant,
+				contactId,
+				event,
+				verifiedContactId,
+			)
+			// Confirmation can overlap the insert. Whichever completes last sees
+			// the other half, so a racing answer doesn't miss the association.
+			const verifiedAfterSave =
+				verifiedContactId ??
+				(grant.source === 'drovr' &&
+				(await readSignupSurveyOwnership(grant.sessionId)) === grant.contactId
+					? grant.contactId
+					: undefined)
+			if (verifiedAfterSave)
+				await attachSignupSurveyContact(grant.sessionId, verifiedAfterSave)
 			if (result === 'duplicate') return new Response(null, { status: 204 })
 		} else {
 			const key =

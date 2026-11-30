@@ -1,5 +1,11 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import {
+	act,
+	Children,
+	isValidElement,
+	type ReactNode,
+	type ReactElement,
+} from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,8 +13,12 @@ import {
 	SIGNUP_SURVEY_HEADER,
 	SIGNUP_SURVEY_PATH,
 } from '@/lib/signup-survey/contract'
-import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
-import { SIGNUP_SURVEY_COPY as copy } from '@/components/cta/signup-survey-copy'
+import {
+	NEWSLETTER_CONFIRMATION_COPY,
+	SIGNUP_SURVEY_COPY as copy,
+} from '@/components/cta/signup-survey-copy'
+import { SignupSurveyAvailability } from '@/components/cta/signup-survey-availability'
+import { isPlainNewsletterAsk } from '@/lib/subscriber-marketing/drovr-doi-signup'
 
 const mocks = vi.hoisted(() => ({ post: vi.fn(), fetch: vi.fn() }))
 vi.mock('axios', () => ({ default: { post: mocks.post } }))
@@ -16,6 +26,65 @@ vi.mock('@/hooks/use-subscribe-bot-protection', () => ({
 	useSubscribeBotProtection: () => async () => undefined,
 }))
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }))
+vi.mock('@/hooks/use-cta-gate', () => ({
+	useCtaGate: () => ({ isResolved: true, subscriber: null }),
+}))
+vi.mock('@/components/layout-client', () => ({ default: () => null }))
+vi.mock('@/components/navigation/hub-layout', () => ({ HubLayout: () => null }))
+vi.mock('@/components/c5-sale-secondary-link', () => ({
+	C5SaleSecondaryLink: () => null,
+}))
+vi.mock('@/components/c5-sale-cta', () => ({ C5SaleCta: () => null }))
+vi.mock('@/components/c5-sale-switch', () => ({ C5SaleSwitch: () => null }))
+vi.mock('@/components/landing/hero-shader', () => ({ HeroShader: () => null }))
+vi.mock('@/components/subscriber-count', () => ({
+	PrimaryNewsletterTitle: () => 'Synthetic newsletter',
+}))
+vi.mock('@/components/share', () => ({ Share: () => null }))
+vi.mock('@/components/content-read-tracker', () => ({
+	ContentReadTracker: () => null,
+}))
+vi.mock('@/lib/structured-data', () => ({
+	DictionaryStructuredData: () => null,
+	DictionaryEntryStructuredData: () => null,
+}))
+vi.mock('@/utils/compile-mdx', () => ({ compileMDX: vi.fn() }))
+vi.mock('@/lib/ai-coding-dictionary', () => {
+	const entry = { slug: 'fixture', title: 'Fixture', rawBody: '', body: '' }
+	return {
+		AI_CODING_DICTIONARY_TITLE: 'Fixture dictionary',
+		AI_CODING_DICTIONARY_DESCRIPTION: 'Fixture dictionary',
+		getAiCodingDictionary: async () => ({ entries: [entry], sections: [] }),
+		getAiCodingDictionaryEntry: async () => entry,
+		getAiCodingDictionaryOgImageUrl: () => 'https://example.test/og',
+	}
+})
+vi.mock('@/lib/signup-survey/availability.server', () => ({
+	signupSurveyAvailableOnServer: vi.fn(),
+}))
+vi.mock('@/lib/convertkit', () => ({ setSubscriberIdFromUrl: vi.fn() }))
+vi.mock('@/utils/analytics', () => ({ track: vi.fn() }))
+vi.mock('@/lib/cta/conversion-intent-actions', () => ({
+	completeKnownConversionIntent: vi.fn(),
+	finalizeAnonymousConversionIntent: vi.fn(),
+}))
+
+vi.mock('@/components/navigation/ask-ai-hero-bot-card', () => ({
+	AskAIHeroBotCard: () => null,
+}))
+vi.mock('@/components/navigation/map-toc', () => ({
+	MapQuestionGrid: () => null,
+}))
+vi.mock('@/components/skills/skill-card', () => ({ SkillCard: () => null }))
+
+import { MapPage } from '@/app/learn/_components/map-page'
+import NewsletterPage from '@/app/(email-list)/newsletter/page'
+import DictionaryPage from '@/app/(content)/ai-coding-dictionary/page'
+import DictionaryEntryPage from '@/app/(content)/ai-coding-dictionary/[slug]/page'
+import { PostNewsletterForm } from '@/app/(content)/_components/post-newsletter-form'
+import { ListNewsletterForm } from '@/app/(content)/lists/[slug]/_components/list-newsletter-form'
 import { SubscribeToConvertkitForm } from './convertkit-subscribe-form'
 
 const subscriber = { id: 42, email_address: 'reader@example.test', fields: {} }
@@ -26,6 +95,7 @@ beforeEach(() => {
 	vi.resetAllMocks()
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 	vi.stubGlobal('fetch', mocks.fetch)
+	vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
 	mocks.fetch.mockImplementation(
 		async () => new Response(null, { status: 204 }),
 	)
@@ -38,6 +108,7 @@ afterEach(async () => {
 	await act(async () => root.unmount())
 	container.remove()
 	vi.unstubAllGlobals()
+	vi.restoreAllMocks()
 })
 
 function button(text: string) {
@@ -78,6 +149,92 @@ function requests(action: string) {
 		.map(([, args]) => JSON.parse(args.body))
 		.filter((event) => event.action === action)
 }
+
+// Resolve the page's actual server placement, then mount its real client
+// form. Ignore unrelated page shells, data and streaming in this test.
+function pageForm(node: ReactNode, enabled: boolean): ReactNode {
+	for (const child of Children.toArray(node)) {
+		if (!isValidElement(child)) continue
+		if (child.type === SignupSurveyAvailability) {
+			return (
+				child as ReactElement<{
+					children: (enabled: boolean) => ReactNode
+				}>
+			).props.children(enabled)
+		}
+		const nested = pageForm(
+			(child.props as { children?: ReactNode }).children,
+			enabled,
+		)
+		if (nested) return nested
+	}
+	return null
+}
+
+it.each([
+	[
+		'newsletter (no custom success handler)',
+		(on: boolean) => NewsletterPage().then((page) => pageForm(page, on)),
+		undefined,
+	],
+	[
+		'learn bookend',
+		(on: boolean) =>
+			pageForm(MapPage({ goalSections: [], whatsNew: [], tocItems: [] }), on),
+		undefined,
+	],
+	[
+		'dictionary index',
+		(on: boolean) => DictionaryPage().then((page) => pageForm(page, on)),
+		'aihero_dictionary_page',
+	],
+	[
+		'dictionary entry',
+		(on: boolean) =>
+			DictionaryEntryPage({
+				params: Promise.resolve({ slug: 'fixture' }),
+			}).then((page) => pageForm(page, on)),
+		'aihero_dictionary_entry',
+	],
+	[
+		'post closing',
+		(on: boolean) => <PostNewsletterForm inlineSurvey={on} />,
+		'aihero_post_closing',
+	],
+	[
+		'list closing',
+		(on: boolean) => <ListNewsletterForm inlineSurvey={on} />,
+		'aihero_list_closing',
+	],
+] as const)(
+	'posts a plain newsletter ask and offers the survey on %s',
+	async (_, renderForm, source) => {
+		mocks.post.mockImplementation(async (_url, body, config) => ({
+			data: subscriber,
+			headers:
+				config?.headers?.[SIGNUP_SURVEY_HEADER] === '1' &&
+				isPlainNewsletterAsk(body.fields)
+					? { [SIGNUP_SURVEY_HEADER]: 'token' }
+					: {},
+		}))
+		for (const enabled of [false, true]) {
+			const placement = await renderForm(enabled)
+			expect(placement).toBeTruthy()
+			await act(async () =>
+				root.render(<div key={String(enabled)}>{placement}</div>),
+			)
+			await submit()
+			const [, payload, config] = mocks.post.mock.calls.at(-1)!
+			expect(payload.fields?.source).toBe(source)
+			expect(isPlainNewsletterAsk(payload.fields)).toBe(true)
+			expect(config?.headers?.[SIGNUP_SURVEY_HEADER]).toBe(
+				enabled ? '1' : undefined,
+			)
+			expect(container.textContent?.includes(copy.questions[1])).toBe(enabled)
+			if (!enabled) expect(mocks.fetch).not.toHaveBeenCalled()
+		}
+	},
+)
 
 describe('the email form and its inline survey', () => {
 	it('keeps the existing successful form and callback when the server offers no survey', async () => {
@@ -182,6 +339,41 @@ describe('the email form and its inline survey', () => {
 			vi.useRealTimers()
 		}
 	})
+
+	it.each(['pagehide', 'visibilitychange'])(
+		'stops 425 retries on %s',
+		async (event) => {
+			mocks.post.mockResolvedValue({
+				data: subscriber,
+				headers: { [SIGNUP_SURVEY_HEADER]: 'token' },
+			})
+			await act(async () =>
+				root.render(<SubscribeToConvertkitForm inlineSurvey />),
+			)
+			await submit()
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+			const visibility = vi.mocked(
+				Object.getOwnPropertyDescriptor(document, 'visibilityState')!.get!,
+			)
+			try {
+				mocks.fetch.mockImplementation(
+					async () => new Response(null, { status: 425 }),
+				)
+				await act(async () => button(copy.roles.team_workflows).click())
+				expect(container.textContent).toContain(copy.saving)
+				if (event === 'visibilitychange') visibility.mockReturnValue('hidden')
+				;(event === 'pagehide' ? window : document).dispatchEvent(
+					new Event(event),
+				)
+				await act(async () => vi.advanceTimersByTimeAsync(20_000))
+				expect(requests('answered')).toHaveLength(1)
+				expect(container.textContent).toContain(copy.saveFailed)
+			} finally {
+				visibility.mockRestore()
+				vi.useRealTimers()
+			}
+		},
+	)
 
 	it('saves answers when AbortSignal.timeout is not available', async () => {
 		const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout')

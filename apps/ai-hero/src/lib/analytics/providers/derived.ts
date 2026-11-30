@@ -231,10 +231,10 @@ export async function getSurveyRevenueCorrelation(
 
 	// 6. Baseline conversion rate (non-respondent users)
 	const [totalUsersResult] = await db
-		.select({ count: count() })
-		.from(users)
-		// Synthetic test principals (#36T) are not users of the product.
-		.where(notLike(users.id, SYNTHETIC_PRINCIPAL_ID_LIKE))
+			.select({ count: count() })
+			.from(users)
+			// Synthetic test principals (#36T) are not users of the product.
+			.where(notLike(users.id, SYNTHETIC_PRINCIPAL_ID_LIKE))
 	const totalUserCount = totalUsersResult?.count ?? 0
 	const nonRespondentCount = totalUserCount - totalRespondents
 

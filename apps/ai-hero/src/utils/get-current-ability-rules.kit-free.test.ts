@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	getSubscriberFromCookie: vi.fn(),
 }))
 vi.mock('@/db', () => ({
+	rawCourseBuilderAdapter: {},
 	db: {
 		query: {
 			organizationMemberships: { findMany: async () => [] },

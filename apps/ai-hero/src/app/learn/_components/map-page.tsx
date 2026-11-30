@@ -7,6 +7,7 @@ import { MapQuestionGrid } from '@/components/navigation/map-toc'
 import { AskAIHeroBotCard } from '@/components/navigation/ask-ai-hero-bot-card'
 import type { GoalSection } from '@/components/navigation/goal-sections-data'
 import { HeroShader } from '@/components/landing/hero-shader'
+import { SignupSurveyAvailability } from '@/components/cta/signup-survey-availability'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
 import { PrimaryNewsletterTitle } from '@/components/subscriber-count'
 import type { ResolvedItem } from '@/lib/goal-sections-query'
@@ -35,7 +36,6 @@ export interface ResolvedGoalSection {
 }
 
 export interface MapPageProps {
-	inlineSurvey?: boolean
 	/** Goal sections with resolved item cards, in config order. */
 	goalSections: ResolvedGoalSection[]
 	/** Most-recent published posts for the What's New featured row. */
@@ -186,12 +186,7 @@ function WhatsNewSection({ items }: { items: ResolvedItem[] }) {
 	)
 }
 
-export function MapPage({
-	goalSections,
-	whatsNew,
-	tocItems,
-	inlineSurvey,
-}: MapPageProps) {
+export function MapPage({ goalSections, whatsNew, tocItems }: MapPageProps) {
 	return (
 		<div>
 			{/* Hero — single column (the hub content column is too narrow for a
@@ -243,38 +238,42 @@ export function MapPage({
 			    wrapper around nothing was a blank band between What's New and the
 			    way onward. Same shader and settings as `/newsletter`, at half
 			    strength, edge to edge. */}
-			<PrimaryNewsletterCta
-				inlineSurvey={inlineSurvey}
-				className="py-16 md:py-24"
-				title={<PrimaryNewsletterTitle />}
-				titleElement="h2"
-				trackProps={{ event: 'learn_bookend_newsletter' }}
-				backdrop={
-					<HeroShader
-						className="absolute inset-0 opacity-50"
-						speed={0.2}
-						frequency={7.0}
-						displacement={0.018}
-						displacementFreq={4.5}
-						mouseFollow={0.03}
-						mouseInfluence={0.55}
-						flowY={0.2}
-						flowX={0.2}
-						intensity={1.0}
-						saturation={1.25}
-						sharpness={0.7}
-						grain={0.1}
-						grainTexture={0.3}
-						grainScale={0.5}
-						chromaOffset={13.0}
-						vignette={0}
-						mouseHalo={0.15}
-						posterize={0.1}
-						colorDrift={0.05}
-						seed={10}
+			<SignupSurveyAvailability>
+				{(enabled) => (
+					<PrimaryNewsletterCta
+						inlineSurvey={enabled}
+						className="py-16 md:py-24"
+						title={<PrimaryNewsletterTitle />}
+						titleElement="h2"
+						trackProps={{ event: 'learn_bookend_newsletter' }}
+						backdrop={
+							<HeroShader
+								className="absolute inset-0 opacity-50"
+								speed={0.2}
+								frequency={7.0}
+								displacement={0.018}
+								displacementFreq={4.5}
+								mouseFollow={0.03}
+								mouseInfluence={0.55}
+								flowY={0.2}
+								flowX={0.2}
+								intensity={1.0}
+								saturation={1.25}
+								sharpness={0.7}
+								grain={0.1}
+								grainTexture={0.3}
+								grainScale={0.5}
+								chromaOffset={13.0}
+								vignette={0}
+								mouseHalo={0.15}
+								posterize={0.1}
+								colorDrift={0.05}
+								seed={10}
+							/>
+						}
 					/>
-				}
-			/>
+				)}
+			</SignupSurveyAvailability>
 
 			{/* Last thing on the page: the way onward. The newsletter is an ask the
 			    reader can decline, and declining it should not be the note the Map

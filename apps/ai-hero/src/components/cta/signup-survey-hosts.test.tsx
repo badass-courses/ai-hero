@@ -41,7 +41,7 @@ vi.mock('@/convertkit', () => ({
 
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
 import { ListNewsletterForm } from '@/app/(content)/lists/[slug]/_components/list-newsletter-form'
-import { NEWSLETTER_CONFIRMATION_COPY } from './signup-confirmation-copy'
+import { NEWSLETTER_CONFIRMATION_COPY } from './signup-survey-copy'
 
 function withHost(
 	test: (
@@ -96,13 +96,15 @@ it(
 	withHost(async (host, root) => {
 		mocks.complete.mockResolvedValue({
 			success: true,
-			confirmationRequired: false,
+			confirmationRequired: true,
 		})
 		await act(async () =>
 			root.render(<ListNewsletterForm knownIdentity inlineSurvey={false} />),
 		)
 		await act(async () => host.querySelector('button')?.click())
 		expect(fetch).not.toHaveBeenCalled()
+		expect(host.textContent).toContain('Check your inbox to confirm.')
+		expect(host.textContent).not.toContain(NEWSLETTER_CONFIRMATION_COPY)
 		expect(mocks.complete).toHaveBeenCalledWith({
 			intent: { kind: 'newsletter' },
 			surface: 'list-closing',

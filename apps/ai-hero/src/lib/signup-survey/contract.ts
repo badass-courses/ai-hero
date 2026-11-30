@@ -4,6 +4,7 @@ import { GOAL_ROLES } from '@/lib/subscriber-marketing/survey-interest-facts'
 
 export const SIGNUP_SURVEY_PATH = '/api/signup-survey'
 export const SIGNUP_SURVEY_ID = 'signup-survey-inline'
+export const SIGNUP_SURVEY_AVAILABILITY_TAG = 'signup-survey-availability'
 export const SIGNUP_SURVEY_HEADER = 'x-aihero-signup-survey'
 export const SIGNUP_SURVEY_COOKIE = 'aih_signup_survey'
 export const SURVEY_TEXT_LIMIT = 500

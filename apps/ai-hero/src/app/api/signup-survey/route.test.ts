@@ -15,6 +15,12 @@ const mocks = vi.hoisted(() => ({
 	admit: vi.fn(),
 	claim: vi.fn(),
 	identity: vi.fn(),
+	evidence: vi.fn(),
+	sessionEmail: vi.fn(),
+	signedIn: vi.fn(),
+	readOwnership: vi.fn(),
+	markOwnership: vi.fn(),
+	attach: vi.fn(),
 }))
 const secret = vi.hoisted(() => 'signup-survey-test-key')
 vi.mock('@/env.mjs', () => ({ env: { NEXTAUTH_SECRET: secret } }))
@@ -23,11 +29,22 @@ vi.mock('@/lib/signup-survey/enabled.server', () => ({
 }))
 vi.mock('@/lib/signup-survey/answers.server', () => ({
 	saveSignupSurveyAnswer: mocks.save,
+	attachSignupSurveyContact: mocks.attach,
 }))
 vi.mock('@/lib/signup-survey/request-state.server', () => ({
 	admitSignupSurveyRequest: mocks.admit,
 	claimSignupSurveyTelemetry: mocks.claim,
-	readSignupSurveyIdentity: mocks.identity,
+	readSignupSurveyOwnership: mocks.readOwnership,
+	markSignupSurveyOwnership: mocks.markOwnership,
+}))
+vi.mock('@/lib/signup-survey/answer-identity.server', async (original) => ({
+	...(await original<
+		typeof import('@/lib/signup-survey/answer-identity.server')
+	>()),
+	readKitSignupEvidence: mocks.evidence,
+	resolveKitAnswerContact: mocks.identity,
+	signupSurveySessionEmail: mocks.sessionEmail,
+	isSignedInForDrovrSurvey: mocks.signedIn,
 }))
 vi.mock('@/server/logger', () => ({
 	log: { info: mocks.info, warn: mocks.warn },
@@ -130,13 +147,14 @@ describe('signup survey endpoint', () => {
 			expect.objectContaining({ contactId: 'contact-a' }),
 			'contact-a',
 			answer,
+			undefined,
 		)
 		mocks.save.mockResolvedValue('duplicate')
 		expect((await send(a, answer)).status).toBe(204)
 		expect(mocks.info.mock.calls).toEqual([
-			['signup-survey.step.shown', { contactId: 'contact-a', step: 1 }],
-			['signup-survey.step.skipped', { contactId: 'contact-a', step: 1 }],
-			['signup-survey.step.answered', { contactId: 'contact-a', step: 2 }],
+			['signup-survey.step.shown', { step: 1 }],
+			['signup-survey.step.skipped', { step: 1 }],
+			['signup-survey.step.answered', { step: 2 }],
 		])
 	})
 
@@ -164,7 +182,7 @@ describe('signup survey endpoint', () => {
 		expect((await send({ token: a.token, cookie })).status).toBe(429)
 		expect((await send({ token: b.token, cookie })).status).toBe(204)
 		expect(mocks.info.mock.calls).toEqual([
-			['signup-survey.step.shown', { contactId: 'contact-b', step: 1 }],
+			['signup-survey.step.shown', { step: 1 }],
 		])
 		mocks.admit.mockResolvedValue(true)
 		expect((await send({ token: a.token, cookie })).status).toBe(204)
@@ -176,12 +194,45 @@ describe('signup survey endpoint', () => {
 		expect((await send(kit, answer)).status).toBe(425)
 		expect(mocks.admit).not.toHaveBeenCalled()
 		expect(mocks.save).not.toHaveBeenCalled()
+		expect((await send(kit)).status).toBe(204)
+		expect(mocks.identity).not.toHaveBeenCalled()
+		expect(mocks.warn).toHaveBeenCalledWith(
+			'signup-survey.answer.identity_unresolved',
+			{ step: 2 },
+		)
+		mocks.evidence.mockResolvedValue({
+			id: 42,
+			email_address: 'reader@example.test',
+		})
 		mocks.identity.mockResolvedValue('local-kit-contact')
 		expect((await send(kit, answer)).status).toBe(204)
 		expect(mocks.save).toHaveBeenCalledWith(
 			expect.objectContaining({ source: 'kit' }),
 			'local-kit-contact',
 			answer,
+			undefined,
+		)
+	})
+
+	it('links a DOI answer only for the matching authenticated session', async () => {
+		const a = grant()
+		const answer = { action: 'answered', step: 2, text: 'synthetic' }
+		mocks.sessionEmail.mockResolvedValue('signed-in@example.test')
+		mocks.signedIn.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+		mocks.markOwnership.mockImplementation(async (_sessionId, contactId) => {
+			mocks.readOwnership.mockResolvedValue(contactId)
+		})
+		expect((await send(a, answer)).status).toBe(204)
+		expect(mocks.markOwnership).not.toHaveBeenCalled()
+		expect(mocks.attach).not.toHaveBeenCalled()
+		expect((await send(a, answer)).status).toBe(204)
+		expect(mocks.markOwnership).toHaveBeenCalledWith(a.sessionId, 'contact-a')
+		expect(mocks.attach).toHaveBeenCalledWith(a.sessionId, 'contact-a')
+		expect(mocks.save).toHaveBeenLastCalledWith(
+			expect.anything(),
+			'contact-a',
+			answer,
+			'contact-a',
 		)
 	})
 
@@ -204,7 +255,7 @@ describe('signup survey endpoint', () => {
 		expect(result.status).toBe(503)
 		expect(await result.text()).toBe('')
 		expect(mocks.warn.mock.calls).toEqual([
-			['signup-survey.save.failed', { contactId: 'contact-a', step: 2 }],
+			['signup-survey.save.failed', { step: 2 }],
 		])
 		expect(mocks.info).not.toHaveBeenCalled()
 	})

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	),
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	enabled: vi.fn(),
+	proof: vi.fn(),
 }))
 
 vi.mock('@/inngest/inngest.server', () => ({
@@ -25,6 +26,10 @@ vi.mock('@/lib/subscriber-marketing/drovr-unsubscribe-page', () => ({
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 vi.mock('@/lib/signup-survey/enabled.server', () => ({
 	signupSurveyEnabled: mocks.enabled,
+}))
+
+vi.mock('@/lib/signup-survey/request-state.server', () => ({
+	readSignupSurveyOwnership: mocks.proof,
 }))
 
 const { interestFactRecord } = await import('./interest-fact-record')
@@ -65,6 +70,7 @@ beforeEach(() => {
 	vi.unstubAllEnvs()
 	vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'true')
 	mocks.enabled.mockResolvedValue(true)
+	mocks.proof.mockResolvedValue('doi-contact')
 })
 
 describe('interest-fact-record survey goal facts', () => {
@@ -98,7 +104,11 @@ describe('interest-fact-record survey goal facts', () => {
 		fieldKey: 'signup_survey_goal:response-1',
 		survey: {
 			...data.survey,
-			signupDoi: { contactId: 'doi-contact', formId: 'skills-newsletter' },
+			signupDoi: {
+				contactId: 'doi-contact',
+				formId: 'skills-newsletter',
+				sessionId: 'test-session',
+			},
 		},
 	}
 	const listState = (
@@ -145,38 +155,70 @@ describe('interest-fact-record survey goal facts', () => {
 		])
 	})
 
-	it.each([
-		'pending',
-		'other-form',
-		'already-confirmed',
-		'flag-off',
-		'kill-switch',
-	])('ends without posting or throwing for %s', async (mode) => {
-		const fetcher = vi.fn(async (url: string) => {
-			expect(url).toContain('/contact-list-state?')
-			return mode === 'already-confirmed'
-				? listState('confirmed')
-				: mode === 'other-form'
-					? listState('confirmed', 'some-other-form')
-					: listState('unconfirmed')
-		})
+	it('never reads consent or posts for an answer from another browser', async () => {
+		mocks.proof.mockResolvedValue('someone-else')
+		// The victim later confirms in their own browser. A provider consent
+		// transition alone must not turn the attacker's answer into their fact.
+		const fetcher = vi
+			.fn()
+			.mockResolvedValueOnce(listState('unconfirmed'))
+			.mockResolvedValueOnce(listState('confirmed'))
+			.mockResolvedValueOnce(
+				Response.json({ inserted: 1, duplicates: 0, conflicts: [] }),
+			)
 		vi.stubGlobal('fetch', fetcher)
-		if (mode === 'flag-off') mocks.enabled.mockResolvedValue(false)
-		if (mode === 'kill-switch')
-			vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'false')
-		const expected =
-			mode === 'already-confirmed'
-				? mode
-				: mode.endsWith('off') || mode === 'kill-switch'
-					? 'disabled'
-					: 'pending-confirmation'
 		await expect(handler({ event: { data: signup }, step })).resolves.toEqual({
-			survey: expected,
+			survey: 'local-only-proof-or-consent-timeout',
 		})
-		expect(fetcher).toHaveBeenCalledTimes(
-			expected === 'disabled' ? 0 : expected === 'already-confirmed' ? 1 : 5,
+		expect(fetcher).not.toHaveBeenCalled()
+		expect(mocks.log.info).toHaveBeenCalledWith(
+			'survey.interest_fact.recorded',
+			{
+				rowId: 'response-1',
+				outcome: 'local-only-proof-or-consent-timeout',
+			},
 		)
 	})
+
+	it('can forward an already-confirmed form when this grant has proof', async () => {
+		const fetcher = vi
+			.fn()
+			.mockResolvedValueOnce(listState('confirmed'))
+			.mockResolvedValueOnce(
+				Response.json({ inserted: 1, duplicates: 0, conflicts: [] }),
+			)
+		vi.stubGlobal('fetch', fetcher)
+		await expect(handler({ event: { data: signup }, step })).resolves.toEqual({
+			survey: 'recorded',
+		})
+		expect(fetcher.mock.calls[1]?.[0]).toContain('/record_interest_facts')
+	})
+
+	it.each(['pending', 'other-form', 'flag-off', 'kill-switch'])(
+		'ends without posting or throwing for %s',
+		async (mode) => {
+			const fetcher = vi.fn(async (url: string) => {
+				expect(url).toContain('/contact-list-state?')
+				return mode === 'other-form'
+					? listState('confirmed', 'some-other-form')
+					: listState('unconfirmed')
+			})
+			vi.stubGlobal('fetch', fetcher)
+			if (mode === 'flag-off') mocks.enabled.mockResolvedValue(false)
+			if (mode === 'kill-switch')
+				vi.stubEnv('AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED', 'false')
+			const expected =
+				mode === 'flag-off' || mode === 'kill-switch'
+					? 'disabled'
+					: 'local-only-proof-or-consent-timeout'
+			await expect(handler({ event: { data: signup }, step })).resolves.toEqual(
+				{
+					survey: expected,
+				},
+			)
+			expect(fetcher).toHaveBeenCalledTimes(expected === 'disabled' ? 0 : 5)
+		},
+	)
 
 	it.each(['all', 'value-path-skills-course'])(
 		'honors the %s stop without a fact write',

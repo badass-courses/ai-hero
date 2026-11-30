@@ -9,7 +9,7 @@ import { Contributor } from '@/components/contributor'
 import LayoutClient from '@/components/layout-client'
 import { HubLayout } from '@/components/navigation/hub-layout'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
-import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/enabled.server'
+import { SignupSurveyAvailability } from '@/components/cta/signup-survey-availability'
 import { Share } from '@/components/share'
 import {
 	AI_CODING_DICTIONARY_DESCRIPTION,
@@ -109,20 +109,24 @@ export default async function DictionaryEntryPage({ params }: Props) {
 
 					<DictionaryEntryNav previous={previousEntry} next={nextEntry} />
 
-					<PrimaryNewsletterCta
-						inlineSurvey={await signupSurveyAvailableOnServer()}
-						title="Want more than vocabulary?"
-						byline="Join AI Hero for practical skills, thinking on AI engineering, and resources that keep you ahead of the curve."
-						id="dictionary-entry-newsletter-cta"
-						isHiddenForSubscribers
-						className="not-prose border-t py-16"
-						actionLabel="Get AI Hero updates"
-						fields={{ source: 'aihero_dictionary_entry' }}
-						trackProps={{
-							event: 'subscribed',
-							params: { location: 'dictionary-entry', post: entry.slug },
-						}}
-					/>
+					<SignupSurveyAvailability>
+						{(enabled) => (
+							<PrimaryNewsletterCta
+								inlineSurvey={enabled}
+								title="Want more than vocabulary?"
+								byline="Join AI Hero for practical skills, thinking on AI engineering, and resources that keep you ahead of the curve."
+								id="dictionary-entry-newsletter-cta"
+								isHiddenForSubscribers
+								className="not-prose border-t py-16"
+								actionLabel="Get AI Hero updates"
+								fields={{ source: 'aihero_dictionary_entry' }}
+								trackProps={{
+									event: 'subscribed',
+									params: { location: 'dictionary-entry', post: entry.slug },
+								}}
+							/>
+						)}
+					</SignupSurveyAvailability>
 
 					<div className="border-border flex flex-wrap items-center justify-center gap-5 border-t px-[18px] sm:px-11">
 						<strong className="font-mono text-[11px] font-medium uppercase tracking-wider opacity-60">
@@ -240,8 +244,7 @@ export async function generateMetadata(
 
 	const title = `${entry.title} | ${AI_CODING_DICTIONARY_TITLE}`
 	const description = metaDescription(
-		(entry.plainDescription ?? entry.description) ||
-			AI_CODING_DICTIONARY_DESCRIPTION,
+		(entry.plainDescription ?? entry.description) || AI_CODING_DICTIONARY_DESCRIPTION,
 		155,
 		{ plainText: entry.plainDescription !== undefined },
 	)
