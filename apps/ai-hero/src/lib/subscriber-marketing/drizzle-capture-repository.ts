@@ -74,6 +74,8 @@ import {
 	type CompletedValuePathIntentScanArgs,
 } from './value-path-intent-scan'
 
+import { SKILLS_NEWSLETTER_CONFIRMED } from './signup-conversion-events'
+
 type AiHeroWriteDatabase = any
 
 class LearnerFlowContactIdOrderingError extends Error {
@@ -456,6 +458,7 @@ export class DrizzleCaptureMarketingRepository implements CaptureMarketingReposi
 		input: Omit<ContactEventRecord, 'id' | 'createdAt'> & {
 			createdAt?: string
 		},
+		options?: { onExisting: () => void },
 	) {
 		const record: ContactEventRecord = {
 			id: this.newId('contact_event'),
@@ -468,6 +471,8 @@ export class DrizzleCaptureMarketingRepository implements CaptureMarketingReposi
 				occurredAt: new Date(record.occurredAt),
 				createdAt: new Date(record.createdAt),
 			})
+			// This local reporting fact is not part of contact or journey sync.
+			if (record.eventType === SKILLS_NEWSLETTER_CONFIRMED) return record
 			// A birth or a purchase is awaited: nothing re-sends one lost to a
 			// frozen lambda, and a lost purchase keeps pitching someone who
 			// already bought (row 194, 2026-09-27).
@@ -488,12 +493,16 @@ export class DrizzleCaptureMarketingRepository implements CaptureMarketingReposi
 			const existing = await this.findContactEventBySemanticKey(
 				record.semanticIdempotencyKey,
 			)
-			if (existing) return existing
+			if (existing) {
+				options?.onExisting()
+				return existing
+			}
 			throw cause
 		}
 	}
 
 	async redispatchContactEvent(record: ContactEventRecord) {
+		if (record.eventType === SKILLS_NEWSLETTER_CONFIRMED) return
 		await dispatchDrovrShadowFactAwaited({
 			kind: 'contact-event',
 			event: record,

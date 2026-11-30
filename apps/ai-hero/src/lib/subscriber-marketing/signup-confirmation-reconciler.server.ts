@@ -3,6 +3,7 @@ import {
 	DOI_REQUESTED_EVENT_TYPE,
 	parseDrovrSignupDeliveryConfig,
 } from './drovr-doi-signup'
+import { drovrConfirmationMetricsEnabled } from './drovr-confirmation-poll-state'
 import { readDrovrListState } from './drovr-list-state'
 import {
 	confirmationReconcilerOffKitEnabled,
@@ -586,32 +587,39 @@ export async function reconcileSkillsConfirmations(args: {
 	// Owned reconciliation runs before the legacy exception, so a Kit
 	// outage cannot block the owned read. No Kit-id replay or second birth:
 	// drovr's durable confirm.fold drain continues independently of this job.
-	const drovr = drovrSubjects
-		? await args.steps.run('observe-drovr-confirmations-v1', () =>
-				reconcileDrovrConfirmations({
-					subjects: drovrSubjects,
-					runIndex:
-						args.tier === 'daily'
-							? skillsConfirmationDailyRunIndex(
-									args.to ?? new Date().toISOString(),
-								)
-							: undefined,
-					window: skillsConfirmationTierWindow(
-						args.tier,
-						args.to ?? new Date().toISOString(),
-					),
-					read: (contactId) =>
-						readDrovrListState(
-							{ contactId },
-							parseDrovrSignupDeliveryConfig({
-								DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
-								DROVR_SHADOW_INGEST_URL: process.env.DROVR_SHADOW_INGEST_URL,
-								DROVR_API_KEY_ORG_AIHERO: process.env.DROVR_API_KEY_ORG_AIHERO,
-							}),
-						),
-				}),
+	const metricsEnabled = drovrConfirmationMetricsEnabled()
+	const legacyObservation = drovrSubjects
+		? await args.steps.run('observe-drovr-confirmations-v1', async () =>
+				metricsEnabled
+					? null
+					: reconcileDrovrConfirmations({
+							subjects: drovrSubjects,
+							runIndex:
+								args.tier === 'daily'
+									? skillsConfirmationDailyRunIndex(
+											args.to ?? new Date().toISOString(),
+										)
+									: undefined,
+							window: skillsConfirmationTierWindow(
+								args.tier,
+								args.to ?? new Date().toISOString(),
+							),
+							read: (contactId) =>
+								readDrovrListState(
+									{ contactId },
+									parseDrovrSignupDeliveryConfig({
+										DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
+										DROVR_SHADOW_INGEST_URL:
+											process.env.DROVR_SHADOW_INGEST_URL,
+										DROVR_API_KEY_ORG_AIHERO:
+											process.env.DROVR_API_KEY_ORG_AIHERO,
+									}),
+								),
+						}),
 			)
 		: undefined
+	// Ignore a memoized legacy receipt after the handoff.
+	const drovr = metricsEnabled ? undefined : legacyObservation
 	if (drovr) args.onDrovrObserved?.(drovr)
 	const scan = await args.steps.run('scan-confirmation-candidates', () =>
 		scanSkillsConfirmations({ ...args, drovrSubjects }),

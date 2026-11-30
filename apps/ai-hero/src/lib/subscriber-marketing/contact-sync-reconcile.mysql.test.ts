@@ -112,7 +112,17 @@ integration('contact sync reconcile reads on MySQL', () => {
 		expect(late.map((row) => row.id).sort()).toEqual(['bare', 'kit', 'other'])
 	})
 
-	it('scans every event type after the start and through the end, in (occurredAt, id) order, one past the limit', async () => {
+	it('never offers a metrics-only confirmation to fresh or late contact sync', async () => {
+		const at = '2026-11-08 02:15:10'
+		await contactEvent('fact', 'confirmed-only', at, 'skills-newsletter.confirmed', '2026-11-08 02:31:00')
+		await contactEvent('change', 'actual-change', at)
+		const window = { after: '2026-11-08T02:00:00Z', through: '2026-11-08T02:30:00Z', limit: 10 }
+		const fresh = await store.scanChanges({ scope: 'fresh', ...window })
+		expect(fresh.map(row => row.id)).toEqual(['change'])
+		await expect(store.scanChanges({ scope: 'overlap', ...window, writtenAfter: window.through, lateCursor: {} })).resolves.toEqual([])
+	})
+
+	it('scans operational event types after the start and through the end, in (occurredAt, id) order, one past the limit', async () => {
 		await contactEvent('e0', 'c0', '2026-09-26 16:40:00') // == after: excluded
 		await contactEvent('e2', 'c2', '2026-09-26 17:10:00')
 		await contactEvent(

@@ -140,9 +140,19 @@ describe('persisted DOI split', () => {
 			)
 		},
 	)
-	it.each(['confirmed', 'unconfirmed', 'stopped', 'read-failure'] as const)(
-		'flag on observes %s via the REST contract before unreachable legacy Kit, with no second enrolment',
-		async (status) => {
+	it.each([
+		['confirmed', false],
+		['unconfirmed', false],
+		['stopped', false],
+		['read-failure', false],
+		['confirmed', true],
+	] as const)(
+		'legacy sees %s before unreachable Kit only when the metrics switch is off (metrics enabled: %s)',
+		async (status, enabled) => {
+			vi.stubEnv(
+				'AIH_DROVR_CONFIRMATION_METRICS_ENABLED',
+				enabled ? 'true' : '',
+			)
 			vi.stubEnv('AIH_CONFIRM_RECONCILER_OFF_KIT_ENABLED', 'true')
 			vi.stubEnv('DROVR_DOI_FORMS', '')
 			vi.stubEnv('DROVR_API_BASE_URL', 'https://drovr.example.test')
@@ -200,6 +210,12 @@ describe('persisted DOI split', () => {
 						onDrovrObserved: observed,
 					}),
 				).rejects.toThrow(ReconcilerEvidenceUnavailableError)
+				if (enabled) {
+					expect(fetcher).not.toHaveBeenCalled()
+					expect(observed).not.toHaveBeenCalled()
+					expect(send).not.toHaveBeenCalled()
+					return
+				}
 				expect(fetcher).toHaveBeenCalledTimes(1)
 				expect(fetcher).toHaveBeenCalledWith(
 					'https://drovr.example.test/contact-list-state?contactId=owned%2Fcontact',

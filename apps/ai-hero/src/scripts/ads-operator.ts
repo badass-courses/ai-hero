@@ -1078,7 +1078,8 @@ async function signupConversionStatus(args: {
 		throw new Error('--start-at and --end-at must be valid ISO timestamps')
 	}
 	if (startAt >= endAt) throw new Error('--start-at must be before --end-at')
-	return getLocalSignupConversionStatus({ startAt, endAt, limit: args.limit })
+	const status = await getLocalSignupConversionStatus({ startAt, endAt, limit: args.limit })
+	return { ...status, scoreboard: { uniqueSignups: status.allSourceSignups.uniqueSignups, conversionEvents: status.allSourceSignups.conversionEvents } }
 }
 
 async function funnelStatus(range: Range) {

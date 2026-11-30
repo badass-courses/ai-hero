@@ -49,12 +49,13 @@ describe('contact sync store late scan', () => {
 		})
 		const query = dialect.sqlToQuery(seen.where!)
 		expect(query.sql).toBe(
-			"(`AI_ContactEvent`.`occurredAt` > ? and `AI_ContactEvent`.`occurredAt` <= ? and `AI_ContactEvent`.`createdAt` >= ? and (`AI_ContactEvent`.`createdAt` > ? or (`AI_ContactEvent`.`createdAt` = ? and `AI_ContactEvent`.`id` > ?)) and not (`AI_ContactEvent`.`eventType` = 'contact.unsubscribed' and json_search(`AI_ContactEvent`.`payloadSummary`, 'one', 'source-drovr-suppression:%', null, '$.keywords') is not null))",
+			"(`AI_ContactEvent`.`occurredAt` > ? and `AI_ContactEvent`.`occurredAt` <= ? and `AI_ContactEvent`.`createdAt` >= ? and (`AI_ContactEvent`.`createdAt` > ? or (`AI_ContactEvent`.`createdAt` = ? and `AI_ContactEvent`.`id` > ?)) and `AI_ContactEvent`.`eventType` <> ? and not (`AI_ContactEvent`.`eventType` = 'contact.unsubscribed' and json_search(`AI_ContactEvent`.`payloadSummary`, 'one', 'source-drovr-suppression:%', null, '$.keywords') is not null))",
 		)
 		expect(query.params.slice(3)).toEqual([
 			expect.anything(),
 			expect.anything(),
 			'ce_123',
+			'skills-newsletter.confirmed',
 		])
 		const [past] = query.params.slice(3) as unknown[]
 		expect(String(past)).toMatch(/2026-10-30 07:40:12/)

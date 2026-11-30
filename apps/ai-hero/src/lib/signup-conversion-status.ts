@@ -7,6 +7,8 @@ import {
 } from '@/db/schema'
 import { prepareGoogleAdsSignupConversion } from '@/lib/google-ads-signup-conversion-upload'
 import type { OptInAttribution } from '@/lib/subscriber-marketing/opt-in-attribution'
+import { SKILLS_SIGNUP_CONVERSION_EVENTS } from '@/lib/subscriber-marketing/signup-conversion-events'
+import { readConfirmationCoverage } from '@/lib/subscriber-marketing/drovr-confirmation-coverage.server'
 import { and, count, countDistinct, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 
 type LedgerStatus = 'processing' | 'uploaded' | 'failed' | 'validated'
@@ -43,9 +45,9 @@ export async function getLocalSignupConversionStatus(options: {
 	startAt: Date
 	endAt: Date
 	limit?: number
-}) {
+}, database: Pick<typeof db, 'select'> = db) {
 	const limit = options.limit ?? 5000
-	const rows = await db
+	const rows = await database
 		.select({
 			contactId: contact.id,
 			attribution: contactState.optInAttribution,
@@ -77,7 +79,7 @@ export async function getLocalSignupConversionStatus(options: {
 		),
 	]
 	const ledgerRows = realGclidContactIds.length
-		? await db
+		? await database
 				.select({
 					contactId: googleAdsSignupConversionUpload.contactId,
 					status: googleAdsSignupConversionUpload.status,
@@ -91,19 +93,16 @@ export async function getLocalSignupConversionStatus(options: {
 				)
 				.orderBy(desc(googleAdsSignupConversionUpload.updatedAt))
 		: []
-	const [allSource] = await db
-		.select({
-			events: count(),
-			uniqueLearners: countDistinct(contactEvent.contactId),
-		})
-		.from(contactEvent)
-		.where(
-			and(
-				eq(contactEvent.eventType, 'skills-newsletter.subscribed'),
-				gte(contactEvent.occurredAt, options.startAt),
-				sql`${contactEvent.occurredAt} < ${options.endAt}`,
-			),
-		)
+	const inWindow = and(
+		gte(contactEvent.occurredAt, options.startAt),
+		sql`${contactEvent.occurredAt} < ${options.endAt}`,
+	)
+	const [allSource] = await database.select({
+		conversionEvents: count(),
+		uniqueSignups: countDistinct(contactEvent.contactId),
+		events: count(sql`CASE WHEN ${contactEvent.eventType} = 'skills-newsletter.subscribed' THEN 1 END`),
+		uniqueLearners: countDistinct(sql`CASE WHEN ${contactEvent.eventType} = 'skills-newsletter.subscribed' THEN ${contactEvent.contactId} END`),
+	}).from(contactEvent).where(and(inWindow, inArray(contactEvent.eventType, SKILLS_SIGNUP_CONVERSION_EVENTS)))
 
 	return {
 		readOnly: true,
@@ -115,12 +114,17 @@ export async function getLocalSignupConversionStatus(options: {
 			realGclidContactIds,
 			ledgerRows,
 		}),
+		confirmationCoverage: await readConfirmationCoverage(options.endAt),
 		allSourceSignups: {
 			events: Number(allSource?.events ?? 0),
 			uniqueLearners: Number(allSource?.uniqueLearners ?? 0),
+			conversionEvents: Number(allSource?.conversionEvents ?? 0),
+			uniqueSignups: Number(allSource?.uniqueSignups ?? 0),
 			countTypes: {
 				events: 'skills-newsletter.subscribed ContactEvent records',
 				uniqueLearners: 'distinct ContactEvent.contactId values',
+				conversionEvents: 'raw subscription and DOI confirmation ContactEvent records',
+				uniqueSignups: 'distinct contacts with subscription or DOI confirmation records',
 			},
 		},
 		candidateScanLimit: limit,
