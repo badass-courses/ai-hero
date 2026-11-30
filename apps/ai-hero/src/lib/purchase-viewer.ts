@@ -59,10 +59,23 @@ export function purchaseViewerState({
 		: 'different-account'
 }
 
+const ANONYMOUS_RECEIPT_WINDOW_MS = 24 * 60 * 60 * 1_000
+
+/** Only a fresh purchase can be viewed with the checkout session ID alone. */
+export function isAnonymousReceiptFresh({
+	createdAt,
+	now,
+}: {
+	createdAt: Date
+	now: number
+}): boolean {
+	const age = now - createdAt.getTime()
+	return age >= 0 && age < ANONYMOUS_RECEIPT_WINDOW_MS
+}
+
 /**
- * `/thanks/purchase` is reached by checkout session, so a signed-out buyer
- * must still see their receipt. A signed-in viewer who is not the owner must
- * not: the details include the buyer's email and the team invite link.
+ * `/thanks/purchase` only shows the receipt to a signed-out viewer while the
+ * purchase is fresh. A signed-in viewer who is not the owner never sees it.
  */
 export type ThanksViewerState = 'owner' | 'anonymous' | 'different-account'
 
