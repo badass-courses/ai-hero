@@ -37,6 +37,7 @@ import { c5DecisionStoreOn } from '@/lib/c5-pricing/purchase-decision-sql'
 import { validateMySqlIntegrationServerUrl } from '@/lib/team-purchase-mysql-test-guard'
 import type { MySqlDatabase } from 'drizzle-orm/mysql-core'
 import { drizzle } from 'drizzle-orm/mysql2'
+import { NonRetriableError } from 'inngest'
 import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise'
 import type Stripe from 'stripe'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -191,8 +192,15 @@ function inngestLikeStep(options: { beforeStep?: (id: string) => Promise<void> }
 		run: async (id, fn) => {
 			await options.beforeStep?.(id)
 			ran.push(id)
-			const output = await fn()
-			return output === undefined ? undefined : JSON.parse(JSON.stringify(output))
+			// Inngest retries the callback, not the test's barrier or step bookkeeping.
+			for (let retriesLeft = 3; ; retriesLeft -= 1) {
+				try {
+					const output = await fn()
+					return output === undefined ? undefined : JSON.parse(JSON.stringify(output))
+				} catch (error) {
+					if (retriesLeft === 0 || error instanceof NonRetriableError) throw error
+				}
+			}
 		},
 		sendEvent: async (id, payload) => {
 			sent.push({ id, payload })
@@ -547,6 +555,11 @@ integration('checkout reconciler direct fulfillment on disposable MySQL', () => 
 			])
 
 			expect(await counts(id)).toEqual({ charges: 1, sessions: 1, purchases: 1 })
+			// One new charge per round, even counting rows with unexpected identifiers.
+			const [[row]] = await pool.query<(RowDataPacket & { charges: number })[]>(
+				'SELECT COUNT(*) AS charges FROM AI_MerchantCharge',
+			)
+			expect(Number(row!.charges)).toBe(round + 1)
 			if (reconciled.status === 'rejected') throw reconciled.reason
 			expect(reconciled.status).toBe('fulfilled')
 			const outcome = (reconciled as PromiseFulfilledResult<any>).value
