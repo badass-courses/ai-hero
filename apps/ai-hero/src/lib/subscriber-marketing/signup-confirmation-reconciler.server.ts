@@ -1,13 +1,8 @@
 import { db } from '@/db'
-import {
-	DOI_REQUESTED_EVENT_TYPE,
-	parseDrovrSignupDeliveryConfig,
-} from './drovr-doi-signup'
-import { readDrovrListState } from './drovr-list-state'
+import { DOI_REQUESTED_EVENT_TYPE } from './drovr-doi-signup'
 import {
 	confirmationReconcilerOffKitEnabled,
 	legacyKitConfirmationSubscribers,
-	reconcileDrovrConfirmations,
 	type DrovrConfirmationSubject,
 } from './signup-confirmation-drovr'
 import {
@@ -551,8 +546,6 @@ export type SkillsConfirmationReceipt = {
 	tagRead: SkillsConfirmationScan['tagRead']
 	/** Every Kit request of the run, retries included, and the 429s among them. */
 	kit: KitReadStats
-	/** Consent observation only; drovr's confirm fold/outbox owns enrolment repair. */
-	drovr?: Awaited<ReturnType<typeof reconcileDrovrConfirmations>>
 }
 
 /**
@@ -568,9 +561,6 @@ export async function reconcileSkillsConfirmations(args: {
 	limit?: number
 	database?: ReconcilerDatabase
 	kit?: KitReaderOptions
-	onDrovrObserved?: (
-		receipt: Awaited<ReturnType<typeof reconcileDrovrConfirmations>>,
-	) => void
 	onSent?: (event: SkillsConfirmationEvent) => void
 	onTagCheckFailed?: (failure: {
 		kitSubscriberId: string
@@ -583,36 +573,8 @@ export async function reconcileSkillsConfirmations(args: {
 				fetchDrovrConfirmationSubjects(args.database ?? db),
 			)
 		: undefined
-	// Owned reconciliation runs before the legacy exception, so a Kit
-	// outage cannot block the owned read. No Kit-id replay or second birth:
-	// drovr's durable confirm.fold drain continues independently of this job.
-	const drovr = drovrSubjects
-		? await args.steps.run('observe-drovr-confirmations-v1', () =>
-				reconcileDrovrConfirmations({
-					subjects: drovrSubjects,
-					runIndex:
-						args.tier === 'daily'
-							? skillsConfirmationDailyRunIndex(
-									args.to ?? new Date().toISOString(),
-								)
-							: undefined,
-					window: skillsConfirmationTierWindow(
-						args.tier,
-						args.to ?? new Date().toISOString(),
-					),
-					read: (contactId) =>
-						readDrovrListState(
-							{ contactId },
-							parseDrovrSignupDeliveryConfig({
-								DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
-								DROVR_SHADOW_INGEST_URL: process.env.DROVR_SHADOW_INGEST_URL,
-								DROVR_API_KEY_ORG_AIHERO: process.env.DROVR_API_KEY_ORG_AIHERO,
-							}),
-						),
-				}),
-			)
-		: undefined
-	if (drovr) args.onDrovrObserved?.(drovr)
+	// DOI intake still excludes owned contacts from legacy Kit replay.
+	// The metrics cron is the only scheduled drovr reader, regardless of this flag.
 	const scan = await args.steps.run('scan-confirmation-candidates', () =>
 		scanSkillsConfirmations({ ...args, drovrSubjects }),
 	)
@@ -701,7 +663,6 @@ export async function reconcileSkillsConfirmations(args: {
 			plannedOlderThanRecentTier,
 		},
 		kit,
-		...(drovr ? { drovr } : {}),
 	}
 }
 

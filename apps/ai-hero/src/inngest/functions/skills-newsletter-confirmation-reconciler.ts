@@ -51,8 +51,6 @@ export const skillsNewsletterConfirmationReconciler = inngest.createFunction(
 		const receipt = await reconcileSkillsConfirmations({
 			tier: skillsConfirmationTierOf(event),
 			steps,
-			onDrovrObserved: (owned) =>
-				logger.info('subscriber_funnel.drovr_confirmations_observed', owned),
 			onSent: (confirmed) =>
 				logger.info('subscriber_funnel.confirmation_reconciled', {
 					funnel: 'skills-newsletter',

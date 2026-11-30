@@ -275,6 +275,12 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			if (id !== '4')
 				await event(row, 'skills-newsletter.doi-requested', `doi-${id}`)
 		}
+		await pool.query(
+			"UPDATE AI_Contact SET createdAt = '2026-11-28 08:00:00' WHERE id IN ('contact-1','contact-2','contact-3','contact-4')",
+		)
+		await pool.query(
+			"UPDATE AI_Contact SET optInAttribution = JSON_OBJECT('gclid', 'fixture-click') WHERE id IN ('contact-1','contact-2')",
+		)
 		const reads = vi.fn(async (contactId: string) => ({
 			contactId: contactId === 'contact-3' ? 'mismatched' : contactId,
 			kitSubscriberId: null,
@@ -335,7 +341,10 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			payloadSummary: { confirmedAtSource: 'provider' },
 		})
 		const retryAt = Date.parse(to) + 600_000
-		const refused = vi.fn(async () => ({ retryAt }))
+		const refused = vi.fn(async () => ({
+			unavailable: 'rate-limited' as const,
+			retryAt,
+		}))
 		await expect(
 			observeDrovrSignupConfirmations({ ...input, read: refused }),
 		).resolves.toMatchObject({
@@ -350,7 +359,22 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		expect(funnel.stages.signups.range).toBe(2)
 		expect(funnel.stages.events.range).toBe(2)
 		expect(funnel.stages.uniqueSignups.range).toBe(3)
-		expect(funnel.stages.uniqueLearners.range).toBe(3)
+		expect(funnel.stages.uniqueLearners).toEqual({ range: 2, total: 2 })
+		expect(funnel.stages.contacts).toEqual({ range: 2, total: 2 })
+		expect(funnel.dropOff).toMatchObject({
+			eventToUniqueLearner: { range: 0, total: 0 },
+			uniqueLearnerToContact: { range: 0, total: 0 },
+			eventToContact: { range: 0, total: 0 },
+		})
+		expect(funnel.attribution.range).toEqual({
+			captured: 1,
+			total: 2,
+			rate: 0.5,
+		})
+		expect(funnel.attribution.total).toEqual(funnel.attribution.range)
+		expect(funnel.confirmationCoverage.provisionalFrom).toBe(
+			'2026-11-23T00:00:00.000Z',
+		)
 		expect(funnel.stages.conversionEvents.range).toBe(4)
 		const status = await getLocalSignupConversionStatus(
 			{ startAt: new Date('2026-11-28T00:00:00Z'), endAt: new Date(to) },
@@ -398,11 +422,12 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			await import('@/lib/ads-course-metrics')
 		const old = await doi('old', '2026-10-28T13:00:00Z')
 		const recent = await doi('recent', '2026-10-29T00:00:00Z')
-		// Positive control: the real upload candidate reader sees attributed state.
+		// Positive control qualifies; the confirmation contact has a click but no subscribedAt.
 		await pool.query(
 			`
 			INSERT INTO AI_ContactState (id,contactId,lifecycle,primaryBucket,allBuckets,whySignals,whoSignals,confidence,rationale,reviewSignals,lastEventId,schemaVersion,optInAttribution)
-			VALUES ('state-control', ?, 'new', 'other-unclear', '[]','[]','[]',0,'[]','[]','intake-control',1,?)
+			VALUES ('state-control', ?, 'new', 'other-unclear', '[]','[]','[]',0,'[]','[]','intake-control',1,?),
+			('state-negative', ?, 'new', 'other-unclear', '[]','[]','[]',0,'[]','[]','intake-negative',1,?)
 		`,
 			[
 				recent,
@@ -410,6 +435,8 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 					gclid: 'example-click',
 					subscribedAt: '2026-10-29T00:00:00Z',
 				}),
+				old,
+				JSON.stringify({ gclid: 'negative-click' }),
 			],
 		)
 		const candidates = () =>
@@ -468,10 +495,130 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		expect(second.counts.read).toBe(3)
 		expect(second.cursor).toBeNull()
 		expect(new Set(read.mock.calls.map(([id]) => id)).size).toBe(53)
+		read.mockClear()
+		const third = await observeDrovrSignupConfirmations({
+			...input,
+			cursor: second.cursor,
+		})
+		expect(third.counts.read).toBe(2)
+		expect(read.mock.calls.map(([id]) => id).sort()).toEqual([
+			'contact-00',
+			'contact-01',
+		])
 		const [rows] = await pool.query(
 			"SELECT COUNT(*) AS count FROM AI_ContactEvent WHERE eventType = 'skills-newsletter.confirmed'",
 		)
 		expect(rows).toEqual([{ count: 51 }])
+	})
+
+	it('spends the next poll on fresh arrivals before resuming the sweep, skipping repeated and recorded requests', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const older = await doi('oldest', '2026-11-23T01:00:00Z')
+		const prior = await doi('prior', '2026-11-23T02:00:00Z')
+		const later = await doi('later', '2026-11-28T13:49:00Z')
+		const recorded = await doi('recorded', '2026-11-28T13:45:00Z')
+		await event(
+			{
+				id: 'later',
+				email: 'doi-later@example.test',
+				addedAt: '2026-11-23T01:30:00Z',
+			},
+			'skills-newsletter.doi-requested',
+			'doi-request:skills-newsletter:later-duplicate',
+		)
+		const input = { database, to: metricsTo, tier: 'recent' as const }
+		await observeDrovrSignupConfirmations({
+			...input,
+			read: async (id) =>
+				id === recorded
+					? confirmedListState(id)
+					: { ...confirmedListState(id), state: 'unconfirmed' },
+		})
+		const read = vi.fn(async (id: string) => ({
+			...confirmedListState(id),
+			state: 'unconfirmed' as const,
+		}))
+		await observeDrovrSignupConfirmations({
+			...input,
+			cursor: {
+				sweep: { after: { id: prior, requestedAt: '2026-11-23T01:59:59Z' } },
+			},
+			read,
+		})
+		expect(read.mock.calls.flat()).toEqual([later, older])
+	})
+
+	it('advances after the third refusal and resumes at the next newest row', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const older = await doi('older', '2026-11-27T01:00:00Z')
+		const newest = await doi('newest', '2026-11-27T02:00:00Z')
+		const retryAt = Date.parse(metricsTo) + 60_000
+		const read = vi.fn(async (id: string) =>
+			id === newest
+				? { unavailable: 'rate-limited' as const, retryAt }
+				: confirmedListState(id),
+		)
+		const input = { database, to: metricsTo, tier: 'recent' as const, read }
+		const first = await observeDrovrSignupConfirmations(input)
+		const second = await observeDrovrSignupConfirmations({
+			...input,
+			cursor: first.cursor,
+		})
+		const third = await observeDrovrSignupConfirmations({
+			...input,
+			cursor: second.cursor,
+		})
+		expect(third).toMatchObject({ retryAt, counts: { stalledSkipped: 1 } })
+		await observeDrovrSignupConfirmations({ ...input, cursor: third.cursor })
+		expect(read.mock.calls.flat()).toEqual([newest, newest, newest, older])
+	})
+
+	it('stops before a new read at the deadline and isolates throws and relevant stops', async () => {
+		const { observeDrovrSignupConfirmations } =
+			await import('./drovr-signup-confirmation-metrics.server')
+		const allowed = await doi('allowed', '2026-11-27T01:00:00Z')
+		const stopped = await doi('stopped', '2026-11-27T02:00:00Z')
+		const broken = await doi('broken', '2026-11-27T03:00:00Z')
+		let clock = 0
+		const stop = { createdAt: metricsTo, reason: 'unsubscribed' as const }
+		const read = vi.fn(async (id: string) => {
+			if (id === broken) {
+				clock += 90_000
+				throw new Error('fixture timeout')
+			}
+			return {
+				...confirmedListState(id),
+				stops: [
+					{
+						...stop,
+						scope: id === stopped ? 'value-path-skills-course' : 'unrelated',
+					},
+				],
+			}
+		})
+		const onSubjectError = vi.fn()
+		const input = {
+			database,
+			to: metricsTo,
+			tier: 'recent' as const,
+			read,
+			now: () => clock,
+			onSubjectError,
+		}
+		const first = await observeDrovrSignupConfirmations(input)
+		expect(read.mock.calls.flat()).toEqual([broken])
+		expect(onSubjectError).toHaveBeenCalledWith({
+			contactId: broken,
+			reason: 'list-state-read-failed',
+		})
+		const second = await observeDrovrSignupConfirmations({
+			...input,
+			cursor: first.cursor,
+		})
+		expect(second.counts.confirmed).toBe(1)
+		expect(read.mock.calls.flat()).toEqual([broken, stopped, allowed])
 	})
 
 	it('recovers a real duplicate insert and continues past a failed event and missing identity or contact', async () => {
@@ -537,10 +684,10 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			})
 			expect(lookup).toHaveBeenCalledWith(key)
 			expect(onSubjectError.mock.calls).toEqual([
-				[{ contactId: duplicate, reason: 'confirmation-already-recorded' }],
-				[{ contactId: broken, reason: 'event-write-failed' }],
-				[{ contactId: missingContact, reason: 'contact-missing' }],
 				[{ contactId: missingIdentity, reason: 'provider-identity-missing' }],
+				[{ contactId: missingContact, reason: 'contact-missing' }],
+				[{ contactId: broken, reason: 'event-write-failed' }],
+				[{ contactId: duplicate, reason: 'confirmation-already-recorded' }],
 			])
 			await expect(
 				repository.findContactEventBySemanticKey(key),

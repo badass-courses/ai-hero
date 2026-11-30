@@ -502,6 +502,7 @@ export class DrizzleCaptureMarketingRepository implements CaptureMarketingReposi
 	}
 
 	async redispatchContactEvent(record: ContactEventRecord) {
+		if (record.eventType === SKILLS_NEWSLETTER_CONFIRMED) return
 		await dispatchDrovrShadowFactAwaited({
 			kind: 'contact-event',
 			event: record,

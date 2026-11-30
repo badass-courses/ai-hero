@@ -11,7 +11,11 @@ export const DrovrListStateReply = z.object({
 		z.object({
 			formId: z.string(),
 			state: z.enum(['confirmed', 'unconfirmed']),
-			confirmedAt: z.string().datetime({ offset: true }).nullish().catch(undefined),
+			confirmedAt: z
+				.string()
+				.datetime({ offset: true })
+				.nullish()
+				.catch(undefined),
 		}),
 	),
 	stops: z.array(
@@ -28,35 +32,49 @@ export type DrovrListState = z.infer<typeof DrovrListStateReply>
 type ListStateIdentity = { contactId: string } | { kitSubscriberId: string }
 type ListStateConfig = { baseUrl: string; apiKey: string; fetch?: typeof fetch }
 
-/** Existing callers treat refusals, bad bodies and timeouts as unknown. */
+export type DrovrListStateUnavailable =
+	| 'unauthorized'
+	| 'not-found'
+	| 'rate-limited'
+	| 'other-4xx'
+	| '5xx'
+	| 'unexpected-status'
+	| 'invalid-body'
+	| 'contact-mismatch'
+	| 'timeout'
+	| 'transport'
+	| 'invalid-config-or-identity'
+export type DrovrListStateOutcome =
+	| DrovrListState
+	| { unavailable: DrovrListStateUnavailable; retryAt?: number }
+
 export async function readDrovrListState(
 	identity: ListStateIdentity,
 	config: ListStateConfig | undefined,
 ): Promise<DrovrListState | null> {
 	const result = await readDrovrListStateOutcome(identity, config)
-	return result && !('retryAt' in result) ? result : null
+	return 'unavailable' in result ? null : result
 }
 
-/** The batch reader also needs a refusal's deadline to stop issuing reads. */
 export async function readDrovrListStateOutcome(
 	identity: ListStateIdentity,
 	config: ListStateConfig | undefined,
-): Promise<DrovrListState | { retryAt: number } | null> {
-	if (!config) return null
+): Promise<DrovrListStateOutcome> {
 	const entries = Object.entries(identity)
 	if (
+		!config ||
 		entries.length !== 1 ||
 		!['contactId', 'kitSubscriberId'].includes(entries[0]![0]) ||
 		typeof entries[0]![1] !== 'string' ||
 		!entries[0]![1].trim()
 	)
-		return null
+		return { unavailable: 'invalid-config-or-identity' }
 	const query = new URLSearchParams(entries)
 	const controller = new AbortController()
 	let timer: ReturnType<typeof setTimeout> | undefined
 	try {
 		return await Promise.race([
-			(async () => {
+			(async (): Promise<DrovrListStateOutcome> => {
 				const response = await (config.fetch ?? fetch)(
 					`${config.baseUrl.replace(/\/$/, '')}/contact-list-state?${query}`,
 					{
@@ -71,33 +89,55 @@ export async function readDrovrListStateOutcome(
 				)
 				if (!response.ok) {
 					const now = Date.now()
-					const retryAfter = parseRetryAfterMs(response.headers.get('retry-after'), now)
+					const retryAfter = parseRetryAfterMs(
+						response.headers.get('retry-after'),
+						now,
+					)
+					const { status } = response
+					const unavailable =
+						status === 401
+							? 'unauthorized'
+							: status === 404
+								? 'not-found'
+								: status === 429
+									? 'rate-limited'
+									: status >= 500 && status < 600
+										? '5xx'
+										: status >= 400 && status < 500
+											? 'other-4xx'
+											: 'unexpected-status'
 					if (retryAfter !== undefined && Number.isFinite(retryAfter))
-						return { retryAt: now + retryAfter }
-					// Shed the rest of this batch even without a usable header.
-					if (response.status === 429 || response.status === 503)
-						return { retryAt: now + 15 * 60_000 }
-					return null
+						return {
+							unavailable,
+							retryAt: now + (retryAfter > 0 ? retryAfter : 60_000),
+						}
+					if (status === 429 || status === 503)
+						return { unavailable, retryAt: now + 15 * 60_000 }
+					return { unavailable }
 				}
-				const result = DrovrListStateReply.parse(await response.json())
+				const decoded = DrovrListStateReply.safeParse(
+					await response.json().catch(() => undefined),
+				)
+				if (!decoded.success) return { unavailable: 'invalid-body' }
+				const result = decoded.data
 				if ('contactId' in identity && result.contactId !== identity.contactId)
-					return null
+					return { unavailable: 'contact-mismatch' }
 				if (
 					'kitSubscriberId' in identity &&
 					result.kitSubscriberId !== identity.kitSubscriberId
 				)
-					return null
+					return { unavailable: 'contact-mismatch' }
 				return result
 			})(),
-			new Promise<null>((resolve) => {
+			new Promise<DrovrListStateOutcome>((resolve) => {
 				timer = setTimeout(() => {
+					resolve({ unavailable: 'timeout' })
 					controller.abort()
-					resolve(null)
 				}, 1500)
 			}),
 		])
 	} catch {
-		return null
+		return { unavailable: 'transport' }
 	} finally {
 		clearTimeout(timer)
 	}

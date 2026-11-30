@@ -71,6 +71,11 @@ export const drovrSignupConfirmationMetrics = inngest.createFunction(
 			if (receipt.cursor) await redis.set(cursorKey, receipt.cursor)
 			else await redis.del(cursorKey)
 			const { cursor: _cursor, ...summary } = receipt
+			if (receipt.counts?.confirmed === 0 && receipt.counts.unavailable > 0)
+				logger.error('subscriber_funnel.drovr_signup_metrics_zero_facts', {
+					tier,
+					...summary,
+				})
 			logger.info('subscriber_funnel.drovr_signup_metrics_observed', {
 				tier,
 				...summary,

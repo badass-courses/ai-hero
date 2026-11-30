@@ -7,7 +7,7 @@ import {
 } from '@/db/schema'
 import { prepareGoogleAdsSignupConversion } from '@/lib/google-ads-signup-conversion-upload'
 import type { OptInAttribution } from '@/lib/subscriber-marketing/opt-in-attribution'
-import { SKILLS_SIGNUP_CONVERSION_EVENTS } from '@/lib/subscriber-marketing/signup-conversion-events'
+import { skillsConfirmationCoverage, SKILLS_SIGNUP_CONVERSION_EVENTS } from '@/lib/subscriber-marketing/signup-conversion-events'
 import { and, count, countDistinct, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 
 type LedgerStatus = 'processing' | 'uploaded' | 'failed' | 'validated'
@@ -116,6 +116,7 @@ export async function getLocalSignupConversionStatus(options: {
 			realGclidContactIds,
 			ledgerRows,
 		}),
+		confirmationCoverage: skillsConfirmationCoverage(),
 		allSourceSignups: {
 			events: Number(allSource?.events ?? 0),
 			uniqueLearners: Number(allSource?.uniqueLearners ?? 0),

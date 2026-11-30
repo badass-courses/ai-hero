@@ -128,6 +128,15 @@ describe("the owner-assignment (birth) dispatch", () => {
   });
 });
 
+it("stores a confirmation fact without either dispatch, even on explicit redispatch", async () => {
+  const store = repository();
+  const fact = await store.createContactEvent(contactEventInput("skills-newsletter.confirmed"));
+  expect(fact.eventType).toBe("skills-newsletter.confirmed");
+  await store.redispatchContactEvent(fact);
+  expect(dispatch.awaited).not.toHaveBeenCalled();
+  expect(dispatch.safely).not.toHaveBeenCalled();
+});
+
 describe("a re-dispatch of a record a dead attempt left behind (row 194b)", () => {
   it("hands the stored record to the awaited drovr dispatch, unchanged", async () => {
     dispatch.awaited.mockResolvedValue(undefined);

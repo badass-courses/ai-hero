@@ -8,7 +8,7 @@ import {
 import { funnelMetricsWindow, type FunnelMetricsRange } from '@/lib/ads-metrics-window'
 import { excludeLearnerFlowCanary } from '@/lib/subscriber-marketing/learner-flow-canary-exclusion'
 import { readGoogleAdsConversionUploadConfig } from '@/lib/google-ads-conversion-upload'
-import { SKILLS_SIGNUP_CONVERSION_EVENTS } from '@/lib/subscriber-marketing/signup-conversion-events'
+import { skillsConfirmationCoverage, SKILLS_SIGNUP_CONVERSION_EVENTS } from '@/lib/subscriber-marketing/signup-conversion-events'
 import { and, count, countDistinct, eq, gte, inArray, sql } from 'drizzle-orm'
 
 export type AdsMetricsRange = 'today' | 'yesterday' | '7d' | '30d'
@@ -49,14 +49,15 @@ export async function getAdsCourseFunnelMetrics(options: {
 	const range = options.range ?? 'today'
 	const window = funnelMetricsWindow(range, now)
 	const { start, end } = window
+	const subscribed = eq(contactEvent.eventType, 'skills-newsletter.subscribed')
 	const signupWhere = and(
-		inArray(contactEvent.eventType, SKILLS_SIGNUP_CONVERSION_EVENTS),
+		subscribed,
 		excludeLearnerFlowCanary({ contactId: contactEvent.contactId }),
 	)
 	const hasSignup = inArray(
 		contact.id,
 		database.select({ contactId: contactEvent.contactId }).from(contactEvent)
-			.where(inArray(contactEvent.eventType, SKILLS_SIGNUP_CONVERSION_EVENTS)),
+			.where(subscribed),
 	)
 	const emailResourceId = sql<string>`JSON_UNQUOTE(JSON_EXTRACT(${sideEffectIntent.metadata}, '$.emailResourceId'))`
 	const emailIntentWhere = and(
@@ -79,16 +80,15 @@ export async function getAdsCourseFunnelMetrics(options: {
 		return { range: Number(rangeRow?.value ?? 0), total: Number(totalRow?.value ?? 0) }
 	}
 	const eventSource = { table: contactEvent, column: contactEvent.occurredAt }
-	const signups = await countRows(
-		and(eq(contactEvent.eventType, 'skills-newsletter.subscribed'), excludeLearnerFlowCanary({ contactId: contactEvent.contactId })),
-		eventSource,
+	const conversionWhere = and(
+		inArray(contactEvent.eventType, SKILLS_SIGNUP_CONVERSION_EVENTS),
+		excludeLearnerFlowCanary({ contactId: contactEvent.contactId }),
 	)
-	const conversionEvents = await countRows(signupWhere, eventSource)
-	const uniqueLearners = await countDistinctRows(signupWhere, {
-		table: contactEvent,
-		column: contactEvent.occurredAt,
-		identity: contactEvent.contactId,
-	})
+	const distinctSource = { ...eventSource, identity: contactEvent.contactId }
+	const signups = await countRows(signupWhere, eventSource)
+	const conversionEvents = await countRows(conversionWhere, eventSource)
+	const uniqueLearners = await countDistinctRows(signupWhere, distinctSource)
+	const uniqueSignups = await countDistinctRows(conversionWhere, distinctSource)
 	const contacts = await countRows(
 		and(
 			hasSignup,
@@ -149,7 +149,7 @@ export async function getAdsCourseFunnelMetrics(options: {
 	const rangeContacts = signupContacts.filter((row) => inWindow(row.createdAt, start, end))
 	const rangeConversions = conversions.filter((row) => inWindow(row.createdAt, start, end))
 	const attributedCount = (rows: typeof signupContacts) => rows.filter((row) => hasAttribution(row.attribution)).length
-	const stages = { signups, events: signups, uniqueSignups: uniqueLearners, conversionEvents, uniqueLearners, contacts, emailZeroPlanned: emailZero, emailZeroSent: sent, allEmailsSent: allSent, midPath, terminal }
+	const stages = { signups, events: signups, uniqueSignups, conversionEvents, uniqueLearners, contacts, emailZeroPlanned: emailZero, emailZeroSent: sent, allEmailsSent: allSent, midPath, terminal }
 	return {
 		generatedAt: now.toISOString(),
 		readOnly: true,
@@ -166,8 +166,8 @@ export async function getAdsCourseFunnelMetrics(options: {
 			events: 'alias of signups subscription event records',
 			uniqueSignups: 'distinct contacts with a subscription or DOI confirmation event',
 			conversionEvents: 'raw subscription and DOI confirmation event records',
-			uniqueLearners: 'alias of uniqueSignups',
-			contacts: 'contact records associated with a subscription or DOI confirmation, filtered by contact creation time',
+			uniqueLearners: 'distinct ContactEvent.contactId values with a subscription event',
+			contacts: 'contact records associated with a subscription, filtered by contact creation time',
 			emailZeroPlanned: 'side-effect intent records',
 			emailZeroSent: 'completed side-effect intent records',
 			allEmailsSent: 'completed side-effect intent records',
@@ -175,10 +175,11 @@ export async function getAdsCourseFunnelMetrics(options: {
 			terminal: 'completed side-effect intent records',
 		},
 		stages,
+		confirmationCoverage: skillsConfirmationCoverage(now),
 		dropOff: {
-			eventToUniqueLearner: { range: conversionEvents.range - uniqueLearners.range, total: conversionEvents.total - uniqueLearners.total },
+			eventToUniqueLearner: { range: signups.range - uniqueLearners.range, total: signups.total - uniqueLearners.total },
 			uniqueLearnerToContact: { range: uniqueLearners.range - contacts.range, total: uniqueLearners.total - contacts.total },
-			eventToContact: { range: conversionEvents.range - contacts.range, total: conversionEvents.total - contacts.total },
+			eventToContact: { range: signups.range - contacts.range, total: signups.total - contacts.total },
 			contactToEmailZero: { range: contacts.range - emailZero.range, total: contacts.total - emailZero.total },
 			emailZeroToSent: { range: emailZero.range - sent.range, total: emailZero.total - sent.total },
 		},
