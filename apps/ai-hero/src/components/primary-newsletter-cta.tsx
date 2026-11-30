@@ -98,9 +98,14 @@ export const PrimaryNewsletterCta: React.FC<
 	const router = useRouter()
 	const { subscriber } = useCtaGate()
 
-	const handleOnSuccess = (subscriber: Subscriber | undefined) => {
+	const handleOnSuccess = (
+		subscriber: Subscriber | undefined,
+		_email?: string,
+		inlineSurvey?: true,
+	) => {
 		if (subscriber) {
 			track(trackProps.event as string, trackProps.params)
+			if (inlineSurvey) return
 			const redirectUrl = redirectUrlBuilder(subscriber, '/confirm')
 			router.push(redirectUrl)
 		}
@@ -188,6 +193,7 @@ export const PrimaryNewsletterCta: React.FC<
 					) : (
 						<>
 							<SubscribeToConvertkitForm
+								inlineSurvey={!onSuccess}
 								onSuccess={onSuccess ? onSuccess : handleOnSuccess}
 								actionLabel={actionLabel}
 								formId={formId}

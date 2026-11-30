@@ -1,0 +1,113 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { GOAL_QUESTION_ID } from '@/lib/subscriber-marketing/survey-interest-facts'
+
+const mocks = vi.hoisted(() => ({
+	findContact: vi.fn(),
+	findAnswer: vi.fn(),
+	values: vi.fn(),
+	schedule: vi.fn(),
+}))
+vi.mock('@/db/client', () => ({
+	db: {
+		query: {
+			contact: { findFirst: mocks.findContact },
+			questionResponse: { findFirst: mocks.findAnswer },
+		},
+		insert: () => ({ values: mocks.values }),
+	},
+}))
+vi.mock('@/lib/subscriber-marketing/survey-interest-facts-live', () => ({
+	scheduleGoalInterestFact: mocks.schedule,
+}))
+vi.mock('@/server/logger', () => ({ log: { info: vi.fn() } }))
+
+import { saveSignupSurveyAnswer } from './answers.server'
+import { signupSurveyAnswerId, type SignupSurveyGrant } from './token'
+
+const grant: SignupSurveyGrant = {
+	contactId: 'local-contact',
+	source: 'drovr',
+	sessionId: 'session-1',
+	expiresAt: Date.now() + 60000,
+}
+
+describe('signup survey writes', () => {
+	beforeEach(() => {
+		vi.resetAllMocks()
+		mocks.findContact.mockResolvedValue({ email: 'reader@example.test' })
+	})
+
+	it('uses a stable per-session per-step primary key; concurrent writes keep the first answer', async () => {
+		const rows = new Map()
+		mocks.values.mockImplementation(async (row) => {
+			if (rows.has(row.id)) throw new Error('Duplicate entry')
+			rows.set(row.id, row)
+		})
+		mocks.findAnswer.mockImplementation(async () =>
+			rows.get(signupSurveyAnswerId(grant.sessionId, 1)),
+		)
+		const results = await Promise.all([
+			saveSignupSurveyAnswer(grant, {
+				action: 'answered',
+				step: 1,
+				role: 'team_workflows',
+			}),
+			saveSignupSurveyAnswer(grant, {
+				action: 'answered',
+				step: 1,
+				role: 'ai_fundamentals_judgment',
+			}),
+		])
+		expect(results).toEqual(['inserted', 'duplicate'])
+		expect(rows.size).toBe(1)
+		expect(mocks.schedule).toHaveBeenCalledTimes(2)
+		expect(mocks.schedule.mock.calls[0]).toEqual(mocks.schedule.mock.calls[1])
+		expect(mocks.schedule).toHaveBeenCalledWith(
+			expect.objectContaining({
+				questionId: GOAL_QUESTION_ID,
+				answer: 'team_workflows',
+				email: 'reader@example.test',
+			}),
+			expect.anything(),
+			{ signupSource: 'drovr' },
+		)
+		expect([...rows.values()][0]).toMatchObject({
+			respondentKey: 'contact:local-contact',
+			surveyId: 'signup-survey-inline',
+		})
+	})
+
+	it('keeps other, why now and unlock local, even if the write-in is a goal role literal', async () => {
+		await saveSignupSurveyAnswer(grant, {
+			action: 'answered',
+			step: 1,
+			role: 'other',
+			text: 'team_workflows',
+		})
+		await saveSignupSurveyAnswer(grant, {
+			action: 'answered',
+			step: 2,
+			text: 'Why now',
+		})
+		await saveSignupSurveyAnswer(grant, {
+			action: 'answered',
+			step: 3,
+			text: 'What it unlocks',
+		})
+		expect(mocks.schedule).not.toHaveBeenCalled()
+		expect(new Set(mocks.values.mock.calls.map(([row]) => row.id)).size).toBe(3)
+	})
+
+	it('does not write after the signed contact disappears', async () => {
+		mocks.findContact.mockResolvedValue(undefined)
+		await expect(
+			saveSignupSurveyAnswer(grant, {
+				action: 'answered',
+				step: 2,
+				text: 'synthetic',
+			}),
+		).resolves.toBe('missing-contact')
+		expect(mocks.values).not.toHaveBeenCalled()
+	})
+})

@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { SignupSurvey } from '@/components/cta/signup-survey'
 import { TYPE } from '@/components/landing/type'
 import { CheckCircle } from 'lucide-react'
 
@@ -33,7 +34,9 @@ export function ListNewsletterForm({
 		'joined' | 'confirmation-required' | null
 	>(null)
 	const [requiresIdentityForm, setRequiresIdentityForm] = React.useState(false)
+	const [surveyToken, setSurveyToken] = React.useState<string>()
 
+	if (surveyToken) return <SignupSurvey token={surveyToken} />
 	if (oneClickResult) {
 		return (
 			<p
@@ -58,7 +61,8 @@ export function ListNewsletterForm({
 					surface="list-closing"
 					label="Subscribe"
 					className="bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill-hover focus-visible:ring-ring inline-flex h-[50px] w-full cursor-pointer items-center justify-center rounded-[9px] text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-60 desk:h-11"
-					onSuccess={({ confirmationRequired }) => {
+					onSuccess={({ confirmationRequired, surveyToken }) => {
+						if (surveyToken) setSurveyToken(surveyToken)
 						setOneClickResult(
 							confirmationRequired ? 'confirmation-required' : 'joined',
 						)
@@ -70,6 +74,7 @@ export function ListNewsletterForm({
 					intent={{ kind: 'newsletter' }}
 					surface="list-closing"
 					actionLabel="Subscribe"
+					inlineSurvey
 					className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_input]:border-border [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-3 desk:grid-cols-2 [&_button]:col-span-full [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-4 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:hidden"
 				/>
 			)}

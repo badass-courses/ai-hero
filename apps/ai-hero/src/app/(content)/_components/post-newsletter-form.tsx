@@ -4,6 +4,7 @@ import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import { ConversionIntentButton } from '@/components/cta/conversion-intent-button'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
+import { SignupSurvey } from '@/components/cta/signup-survey'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder } from '@/convertkit'
 import { type Subscriber } from '@/schemas/subscriber'
@@ -50,13 +51,20 @@ export function PostNewsletterForm({
 		'joined' | 'confirmation-required' | null
 	>(null)
 	const [requiresIdentityForm, setRequiresIdentityForm] = React.useState(false)
+	const [surveyToken, setSurveyToken] = React.useState<string>()
 
-	const handleOnSuccess = (subscriber: Subscriber | undefined) => {
+	const handleOnSuccess = (
+		subscriber: Subscriber | undefined,
+		_email?: string,
+		inlineSurvey?: true,
+	) => {
 		if (!subscriber) return
 		track('subscribed', trackParams)
+		if (inlineSurvey) return
 		router.push(redirectUrlBuilder(subscriber, '/confirm'))
 	}
 
+	if (surveyToken) return <SignupSurvey token={surveyToken} />
 	if (oneClickResult) {
 		return (
 			<p
@@ -81,7 +89,8 @@ export function PostNewsletterForm({
 					surface="post-closing"
 					label="Subscribe"
 					className="bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill-hover focus-visible:ring-ring inline-flex h-[50px] w-full cursor-pointer items-center justify-center rounded-[9px] px-[18px] text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-60 desk:h-11 desk:w-auto desk:min-w-40"
-					onSuccess={({ confirmationRequired }) => {
+					onSuccess={({ confirmationRequired, surveyToken }) => {
+						if (surveyToken) setSurveyToken(surveyToken)
 						track('subscribed', { ...trackParams, method: 'one-click' })
 						setOneClickResult(
 							confirmationRequired ? 'confirmation-required' : 'joined',
@@ -94,6 +103,7 @@ export function PostNewsletterForm({
 					intent={{ kind: 'newsletter' }}
 					surface="post-closing"
 					actionLabel="Subscribe"
+					inlineSurvey
 					onSuccess={handleOnSuccess}
 					className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_input]:border-input [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-2.5 desk:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)_auto] [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:px-[18px] [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:min-w-0 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-3.5 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:hidden"
 				/>

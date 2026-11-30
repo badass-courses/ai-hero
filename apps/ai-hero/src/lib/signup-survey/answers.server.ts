@@ -1,0 +1,95 @@
+import { db } from '@/db/client'
+import { contact, questionResponse } from '@/db/schema'
+import { isMysqlDuplicateEntryError } from '@/lib/mysql-primary-key-retry'
+import { GOAL_QUESTION_ID } from '@/lib/subscriber-marketing/survey-interest-facts'
+import { scheduleGoalInterestFact } from '@/lib/subscriber-marketing/survey-interest-facts-live'
+import { log } from '@/server/logger'
+import { eq } from 'drizzle-orm'
+
+import { signupSurveyRole, type SignupSurveyAnswer } from './contract'
+import { signupSurveyAnswerId, type SignupSurveyGrant } from './token'
+
+const questionIds = {
+	1: 'signup-survey-problem',
+	2: 'signup-survey-why-now',
+	3: 'signup-survey-unlock',
+} as const
+
+export async function saveSignupSurveyAnswer(
+	grant: SignupSurveyGrant,
+	event: SignupSurveyAnswer,
+) {
+	const owner = await db.query.contact.findFirst({
+		where: eq(contact.id, grant.contactId),
+		columns: { email: true },
+	})
+	if (!owner) return 'missing-contact'
+
+	const id = signupSurveyAnswerId(grant.sessionId, event.step)
+	const questionId = questionIds[event.step]
+	const createdAt = new Date(Math.floor(Date.now() / 1000) * 1000)
+	const answer = 'text' in event ? event.text : event.role
+	const fields = event.step === 1 ? { answer, role: event.role } : { answer }
+	const respondentKey = `contact:${grant.contactId}`
+	const surveyId = 'signup-survey-inline'
+	let saved = { fields, createdAt }
+	let outcome: 'inserted' | 'duplicate' = 'inserted'
+
+	try {
+		await db.insert(questionResponse).values({
+			id,
+			surveyId,
+			questionId,
+			respondentKey,
+			surveySessionId: grant.sessionId,
+			fields,
+			createdAt,
+			updatedAt: createdAt,
+		})
+	} catch (error) {
+		if (!isMysqlDuplicateEntryError(error)) throw error
+		// Read the winner, not the retry's payload. The primary key serializes
+		// concurrent taps; an ambiguous HTTP failure can retry the fact enqueue.
+		const existing = await db.query.questionResponse.findFirst({
+			where: eq(questionResponse.id, id),
+			columns: {
+				surveyId: true,
+				respondentKey: true,
+				fields: true,
+				createdAt: true,
+			},
+		})
+		if (
+			existing?.surveyId !== surveyId ||
+			existing.respondentKey !== respondentKey ||
+			!existing.fields
+		)
+			throw error
+		const role = signupSurveyRole.safeParse(existing.fields.role)
+		if (event.step === 1 && role.success && existing.createdAt) {
+			saved = {
+				fields: { answer: role.data, role: role.data },
+				createdAt: existing.createdAt,
+			}
+		} else {
+			return 'duplicate'
+		}
+		outcome = 'duplicate'
+	}
+
+	const role = signupSurveyRole.safeParse(saved.fields.role)
+	if (event.step === 1 && role.success) {
+		scheduleGoalInterestFact(
+			{
+				id,
+				questionId: GOAL_QUESTION_ID,
+				answer: role.data,
+				createdAt: saved.createdAt,
+				email: owner.email,
+			},
+			log,
+			{ signupSource: grant.source },
+		)
+	}
+	return outcome
+}

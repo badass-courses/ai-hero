@@ -19,6 +19,11 @@ import {
 } from '@/lib/cta/interest-facts.server'
 import { createShortlinkAttribution } from '@/lib/shortlinks-query'
 import { recordSignupAttribution } from '@/lib/signup-attribution'
+import { SIGNUP_SURVEY_HEADER } from '@/lib/signup-survey/contract'
+import {
+	resolveSignupSurveyKitContact,
+	withSignupSurvey,
+} from '@/lib/signup-survey/offer.server'
 import { guardSubscribe } from '@/lib/subscribe-bot-defense.server'
 import {
 	pendingSubscribeResponse,
@@ -61,6 +66,7 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 	// Read the request body before passing to coursebuilder
 	const body = await req.json()
 	const email = body.email
+	const isSurveyEligible = interestFieldKeysOf(body.fields).length === 0
 	const rejection = await guardSubscribe(body, req.headers)
 	if (rejection) return rejection
 	if (waitlistOffKitEnabled()) return await offKitSignup(req, body)
@@ -382,6 +388,14 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 				error: error instanceof Error ? error.message : String(error),
 			})
 		}
+		if (isSurveyEligible) {
+			return await withSignupSurvey(req, response, () =>
+				resolveSignupSurveyKitContact({
+					...subscriber,
+					email_address: subscriberEmail,
+				}),
+			)
+		}
 	}
 
 	return response
@@ -404,7 +418,8 @@ async function returningUnsubscriberSignup(
 			: undefined
 	try {
 		const cookieStore = await cookies()
-		const result = await routeReturningUnsubscriberWithKit({
+		let contactId: string | undefined
+		const args = {
 			email,
 			name,
 			kitFormId,
@@ -412,13 +427,26 @@ async function returningUnsubscriberSignup(
 			optInAttribution: parseOptInAttributionCookie(
 				cookieStore.get('ft_attr')?.value,
 			),
-			entry: 'form',
-		})
+			entry: 'form' as const,
+		}
+		const result =
+			req.headers.get(SIGNUP_SURVEY_HEADER) === '1' &&
+			interestFieldKeysOf(body.fields).length === 0
+				? await routeReturningUnsubscriberWithKit(args, (id) => {
+						contactId = id
+					})
+				: await routeReturningUnsubscriberWithKit(args)
 		if (result.status === 'not-unsubscribed') return {}
 		// Consent lookup unreadable: carry on with the sign-up, but never untag.
 		if (result.status === 'lookup-failed') return { lookupFailed: true }
 		if (result.status === 'doi-requested') {
-			return { response: pendingSubscribeResponse({ email, name }) }
+			return {
+				response: await withSignupSurvey(
+					req,
+					pendingSubscribeResponse({ email, name }),
+					async () => (contactId ? { contactId, source: 'drovr' } : undefined),
+				),
+			}
 		}
 		if (result.status === 'blocked') {
 			return {
@@ -570,9 +598,10 @@ async function doiSignup(
 		typeof body.name === 'string' && body.name.trim()
 			? body.name.trim()
 			: undefined
+	let contactId: string | undefined
 	try {
 		const cookieStore = await cookies()
-		await requestDrovrDoiSignup({
+		const signup = await requestDrovrDoiSignup({
 			email,
 			name,
 			kitFormId,
@@ -582,6 +611,7 @@ async function doiSignup(
 			),
 			entry: 'form',
 		})
+		contactId = signup?.contactId
 		const shortlinkSlug = cookieStore.get('sl_ref')?.value
 		if (shortlinkSlug) {
 			createShortlinkAttribution({
@@ -606,7 +636,11 @@ async function doiSignup(
 		)
 	}
 	// Subscriber-shaped for the form, with no Kit id: nothing is in Kit yet.
-	return pendingSubscribeResponse({ email, name })
+	return await withSignupSurvey(
+		req,
+		pendingSubscribeResponse({ email, name }),
+		async () => (contactId ? { contactId, source: 'drovr' } : undefined),
+	)
 }
 
 export const POST = withSkill(subscribeWithAttribution)

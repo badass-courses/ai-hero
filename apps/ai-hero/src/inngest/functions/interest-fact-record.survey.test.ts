@@ -84,6 +84,38 @@ describe('interest-fact-record survey goal facts', () => {
 		)
 	})
 
+	it('retries a signup goal if the queued drovr contact has not landed yet', async () => {
+		const fetcher = vi.fn(async (url: string) =>
+			String(url).endsWith('/resolve_contacts')
+				? Response.json({
+						results: [{ index: 0, status: 'resolved', contactId: 'c-1' }],
+					})
+				: Response.json({ inserted: 1, duplicates: 0, conflicts: [] }),
+		)
+		fetcher.mockResolvedValueOnce(
+			Response.json({ results: [{ index: 0, status: 'not-found' }] }),
+		)
+		vi.stubGlobal('fetch', fetcher)
+		await expect(
+			withRetries({
+				event: {
+					data: { ...data, survey: { ...data.survey, waitForContact: true } },
+				},
+				step,
+			}),
+		).resolves.toEqual({ survey: 'recorded' })
+		expect(
+			fetcher.mock.calls.filter(([url]) =>
+				String(url).endsWith('/resolve_contacts'),
+			),
+		).toHaveLength(2)
+		expect(
+			fetcher.mock.calls.filter(([url]) =>
+				String(url).endsWith('/record_interest_facts'),
+			),
+		).toHaveLength(1)
+	})
+
 	it('is keyed per answer row so a repeat send is one run', () => {
 		expect((interestFactRecord as any).config.idempotency).toBe(
 			'event.data.email + ":" + event.data.fieldKey',

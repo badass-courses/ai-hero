@@ -125,6 +125,10 @@ vi.mock('@/server/with-skill', () => ({
 }))
 
 import { KitSubscribeError } from '@/coursebuilder/email-list-provider'
+import { SIGNUP_SURVEY_INLINE } from '@/flags/flag-definitions'
+import { getFlagKey } from '@/flags/flag-key'
+import { SIGNUP_SURVEY_COOKIE, SIGNUP_SURVEY_HEADER } from '@/lib/signup-survey/contract'
+import { readSignupSurveyToken } from '@/lib/signup-survey/token'
 import { contactEmailWriteValues } from '@/lib/subscriber-marketing/contact-email-equivalence'
 import { InMemorySubscriberMarketingRepository } from '@/lib/subscriber-marketing/dry-run'
 
@@ -661,7 +665,7 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 				fields: {},
 			}),
 		)
-	const signup = (email = 'reader@example.com', listId = 9376133) =>
+	const signup = (email = 'reader@example.com', listId = 9376133, offerSurvey = false) =>
 		POST(
 			new NextRequest(
 				'https://www.aihero.dev/api/coursebuilder/subscribe-to-list/convertkit',
@@ -670,6 +674,7 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 					headers: {
 						'content-type': 'application/json',
 						referer: 'https://www.aihero.dev/skills',
+						...(offerSurvey && { [SIGNUP_SURVEY_HEADER]: '1' }),
 					},
 					body: JSON.stringify({ email, name: 'Reader', listId }),
 				},
@@ -771,6 +776,22 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 			state: 'awaiting-confirmation',
 			fields: {},
 		})
+	})
+
+	it('offers a browser-bound token for the contact handed to drovr, only with the survey flag on', async () => {
+		drovrOn('9376133')
+		const off = await signup('reader@example.test', 9376133, true)
+		expect(off.status).toBe(200)
+		expect(off.headers.get(SIGNUP_SURVEY_HEADER)).toBeNull()
+		mocks.redisGet.mockImplementation(async (key: string) => key === getFlagKey(SIGNUP_SURVEY_INLINE))
+		try {
+			const on = await signup('reader@example.test', 9376133, true)
+			const proof = on.headers.get('set-cookie')?.split(';')[0]?.slice(SIGNUP_SURVEY_COOKIE.length + 1)
+			expect(await on.json()).toEqual(await off.json())
+			expect(readSignupSurveyToken({ secret: mocks.env.NEXTAUTH_SECRET, proof, token: on.headers.get(SIGNUP_SURVEY_HEADER) })).toMatchObject({ contactId: 'contact-doi-1', source: 'drovr' })
+		} finally {
+			mocks.redisGet.mockResolvedValue(false)
+		}
 	})
 
 	it('answers 502 when the drovr path fails, and never falls back to Kit', async () => {

@@ -1,3 +1,4 @@
+import { SIGNUP_SURVEY_HEADER } from '@/lib/signup-survey/contract'
 import { type Subscriber } from '@/schemas/subscriber'
 import axios from 'axios'
 import { useFormik } from 'formik'
@@ -13,15 +14,22 @@ export function useConvertkitForm({
 	onError,
 	validationSchema,
 	validateOnChange = false,
+	inlineSurvey = false,
 }: {
 	submitUrl?: string
 	formId?: number
-	onSuccess: (subscriber: Subscriber, email?: string) => void | Promise<void>
+	onSuccess: (
+		subscriber: Subscriber,
+		email?: string,
+		inlineSurvey?: true,
+	) => void | Promise<void>
 	onError: (error?: any) => void
 	fields?: any
 	validationSchema?: Yup.ObjectSchema<any>
 	validateOnChange?: boolean
+	inlineSurvey?: boolean
 }): {
+	surveyToken?: string
 	isSubmitting: boolean
 	status: string
 	handleChange: any
@@ -50,16 +58,29 @@ export function useConvertkitForm({
 			onSubmit: async ({ email, first_name }, { setStatus }) => {
 				try {
 					await prepareBotProtection()
-					const response = await axios.post(submitUrl, {
+					const data = {
 						email,
 						name: first_name,
 						...(formId > 0 ? { listId: formId } : {}),
 						fields,
-					})
+					}
+					const response = inlineSurvey
+						? await axios.post(submitUrl, data, {
+								headers: { [SIGNUP_SURVEY_HEADER]: '1' },
+							})
+						: await axios.post(submitUrl, data)
 					const subscriber: Subscriber = response.data
-					setStatus(subscriber ? 'success' : 'error')
+					const token: unknown = inlineSurvey
+						? response.headers?.[SIGNUP_SURVEY_HEADER]
+						: undefined
+					const surveyToken =
+						subscriber && typeof token === 'string' && token ? token : undefined
+					setStatus(
+						surveyToken ? { surveyToken } : subscriber ? 'success' : 'error',
+					)
 					try {
-						await onSuccess(subscriber, email)
+						if (surveyToken) await onSuccess(subscriber, email, true)
+						else await onSuccess(subscriber, email)
 					} catch (callbackError) {
 						// Kit already accepted the request. Preserve the successful form
 						// state even when navigation or analytics fails afterwards.
@@ -72,5 +93,15 @@ export function useConvertkitForm({
 			},
 		})
 
-	return { isSubmitting, status, handleChange, handleSubmit, errors, touched }
+	const surveyToken =
+		typeof status?.surveyToken === 'string' ? status.surveyToken : undefined
+	return {
+		isSubmitting,
+		status: surveyToken ? 'success' : status,
+		handleChange,
+		handleSubmit,
+		errors,
+		touched,
+		surveyToken,
+	}
 }

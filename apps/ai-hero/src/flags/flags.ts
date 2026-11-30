@@ -6,6 +6,7 @@ import {
 	FLAGS,
 	PURCHASE_EXIT_PROOF,
 	SHOW_TEAM_PRICING,
+	SIGNUP_SURVEY_INLINE,
 	SUBSCRIBE_BOT_SHADOW,
 	SUBSCRIBE_BOT_ENFORCE,
 } from './flag-definitions'
@@ -80,6 +81,14 @@ export const purchaseExitProofFlag = flag<boolean>({
 	options: FLAGS[PURCHASE_EXIT_PROOF].options,
 })
 
+export const signupSurveyInlineFlag = flag<boolean>({
+	key: getEnvKey(FLAGS[SIGNUP_SURVEY_INLINE].key),
+	adapter: redisAdapter(),
+	defaultValue: FLAGS[SIGNUP_SURVEY_INLINE].defaultValue[getEnvironment()],
+	identify,
+	options: FLAGS[SIGNUP_SURVEY_INLINE].options,
+})
+
 // Map of flag keys to their instances
 export const flagInstances = {
 	[COMMERCE_ENABLED]: commerceEnabled,
@@ -88,6 +97,7 @@ export const flagInstances = {
 	[SUBSCRIBE_BOT_SHADOW]: subscribeBotShadowFlag,
 	[SUBSCRIBE_BOT_ENFORCE]: subscribeBotEnforceFlag,
 	[PURCHASE_EXIT_PROOF]: purchaseExitProofFlag,
+	[SIGNUP_SURVEY_INLINE]: signupSurveyInlineFlag,
 } as const
 
 // Array of flags for precomputation
@@ -95,6 +105,7 @@ const NON_PRECOMPUTED = new Set([
 	subscribeBotShadowFlag,
 	subscribeBotEnforceFlag,
 	purchaseExitProofFlag,
+	signupSurveyInlineFlag,
 ])
 export const precomputeFlags = Object.values(flagInstances).filter(
 	(instance) => !NON_PRECOMPUTED.has(instance),

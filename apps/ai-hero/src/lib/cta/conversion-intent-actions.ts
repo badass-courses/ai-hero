@@ -5,6 +5,11 @@ import { env } from '@/env.mjs'
 import { setSubscriberCookie } from '@/lib/convertkit'
 import { kitMirrorWritesEnabled } from '@/lib/kit-mirror-writes'
 import { resolveEnrolmentIdentity } from '@/lib/enrolment-identity'
+import {
+	prepareSignupSurvey,
+	resolveSignupSurveyKitContact,
+} from '@/lib/signup-survey/offer.server'
+import { cookies } from 'next/headers'
 import { SubscriberSchema } from '@/schemas/subscriber'
 import { log } from '@/server/logger'
 
@@ -116,16 +121,31 @@ export async function completeKnownConversionIntent({
 			subscriberId: subscribed.id,
 		})
 
+		const survey =
+			intent.kind === 'newsletter' &&
+			updated?.email_address?.trim().toLowerCase() ===
+				identity.email.trim().toLowerCase()
+				? await offerKnownNewsletterSurvey(subscribed)
+				: {}
+
 		if (subscribed.state !== 'active') {
 			await reportVerifiedUnconfirmed({
 				identity,
 				subscriber: subscribed,
 				intentKey: contract.key,
 			})
-			return { success: true as const, confirmationRequired: true as const }
+			return {
+				success: true as const,
+				confirmationRequired: true as const,
+				...survey,
+			}
 		}
 
-		return { success: true as const, confirmationRequired: false as const }
+		return {
+			success: true as const,
+			confirmationRequired: false as const,
+			...survey,
+		}
 	} catch (error) {
 		await log.error('cta.intent.failed', {
 			intentKey: contract.key,
@@ -134,6 +154,24 @@ export async function completeKnownConversionIntent({
 			error: error instanceof Error ? error.message : String(error),
 		})
 		return { success: false as const, reason: 'request-failed' as const }
+	}
+}
+
+async function offerKnownNewsletterSurvey(
+	subscriber: ReturnType<typeof SubscriberSchema.parse>,
+): Promise<{ surveyToken?: string }> {
+	if (!subscriber.email_address) return {}
+	const email = subscriber.email_address
+	try {
+		const offer = await prepareSignupSurvey(() =>
+			resolveSignupSurveyKitContact({ ...subscriber, email_address: email }),
+		)
+		if (!offer) return {}
+		;(await cookies()).set(offer.cookie)
+		return { surveyToken: offer.token }
+	} catch {
+		// The signup already succeeded. The extra cookie is optional.
+		return {}
 	}
 }
 

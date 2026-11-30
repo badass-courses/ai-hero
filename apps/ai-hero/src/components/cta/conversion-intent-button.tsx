@@ -30,6 +30,7 @@ export function ConversionIntentButton({
 	 *  the button's error UI instead of becoming an unhandled rejection. */
 	onSuccess?: (result: {
 		confirmationRequired: boolean
+		surveyToken?: string
 	}) => void | Promise<void>
 	onNotIdentified?: () => void
 }) {
@@ -53,6 +54,9 @@ export function ConversionIntentButton({
 							if (result.success) {
 								await onSuccess?.({
 									confirmationRequired: result.confirmationRequired,
+									...('surveyToken' in result && result.surveyToken
+										? { surveyToken: result.surveyToken }
+										: {}),
 								})
 								return
 							}

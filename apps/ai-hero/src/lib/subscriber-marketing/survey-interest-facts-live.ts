@@ -155,8 +155,17 @@ export async function recordGoalInterestFact(args: {
  * logging failures all stay outside the survey's success result. No fallback
  * to an untracked promise.
  */
-export function scheduleGoalInterestFact(row: GoalAnswerSaved, logger: Logger) {
-	if (process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED !== 'true') return
+export function scheduleGoalInterestFact(
+	row: GoalAnswerSaved,
+	logger: Logger,
+	options?: { signupSource: 'kit' | 'drovr' },
+) {
+	// Inline signup has its own flag at issuance and at the save endpoint.
+	if (
+		!options &&
+		process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED !== 'true'
+	)
+		return
 	if (!goalInterestFact({ ...row, contactId: 'validation-only' })) return
 	if (!row.email) {
 		void logFailure(logger, row.id, 'missing-email')
@@ -179,6 +188,9 @@ export function scheduleGoalInterestFact(row: GoalAnswerSaved, logger: Logger) {
 							rowId: row.id,
 							questionId: row.questionId,
 							answer: row.answer,
+							...(options?.signupSource === 'drovr'
+								? { waitForContact: true as const }
+								: {}),
 						},
 					},
 				})

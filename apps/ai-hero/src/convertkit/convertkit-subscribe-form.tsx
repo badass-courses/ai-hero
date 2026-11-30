@@ -1,4 +1,5 @@
 import React from 'react'
+import { SignupSurvey } from '@/components/cta/signup-survey'
 import Spinner from '@/components/spinner'
 import { useConvertkitForm } from '@/hooks/use-convertkit-form'
 import { type Subscriber } from '@/schemas/subscriber'
@@ -18,7 +19,12 @@ export type SubscribeFormProps = {
 		children?: React.ReactNode
 	}>
 	onError?: (error?: any) => void
-	onSuccess?: (subscriber?: Subscriber, email?: string) => void | Promise<void>
+	onSuccess?: (
+		subscriber?: Subscriber,
+		email?: string,
+		inlineSurvey?: true,
+	) => void | Promise<void>
+	inlineSurvey?: boolean
 	formId?: number
 	subscribeApiURL?: string
 	id?: string
@@ -85,18 +91,30 @@ export const SubscribeToConvertkitForm: React.FC<
 	className,
 	validationSchema,
 	validateOnChange,
+	inlineSurvey,
 	...rest
 }) => {
-	const { isSubmitting, status, handleChange, handleSubmit, errors, touched } =
-		useConvertkitForm({
-			formId,
-			onSuccess,
-			onError,
-			fields,
-			submitUrl: subscribeApiURL,
-			validationSchema,
-			validateOnChange,
-		})
+	const {
+		isSubmitting,
+		status,
+		handleChange,
+		handleSubmit,
+		errors,
+		touched,
+		surveyToken,
+	} = useConvertkitForm({
+		formId,
+		onSuccess,
+		onError,
+		fields,
+		submitUrl: subscribeApiURL,
+		validationSchema,
+		validateOnChange,
+		inlineSurvey,
+	})
+
+	if (status === 'success' && surveyToken)
+		return <SignupSurvey token={surveyToken} />
 
 	return (
 		<form

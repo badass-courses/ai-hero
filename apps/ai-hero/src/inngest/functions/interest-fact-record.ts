@@ -140,7 +140,7 @@ export const interestFactRecord = inngest.createFunction(
 				})
 				const apiKey = drovrApiKeyForTenant('org-aihero')
 				if (!baseUrl || !apiKey) return 'not-configured' as const
-				return recordGoalInterestFact({
+				const result = await recordGoalInterestFact({
 					row: {
 						id: survey.rowId,
 						questionId: survey.questionId,
@@ -150,6 +150,11 @@ export const interestFactRecord = inngest.createFunction(
 					},
 					config: { baseUrl, apiKey },
 				})
+				// Q1 can land before the queued DOI signup creates the drovr contact.
+				if (result === 'unresolved' && survey.waitForContact) {
+					throw new Error('signup-survey-drovr-contact-not-ready')
+				}
+				return result
 			})
 			await step.run('log-survey-goal-fact', () =>
 				log.info('survey.interest_fact.recorded', {

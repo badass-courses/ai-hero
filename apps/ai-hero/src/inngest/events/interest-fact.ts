@@ -13,6 +13,11 @@ export type InterestFactRequested = {
 		via: 'one-click' | 'form' | 'backfill' | 'survey'
 		/** A saved survey goal answer, recorded as a survey fact instead of a
 		 * waitlist or interest join. `expressedAt` is the answer's createdAt. */
-		survey?: { rowId: string; questionId: string; answer: string }
+		survey?: {
+			rowId: string
+			questionId: string
+			answer: string
+			waitForContact?: true
+		}
 	}
 }
