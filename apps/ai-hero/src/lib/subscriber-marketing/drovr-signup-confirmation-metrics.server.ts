@@ -43,6 +43,7 @@ export const drovrConfirmationCursor = z.object({
 type Position = z.infer<typeof confirmationPositionSchema>
 type Lane = z.infer<typeof laneSchema>
 type Cursor = z.infer<typeof drovrConfirmationCursor>
+type Refusal = { httpStatus?: number; retryAt?: number }
 type Unavailable =
 	| DrovrListStateUnavailable
 	| 'list-state-read-failed'
@@ -65,7 +66,7 @@ export async function observeDrovrSignupConfirmations(args: {
 	maxReads?: number
 	deadline?: number
 	backfillBefore?: string
-	onPage?: (cursor: Cursor | null) => Promise<void>
+	onPage?: (cursor: Cursor | null, refusal?: Refusal) => Promise<void>
 	rechecks?: { position: Position; complete: () => Promise<void> }[]
 	onUnconfirmed?: (position: Position) => Promise<void>
 	read: (contactId: string) => Promise<DrovrListStateOutcome>
@@ -101,8 +102,7 @@ export async function observeDrovrSignupConfirmations(args: {
 		failed: 0,
 	}
 	const unavailableByReason: Partial<Record<Unavailable, number>> = {}
-	const control: { refusal: { httpStatus?: number; retryAt?: number } | null } =
-		{ refusal: null }
+	const control: { refusal: Refusal | null } = { refusal: null }
 	const warn = (contactId: string, reason: SubjectFailure) =>
 		args.onSubjectError?.({ contactId, reason })
 	const unavailable = (contactId: string, reason: Unavailable) => {
@@ -331,6 +331,8 @@ export async function observeDrovrSignupConfirmations(args: {
 		sweep || head
 			? { sweep: sweep ?? { after: null }, ...(head ? { head } : {}), window }
 			: null
+	const publishPage = () =>
+		args.onPage?.(checkpoint(), control.refusal ?? undefined)
 	// Ten of the recent reads prioritize new requests; the pinned sweep
 	// still reaches every row that was in the 30-day window at cycle start.
 	for (const { position, complete } of args.rechecks ?? []) {
@@ -356,7 +358,7 @@ export async function observeDrovrSignupConfirmations(args: {
 		// Restart this fast path at the newest row next poll unless we owe
 		// a globally refused read. The sweep owns coverage of the tail.
 		head = nextHead?.blocked ? nextHead : null
-		await args.onPage?.(checkpoint())
+		await publishPage()
 	}
 	if (!control.refusal) {
 		sweep = await scan(
@@ -375,7 +377,7 @@ export async function observeDrovrSignupConfirmations(args: {
 		if (daily && sweep) {
 			window.through = args.cursor?.window?.through ?? recentFrom.toISOString()
 		}
-		await args.onPage?.(checkpoint())
+		await publishPage()
 	}
 	return {
 		counts,

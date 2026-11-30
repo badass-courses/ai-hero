@@ -1,3 +1,4 @@
+import { getConfirmationRedis } from './drovr-confirmation-redis.server'
 import {
 	confirmationCoverage,
 	confirmationHold,
@@ -20,8 +21,7 @@ export async function readConfirmationCoverage(end: Date) {
 		})
 	let metadata: unknown[]
 	try {
-		const { redis } = await import('@/server/redis-client')
-		metadata = await redis.mget<unknown[]>(
+		metadata = await getConfirmationRedis().mget<unknown[]>(
 			DROVR_CONFIRMATION_COVERAGE_KEY,
 			DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
 			DROVR_CONFIRMATION_HOLD_KEY,

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import type { MySqlDatabase } from 'drizzle-orm/mysql-core'
@@ -399,6 +400,149 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 	})
 
 	const metricsTo = '2026-11-28T14:00:00Z'
+
+	it.skipIf(!process.env.AIH_DISPOSABLE_REDIS_TEST_SOCKET)(
+		'cron, native MySQL and native Redis recover a timed-out checkpoint without duplicate facts',
+		async () => {
+			const socket = process.env.AIH_DISPOSABLE_REDIS_TEST_SOCKET!
+			const {
+				DROVR_CONFIRMATION_COVERAGE_KEY,
+				DROVR_CONFIRMATION_HOLD_KEY,
+				DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
+				DROVR_CONFIRMATION_RECENT_CURSOR,
+				DROVR_CONFIRMATION_BACKFILL_CURSOR,
+				DROVR_CONFIRMATION_STREAK_KEY,
+				DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY,
+				DROVR_CONFIRMATION_RECHECK_KEY,
+				confirmationQuarterKey,
+				QUARTER_MS,
+			} = await import('./drovr-confirmation-poll-state')
+			const contactId = await doi('cron-redis-retry', '2026-11-28T13:30:00Z')
+			let now = Date.parse(metricsTo)
+			const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+			const cli = (args: string[], input?: string) =>
+				execFileSync(
+					'redis-cli',
+					['-s', socket, '-n', '4', '--json', ...args],
+					{ encoding: 'utf8', input, timeout: 600 },
+				)
+			const keys = [
+				DROVR_CONFIRMATION_COVERAGE_KEY,
+				DROVR_CONFIRMATION_HOLD_KEY,
+				DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
+				DROVR_CONFIRMATION_RECENT_CURSOR,
+				DROVR_CONFIRMATION_BACKFILL_CURSOR,
+				DROVR_CONFIRMATION_STREAK_KEY,
+				DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY,
+				DROVR_CONFIRMATION_RECHECK_KEY,
+				confirmationQuarterKey(now),
+				confirmationQuarterKey(now + 2 * QUARTER_MS),
+			]
+			cli(['DEL', ...keys])
+			const encode = (part: unknown): unknown =>
+				Array.isArray(part)
+					? part.map(encode)
+					: typeof part === 'string'
+						? Buffer.from(part).toString('base64')
+						: part
+			let failCheckpoint = true
+			let providerReads = 0
+			vi.stubEnv('AIH_DROVR_CONFIRMATION_METRICS_ENABLED', 'true')
+			vi.stubEnv('DROVR_API_BASE_URL', 'https://provider.fixture.test')
+			vi.stubEnv('DROVR_API_KEY_ORG_AIHERO', 'synthetic')
+			vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.fixture.test')
+			vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic')
+			vi.stubGlobal(
+				'fetch',
+				async (input: URL | string, init?: RequestInit) => {
+					const url = new URL(String(input))
+					if (url.hostname === 'provider.fixture.test') {
+						providerReads++
+						expect(url.searchParams.get('contactId')).toBe(contactId)
+						return Response.json(confirmedListState(contactId))
+					}
+					expect(url.hostname).toBe('redis.fixture.test')
+					const commands = JSON.parse(String(init?.body)) as
+						| string[]
+						| string[][]
+					const wrap = (result: unknown) => ({ result: encode(result) })
+					if (url.pathname === '/multi-exec') {
+						const batch = commands as string[][]
+						if (
+							failCheckpoint &&
+							batch.some(([, key]) => key === DROVR_CONFIRMATION_COVERAGE_KEY)
+						) {
+							failCheckpoint = false
+							return Response.json(
+								{ error: 'fixture checkpoint outage' },
+								{ status: 503 },
+							)
+						}
+						const lines = [
+							'MULTI',
+							...batch.map((command) =>
+								command.map((arg) => JSON.stringify(String(arg))).join(' '),
+							),
+							'EXEC',
+						].join('\n')
+						const replies = cli([], `${lines}\n`).trim().split('\n')
+						return Response.json(JSON.parse(replies.at(-1)!).map(wrap))
+					}
+					const run = (command: string[]) =>
+						wrap(JSON.parse(cli(command.map(String))))
+					return Response.json(
+						url.pathname === '/pipeline'
+							? (commands as string[][]).map(run)
+							: run(commands as string[]),
+					)
+				},
+			)
+			vi.doMock('@/inngest/inngest.server', () => ({
+				inngest: { createFunction: vi.fn() },
+			}))
+			try {
+				const { runDrovrSignupConfirmationMetrics } =
+					await import('@/inngest/functions/drovr-signup-confirmation-metrics')
+				const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+				const countFacts = async () => {
+					const [rows] = await pool.query(
+						"SELECT COUNT(*) AS count FROM AI_ContactEvent WHERE eventType = 'skills-newsletter.confirmed'",
+					)
+					return rows
+				}
+				await expect(
+					runDrovrSignupConfirmationMetrics(logger, database),
+				).resolves.toMatchObject({ status: 'redis-backoff' })
+				expect(providerReads).toBe(1)
+				expect(await countFacts()).toEqual([{ count: 1 }])
+				expect(
+					JSON.parse(cli(['GET', DROVR_CONFIRMATION_COVERAGE_KEY])),
+				).toBeNull()
+				expect(
+					JSON.parse(cli(['GET', DROVR_CONFIRMATION_HOLD_KEY])),
+				).not.toBeNull()
+				now += QUARTER_MS
+				await expect(
+					runDrovrSignupConfirmationMetrics(logger, database),
+				).resolves.toMatchObject({ status: 'backoff' })
+				now += QUARTER_MS
+				await expect(
+					runDrovrSignupConfirmationMetrics(logger, database),
+				).resolves.toMatchObject({ counts: { confirmed: 0, read: 0 } })
+				expect(providerReads).toBe(1)
+				expect(await countFacts()).toEqual([{ count: 1 }])
+				expect(
+					JSON.parse(cli(['GET', DROVR_CONFIRMATION_COVERAGE_KEY])),
+				).not.toBeNull()
+				expect(JSON.parse(cli(['GET', DROVR_CONFIRMATION_HOLD_KEY]))).toBeNull()
+			} finally {
+				clock.mockRestore()
+				vi.doUnmock('@/inngest/inngest.server')
+				cli(['DEL', ...keys])
+			}
+		},
+	)
+
 	async function doi(id: string, addedAt: string) {
 		const row = { id, email: `doi-${id}@example.test`, addedAt }
 		await captured(row, false)
@@ -714,9 +858,9 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 		})
 		expect(third.cursor).toEqual(first.cursor)
 		expect(onPage.mock.calls).toEqual([
-			[first.cursor],
-			[second.cursor],
-			[third.cursor],
+			[first.cursor, first.refusal],
+			[second.cursor, second.refusal],
+			[third.cursor, third.refusal],
 		])
 		expect(read.mock.calls.flat()).toEqual([newest, newest, newest])
 		const healthy = vi.fn(async (id: string) => confirmedListState(id))

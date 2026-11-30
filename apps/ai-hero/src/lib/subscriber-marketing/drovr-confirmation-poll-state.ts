@@ -7,6 +7,7 @@ export function drovrConfirmationMetricsEnabled() {
 const PREFIX = 'ai-hero:drovr-signup-confirmation-metrics'
 export const DROVR_CONFIRMATION_HOLD_KEY = `${PREFIX}:retry-at`
 export const DROVR_CONFIRMATION_STREAK_KEY = `${PREFIX}:zero-evidence-streak`
+export const DROVR_CONFIRMATION_UNAVAILABLE_STREAK_KEY = `${PREFIX}:unavailable-streak`
 export const DROVR_CONFIRMATION_COVERAGE_KEY = `${PREFIX}:coverage`
 export const DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY = `${PREFIX}:coverage:backfill`
 export const DROVR_CONFIRMATION_RECENT_CURSOR = `${PREFIX}:cursor:recent`
@@ -72,6 +73,24 @@ export function confirmationZeroEvidenceStreak(
 	return counts.read + (counts.unavailableBeforeRead ?? 0) > 0
 		? previous + 1
 		: previous
+}
+
+export function confirmationUnavailableStreak(
+	previous: number,
+	counts: {
+		read: number
+		confirmed: number
+		duplicates: number
+		unavailable: number
+		unavailableBeforeRead: number
+	},
+) {
+	if (counts.confirmed + counts.duplicates > 0) return 0
+	const attempted = counts.read + counts.unavailableBeforeRead
+	if (!attempted) return previous
+	// Missing identity is already included in unavailable. Healthy unconfirmed
+	// results dilute the ratio, so low-volume hours never page by themselves.
+	return counts.unavailable / attempted >= 0.8 ? previous + 1 : 0
 }
 
 export function describeConfirmationCoverage(args: {

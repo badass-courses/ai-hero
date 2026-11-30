@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
 	confirmationQuarterKey,
+	DROVR_CONFIRMATION_COVERAGE_KEY,
 	DROVR_CONFIRMATION_BACKFILL_CURSOR,
 	DROVR_CONFIRMATION_HOLD_KEY,
 	DROVR_CONFIRMATION_RECENT_CURSOR,
@@ -10,11 +11,12 @@ import {
 	QUARTER_MS,
 } from '@/lib/subscriber-marketing/drovr-confirmation-poll-state'
 
-const { createFunction, observe, redis } = vi.hoisted(() => ({
+const { createFunction, observe, redis, execTransaction } = vi.hoisted(() => ({
 	createFunction: vi.fn(
 		(_config: unknown, _triggers: unknown, handler: unknown) => handler,
 	),
 	observe: vi.fn(),
+	execTransaction: vi.fn(),
 	redis: {
 		get: vi.fn(),
 		mget: vi.fn(),
@@ -23,6 +25,7 @@ const { createFunction, observe, redis } = vi.hoisted(() => ({
 		eval: vi.fn(),
 		zadd: vi.fn(),
 		zrem: vi.fn(),
+		multi: vi.fn(),
 	},
 }))
 vi.mock('@/inngest/inngest.server', () => ({ inngest: { createFunction } }))
@@ -37,7 +40,9 @@ vi.mock(
 		observeDrovrSignupConfirmations: observe,
 	}),
 )
-vi.mock('@/server/redis-client', () => ({ redis }))
+vi.mock('@/lib/subscriber-marketing/drovr-confirmation-redis.server', () => ({
+	getConfirmationRedis: () => redis,
+}))
 
 const { drovrSignupConfirmationMetrics } =
 	await import('./drovr-signup-confirmation-metrics')
@@ -97,6 +102,24 @@ beforeEach(() => {
 		return 'OK'
 	})
 	redis.del.mockImplementation(async (key) => Number(data.delete(key)))
+	execTransaction.mockImplementation(async (operations: (() => unknown)[]) =>
+		Promise.all(operations.map((op) => op())),
+	)
+	redis.multi.mockImplementation(() => {
+		const operations: (() => unknown)[] = []
+		const txn = {
+			set: (key: string, value: unknown, options?: unknown) => {
+				operations.push(() => redis.set(key, value, options))
+				return txn
+			},
+			del: (key: string) => {
+				operations.push(() => redis.del(key))
+				return txn
+			},
+			exec: () => execTransaction(operations),
+		}
+		return txn
+	})
 })
 afterEach(() => {
 	data.clear()
@@ -129,7 +152,79 @@ it('alarms on every attempted poll from 3 onward, including missing identity wit
 			([, summary]) => summary.consecutiveZeroEvidencePolls,
 		),
 	).toEqual([3, 4])
-	expect(logger.warn).toHaveBeenCalledTimes(2)
+	expect(logger.warn).not.toHaveBeenCalled()
+})
+
+it('returns a shared backoff after Redis fails post-insert without advancing coverage or the cursor', async () => {
+	const cursor = {
+		sweep: {
+			after: { id: 'existing', requestedAt: '2026-11-28T08:00:00.000Z' },
+		},
+	}
+	const coverage = { completedThrough: '2026-11-28T09:00:00.000Z' }
+	data.set(DROVR_CONFIRMATION_RECENT_CURSOR, cursor)
+	data.set(DROVR_CONFIRMATION_COVERAGE_KEY, coverage)
+	const inserted = vi.fn()
+	observe.mockImplementationOnce(async ({ onPage }) => {
+		inserted()
+		await onPage(null)
+		return receipt({ read: 1, confirmed: 1 })
+	})
+	execTransaction.mockRejectedValueOnce(new Error('Redis unavailable'))
+	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+	const retryAt = now + 90_000 + QUARTER_MS
+	await expect(run(logger)).resolves.toEqual({
+		status: 'redis-backoff',
+		retryAt,
+	})
+	expect(inserted).toHaveBeenCalledOnce()
+	expect(data.get(DROVR_CONFIRMATION_RECENT_CURSOR)).toEqual(cursor)
+	expect(data.get(DROVR_CONFIRMATION_COVERAGE_KEY)).toEqual(coverage)
+	expect(data.get(DROVR_CONFIRMATION_HOLD_KEY)).toEqual({
+		retryAt,
+		failures: 1,
+	})
+	expect(logger.warn).toHaveBeenCalledWith(
+		'subscriber_funnel.drovr_signup_metrics_redis_backoff',
+		{ phase: 'save-page', retryAt },
+	)
+	now += QUARTER_MS
+	await expect(run()).resolves.toEqual({ status: 'backoff', retryAt })
+	expect(observe).toHaveBeenCalledTimes(1)
+	now += QUARTER_MS
+	await run()
+	expect(observe.mock.calls[1]?.[0].cursor).toEqual(cursor)
+})
+
+it('keeps the recovery hold if the blocked cursor and provider hold cannot commit together', async () => {
+	const cursor = {
+		sweep: {
+			after: null,
+			blocked: { id: 'refused', requestedAt: '2026-11-28T08:00:00.000Z' },
+		},
+	}
+	const refusal = { httpStatus: 429, retryAt: now + 60_000 }
+	observe.mockImplementationOnce(async ({ onPage }) => {
+		await onPage(cursor, refusal)
+		return receipt({ read: 1, unavailable: 1 }, refusal, { 'rate-limited': 1 })
+	})
+	execTransaction.mockRejectedValueOnce(new Error('cannot commit'))
+	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+	const retryAt = now + 90_000 + QUARTER_MS
+	await expect(run(logger)).resolves.toEqual({
+		status: 'redis-backoff',
+		retryAt,
+	})
+	expect(data.has(DROVR_CONFIRMATION_RECENT_CURSOR)).toBe(false)
+	expect(data.get(DROVR_CONFIRMATION_HOLD_KEY)).toEqual({
+		retryAt,
+		failures: 1,
+	})
+	expect(logger.warn).toHaveBeenCalledWith(
+		'subscriber_funnel.drovr_signup_metrics_redis_backoff',
+		{ phase: 'finish-poll', retryAt },
+	)
+	expect(observe).toHaveBeenCalledTimes(1)
 })
 
 it('persists a deduplicated 24-hour recheck, loads at most ten due, and removes on completion', async () => {
@@ -236,7 +331,7 @@ it.each([
 				| undefined
 			observe.mockImplementationOnce(async (input) => {
 				expect(input.cursor).toEqual(prior ? cursor : null)
-				await input.onPage(cursor)
+				await input.onPage(cursor, {})
 				return reason === 'event-write-failed'
 					? receipt({ read: 1, failed: 1 }, {})
 					: receipt({ read: 1, unavailable: 1 }, {}, { [reason]: 1 })
@@ -325,7 +420,10 @@ it.each([
 		observe.mockImplementationOnce(async ({ read, onPage }) => {
 			const outcome = await read('contact-a')
 			expect(outcome).toMatchObject({ unavailable: reason, httpStatus: status })
-			await onPage(cursor)
+			await onPage(cursor, {
+				httpStatus: outcome.httpStatus,
+				retryAt: outcome.retryAt,
+			})
 			return receipt(
 				{ read: 1, unavailable: 1 },
 				{ httpStatus: outcome.httpStatus, retryAt: outcome.retryAt },
@@ -368,23 +466,22 @@ it('increases the shared hold after a second HTTP failure without a provider dea
 	})
 })
 
-it('alarms on the third consecutive read-bearing zero-evidence poll even with no unavailable reads', async () => {
+it('warns on a quiet night of healthy reads without error-level alarms', async () => {
 	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 	observe.mockResolvedValue(receipt({ read: 1 }))
-	for (let i = 0; i < 3; i++) {
+	for (let i = 0; i < 32; i++) {
 		await run(logger)
 		now += QUARTER_MS
 	}
-	expect(logger.warn).toHaveBeenCalledTimes(2)
-	expect(logger.error.mock.calls).toEqual([
-		[
-			'subscriber_funnel.drovr_signup_metrics_zero_evidence',
-			expect.objectContaining({
-				consecutiveZeroEvidencePolls: 3,
-				counts: expect.objectContaining({ read: 2, unavailable: 0 }),
-			}),
-		],
-	])
+	expect(logger.warn).toHaveBeenCalledTimes(30)
+	expect(logger.warn).toHaveBeenLastCalledWith(
+		'subscriber_funnel.drovr_signup_metrics_zero_facts',
+		expect.objectContaining({
+			consecutiveZeroEvidencePolls: 32,
+			consecutiveUnavailablePolls: 0,
+		}),
+	)
+	expect(logger.error).not.toHaveBeenCalled()
 	observe.mockResolvedValue(receipt({ read: 1, duplicates: 1 }))
 	await run(logger)
 	expect(data.get(DROVR_CONFIRMATION_STREAK_KEY)).toBe(0)
@@ -429,9 +526,10 @@ it('round-trips cursor and backoff with the production Redis.fromEnv client defa
 			return Response.json(batched ? commands.map(command) : command(commands))
 		}),
 	)
-	const { redis: client } = await vi.importActual<
-		typeof import('@/server/redis-client')
-	>('@/server/redis-client')
+	const { getConfirmationRedis } = await vi.importActual<
+		typeof import('@/lib/subscriber-marketing/drovr-confirmation-redis.server')
+	>('@/lib/subscriber-marketing/drovr-confirmation-redis.server')
+	const client = getConfirmationRedis()
 	const cursor = {
 		sweep: { after: { id: 'ce-1', requestedAt: '2026-11-29T08:00:00.000Z' } },
 		head: { after: null },
