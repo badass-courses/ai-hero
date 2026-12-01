@@ -3,11 +3,15 @@ import { entitlements, entitlementTypes } from '@/db/schema'
 import { inngest } from '@/inngest/inngest.server'
 import { EARLY_ACCESS_REVOKE_EVENT } from '@/inngest/events/early-access'
 import { DISCORD_LEGEND_ROLE_ID } from '@/lib/discord-legend'
+import {
+	findLiveDiscordRoleEntitlements,
+	getDiscordRoleEntitlementTypeIds,
+} from '@/lib/discord-role-entitlement-queries'
 import { removeDiscordRole } from '@/lib/discord-utils'
 import { EntitlementSourceType } from '@/lib/entitlement-source-type'
 import { revokeLegendIfBelowThreshold } from '@/lib/revoke-legend-discord-role'
 import { log } from '@/server/logger'
-import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 
 import { PURCHASE_STATUS_UPDATED_EVENT } from '@coursebuilder/core/events/commerce'
 
@@ -151,34 +155,8 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 			'get live discord role entitlements for user',
 			async () => {
 				if (discordRoleEntitlements.length === 0) return []
-				// Every Discord role type, not just the refunded entitlement's own:
-				// the same role can be granted under either type. The role id
-				// decides, and any source type counts.
-				const roleTypes = await db.query.entitlementTypes.findMany({
-					where: inArray(entitlementTypes.name, [
-						'cohort_discord_role',
-						'workshop_discord_role',
-					]),
-				})
-				const roleTypeIds = roleTypes.map((t) => t.id)
-				if (roleTypeIds.length === 0) return []
-				const rows = await db.query.entitlements.findMany({
-					where: and(
-						eq(entitlements.userId, user.id),
-						inArray(entitlements.entitlementType, roleTypeIds),
-						isNull(entitlements.deletedAt),
-						or(
-							isNull(entitlements.expiresAt),
-							gt(entitlements.expiresAt, sql`CURRENT_TIMESTAMP`),
-						),
-					),
-				})
-				return rows.map((row) => ({
-					id: row.id,
-					sourceType: row.sourceType,
-					sourceId: row.sourceId,
-					metadata: row.metadata as { discordRoleId?: unknown } | null,
-				}))
+				const roleTypeIds = await getDiscordRoleEntitlementTypeIds()
+				return findLiveDiscordRoleEntitlements({ userId: user.id, roleTypeIds })
 			},
 		)
 

@@ -22,7 +22,14 @@ const fake = vi.hoisted(() => ({
 	duplicateRow: undefined as Record<string, unknown> | undefined,
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	send: vi.fn(async () => ({ ids: [] })),
-	removeDiscordRole: vi.fn(async () => ({ success: true })),
+	getDiscordAccount: vi.fn(
+		async (
+			_userId: string,
+		): Promise<{ providerAccountId: string } | undefined> => ({
+			providerAccountId: 'discord-user-test',
+		}),
+	),
+	removeDiscordRole: vi.fn(async () => ({ success: true, status: 'success' })),
 	// The ContactEvent log behind DrizzleCaptureMarketingRepository.
 	marketing: undefined as unknown,
 	marketingFailure: undefined as unknown,
@@ -33,10 +40,13 @@ function matches(row: Record<string, unknown>, predicate?: SQL) {
 	const { sql, params } = dialect.sqlToQuery(predicate)
 	let parameter = 0
 	return [
-		...sql.matchAll(/`[^`]+`\.`([^`]+)` (= \?|is null|in \([?, ]+\))/g),
+		...sql.matchAll(
+			/`[^`]+`\.`([^`]+)` (= \?|is not null|is null|in \([?, ]+\))/g,
+		),
 	].every((match) => {
 		const key = match[1]!
 		if (match[2] === 'is null') return row[key] == null
+		if (match[2] === 'is not null') return row[key] != null
 		if (match[2]!.startsWith('in ')) {
 			const size = [...match[2]!.matchAll(/\?/g)].length
 			const values = params.slice(parameter, parameter + size)
@@ -139,7 +149,11 @@ vi.mock('@/db', () => ({
 				findFirst: async ({ where }: { where: SQL }) =>
 					rows(organizationMemberships).find((row) => matches(row, where)),
 			},
-			entitlementTypes: { findFirst: async () => undefined },
+			entitlementTypes: {
+				findFirst: async () => undefined,
+				findMany: async ({ where }: { where: SQL }) =>
+					rows(entitlementTypes).filter((row) => matches(row, where)),
+			},
 			users: {
 				findMany: async ({ where }: { where: SQL }) =>
 					rows(users).filter((row) => matches(row, where)),
@@ -179,6 +193,9 @@ vi.mock('@/db', () => ({
 vi.mock('@/server/logger', () => ({ log: fake.log }))
 vi.mock('@/inngest/inngest.server', () => ({
 	inngest: { createFunction: fake.createFunction, send: fake.send },
+}))
+vi.mock('@/lib/discord-query', () => ({
+	getDiscordAccount: fake.getDiscordAccount,
 }))
 vi.mock('@/lib/discord-utils', () => ({
 	removeDiscordRole: fake.removeDiscordRole,
@@ -608,6 +625,90 @@ describe('included product fulfillment policy', () => {
 		await expect(grantIncludedProductEntitlements(context)).rejects.toThrow(
 			'seat origin',
 		)
+	})
+})
+
+describe('bulk refund Discord for redeemed seats', () => {
+	const cohortTypeId = 'type-for-cohort-roles'
+	const workshopTypeId = 'type-for-workshop-roles'
+
+	function teamRefund() {
+		seat()
+		seed(
+			entitlementTypes,
+			{ id: cohortTypeId, name: 'cohort_discord_role' },
+			{ id: workshopTypeId, name: 'workshop_discord_role' },
+		)
+		seed(
+			entitlements,
+			{
+				id: 'seat-cohort-role',
+				userId: context.userId,
+				sourceId: context.purchaseId,
+				sourceType: 'PURCHASE',
+				entitlementType: cohortTypeId,
+				metadata: { discordRoleId: 'cohort-role-test' },
+			},
+			{
+				id: 'seat-workshop-role',
+				userId: context.userId,
+				sourceId: context.purchaseId,
+				sourceType: 'PURCHASE',
+				entitlementType: workshopTypeId,
+				metadata: { discordRoleId: 'workshop-role-test' },
+			},
+		)
+		const parent = rows(purchases)[1]!
+		parent.status = 'Refunded'
+		return refundBulkPurchaseEntitlements(parent)
+	}
+
+	it('removes both Discord role types for a redeemed seat even when cleanup already retired its row', async () => {
+		seed(entitlements, {
+			id: 'retired-role',
+			userId: context.userId,
+			sourceId: context.purchaseId,
+			sourceType: 'PURCHASE',
+			entitlementType: workshopTypeId,
+			metadata: { discordRoleId: 'workshop-role-test' },
+			deletedAt: new Date(),
+		})
+
+		expect(await teamRefund()).toMatchObject({
+			success: true,
+			totalPurchasesRefunded: 2,
+		})
+		expect(fake.removeDiscordRole.mock.calls).toEqual([
+			[context.userId, 'workshop-role-test'],
+			[context.userId, 'cohort-role-test'],
+		])
+		expect(active()).toEqual([])
+	})
+
+	it('preserves a live grant from another purchase even under a different Discord role type', async () => {
+		seed(entitlements, {
+			id: 'other-entitlement',
+			userId: context.userId,
+			sourceId: 'other-purchase',
+			sourceType: 'PURCHASE',
+			entitlementType: workshopTypeId,
+			metadata: { discordRoleId: 'cohort-role-test' },
+		})
+
+		expect(await teamRefund()).toMatchObject({ success: true })
+		expect(fake.removeDiscordRole.mock.calls).toEqual([
+			[context.userId, 'workshop-role-test'],
+		])
+		expect(active().map((row) => row.id)).toEqual(['other-entitlement'])
+	})
+
+	it('checks Discord linkage and makes no Discord role call for an unlinked seat holder', async () => {
+		fake.getDiscordAccount.mockResolvedValueOnce(undefined)
+
+		expect(await teamRefund()).toMatchObject({ success: true })
+		expect(fake.getDiscordAccount).toHaveBeenCalledWith(context.userId)
+		expect(fake.removeDiscordRole).not.toHaveBeenCalled()
+		expect(active()).toEqual([])
 	})
 })
 
