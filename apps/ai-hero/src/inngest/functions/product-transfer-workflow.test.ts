@@ -273,17 +273,6 @@ vi.mock('drizzle-orm', () => ({
 }))
 vi.mock('@/lib/legend-cohort-count', () => ({
 	countActiveDistinctCohortPurchasesForUser: mocks.countCohorts,
-	getLegendCohortCountsAfterPurchaseLoss: async ({
-		userId,
-		productId,
-	}: {
-		userId: string
-		productId: string
-	}) => {
-		expect(productId).toBe(PRODUCT_ID)
-		const after = await mocks.countCohorts(userId)
-		return { before: after + 1, after }
-	},
 	LEGEND_COHORT_THRESHOLD: 3,
 }))
 

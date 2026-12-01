@@ -3,6 +3,8 @@ import type { SQL } from 'drizzle-orm'
 import { MySqlDialect } from 'drizzle-orm/mysql-core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+type CohortCountSelection = { count: SQL; productStillCounted?: SQL }
+
 const f = vi.hoisted(() => ({
 	findEntitlements: vi.fn(),
 	countCohortPurchases: vi.fn(),
@@ -30,7 +32,7 @@ vi.mock('@/db', () => ({
 			},
 			entitlements: { findMany: f.findEntitlements },
 		},
-		select: (fields: { count: SQL; productStillCounted?: SQL }) => ({
+		select: (fields: CohortCountSelection) => ({
 			from: () => ({
 				innerJoin: () => ({
 					where: (where: SQL) => f.countCohortPurchases(where, fields),
@@ -75,7 +77,10 @@ type TestEntitlement = {
 	sourceId: string
 	sourceType: string
 	entitlementType: string
-	metadata: { discordRoleId: string }
+	metadata: {
+		discordRoleId: string
+		legendHold?: { kind: 'grandfathered'; ruling: string }
+	}
 	deletedAt: Date | null
 	expiresAt?: Date
 }
@@ -101,7 +106,15 @@ function run({
 	status = 'Refunded',
 	productType = 'cohort',
 	persistedStatus = status,
-}: { status?: string; productType?: string; persistedStatus?: string } = {}) {
+	lostProductId = productId,
+	memo = new Map<string, unknown>(),
+}: {
+	status?: string
+	productType?: string
+	persistedStatus?: string
+	lostProductId?: string
+	memo?: Map<string, unknown>
+} = {}) {
 	const removalSteps = new Set<string>()
 	const input = {
 		event: {
@@ -115,18 +128,21 @@ function run({
 						throw new Error(`Duplicate Discord step: ${name}`)
 					removalSteps.add(name)
 				}
-				return fn()
+				if (memo.has(name)) return memo.get(name)
+				const result = await fn()
+				memo.set(name, result)
+				return result
 			},
 		},
 		db: {
 			getPurchaseForStripeCharge: async () => ({
 				id: purchaseId,
 				userId,
-				productId,
+				productId: lostProductId,
 				status: persistedStatus,
 			}),
 			getUserById: async () => ({ id: userId }),
-			getProduct: async () => ({ id: productId, type: productType }),
+			getProduct: async () => ({ id: lostProductId, type: productType }),
 		},
 	}
 	// The Inngest mock exposes the handler so tests can run its steps inline.
@@ -235,6 +251,61 @@ describe('remove-purchase-role-discord', () => {
 		])
 	})
 
+	it('attempts every role before retrying and does not retire failed grants early', async () => {
+		const first = entitlement()
+		const duplicate = entitlement({ id: 'duplicate' })
+		const other = entitlement({
+			id: 'other',
+			metadata: { discordRoleId: 'other-role' },
+		})
+		rows.push(first, duplicate, other)
+		f.removeRole.mockResolvedValueOnce({
+			status: 'error',
+			reason: 'rate limited',
+		})
+		const memo = new Map<string, unknown>()
+
+		await expect(run({ memo })).rejects.toBeInstanceOf(AggregateError)
+		expect(f.removeRole.mock.calls).toEqual([
+			[userId, roleId],
+			[userId, 'other-role'],
+		])
+		expect(first.deletedAt).toBeNull()
+		expect(duplicate.deletedAt).toBeNull()
+		expect(other.deletedAt).toBeInstanceOf(Date)
+
+		await expect(run({ memo })).resolves.toMatchObject({ rolesRemoved: 2 })
+		expect(f.removeRole.mock.calls).toEqual([
+			[userId, roleId],
+			[userId, 'other-role'],
+			[userId, roleId],
+			[userId, 'other-role'],
+		])
+		expect(first.deletedAt).toBeInstanceOf(Date)
+		expect(duplicate.deletedAt).toBeInstanceOf(Date)
+	})
+
+	it('preserves a new live grant that arrived between a Discord failure and retry', async () => {
+		const refunded = entitlement()
+		rows.push(refunded)
+		f.removeRole.mockResolvedValueOnce({
+			status: 'error',
+			reason: 'rate limited',
+		})
+		const memo = new Map<string, unknown>()
+		await expect(run({ memo })).rejects.toBeInstanceOf(AggregateError)
+
+		const newGrant = entitlement({
+			id: 'new-grant',
+			sourceId: 'other-purchase',
+		})
+		rows.push(newGrant)
+		await expect(run({ memo })).resolves.toMatchObject({ rolesRemoved: 0 })
+		expect(f.removeRole.mock.calls).toEqual([[userId, roleId]])
+		expect(refunded.deletedAt).toBeInstanceOf(Date)
+		expect(newGrant.deletedAt).toBeNull()
+	})
+
 	it('ignores an expired MANUAL grant when deciding whether to keep a role', async () => {
 		const expired = entitlement({
 			id: 'expired',
@@ -294,7 +365,7 @@ function legend(overrides: Partial<TestEntitlement> = {}) {
 
 function cohortPurchases(...purchases: [productId: string, status: string][]) {
 	f.countCohortPurchases.mockImplementation(
-		async (where: SQL, fields: { count: SQL; productStillCounted?: SQL }) => {
+		async (where: SQL, fields: CohortCountSelection) => {
 			const { params } = dialect.sqlToQuery(where)
 			expect(params).toEqual([userId, 'Valid', 'Restricted', 'cohort'])
 			expect(dialect.sqlToQuery(fields.count).sql).toContain('count(distinct ')
@@ -303,16 +374,15 @@ function cohortPurchases(...purchases: [productId: string, status: string][]) {
 					.filter(([, status]) => params.includes(status))
 					.map(([id]) => id),
 			)
-			const lostProduct =
+			// Project the old before-count column only when running against the review base.
+			const oldProduct =
 				fields.productStillCounted &&
 				dialect.sqlToQuery(fields.productStillCounted).params[0]
 			return [
 				{
 					count: active.size,
 					productStillCounted:
-						lostProduct !== undefined && active.has(String(lostProduct))
-							? 1
-							: 0,
+						typeof oldProduct === 'string' && active.has(oldProduct) ? 1 : 0,
 				},
 			]
 		},
@@ -347,15 +417,65 @@ describe('Legend after a purchase status change', () => {
 		},
 	)
 
-	it('keeps grandfathered Legend when a refund drops the count from 2 to 1', async () => {
-		const row = legend()
-		rows.push(row)
-		cohortPurchases(['cohort-a', 'Valid'], [productId, 'Refunded'])
+	it.each([productId, 'second-loss'])(
+		'revokes once when both cohort losses are already persisted and %s runs first',
+		async (first) => {
+			const row = legend()
+			rows.push(row)
+			cohortPurchases(
+				['remaining', 'Valid'],
+				[productId, 'Refunded'],
+				['second-loss', 'Refunded'],
+			)
 
+			await run({ lostProductId: first })
+			await run({
+				lostProductId: first === productId ? 'second-loss' : productId,
+			})
+
+			expect(f.removeRole.mock.calls).toEqual([
+				[userId, DISCORD_LEGEND_ROLE_ID],
+			])
+			expect(row.deletedAt).toBeInstanceOf(Date)
+		},
+	)
+
+	it('keeps grandfathered Legend at two cohorts on a replayed refund', async () => {
+		const row = legend({
+			metadata: {
+				discordRoleId: DISCORD_LEGEND_ROLE_ID,
+				legendHold: { kind: 'grandfathered', ruling: 'test-grandfather' },
+			},
+		})
+		rows.push(row)
+		cohortPurchases(
+			['cohort-a', 'Valid'],
+			['cohort-b', 'Valid'],
+			[productId, 'Refunded'],
+		)
+
+		await run()
 		await run()
 
 		expect(f.removeRole).not.toHaveBeenCalled()
 		expect(row.deletedAt).toBeNull()
+	})
+
+	it('revokes an unheld Legend at two distinct cohorts even when both purchases of one cohort remain', async () => {
+		const row = legend()
+		rows.push(row)
+		cohortPurchases(
+			['cohort-a', 'Valid'],
+			[productId, 'Valid'],
+			[productId, 'Restricted'],
+			[productId, 'Refunded'],
+		)
+
+		await run()
+		await run()
+
+		expect(f.removeRole.mock.calls).toEqual([[userId, DISCORD_LEGEND_ROLE_ID]])
+		expect(row.deletedAt).toBeInstanceOf(Date)
 	})
 
 	it('keeps Legend when a duplicate cohort purchase is refunded and the count stays at 3', async () => {
@@ -364,26 +484,6 @@ describe('Legend after a purchase status change', () => {
 		cohortPurchases(
 			['cohort-a', 'Valid'],
 			['cohort-b', 'Restricted'],
-			[productId, 'Valid'],
-			[productId, 'Refunded'],
-		)
-
-		await run()
-
-		const fields = f.countCohortPurchases.mock.calls[0]?.[1]
-		expect(fields.productStillCounted).toBeDefined()
-		expect(dialect.sqlToQuery(fields.productStillCounted).params).toEqual([
-			productId,
-		])
-		expect(f.removeRole).not.toHaveBeenCalled()
-		expect(row.deletedAt).toBeNull()
-	})
-
-	it('does not count a retained purchase of the same cohort twice for a grandfathered holder', async () => {
-		const row = legend()
-		rows.push(row)
-		cohortPurchases(
-			['cohort-a', 'Valid'],
 			[productId, 'Valid'],
 			[productId, 'Refunded'],
 		)

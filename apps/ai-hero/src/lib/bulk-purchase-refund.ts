@@ -389,10 +389,7 @@ export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
 						columns: { type: true },
 					})
 					if (product?.type === 'cohort') {
-						await revokeLegendIfBelowThreshold({
-							userId: seat.userId,
-							productId: seat.productId,
-						})
+						await revokeLegendIfBelowThreshold(seat.userId)
 					}
 				} catch (error) {
 					discordFailures.push(error)

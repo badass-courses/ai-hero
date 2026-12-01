@@ -34,10 +34,7 @@ const fake = vi.hoisted(() => ({
 		success: true,
 		status: 'success',
 	})),
-	getLegendCounts: vi.fn<
-		[{ userId: string; productId: string }],
-		Promise<{ before: number; after: number }>
-	>(),
+	countActiveCohorts: vi.fn(),
 	// The ContactEvent log behind DrizzleCaptureMarketingRepository.
 	marketing: undefined as unknown,
 	marketingFailure: undefined as unknown,
@@ -140,8 +137,14 @@ function executor(inTransaction = false) {
 }
 vi.mock('@/db', () => ({
 	db: {
-		get select() {
-			return executor().select
+		select: (fields?: { count: SQL }) => {
+			if (!fields) return executor().select()
+			expect(dialect.sqlToQuery(fields.count).sql).toContain('count(distinct ')
+			return {
+				from: () => ({
+					innerJoin: () => ({ where: fake.countActiveCohorts }),
+				}),
+			}
 		},
 		get insert() {
 			return executor().insert
@@ -218,10 +221,6 @@ vi.mock('@/lib/discord-query', () => ({
 }))
 vi.mock('@/lib/discord-utils', () => ({
 	removeDiscordRole: fake.removeDiscordRole,
-}))
-vi.mock('@/lib/legend-cohort-count', async (importOriginal) => ({
-	...(await importOriginal<typeof import('./legend-cohort-count')>()),
-	getLegendCohortCountsAfterPurchaseLoss: fake.getLegendCounts,
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {
@@ -735,12 +734,19 @@ describe('bulk refund Discord for redeemed seats', () => {
 			entitlementType: cohortTypeId,
 			metadata: { discordRoleId: DISCORD_LEGEND_ROLE_ID },
 		})
-		fake.getLegendCounts.mockResolvedValueOnce({ before: 3, after: 2 })
+		fake.countActiveCohorts.mockImplementationOnce(async (where: SQL) => {
+			expect(dialect.sqlToQuery(where).params).toEqual([
+				context.userId,
+				'Valid',
+				'Restricted',
+				'cohort',
+			])
+			expect(purchase().status).toBe('Refunded')
+			return [{ count: 2 }]
+		})
 
 		expect(await teamRefund()).toMatchObject({ success: true })
-		expect(fake.getLegendCounts.mock.calls).toEqual([
-			[{ userId: context.userId, productId: context.productId }],
-		])
+		expect(fake.countActiveCohorts).toHaveBeenCalledTimes(1)
 		expect(fake.removeDiscordRole).toHaveBeenCalledWith(
 			context.userId,
 			DISCORD_LEGEND_ROLE_ID,

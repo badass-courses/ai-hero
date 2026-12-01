@@ -1302,10 +1302,7 @@ export async function handleProductTransfer({
 	// A Discord failure must not block the receiving buyer's entitlement capture.
 	if (productType === 'cohort') {
 		await step.run('recheck sender Legend after transfer', () =>
-			revokeLegendIfBelowThreshold({
-				userId: sourceUser.id,
-				productId: product.id,
-			}),
+			revokeLegendIfBelowThreshold(sourceUser.id),
 		)
 	}
 
