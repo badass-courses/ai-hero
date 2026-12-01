@@ -3,6 +3,7 @@ import {
 	coupon,
 	entitlements,
 	organizationMemberships,
+	products,
 	purchases,
 } from '@/db/schema'
 import {
@@ -17,6 +18,7 @@ import {
 } from '@/lib/discord-role-entitlement-queries'
 import { removeDiscordRole } from '@/lib/discord-utils'
 import { invalidatePurchaseCounts } from '@/lib/purchase-count-invalidation'
+import { revokeLegendIfBelowThreshold } from '@/lib/revoke-legend-discord-role'
 import { log } from '@/server/logger'
 import { bustSessionAccessForUser } from '@/server/session-access-runtime'
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
@@ -157,6 +159,8 @@ export async function removeOrganizationMembership(
 	}
 }
 
+class BulkRefundDiscordError extends AggregateError {}
+
 async function revokeRefundedSeatDiscordRoles({
 	userId,
 	purchaseId,
@@ -178,7 +182,7 @@ async function revokeRefundedSeatDiscordRoles({
 		),
 		columns: { id: true, sourceType: true, sourceId: true, metadata: true },
 	})
-	if (refundedEntitlements.length === 0) return
+	if (refundedEntitlements.length === 0) return []
 
 	const liveEntitlements = await findLiveDiscordRoleEntitlements({
 		userId,
@@ -196,15 +200,26 @@ async function revokeRefundedSeatDiscordRoles({
 		rolesToRemove.size > 0 && Boolean(await getDiscordAccount(userId))
 	let removed = 0
 	let skipped = 0
+	const failures: unknown[] = []
 	for (const discordRoleId of rolesToRemove) {
 		if (!linked) {
 			skipped++
 			continue
 		}
-		const result = await removeDiscordRole(userId, discordRoleId)
-		if (result.status === 'error') throw new Error(result.reason)
-		if (result.status === 'success') removed++
-		else skipped++
+		try {
+			const result = await removeDiscordRole(userId, discordRoleId)
+			if (result.status === 'error') throw new Error(result.reason)
+			if (result.status === 'success') removed++
+			else skipped++
+		} catch (error) {
+			failures.push(error)
+			await log.warn('bulk_refund.discord_role_removal_failed', {
+				userId,
+				purchaseId,
+				discordRoleId,
+				error: error instanceof Error ? error.message : String(error),
+			})
+		}
 	}
 	await log.info('bulk_refund.discord_roles_removed', {
 		userId,
@@ -212,7 +227,9 @@ async function revokeRefundedSeatDiscordRoles({
 		rolesRemoved: removed,
 		rolesKept: new Set(keep.map(({ discordRoleId }) => discordRoleId)).size,
 		rolesSkipped: skipped,
+		rolesFailed: failures.length,
 	})
+	return failures
 }
 
 /**
@@ -347,15 +364,42 @@ export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
 
 		// Only redeemed seats need this path. The purchase-status workflow
 		// handles the original buyer's own purchase.
+		const discordFailures: unknown[] = []
 		if (redeemedPurchases.length > 0) {
 			const roleTypeIds = await getDiscordRoleEntitlementTypeIds()
-			if (roleTypeIds.length > 0) {
-				for (const seat of redeemedPurchases) {
-					if (!seat.userId) continue
-					await revokeRefundedSeatDiscordRoles({
+			for (const seat of redeemedPurchases) {
+				if (!seat.userId) continue
+				try {
+					if (roleTypeIds.length > 0) {
+						const failures = await revokeRefundedSeatDiscordRoles({
+							userId: seat.userId,
+							purchaseId: seat.id,
+							roleTypeIds,
+						})
+						discordFailures.push(...failures)
+					}
+				} catch (error) {
+					discordFailures.push(error)
+				}
+
+				if (!seat.productId) continue
+				try {
+					const product = await db.query.products.findFirst({
+						where: eq(products.id, seat.productId),
+						columns: { type: true },
+					})
+					if (product?.type === 'cohort') {
+						await revokeLegendIfBelowThreshold({
+							userId: seat.userId,
+							productId: seat.productId,
+						})
+					}
+				} catch (error) {
+					discordFailures.push(error)
+					await log.warn('bulk_refund.legend_recheck_failed', {
 						userId: seat.userId,
 						purchaseId: seat.id,
-						roleTypeIds,
+						error: error instanceof Error ? error.message : String(error),
 					})
 				}
 			}
@@ -382,7 +426,15 @@ export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
 			totalPurchasesMarkedRefunded,
 			couponRevoked,
 			affectedUsers: refundedPurchases.length,
+			discordFailures: discordFailures.length,
 		})
+
+		if (discordFailures.length > 0) {
+			throw new BulkRefundDiscordError(
+				discordFailures,
+				`Bulk refund had ${discordFailures.length} Discord cleanup failures`,
+			)
+		}
 
 		return {
 			success: true,
@@ -408,6 +460,8 @@ export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
 			duration: Date.now() - startTime,
 			error: error instanceof Error ? error.message : String(error),
 		})
+
+		if (error instanceof BulkRefundDiscordError) throw error
 
 		return {
 			success: false,
