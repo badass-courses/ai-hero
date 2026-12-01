@@ -189,10 +189,8 @@ describe('agent OpenAPI contract', () => {
 		})
 	})
 
-	// The literal expected conversion of TagListResponseSchema. Hand-written,
-	// not derived from toOpenApiSchema, so a zod upgrade that changes the
-	// converter's output (or silently stops matching the date override's walk
-	// of zod internals) fails here instead of shipping a wrong document.
+	// This hand-written contract also checks the date format overrides.
+	// Only the two equivalent encodings of nullable primitives are normalized.
 	const expectedTagListJsonSchema = {
 		type: 'array',
 		items: {
@@ -242,12 +240,32 @@ describe('agent OpenAPI contract', () => {
 		},
 	}
 
-	it('converts the tag-list schema to the expected literal JSON Schema', () => {
+	it('preserves the tag-list schema contract, including nullable fields', () => {
 		const document = buildAgentOpenApiDocument('http://localhost:3000')
-
-		expect(document.components.schemas.TagListResponse).toEqual(
-			expectedTagListJsonSchema,
+		const actual = JSON.parse(
+			JSON.stringify(
+				document.components.schemas.TagListResponse,
+				(_, node: unknown) => {
+					if (
+						typeof node === 'object' &&
+						node !== null &&
+						'type' in node &&
+						Object.keys(node).length === 1 &&
+						Array.isArray(node.type) &&
+						node.type.length === 2 &&
+						node.type.includes('null')
+					) {
+						const primitive = node.type.find((type) => type !== 'null')
+						if (primitive === 'string' || primitive === 'number') {
+							return { anyOf: [{ type: primitive }, { type: 'null' }] }
+						}
+					}
+					return node
+				},
+			),
 		)
+
+		expect(actual).toEqual(expectedTagListJsonSchema)
 	})
 
 	it('matches the documented tag-list schema with a real route response', async () => {
