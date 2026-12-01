@@ -1293,17 +1293,19 @@ export async function handleProductTransfer({
 		)
 	})
 
-	// Recount only the sender, after ownership and transfer completion have
-	// been verified. Completed events that arrive again short-circuit above.
-	if (productType === 'cohort') {
-		await step.run('recheck sender Legend after transfer', () =>
-			revokeLegendIfBelowThreshold(sourceUser.id),
-		)
-	}
-
 	if (resolvedTransferId) {
 		await step.run('capture receiving buyer entitlement', () =>
 			captureTransferBuyerEntitlement(resolvedTransferId),
+		)
+	}
+
+	// A Discord failure must not block the receiving buyer's entitlement capture.
+	if (productType === 'cohort') {
+		await step.run('recheck sender Legend after transfer', () =>
+			revokeLegendIfBelowThreshold({
+				userId: sourceUser.id,
+				productId: product.id,
+			}),
 		)
 	}
 

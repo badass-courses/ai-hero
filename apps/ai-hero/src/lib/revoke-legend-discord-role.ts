@@ -3,13 +3,19 @@ import { entitlements, entitlementTypes } from '@/db/schema'
 import { DISCORD_LEGEND_ROLE_ID } from '@/lib/discord-legend'
 import { removeDiscordRole } from '@/lib/discord-utils'
 import {
-	countActiveDistinctCohortPurchasesForUser,
+	getLegendCohortCountsAfterPurchaseLoss,
 	LEGEND_COHORT_THRESHOLD,
 } from '@/lib/legend-cohort-count'
 import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
 
-/** Recheck Legend after a cohort purchase has stopped counting for this user. */
-export async function revokeLegendIfBelowThreshold(userId: string) {
+/** Revoke only when losing this cohort product takes the holder below the threshold. */
+export async function revokeLegendIfBelowThreshold({
+	userId,
+	productId,
+}: {
+	userId: string
+	productId: string
+}) {
 	const cohortRoleType = await db.query.entitlementTypes.findFirst({
 		where: eq(entitlementTypes.name, 'cohort_discord_role'),
 	})
@@ -30,8 +36,12 @@ export async function revokeLegendIfBelowThreshold(userId: string) {
 	const [legend] = legendEntitlements
 	if (!legend) return null
 
-	const count = await countActiveDistinctCohortPurchasesForUser(userId)
-	if (count >= LEGEND_COHORT_THRESHOLD) return null
+	const { before, after } = await getLegendCohortCountsAfterPurchaseLoss({
+		userId,
+		productId,
+	})
+	if (before < LEGEND_COHORT_THRESHOLD || after >= LEGEND_COHORT_THRESHOLD)
+		return null
 
 	const result = await removeDiscordRole(userId, DISCORD_LEGEND_ROLE_ID)
 	if (result.status === 'error') throw new Error(result.reason)

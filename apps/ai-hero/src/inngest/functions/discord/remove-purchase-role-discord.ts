@@ -182,11 +182,8 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 			)
 		}
 
-		const removeByEntitlement = new Map(
-			remove.map((r) => [r.entitlementId, r.discordRoleId]),
-		)
-
-		// Remove each Discord role that was granted by this purchase
+		const removableEntitlementIds = new Set(remove.map((r) => r.entitlementId))
+		const attemptedRoleIds = new Set<string>()
 		const removalResults = []
 
 		for (const entitlement of discordRoleEntitlements) {
@@ -201,39 +198,23 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 				continue
 			}
 
-			if (!removeByEntitlement.has(entitlement.id)) {
-				// Role kept; still retire the refunded purchase's own row.
-				await step.run(
-					`soft delete discord role entitlement ${entitlement.id}`,
-					async () => {
-						await db
-							.update(entitlements)
-							.set({ deletedAt: new Date() })
-							.where(
-								and(
-									eq(entitlements.id, entitlement.id),
-									isNull(entitlements.deletedAt),
-								),
-							)
-					},
+			if (
+				removableEntitlementIds.has(entitlement.id) &&
+				!attemptedRoleIds.has(discordRoleId)
+			) {
+				const result = await step.run(
+					`remove discord role ${discordRoleId}`,
+					() => removeDiscordRole(user.id, discordRoleId),
 				)
-				continue
+				attemptedRoleIds.add(discordRoleId)
+				removalResults.push({
+					entitlementId: entitlement.id,
+					discordRoleId,
+					result,
+				})
 			}
 
-			const result = await step.run(
-				`remove discord role ${discordRoleId}`,
-				async () => {
-					return await removeDiscordRole(user.id, discordRoleId)
-				},
-			)
-
-			removalResults.push({
-				entitlementId: entitlement.id,
-				discordRoleId,
-				result,
-			})
-
-			// Soft delete the Discord role entitlement
+			// Retire every purchase grant, even for roles kept or already attempted.
 			await step.run(
 				`soft delete discord role entitlement ${entitlement.id}`,
 				async () => {
@@ -270,7 +251,10 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 							'Refunded or banned purchase status is not yet persisted',
 						)
 					}
-					return revokeLegendIfBelowThreshold(user.id)
+					return revokeLegendIfBelowThreshold({
+						userId: user.id,
+						productId: product.id,
+					})
 				},
 			)
 			if (legendRemoval) removalResults.push(legendRemoval)

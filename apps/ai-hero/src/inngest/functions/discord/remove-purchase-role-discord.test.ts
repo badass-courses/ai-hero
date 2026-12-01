@@ -18,7 +18,10 @@ vi.mock('@/db', () => ({
 		query: {
 			entitlementTypes: {
 				findFirst: async ({ where }: { where: SQL }) => ({
-					id: dialect.sqlToQuery(where).params[0],
+					id:
+						dialect.sqlToQuery(where).params[0] === 'cohort_discord_role'
+							? cohortRoleType
+							: workshopRoleType,
 				}),
 				findMany: async () => [
 					{ id: cohortRoleType },
@@ -27,8 +30,12 @@ vi.mock('@/db', () => ({
 			},
 			entitlements: { findMany: f.findEntitlements },
 		},
-		select: () => ({
-			from: () => ({ innerJoin: () => ({ where: f.countCohortPurchases }) }),
+		select: (fields: { count: SQL; productStillCounted?: SQL }) => ({
+			from: () => ({
+				innerJoin: () => ({
+					where: (where: SQL) => f.countCohortPurchases(where, fields),
+				}),
+			}),
 		}),
 		update: () => ({ set: f.updateEntitlements }),
 	},
@@ -54,8 +61,9 @@ import { DISCORD_LEGEND_ROLE_ID } from '@/lib/discord-legend'
 import { removePurchaseRoleDiscord } from './remove-purchase-role-discord'
 
 const dialect = new MySqlDialect()
-const cohortRoleType = 'cohort_discord_role'
-const workshopRoleType = 'workshop_discord_role'
+const cohortRoleType = 'type-id-cohort'
+const workshopRoleType = 'type-id-workshop'
+const productId = 'product-test'
 const purchaseId = 'purchase-test'
 const userId = 'user-test'
 const roleId = 'cohort-role-test'
@@ -69,6 +77,7 @@ type TestEntitlement = {
 	entitlementType: string
 	metadata: { discordRoleId: string }
 	deletedAt: Date | null
+	expiresAt?: Date
 }
 
 function entitlement(
@@ -93,21 +102,31 @@ function run({
 	productType = 'cohort',
 	persistedStatus = status,
 }: { status?: string; productType?: string; persistedStatus?: string } = {}) {
+	const removalSteps = new Set<string>()
 	const input = {
 		event: {
 			name: PURCHASE_STATUS_UPDATED_EVENT,
 			data: { stripeChargeId: 'charge-test', status },
 		},
-		step: { run: async (_name: string, fn: () => unknown) => fn() },
+		step: {
+			run: async (name: string, fn: () => unknown) => {
+				if (name.startsWith('remove discord role ')) {
+					if (removalSteps.has(name))
+						throw new Error(`Duplicate Discord step: ${name}`)
+					removalSteps.add(name)
+				}
+				return fn()
+			},
+		},
 		db: {
 			getPurchaseForStripeCharge: async () => ({
 				id: purchaseId,
 				userId,
-				productId: 'product-test',
+				productId,
 				status: persistedStatus,
 			}),
 			getUserById: async () => ({ id: userId }),
-			getProduct: async () => ({ type: productType }),
+			getProduct: async () => ({ id: productId, type: productType }),
 		},
 	}
 	// The Inngest mock exposes the handler so tests can run its steps inline.
@@ -127,6 +146,12 @@ beforeEach(() => {
 			.filter((row) => {
 				if (!params.includes(row.userId)) return false
 				if (sql.includes('`deletedAt` is null') && row.deletedAt) return false
+				if (
+					sql.includes('`expiresAt` > CURRENT_TIMESTAMP') &&
+					row.expiresAt &&
+					row.expiresAt <= new Date()
+				)
+					return false
 				if (sql.includes('`sourceType` =') && !params.includes(row.sourceType))
 					return false
 				if (sql.includes('`sourceId` =') && !params.includes(row.sourceId))
@@ -197,6 +222,32 @@ describe('remove-purchase-role-discord', () => {
 		expect(rows[0]?.deletedAt).toBeInstanceOf(Date)
 	})
 
+	it('removes a shared role once but retires both purchase grant rows', async () => {
+		rows.push(
+			entitlement(),
+			entitlement({ id: 'duplicate', entitlementType: workshopRoleType }),
+		)
+		expect(await run()).toMatchObject({ rolesRemoved: 1 })
+		expect(f.removeRole.mock.calls).toEqual([[userId, roleId]])
+		expect(rows.map((row) => row.deletedAt)).toEqual([
+			expect.any(Date),
+			expect.any(Date),
+		])
+	})
+
+	it('ignores an expired MANUAL grant when deciding whether to keep a role', async () => {
+		const expired = entitlement({
+			id: 'expired',
+			sourceType: 'MANUAL',
+			sourceId: 'manual',
+			expiresAt: new Date(0),
+		})
+		rows.push(entitlement(), expired)
+		expect(await run()).toMatchObject({ rolesRemoved: 1 })
+		expect(f.removeRole.mock.calls).toEqual([[userId, roleId]])
+		expect(expired.deletedAt).toBeNull()
+	})
+
 	it('keeps the timestamp if cleanup soft-deletes the row during Discord removal', async () => {
 		const row = entitlement()
 		rows.push(row)
@@ -241,14 +292,31 @@ function legend(overrides: Partial<TestEntitlement> = {}) {
 	})
 }
 
-function cohortPurchases(...statuses: string[]) {
-	f.countCohortPurchases.mockImplementation(async (where: SQL) => {
-		const { params } = dialect.sqlToQuery(where)
-		expect(params).toEqual([userId, 'Valid', 'Restricted', 'cohort'])
-		return [
-			{ count: statuses.filter((status) => params.includes(status)).length },
-		]
-	})
+function cohortPurchases(...purchases: [productId: string, status: string][]) {
+	f.countCohortPurchases.mockImplementation(
+		async (where: SQL, fields: { count: SQL; productStillCounted?: SQL }) => {
+			const { params } = dialect.sqlToQuery(where)
+			expect(params).toEqual([userId, 'Valid', 'Restricted', 'cohort'])
+			expect(dialect.sqlToQuery(fields.count).sql).toContain('count(distinct ')
+			const active = new Set(
+				purchases
+					.filter(([, status]) => params.includes(status))
+					.map(([id]) => id),
+			)
+			const lostProduct =
+				fields.productStillCounted &&
+				dialect.sqlToQuery(fields.productStillCounted).params[0]
+			return [
+				{
+					count: active.size,
+					productStillCounted:
+						lostProduct !== undefined && active.has(String(lostProduct))
+							? 1
+							: 0,
+				},
+			]
+		},
+	)
 }
 
 describe('Legend after a purchase status change', () => {
@@ -256,13 +324,16 @@ describe('Legend after a purchase status change', () => {
 		'revokes Legend when a %s cohort purchase drops the count from 3 to 2',
 		async (status) => {
 			const manual = legend()
-			const otherPurchase = legend({
+			const anotherManual = legend({
 				id: 'other-legend',
-				sourceType: 'PURCHASE',
-				sourceId: 'other-purchase',
+				sourceId: 'manual-award',
 			})
-			rows.push(manual, otherPurchase)
-			cohortPurchases('Valid', 'Restricted', status)
+			rows.push(manual, anotherManual)
+			cohortPurchases(
+				['cohort-a', 'Valid'],
+				['cohort-b', 'Restricted'],
+				[productId, status],
+			)
 
 			expect(await run({ status })).toMatchObject({
 				status: 'success',
@@ -272,14 +343,66 @@ describe('Legend after a purchase status change', () => {
 				[userId, DISCORD_LEGEND_ROLE_ID],
 			])
 			expect(manual.deletedAt).toBeInstanceOf(Date)
-			expect(otherPurchase.deletedAt).toBeInstanceOf(Date)
+			expect(anotherManual.deletedAt).toBeInstanceOf(Date)
 		},
 	)
 
-	it('keeps Legend when a refund drops the count from 4 to 3, even if this purchase granted it', async () => {
-		const row = legend({ sourceType: 'PURCHASE', sourceId: purchaseId })
+	it('keeps grandfathered Legend when a refund drops the count from 2 to 1', async () => {
+		const row = legend()
 		rows.push(row)
-		cohortPurchases('Valid', 'Valid', 'Restricted', 'Refunded')
+		cohortPurchases(['cohort-a', 'Valid'], [productId, 'Refunded'])
+
+		await run()
+
+		expect(f.removeRole).not.toHaveBeenCalled()
+		expect(row.deletedAt).toBeNull()
+	})
+
+	it('keeps Legend when a duplicate cohort purchase is refunded and the count stays at 3', async () => {
+		const row = legend()
+		rows.push(row)
+		cohortPurchases(
+			['cohort-a', 'Valid'],
+			['cohort-b', 'Restricted'],
+			[productId, 'Valid'],
+			[productId, 'Refunded'],
+		)
+
+		await run()
+
+		const fields = f.countCohortPurchases.mock.calls[0]?.[1]
+		expect(fields.productStillCounted).toBeDefined()
+		expect(dialect.sqlToQuery(fields.productStillCounted).params).toEqual([
+			productId,
+		])
+		expect(f.removeRole).not.toHaveBeenCalled()
+		expect(row.deletedAt).toBeNull()
+	})
+
+	it('does not count a retained purchase of the same cohort twice for a grandfathered holder', async () => {
+		const row = legend()
+		rows.push(row)
+		cohortPurchases(
+			['cohort-a', 'Valid'],
+			[productId, 'Valid'],
+			[productId, 'Refunded'],
+		)
+
+		await run()
+
+		expect(f.removeRole).not.toHaveBeenCalled()
+		expect(row.deletedAt).toBeNull()
+	})
+
+	it('keeps Legend when a refund drops the count from 4 to 3', async () => {
+		const row = legend()
+		rows.push(row)
+		cohortPurchases(
+			['cohort-a', 'Valid'],
+			['cohort-b', 'Valid'],
+			['cohort-c', 'Restricted'],
+			[productId, 'Refunded'],
+		)
 
 		await run()
 
@@ -303,7 +426,11 @@ describe('Legend after a purchase status change', () => {
 	it('does not retire the Legend entitlement if Discord removal fails', async () => {
 		const row = legend()
 		rows.push(row)
-		cohortPurchases('Valid', 'Restricted', 'Refunded')
+		cohortPurchases(
+			['cohort-a', 'Valid'],
+			['cohort-b', 'Restricted'],
+			[productId, 'Refunded'],
+		)
 		f.removeRole.mockResolvedValueOnce({
 			status: 'error',
 			reason: 'Rate limited',

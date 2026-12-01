@@ -273,6 +273,17 @@ vi.mock('drizzle-orm', () => ({
 }))
 vi.mock('@/lib/legend-cohort-count', () => ({
 	countActiveDistinctCohortPurchasesForUser: mocks.countCohorts,
+	getLegendCohortCountsAfterPurchaseLoss: async ({
+		userId,
+		productId,
+	}: {
+		userId: string
+		productId: string
+	}) => {
+		expect(productId).toBe(PRODUCT_ID)
+		const after = await mocks.countCohorts(userId)
+		return { before: after + 1, after }
+	},
 	LEGEND_COHORT_THRESHOLD: 3,
 }))
 
@@ -748,6 +759,23 @@ describe('sender Legend on transfer completion', () => {
 		expect(mocks.removeDiscordRole).not.toHaveBeenCalledWith(
 			'user_a',
 			DISCORD_LEGEND_ROLE_ID,
+		)
+		expect(legend.deletedAt).toBeNull()
+	})
+
+	it('captures the receiving buyer entitlement even if sender Legend removal fails', async () => {
+		const legend = grantLegend()
+		mocks.countCohorts.mockResolvedValue(2)
+		mocks.removeDiscordRole.mockImplementation(async (_userId, roleId) =>
+			roleId === DISCORD_LEGEND_ROLE_ID
+				? { status: 'error', reason: 'Discord unavailable' }
+				: { status: 'success' },
+		)
+
+		await expect(runWorkflow()).rejects.toThrow('Discord unavailable')
+
+		expect(captureTransferBuyerEntitlement).toHaveBeenCalledWith(
+			event.data.purchaseUserTransferId,
 		)
 		expect(legend.deletedAt).toBeNull()
 	})
