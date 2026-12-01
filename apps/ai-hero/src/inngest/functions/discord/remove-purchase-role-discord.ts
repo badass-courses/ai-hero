@@ -1,11 +1,9 @@
 import { db } from '@/db'
 import { entitlements, entitlementTypes } from '@/db/schema'
-import { env } from '@/env.mjs'
 import { inngest } from '@/inngest/inngest.server'
 import { EARLY_ACCESS_REVOKE_EVENT } from '@/inngest/events/early-access'
-import { getDiscordAccount } from '@/lib/discord-query'
 import { removeDiscordRole } from '@/lib/discord-utils'
-import { EntitlementSourceType } from '@/lib/entitlements'
+import { EntitlementSourceType } from '@/lib/entitlement-source-type'
 import { log } from '@/server/logger'
 import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
 
@@ -115,16 +113,13 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 					return []
 				}
 
-				// Find entitlements for this purchase that are Discord role entitlements
+				// Include soft-deleted rows: entitlement cleanup can run first,
+				// but these rows still identify the Discord roles to remove.
 				const userDiscordEntitlements = await db.query.entitlements.findMany({
 					where: and(
 						eq(entitlements.userId, user.id),
 						eq(entitlements.sourceType, EntitlementSourceType.PURCHASE),
 						eq(entitlements.sourceId, purchase.id),
-						// Refund cleanup may have already soft-deleted these rows.
-						event.name === EARLY_ACCESS_REVOKE_EVENT
-							? undefined
-							: isNull(entitlements.deletedAt),
 					),
 				})
 
@@ -236,7 +231,12 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 						await db
 							.update(entitlements)
 							.set({ deletedAt: new Date() })
-							.where(eq(entitlements.id, entitlement.id))
+							.where(
+								and(
+									eq(entitlements.id, entitlement.id),
+									isNull(entitlements.deletedAt),
+								),
+							)
 					},
 				)
 				continue
@@ -262,9 +262,14 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 					await db
 						.update(entitlements)
 						.set({ deletedAt: new Date() })
-						.where(eq(entitlements.id, entitlement.id))
+						.where(
+							and(
+								eq(entitlements.id, entitlement.id),
+								isNull(entitlements.deletedAt),
+							),
+						)
 
-					log.info('Soft deleted Discord role entitlement', {
+					log.info('Discord role entitlement retired', {
 						entitlementId: entitlement.id,
 						purchaseId: purchase.id,
 						userId: user.id,
