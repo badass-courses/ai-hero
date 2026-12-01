@@ -23,6 +23,7 @@ import {
 	getCreditEntitlementsForSourcePurchase,
 } from '@/lib/entitlements'
 import { createResourceEntitlements } from '@/lib/entitlements-query'
+import { revokeLegendIfBelowThreshold } from '@/lib/revoke-legend-discord-role'
 import { getWorkshop } from '@/lib/workshops-query'
 import {
 	hasIncludedProductEntitlements,
@@ -1291,6 +1292,14 @@ export async function handleProductTransfer({
 			`Cannot complete transfer from state ${current?.transferState ?? 'missing'}`,
 		)
 	})
+
+	// Recount only the sender, after ownership and transfer completion have
+	// been verified. Completed events that arrive again short-circuit above.
+	if (productType === 'cohort') {
+		await step.run('recheck sender Legend after transfer', () =>
+			revokeLegendIfBelowThreshold(sourceUser.id),
+		)
+	}
 
 	if (resolvedTransferId) {
 		await step.run('capture receiving buyer entitlement', () =>
