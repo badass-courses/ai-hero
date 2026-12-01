@@ -2,8 +2,10 @@ import { db } from '@/db'
 import { entitlements, entitlementTypes } from '@/db/schema'
 import { inngest } from '@/inngest/inngest.server'
 import { EARLY_ACCESS_REVOKE_EVENT } from '@/inngest/events/early-access'
+import { DISCORD_LEGEND_ROLE_ID } from '@/lib/discord-legend'
 import { removeDiscordRole } from '@/lib/discord-utils'
 import { EntitlementSourceType } from '@/lib/entitlement-source-type'
+import { revokeLegendIfBelowThreshold } from '@/lib/revoke-legend-discord-role'
 import { log } from '@/server/logger'
 import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
 
@@ -88,6 +90,11 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 			}
 		}
 
+		const statusChargeId =
+			event.name === PURCHASE_STATUS_UPDATED_EVENT
+				? event.data.stripeChargeId
+				: undefined
+
 		// Find all Discord role entitlements for this purchase
 		const discordRoleEntitlements = await step.run(
 			'get discord role entitlements for purchase',
@@ -123,26 +130,18 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 					),
 				})
 
-				// Filter for Discord role entitlements only
-				return userDiscordEntitlements.filter((entitlement) =>
-					discordEntitlementTypeIds.includes(entitlement.entitlementType),
+				return userDiscordEntitlements.filter(
+					(entitlement) =>
+						discordEntitlementTypeIds.includes(entitlement.entitlementType) &&
+						// On status events, the cohort count decides Legend eligibility.
+						!(
+							event.name === PURCHASE_STATUS_UPDATED_EVENT &&
+							entitlement.entitlementType === cohortDiscordRoleType?.id &&
+							entitlement.metadata?.discordRoleId === DISCORD_LEGEND_ROLE_ID
+						),
 				)
 			},
 		)
-
-		if (discordRoleEntitlements.length === 0) {
-			log.info('No Discord role entitlements found for purchase', {
-				purchaseId: purchase.id,
-				userId: user.id,
-				productType: product.type,
-			})
-			return {
-				status: 'skipped',
-				reason: 'No Discord role entitlements found for this purchase',
-				userId: user.id,
-				purchaseId: purchase.id,
-			}
-		}
 
 		// Another live entitlement (a different purchase or source) may still
 		// grant the same role, e.g. a bundle that includes the refunded product.
@@ -151,6 +150,7 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 		const liveEntitlements = await step.run(
 			'get live discord role entitlements for user',
 			async () => {
+				if (discordRoleEntitlements.length === 0) return []
 				// Every Discord role type, not just the refunded entitlement's own:
 				// the same role can be granted under either type. The role id
 				// decides, and any source type counts.
@@ -277,6 +277,39 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 					})
 				},
 			)
+		}
+
+		if (statusChargeId && product.type === 'cohort') {
+			const legendRemoval = await step.run(
+				'revoke Legend if below cohort threshold',
+				async () => {
+					// Status events can arrive before the purchase write. Read inside
+					// the step so a retry doesn't reuse the original purchase snapshot.
+					const current =
+						await adapter.getPurchaseForStripeCharge(statusChargeId)
+					if (current?.status !== 'Refunded' && current?.status !== 'Banned') {
+						throw new Error(
+							'Refunded or banned purchase status is not yet persisted',
+						)
+					}
+					return revokeLegendIfBelowThreshold(user.id)
+				},
+			)
+			if (legendRemoval) removalResults.push(legendRemoval)
+		}
+
+		if (discordRoleEntitlements.length === 0 && removalResults.length === 0) {
+			log.info('No Discord role entitlements found for purchase', {
+				purchaseId: purchase.id,
+				userId: user.id,
+				productType: product.type,
+			})
+			return {
+				status: 'skipped',
+				reason: 'No Discord role entitlements found for this purchase',
+				userId: user.id,
+				purchaseId: purchase.id,
+			}
 		}
 
 		log.info('Removed Discord roles for refunded purchase', {
