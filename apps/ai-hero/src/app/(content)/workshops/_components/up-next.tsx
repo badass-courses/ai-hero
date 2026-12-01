@@ -79,7 +79,19 @@ export default function UpNext({
 	const currentIndex = flatResources.findIndex((resource) => resource.id === currentResourceId)
 	// Optional lessons remain in the sidebar and can be completed, but are not
 	// steps a learner must take to finish the workshop.
-	const nextResource = currentIndex < 0 ? null : flatResources.slice(currentIndex + 1).find((resource) => {
+	const currentLesson = flatResources[currentIndex]
+	// A Problem's own Solution comes first, before any later lesson.
+	const ownSolution =
+		currentLesson?.type === 'lesson' && currentLesson.fields?.optional !== true
+			? flatResources.find((resource) =>
+					currentLesson.resources?.some(
+						(child) =>
+							child.resource?.type === 'solution' &&
+							child.resource.id === resource.id,
+					),
+				)
+			: undefined
+	const nextResource = currentIndex < 0 ? null : ownSolution ?? flatResources.slice(currentIndex + 1).find((resource) => {
 		const lesson = resource.type === 'solution'
 			? findParentLessonForSolution(navigation, resource.id)
 			: resource

@@ -110,8 +110,7 @@ function useCountdown(active: boolean, onDone: () => void) {
 		if (!active) return
 		const startedAt = Date.now()
 		const timer = setInterval(() => {
-			const left =
-				AUTO_ADVANCE_SECONDS - (Date.now() - startedAt) / 1000
+			const left = AUTO_ADVANCE_SECONDS - (Date.now() - startedAt) / 1000
 			setSecondsLeft(Math.max(0, Math.ceil(left)))
 			if (left > 0) return
 			clearInterval(timer)
@@ -200,11 +199,17 @@ export const CompletedLessonOverlay: React.FC<{
 	const { playerRef, resource } = action
 	const { dispatch } = useVideoPlayerOverlay()
 	const workshopNavigation = useWorkshopNavigation()
-	const { nextResource: adjacentNextLesson, prevResource: prevLesson } =
-		getAdjacentWorkshopResources(workshopNavigation, resource.id)
+	const {
+		nextResource: adjacentNextLesson,
+		prevResource: prevLesson,
+		isSolutionNext,
+	} = getAdjacentWorkshopResources(workshopNavigation, resource.id)
 	const next = getNextLesson({
 		navigation: workshopNavigation,
-		next: action.nextResource || adjacentNextLesson,
+		// The lesson's own Solution outranks whatever the handler captured.
+		next: isSolutionNext
+			? adjacentNextLesson
+			: action.nextResource || adjacentNextLesson,
 		moduleType,
 	})
 
@@ -224,7 +229,8 @@ export const CompletedLessonOverlay: React.FC<{
 	// completed" on the last lesson, which also hides the certificate.
 	const resourceToComplete =
 		resource.type === 'solution'
-			? prevLesson || findParentLessonForSolution(workshopNavigation, resource.id)
+			? prevLesson ||
+				findParentLessonForSolution(workshopNavigation, resource.id)
 			: resource
 	// Without navigation there is no lesson list to check against, and an empty
 	// list would read as "everything done"; keep the handler's answer then.
@@ -471,7 +477,9 @@ export const CompletedModuleOverlay: React.FC<{
 					>
 						<ModuleCertificate.Trigger
 							className={
-								canClaimCohortCertificate ? END_CARD_SECONDARY : END_CARD_PRIMARY
+								canClaimCohortCertificate
+									? END_CARD_SECONDARY
+									: END_CARD_PRIMARY
 							}
 						>
 							Get your certificate
@@ -531,8 +539,9 @@ const VideoPlayerOverlay: React.FC<VideoPlayerOverlayProps> = ({
 	moduleSlug,
 }) => {
 	const { state: overlayState } = useVideoPlayerOverlay()
-	const action =
-		isEndCardAction(overlayState.action) ? overlayState.action : null
+	const action = isEndCardAction(overlayState.action)
+		? overlayState.action
+		: null
 
 	return (
 		<AnimatePresence>

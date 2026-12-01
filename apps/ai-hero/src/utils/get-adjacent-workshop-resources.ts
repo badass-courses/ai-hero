@@ -37,7 +37,19 @@ export function getAdjacentWorkshopResources(
 	}
 
 	// Get the next and previous resources (if any)
-	const nextResource = flattenedNavResources[navIndex + 1] || null
+	// A Problem's own Solution always comes next, whatever sits after it in
+	// the flattened order.
+	const current = flattenedNavResources[navIndex]
+	const ownSolution =
+		current?.type === 'lesson'
+			? current.resources?.find((child) => child.resource?.type === 'solution')
+					?.resource
+			: undefined
+	const ownSolutionInList = ownSolution
+		? flattenedNavResources.find((r) => r.id === ownSolution.id)
+		: undefined
+	const nextResource =
+		ownSolutionInList || flattenedNavResources[navIndex + 1] || null
 	const prevResource = flattenedNavResources[navIndex - 1] || null
 
 	return {

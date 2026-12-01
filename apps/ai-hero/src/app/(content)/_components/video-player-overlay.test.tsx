@@ -118,6 +118,9 @@ vi.mock('./module-progress-provider', () => ({
 
 import { MotionGlobalConfig } from 'framer-motion'
 
+import { getModuleCompletionState } from '@/lib/content-navigation'
+import { getAdjacentWorkshopResources } from '@/utils/get-adjacent-workshop-resources'
+
 import VideoPlayerOverlay from './video-player-overlay'
 
 // happy-dom cancels native animations with an unhandled AbortError.
@@ -357,6 +360,130 @@ describe('VideoPlayerOverlay', () => {
 			expect(container.textContent).not.toContain('Continue')
 		})
 
+		describe('the real Feedback Loops shape (top-level lessons, solution after a video)', () => {
+			const wrap = (r: ContentResource, of: string, position: number) => ({
+				resourceId: r.id,
+				resourceOfId: of,
+				position,
+				metadata: {},
+				createdAt: new Date(),
+				updatedAt: new Date(),
+				deletedAt: null,
+				resource: r,
+			})
+			const video = {
+				...resource,
+				id: 'video-x',
+				type: 'videoResource',
+				fields: {},
+			}
+			const lessonWith = (id: string, withSolution: boolean) => {
+				const sol = {
+					...resource,
+					id: `${id}-solution`,
+					type: 'solution',
+					fields: { slug: `${id}-solution`, title: 'Solution' },
+				}
+				return {
+					...resource,
+					id,
+					fields: { slug: id, title: id },
+					resources: [
+						wrap(video, id, 0),
+						...(withSolution ? [wrap(sol, id, 1)] : []),
+					],
+				} as ContentResource
+			}
+			const lessons = ['a', 'b', 'c', 'last'].map((id) =>
+				lessonWith(id, id !== 'a'),
+			)
+			const last = lessons[3]!
+			const states: Record<string, string[]> = {
+				'nothing completed': [],
+				'earlier lessons completed': ['a', 'b', 'c'],
+				'an earlier lesson skipped': ['a', 'c'],
+				'the last lesson already completed': ['a', 'b', 'c', 'last'],
+			}
+			it.each(Object.keys(states))(
+				'offers the Solution after the last Problem: %s',
+				async (state) => {
+					const completed = states[state]!.map((resourceId) => ({
+						resourceId,
+						completedAt: new Date(),
+					}))
+					const navigation = {
+						id: 'workshop-1',
+						fields: { slug: 'test', title: 'Workshop' },
+						resources: lessons.map((l) => wrap(l, 'workshop-1', 0)),
+					}
+					mocks.navigation.mockReturnValue(navigation)
+					mocks.progress.mockReturnValue({
+						moduleProgress: { ...progress, completedLessons: completed },
+						addLessonProgress: vi.fn(),
+						removeLessonProgress: vi.fn(),
+					})
+					// What the ended handler builds in authed-video-player.
+					const { nextResource } = getAdjacentWorkshopResources(
+						navigation as never,
+						last.id,
+					)
+					const completion = getModuleCompletionState({
+						navigation: navigation as never,
+						completedLessons: completed as never,
+						resourceIdToMarkComplete: last.id,
+					})
+					mocks.overlay.mockReturnValue({
+						state: {
+							action: {
+								type: 'COMPLETED',
+								resource: last,
+								playerRef: { current: null },
+								isModuleComplete: completion.isModuleComplete,
+								nextResource: nextResource || completion.nextIncompleteResource,
+								autoAdvance: false,
+							},
+						},
+						dispatch: vi.fn(),
+					})
+					await renderOverlay()
+					expect(container.textContent).toContain('solution')
+					expect(container.textContent).not.toContain('Great job!')
+				},
+			)
+
+			it.each([
+				['an earlier incomplete lesson', 0],
+				['nothing', null],
+			])(
+				'ignores a captured next of %s and still offers the Solution',
+				async (_label, index) => {
+					const navigation = {
+						id: 'workshop-1',
+						fields: { slug: 'test', title: 'Workshop' },
+						resources: lessons.map((l) => wrap(l, 'workshop-1', 0)),
+					}
+					mocks.navigation.mockReturnValue(navigation)
+					mocks.overlay.mockReturnValue({
+						state: {
+							action: {
+								type: 'COMPLETED',
+								resource: last,
+								playerRef: { current: null },
+								isModuleComplete: index === null,
+								nextResource: index === null ? null : lessons[index],
+								autoAdvance: false,
+							},
+						},
+						dispatch: vi.fn(),
+					})
+					await renderOverlay()
+					expect(container.textContent).toContain('solution')
+					expect(container.textContent).not.toContain('Great job!')
+					expect(container.textContent).toContain('Now watch')
+				},
+			)
+		})
+
 		it('still sends a middle Problem to its Solution', async () => {
 			setup({ lessons: [problem, laterLesson], isModuleComplete: false })
 			await renderOverlay()
@@ -582,20 +709,23 @@ describe('VideoPlayerOverlay', () => {
 	it.each([
 		['pointerdown', false],
 		['keydown', true],
-	])('draws the focus ring only after keyboard input (%s)', async (input, ring) => {
-		const focus = vi.spyOn(HTMLElement.prototype, 'focus')
-		window.dispatchEvent(new Event(input))
-		mocks.overlay.mockReturnValue({
-			state: { action: nextLessonAction() },
-			dispatch: vi.fn(),
-		})
-		await renderOverlay()
-		expect(focus).toHaveBeenCalledWith({
-			preventScroll: true,
-			focusVisible: ring,
-		})
-		focus.mockRestore()
-	})
+	])(
+		'draws the focus ring only after keyboard input (%s)',
+		async (input, ring) => {
+			const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+			window.dispatchEvent(new Event(input))
+			mocks.overlay.mockReturnValue({
+				state: { action: nextLessonAction() },
+				dispatch: vi.fn(),
+			})
+			await renderOverlay()
+			expect(focus).toHaveBeenCalledWith({
+				preventScroll: true,
+				focusVisible: ring,
+			})
+			focus.mockRestore()
+		},
+	)
 
 	it('leaves focus where the learner put it outside the player', async () => {
 		const input = document.createElement('input')
@@ -680,7 +810,9 @@ describe('VideoPlayerOverlay', () => {
 			dispatch: vi.fn(),
 		})
 		await renderOverlay()
-		expect(container.querySelector<HTMLElement>('[aria-live]')?.inert).toBe(true)
+		expect(container.querySelector<HTMLElement>('[aria-live]')?.inert).toBe(
+			true,
+		)
 		expect(mocks.reward).not.toHaveBeenCalled()
 	})
 })
