@@ -24,6 +24,7 @@ import { cn } from '@coursebuilder/ui/utils/cn'
 import { sendTeamInquiry } from './team-inquiry-actions'
 import {
 	CRASH_COURSE_TEAM_INVOICE_SOURCE,
+	MAX_TEAM_INVOICE_SEATS,
 	MIN_TEAM_INVOICE_SEATS,
 	getTeamInquirySchema,
 	type TeamInquiryFormValues,
@@ -67,7 +68,7 @@ export const TeamInquiryForm: React.FC<{
 			name: '',
 			email: '',
 			companyName: '',
-			teamSize: '1-10',
+			...(!isCrashCourseTeamInvoice ? { teamSize: '1-10' } : {}),
 			message: '',
 			...(source === 'training-partners' ? { country: '' } : {}),
 			website: '',
@@ -231,6 +232,7 @@ export const TeamInquiryForm: React.FC<{
 							id="invoiceSeatCount"
 							type="number"
 							min={MIN_TEAM_INVOICE_SEATS}
+							max={MAX_TEAM_INVOICE_SEATS}
 							step={1}
 							required
 							aria-invalid={!!form.formState.errors.invoiceSeatCount}

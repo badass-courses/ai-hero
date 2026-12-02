@@ -36,12 +36,11 @@ export function CrashCourseManager({
 							<dt className={TYPE.cardTitle}>Price and timing</dt>
 							{sale ? (
 								<dd>
-									The course is {sale.price} USD per seat from {sale.firstDay}{' '}
-									through {sale.lastDay}. For a card purchase, start checkout by{' '}
-									{sale.checkoutBy}. On a company invoice, team orders of two or
-									more seats are {sale.price} USD per seat. Send your team
-									invoice request by {sale.checkoutBy} to get the {sale.price}{' '}
-									price.
+									The course is {sale.price} USD per seat. For a card purchase,
+									start checkout by {sale.checkoutBy}. On a company invoice,
+									team orders of two or more seats are {sale.price} USD per
+									seat. Send your team invoice request by {sale.checkoutBy} to
+									get the {sale.price} price.
 								</dd>
 							) : (
 								<dd>

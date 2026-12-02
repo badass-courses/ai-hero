@@ -66,6 +66,18 @@ describe('CMS MDX expressions carry data, never code (sec-036)', () => {
 		expect(html).toContain('&quot;icon&quot;')
 	})
 
+	it('renders scoped coupon copy without interpolating an unscoped placeholder', async () => {
+		const html = await render(
+			'Save **{discountFormatted} off**. {placeholder}',
+			{
+				scope: { discountFormatted: '$150' },
+			},
+		)
+		expect(html).toMatch(/<strong\b[^>]*>\$150(?:<!-- -->)? off<\/strong>/)
+		expect(html).toContain('{placeholder}')
+		expect(html).not.toContain('{discountFormatted}')
+	})
+
 	it('keeps scope values passed as props', async () => {
 		const Probe = (props: { pct?: number }) => <b>Save {props.pct}%</b>
 		const html = await render(

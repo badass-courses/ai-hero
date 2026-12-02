@@ -46,6 +46,22 @@ async function getDiscountData(resourceSlug: string) {
 	return couponResult?.defaultCoupon ?? null
 }
 
+async function getCrashCoursePricing() {
+	// Bypass the shared coupon cache so activation is visible on the next request.
+	const [result, product] = await Promise.all([
+		courseBuilderAdapter.getDefaultCoupon([CRASH_COURSE_PRODUCT_ID]),
+		courseBuilderAdapter.getProduct(CRASH_COURSE_PRODUCT_ID, false),
+	])
+	const coupon = result?.defaultCoupon
+	// The adapter query includes equality at expiry. Checkout's close is exclusive.
+	const activeCoupon =
+		coupon?.status === 1 &&
+		(!coupon.expires || new Date(coupon.expires).getTime() > Date.now())
+			? coupon
+			: null
+	return [activeCoupon, product] as const
+}
+
 export async function generateMetadata(
 	props: { params: Promise<{ resourceSlug: string }> },
 	parent: ResolvingMetadata,
@@ -83,29 +99,13 @@ export default async function BossPage(props: {
 	}
 
 	const isCrashCourse = params.resourceSlug === CRASH_COURSE_SLUG
-	// Bypass the shared 30-second coupon cache for the campaign. In particular,
-	// a cached miss from before opening must not hide the first live discount.
-	const [coupon, product] = isCrashCourse
-		? await Promise.all([
-				courseBuilderAdapter
-					.getDefaultCoupon([CRASH_COURSE_PRODUCT_ID])
-					.then((result) => result?.defaultCoupon ?? null),
-				courseBuilderAdapter.getProduct(CRASH_COURSE_PRODUCT_ID, false),
-			])
+	const [defaultCoupon, product] = isCrashCourse
+		? await getCrashCoursePricing()
 		: [await getDiscountData(params.resourceSlug), null]
-	const now = Date.now()
-	// The adapter query includes equality at expiry. Checkout's close is exclusive.
-	const defaultCoupon =
-		isCrashCourse &&
-		coupon?.expires &&
-		new Date(coupon.expires).getTime() <= now
-			? null
-			: coupon
 	const offer = isCrashCourse
 		? getCrashCourseOfferCopy({
 				coupon: defaultCoupon,
 				listPriceUsd: product?.price?.unitAmount,
-				now,
 			})
 		: null
 	const displayDeadline =

@@ -28,7 +28,7 @@ export async function sendTeamInquiry({
 	name,
 	email,
 	companyName,
-	teamSize,
+	teamSize: submittedTeamSize,
 	invoiceSeatCount,
 	message,
 	country,
@@ -38,6 +38,9 @@ export async function sendTeamInquiry({
 	context,
 }: SendTeamInquiryOptions) {
 	const submissionTime = new Date()
+	const isCrashCourseInvoice =
+		context?.source === CRASH_COURSE_TEAM_INVOICE_SOURCE
+	const teamSize = isCrashCourseInvoice ? undefined : submittedTeamSize
 	try {
 		const headersList = await headers()
 		const ip = headersList.get('x-forwarded-for') || 'unknown'
@@ -50,7 +53,7 @@ export async function sendTeamInquiry({
 				userAgent,
 				email,
 				companyName,
-				teamSize,
+				...(teamSize === undefined ? {} : { teamSize }),
 			})
 			return { success: true }
 		}
@@ -80,10 +83,12 @@ export async function sendTeamInquiry({
 		}
 
 		let invoiceSeats: number | undefined
-		if (context?.source === CRASH_COURSE_TEAM_INVOICE_SOURCE) {
+		if (isCrashCourseInvoice) {
 			const seats = teamInvoiceSeatsSchema.safeParse(invoiceSeatCount)
 			if (!seats.success) return { error: TEAM_INVOICE_SEATS_ERROR }
 			invoiceSeats = seats.data
+		} else if (!teamSize) {
+			return { error: 'Choose a team size' }
 		}
 
 		// Rate limiting
@@ -130,9 +135,10 @@ export async function sendTeamInquiry({
 		}
 
 		// Only send email if we pass all spam checks
-		const requestDetails = invoiceSeats === undefined
-			? `Team Size: ${teamSize}`
-			: `Crash Course seats requested: ${invoiceSeats}
+		const requestDetails =
+			invoiceSeats === undefined
+				? `Team Size: ${teamSize}`
+				: `Crash Course seats requested: ${invoiceSeats}
       Received (Pacific): ${formatInTimeZone(submissionTime, 'America/Los_Angeles', 'yyyy-MM-dd h:mm:ss a zzz')}`
 		const body = `
       Name: ${name}
@@ -167,9 +173,17 @@ export async function sendTeamInquiry({
 			type: 'transactional',
 		})
 
-		scheduleProductEvents(async () => email, [{
-			_tag: 'TeamIntent', intent: 'seats', sourceId: 'team-inquiry', at: Date.now(),
-		}])
+		scheduleProductEvents(
+			async () => email,
+			[
+				{
+					_tag: 'TeamIntent',
+					intent: 'seats',
+					sourceId: 'team-inquiry',
+					at: Date.now(),
+				},
+			],
+		)
 
 		// Log successful submission
 		await log.info('team_inquiry.submitted', {
@@ -177,7 +191,9 @@ export async function sendTeamInquiry({
 			userAgent,
 			email,
 			companyName,
-			...(invoiceSeats === undefined ? { teamSize } : { invoiceSeatCount: invoiceSeats }),
+			...(invoiceSeats === undefined
+				? { teamSize }
+				: { invoiceSeatCount: invoiceSeats }),
 			country,
 			trainingType,
 			source: context?.source || 'Direct',

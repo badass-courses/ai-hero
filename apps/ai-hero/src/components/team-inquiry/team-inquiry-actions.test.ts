@@ -138,8 +138,8 @@ describe('team inquiry email', () => {
 		url: '/boss/ai-coding-crash-course',
 	}
 
-	it.each([undefined, 1, 2.5])(
-		'rejects a missing, single, or fractional seat count: %s',
+	it.each([undefined, 1, 2.5, 1001])(
+		'rejects an invalid seat count: %s',
 		async (invoiceSeatCount) => {
 			expect(
 				await sendTeamInquiry({
@@ -147,7 +147,7 @@ describe('team inquiry email', () => {
 					invoiceSeatCount,
 					context: bossInvoiceContext,
 				}),
-			).toEqual({ error: 'Enter a whole number of seats, at least 2.' })
+			).toEqual({ error: 'Enter a whole number of seats from 2 to 1,000.' })
 			expect(mocks.sendAnEmail).not.toHaveBeenCalled()
 			expect(mocks.scheduleProductEvents).not.toHaveBeenCalled()
 		},

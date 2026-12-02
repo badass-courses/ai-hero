@@ -5,7 +5,12 @@ import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { mysqlTable } from '@/db/mysql-table'
+import { prices, products } from '@/db/schema'
+import { DrizzleAdapter } from '@coursebuilder/adapter-drizzle'
 import { couponSchema } from '@coursebuilder/core/schemas'
+import { getTableColumns } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/mysql-proxy'
 
 const mocks = vi.hoisted(() => ({
 	getPage: vi.fn(),
@@ -119,7 +124,7 @@ beforeEach(() => {
 	mocks.getCachedWorkshopProduct.mockResolvedValue({ id: 'other-product' })
 	mocks.getCachedDefaultCoupon.mockResolvedValue(null)
 	mocks.getDefaultCoupon.mockResolvedValue({ defaultCoupon: parsedCoupon })
-	mocks.getProduct.mockResolvedValue({ price: { unitAmount: 299 } })
+	mocks.getProduct.mockResolvedValue({ price: { unitAmount: '299.00' } })
 	vi.useFakeTimers({ toFake: ['Date'] })
 	vi.setSystemTime(new Date(starts))
 })
@@ -146,7 +151,7 @@ describe('Crash Course CMS boss letter', () => {
 		expect(html).toContain('href="/workshops/ai-coding-crash-course"')
 		expect(html).toContain('Stripe receipt serves as the invoice')
 		expect(html).toMatch(
-			/<input[^>]*id="invoiceSeatCount"[^>]*min="2"[^>]*required=""/,
+			/<input[^>]*id="invoiceSeatCount"[^>]*min="2"[^>]*max="1000"[^>]*required=""/,
 		)
 		expect(html).not.toContain('id="teamSize"')
 		expect(html).toContain('Request team invoice')
@@ -160,6 +165,55 @@ describe('Crash Course CMS boss letter', () => {
 		expect(html).toContain('Net 30')
 		expect(html).not.toContain('W-9')
 		expect(html).not.toContain('—')
+	})
+
+	it('renders the sale using what the real catalog adapter returns for a decimal SQL row', async () => {
+		const productRow = {
+			id: 'product-ma254',
+			name: 'AI Coding Crash Course',
+			fields: { slug },
+			createdAt: null,
+			status: 1,
+		}
+		const priceRow = {
+			id: 'price-fixture',
+			productId: productRow.id,
+			unitAmount: '299.00',
+			status: 1,
+			createdAt: null,
+			fields: {},
+		}
+		function values(
+			table: typeof products | typeof prices,
+			row: Record<string, unknown>,
+		) {
+			return Object.keys(getTableColumns(table)).map((key) => row[key] ?? null)
+		}
+		const sqlRead = vi.fn(async (sql: string) => {
+			if (sql.includes('from `AI_Price`'))
+				return { rows: [values(prices, priceRow)] }
+			if (sql.includes('from `AI_Product`'))
+				return { rows: [values(products, productRow)] }
+			throw new Error(`Unexpected query: ${sql}`)
+		})
+		const db = drizzle(sqlRead, { schema: { products } })
+		vi.spyOn(db.query.products, 'findFirst').mockResolvedValue(
+			Object.assign({} as typeof products.$inferSelect, productRow),
+		)
+		// The proxy provides the same MySQL query surface without a live connection.
+		const adapter = DrizzleAdapter(
+			db as unknown as typeof import('@/db').db,
+			mysqlTable,
+		)
+		mocks.getProduct.mockImplementationOnce(async (id, withResources) => {
+			const product = await adapter.getProduct(id, withResources)
+			expect(product?.price?.unitAmount).toBe(299)
+			return product
+		})
+		expect(await render()).toContain('$149 USD')
+		expect(
+			sqlRead.mock.calls.some(([sql]) => sql.includes('from `AI_Price`')),
+		).toBe(true)
 	})
 
 	it.each([expires, '2026-12-22T08:00:00Z'])(
@@ -207,7 +261,28 @@ describe('Crash Course CMS boss letter', () => {
 		expect(mocks.getCachedDefaultCoupon).not.toHaveBeenCalled()
 	})
 
+	it('shows the sale when the matching coupon is active before the planned launch', async () => {
+		vi.setSystemTime(new Date('2026-12-05T12:00:00Z'))
+		const html = await render()
+		expect(html).toContain('$149 USD')
+		expect(html).not.toContain('December 7')
+	})
+
+	it('shows standard terms and no letter discount for an inactive coupon', async () => {
+		mocks.getDefaultCoupon.mockResolvedValueOnce({
+			defaultCoupon: { ...parsedCoupon, status: 0 },
+		})
+		const html = await render()
+		expect(html).toContain('$299 USD')
+		expect(html).toContain('<span data-discount-amount=""></span>')
+		expect(html).not.toContain('data-discount-label')
+		expect(html).not.toContain('Countdown')
+		expect(html).not.toContain('December 21, 2026')
+		expect(html).not.toContain('$149 USD')
+	})
+
 	it.each([
+		{ restrictedToProductId: null },
 		{ amountDiscount: 10000 },
 		{ expires: new Date('2026-12-22T07:59:59Z') },
 	])(

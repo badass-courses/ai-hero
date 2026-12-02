@@ -91,7 +91,9 @@ const Spoiler = dynamic(() =>
 const DynamicCode = dynamic(() =>
 	import('@/components/codehike/code').then((mod) => mod.Code),
 )
-const DynamicMDXVideo = dynamic(() => import('@/components/content/lazy-mdx-video'))
+const DynamicMDXVideo = dynamic(
+	() => import('@/components/content/lazy-mdx-video'),
+)
 const DynamicProjectVideo = dynamic(() =>
 	import('@/app/admin/pages/_components/page-builder-mdx-components').then(
 		(mod) => mod.ProjectVideo,
@@ -602,7 +604,9 @@ async function compileMDXInternal(
 						// so the paragraph markdown wraps its image in gives way.
 						const redraw = soleRedraw(props.children)
 						if (redraw) return <>{redraw}</>
-						return <p {...props} className={cn('ah-prose-p', props.className)} />
+						return (
+							<p {...props} className={cn('ah-prose-p', props.className)} />
+						)
 					},
 					strong: (props) => (
 						<strong
@@ -659,9 +663,7 @@ async function compileMDXInternal(
 						</Testimonial>
 					),
 					Recommendation: ({ children, exerciseId }) => (
-						<Recommendation exerciseId={exerciseId}>
-							{children}
-						</Recommendation>
+						<Recommendation exerciseId={exerciseId}>{children}</Recommendation>
 					),
 					TableWrapper: ({ children }) => (
 						<TableWrapper>{children}</TableWrapper>
@@ -676,9 +678,7 @@ async function compileMDXInternal(
 					),
 					a: ({ children, href, title, ...props }) => {
 						const dictionaryEntry =
-							typeof href === 'string'
-								? dictionaryEntryByHref.get(href)
-								: null
+							typeof href === 'string' ? dictionaryEntryByHref.get(href) : null
 
 						if (typeof href === 'string' && dictionaryEntry) {
 							return (
@@ -767,14 +767,14 @@ async function compileMDXInternal(
 					mdxOptions: {
 						remarkPlugins: [
 							// First: a later plugin must never see an unresolvable `{name}`.
-							remarkLiteralPlaceholders,
+							[
+								remarkLiteralPlaceholders,
+								{ allowedIdentifiers: Object.keys(options?.scope ?? {}) },
+							],
 							[
 								remarkStaticMdxExpressions,
 								{
-									allowedIdentifiers: Object.keys(
-										(options as { scope?: Record<string, unknown> })?.scope ??
-											{},
-									),
+									allowedIdentifiers: Object.keys(options?.scope ?? {}),
 									onRemoved: (where: string) =>
 										void log.warn('mdx.expression.removed', {
 											where,

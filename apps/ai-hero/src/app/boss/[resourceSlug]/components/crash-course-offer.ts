@@ -4,7 +4,6 @@ export const CRASH_COURSE_SLUG = 'ai-coding-crash-course'
 
 const offer = {
 	productId: 'product-ma254',
-	startsAt: '2026-12-07T08:00:00Z',
 	endsAt: '2026-12-22T08:00:00Z',
 	timeZone: 'America/Los_Angeles',
 	amountOffCents: 15000,
@@ -40,30 +39,21 @@ export function isCampaignCoupon(coupon: DefaultCoupon | null) {
 export function getCrashCourseOfferCopy({
 	coupon,
 	listPriceUsd,
-	now,
 }: {
 	coupon: DefaultCoupon | null
-	listPriceUsd?: number
-	now: number
+	listPriceUsd?: number | string
 }) {
-	const listPrice =
-		listPriceUsd != null && Number.isFinite(listPriceUsd) && listPriceUsd > 0
-			? listPriceUsd
-			: null
-	const startsAt = new Date(offer.startsAt)
+	const amount = Number(listPriceUsd)
+	const listPriceCents =
+		Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : null
 	const endsAt = new Date(offer.endsAt)
 	// Midnight is exclusive. Use the last instant in the window for display.
 	const lastCheckoutInstant = new Date(endsAt.getTime() - 1)
 	const matches = isCampaignCoupon(coupon)
-	const priceMatches =
-		listPrice !== null &&
-		Math.round(listPrice * 100) - offer.amountOffCents ===
-			offer.teamPriceUsd * 100
 	const active =
 		matches &&
-		priceMatches &&
-		now >= startsAt.getTime() &&
-		now < endsAt.getTime()
+		listPriceCents !== null &&
+		listPriceCents - offer.amountOffCents === offer.teamPriceUsd * 100
 
 	const format = (at: Date, pattern: string) =>
 		formatInTimeZone(at, offer.timeZone, pattern)
@@ -77,12 +67,12 @@ export function getCrashCourseOfferCopy({
 		displayDeadline: matches ? lastCheckoutInstant : (coupon?.expires ?? null),
 		// If any other coupon is shown in the letter, leave its price to the letter.
 		standardPrice:
-			!coupon && listPrice !== null ? prices.format(listPrice) : null,
+			!coupon && listPriceCents !== null
+				? prices.format(listPriceCents / 100)
+				: null,
 		sale: active
 			? {
 					price: prices.format(offer.teamPriceUsd),
-					firstDay: format(startsAt, 'EEEE, MMMM d'),
-					lastDay: format(lastCheckoutInstant, 'EEEE, MMMM d'),
 					checkoutBy: `${format(lastCheckoutInstant, 'h:mmaaa')} PT on ${format(lastCheckoutInstant, 'MMMM d')}`,
 				}
 			: null,
