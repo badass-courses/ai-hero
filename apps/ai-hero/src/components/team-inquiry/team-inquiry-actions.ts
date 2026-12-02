@@ -11,7 +11,10 @@ import { Ratelimit } from '@upstash/ratelimit'
 import sanitizeHtml from 'sanitize-html'
 
 import {
+	CRASH_COURSE_TEAM_INVOICE_SOURCE,
+	TEAM_INVOICE_SEATS_ERROR,
 	getTeamInquirySchema,
+	teamInvoiceSeatsSchema,
 	type TeamInquiryContext,
 	type TeamInquiryFormValues,
 } from './team-inquiry-schema'
@@ -25,6 +28,7 @@ export async function sendTeamInquiry({
 	email,
 	companyName,
 	teamSize,
+	invoiceSeatCount,
 	message,
 	country,
 	trainingType,
@@ -72,6 +76,13 @@ export async function sendTeamInquiry({
 				error:
 					'This form expired. Copy your answers before reloading the page, then send your inquiry again.',
 			}
+		}
+
+		let invoiceDetails = ''
+		if (context?.source === CRASH_COURSE_TEAM_INVOICE_SOURCE) {
+			const seats = teamInvoiceSeatsSchema.safeParse(invoiceSeatCount)
+			if (!seats.success) return { error: TEAM_INVOICE_SEATS_ERROR }
+			invoiceDetails = `Crash Course seats requested: ${seats.data}`
 		}
 
 		// Rate limiting
@@ -123,7 +134,7 @@ export async function sendTeamInquiry({
       Company: ${companyName}
       Team Size: ${teamSize}
       Email: ${email}
-      ${partnerDetails}
+      ${partnerDetails}${invoiceDetails}
       Message: ${message ? sanitizeHtml(message) : 'No message provided'}
       
       Source: ${context?.source || 'Direct'}
@@ -143,7 +154,9 @@ export async function sendTeamInquiry({
 			Subject:
 				context?.source === 'training-partners'
 					? `Training partners inquiry from ${companyName} (${teamSize} employees)`
-					: `Team Inquiry from ${companyName} (${teamSize} employees)`,
+					: context?.source === CRASH_COURSE_TEAM_INVOICE_SOURCE
+						? `Crash Course team invoice request from ${companyName}`
+						: `Team Inquiry from ${companyName} (${teamSize} employees)`,
 			To: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 			ReplyTo: email,
 			type: 'transactional',

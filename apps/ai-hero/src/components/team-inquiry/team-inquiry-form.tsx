@@ -23,6 +23,8 @@ import { cn } from '@coursebuilder/ui/utils/cn'
 
 import { sendTeamInquiry } from './team-inquiry-actions'
 import {
+	CRASH_COURSE_TEAM_INVOICE_SOURCE,
+	MIN_TEAM_INVOICE_SEATS,
 	getTeamInquirySchema,
 	type TeamInquiryFormValues,
 } from './team-inquiry-schema'
@@ -55,6 +57,7 @@ export const TeamInquiryForm: React.FC<{
 	 */
 	source?: string
 }> = ({ location, source }) => {
+	const isCrashCourseTeamInvoice = source === CRASH_COURSE_TEAM_INVOICE_SOURCE
 	const [isSubmitted, setIsSubmitted] = React.useState(false)
 	const [error, setError] = React.useState<string>()
 
@@ -215,6 +218,38 @@ export const TeamInquiryForm: React.FC<{
 					</>
 				)}
 
+				{isCrashCourseTeamInvoice && (
+					<div className="space-y-2">
+						<Label htmlFor="invoiceSeatCount">Seats (at least 2)</Label>
+						<Input
+							{...form.register('invoiceSeatCount', {
+								setValueAs: (value) =>
+									value === '' ? undefined : Number(value),
+							})}
+							id="invoiceSeatCount"
+							type="number"
+							min={MIN_TEAM_INVOICE_SEATS}
+							step={1}
+							required
+							aria-invalid={!!form.formState.errors.invoiceSeatCount}
+							aria-describedby={
+								form.formState.errors.invoiceSeatCount
+									? 'invoice-seat-count-error'
+									: undefined
+							}
+						/>
+						{form.formState.errors.invoiceSeatCount && (
+							<p
+								id="invoice-seat-count-error"
+								role="alert"
+								className="text-destructive"
+							>
+								{form.formState.errors.invoiceSeatCount.message}
+							</p>
+						)}
+					</div>
+				)}
+
 				<div className="space-y-2">
 					<Label htmlFor="message">Message (Optional)</Label>
 					<Textarea
@@ -236,6 +271,8 @@ export const TeamInquiryForm: React.FC<{
 						<>
 							<Spinner className="w-4" aria-hidden="true" /> Sending...
 						</>
+					) : isCrashCourseTeamInvoice ? (
+						'Request team invoice'
 					) : source === 'training-partners' ? (
 						'Send inquiry'
 					) : (

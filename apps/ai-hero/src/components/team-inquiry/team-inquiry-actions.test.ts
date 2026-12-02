@@ -33,6 +33,7 @@ vi.mock('@upstash/ratelimit', () => ({
 }))
 
 import { sendTeamInquiry } from './team-inquiry-actions'
+import { CRASH_COURSE_TEAM_INVOICE_SOURCE } from './team-inquiry-schema'
 
 const values = () => ({
 	name: 'Test Person',
@@ -132,6 +133,46 @@ describe('team inquiry submission timing', () => {
 })
 
 describe('team inquiry email', () => {
+	const bossInvoiceContext = {
+		source: CRASH_COURSE_TEAM_INVOICE_SOURCE,
+		url: '/boss/ai-coding-crash-course',
+	}
+
+	it.each([undefined, 1, 2.5])(
+		'rejects a missing, single, or fractional seat count: %s',
+		async (invoiceSeatCount) => {
+			expect(
+				await sendTeamInquiry({
+					...values(),
+					invoiceSeatCount,
+					context: bossInvoiceContext,
+				}),
+			).toEqual({ error: 'Enter a whole number of seats, at least 2.' })
+			expect(mocks.sendAnEmail).not.toHaveBeenCalled()
+			expect(mocks.scheduleProductEvents).not.toHaveBeenCalled()
+		},
+	)
+
+	it('sends a two-seat request to the existing support inbox', async () => {
+		expect(
+			await sendTeamInquiry({
+				...values(),
+				invoiceSeatCount: 2,
+				context: bossInvoiceContext,
+			}),
+		).toEqual({ success: true })
+		expect(mocks.sendAnEmail).toHaveBeenCalledWith(
+			expect.objectContaining({
+				Subject: 'Crash Course team invoice request from Test Company',
+				To: 'support@example.test',
+				ReplyTo: 'team@example.test',
+				componentProps: expect.objectContaining({
+					body: expect.stringContaining('Crash Course seats requested: 2'),
+				}),
+			}),
+		)
+	})
+
 	it.each(['live', 'self-paced'] as const)(
 		'includes partner subject and %s routing fields',
 		async (trainingType) => {

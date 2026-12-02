@@ -13,6 +13,11 @@ import { compileMDX } from '@/utils/compile-mdx'
 import { formatDiscount } from '@/utils/discount-formatter'
 
 import BossLetterArticle from './components/boss-letter-article'
+import {
+	CRASH_COURSE_SLUG,
+	CrashCourseManager,
+	getCampaignDeadline,
+} from './components/crash-course-manager'
 
 const GENERIC_SLUG = 'boss-letter'
 
@@ -73,6 +78,16 @@ export default async function BossPage(props: {
 	}
 
 	const defaultCoupon = await getDiscountData(params.resourceSlug)
+	const isCrashCourse = params.resourceSlug === CRASH_COURSE_SLUG
+	const campaignDeadline = isCrashCourse
+		? getCampaignDeadline(defaultCoupon)
+		: null
+	// An exclusive midnight expiry still means checkout must start the day before.
+	const displayDeadline = campaignDeadline
+		? new Date(campaignDeadline.getTime() - 1)
+		: (defaultCoupon?.expires ?? null)
+
+	const discountFormatted = defaultCoupon ? formatDiscount(defaultCoupon) : null
 
 	const { content } = await compileMDX(
 		page.fields.body || '',
@@ -90,16 +105,14 @@ export default async function BossPage(props: {
 					<>{fallback}</>
 				) : null
 			},
+			DiscountAmount: () => <>{discountFormatted}</>,
 			DiscountCountdown: () => {
 				return defaultCoupon?.expires ? (
 					<DiscountCountdown date={new Date(defaultCoupon.expires)} />
 				) : null
 			},
 			DiscountDeadline: ({ format }: { format?: 'short' | 'long' }) => (
-				<DiscountDeadline
-					format={format}
-					expires={defaultCoupon?.expires ?? null}
-				/>
+				<DiscountDeadline format={format} expires={displayDeadline} />
 			),
 		},
 		{
@@ -108,7 +121,7 @@ export default async function BossPage(props: {
 						percentOff: parseFloat(
 							(Number(defaultCoupon.percentageDiscount) * 100).toFixed(1),
 						),
-						discountFormatted: formatDiscount(defaultCoupon),
+						discountFormatted,
 					}
 				: {
 						percentOff: null,
@@ -129,6 +142,7 @@ export default async function BossPage(props: {
 					</h2>
 				</div>
 				<BossLetterArticle>{content}</BossLetterArticle>
+				{isCrashCourse && <CrashCourseManager coupon={defaultCoupon} />}
 			</main>
 		</LayoutClient>
 	)
