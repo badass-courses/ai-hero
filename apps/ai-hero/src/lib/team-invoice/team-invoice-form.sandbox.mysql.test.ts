@@ -16,6 +16,7 @@ import { formatPricesForProduct } from '@coursebuilder/commerce'
 import { StripePaymentAdapter } from '@coursebuilder/commerce/stripe-provider'
 import { courseBuilderCoreFunctions } from '@coursebuilder/server'
 
+import { teamInvoiceTestStorage } from './accepted-team-invoice.test-fixture'
 import {
 	confirmTeamInvoice,
 	startTeamInvoice,
@@ -177,7 +178,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 			token: string
 		}[] = []
 		const logs: { event: string; data: Record<string, unknown> }[] = []
-		const pending = new Map<string, any>()
+		const storage = teamInvoiceTestStorage(() => new Date())
 		const results = new Map<string, TeamInvoiceResult>()
 		const locks = new Set<string>()
 		const created: string[] = []
@@ -220,10 +221,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 			now: () => new Date(),
 			rateLimit: async () => true,
 			dailyCeiling: async () => true,
-			pending: {
-				put: async (token, order) => void pending.set(token, order),
-				get: async (token) => pending.get(token) ?? null,
-			},
+			...storage,
 			newToken: () => randomBytes(32).toString('base64url'),
 			sendConfirmation: async (mail) => void outbox.push(mail),
 			idempotency: {

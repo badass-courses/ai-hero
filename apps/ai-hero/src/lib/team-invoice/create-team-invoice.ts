@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto'
 
 import {
+	ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL,
+	acceptYearEndTeamInvoice,
+	canLockYearEndTeamPrice,
+	isYearEndTeamProduct,
+	type AcceptedTeamInvoice,
+} from './accepted-team-invoice'
+import {
 	REQUESTABLE_REASONS,
 	teamSaleState,
 	type TeamSaleProduct,
@@ -20,7 +27,7 @@ import {
 	type CreatedTeamInvoice,
 	type TeamInvoiceDue,
 } from './stripe-team-invoice'
-import type { TeamPriceSource } from './team-price-source'
+import type { TeamPrice, TeamPriceSource } from './team-price-source'
 
 /** `source` on every self-serve invoice, read by fulfillment and support. */
 export const SELF_SERVE_TEAM_INVOICE_SOURCE = 'self_serve_team_invoice'
@@ -56,6 +63,7 @@ export type PendingTeamInvoice = {
 	location?: string
 	/** ISO time the order was started; its UTC day is part of the order key. */
 	startedAt: string
+	priceLock?: AcceptedTeamInvoice['priceLock']
 }
 
 export type TeamInvoiceDeps = {
@@ -70,6 +78,18 @@ export type TeamInvoiceDeps = {
 	pending: {
 		put: (token: string, order: PendingTeamInvoice) => Promise<void>
 		get: (token: string) => Promise<PendingTeamInvoice | null>
+	}
+	/** Accepted order and recovery locator outlive the verification token. */
+	accepted: {
+		get: (orderKey: string) => Promise<AcceptedTeamInvoice | null>
+		putIfAbsent: (
+			orderKey: string,
+			order: AcceptedTeamInvoice,
+		) => Promise<boolean>
+		bind: (token: string, orderKey: string) => Promise<void>
+		findForRecovery: (token: string) => Promise<AcceptedTeamInvoice | null>
+		/** Persist the first Stripe attempt, including when the result is uncertain. */
+		firstAttempt: (orderKey: string, now: Date) => Promise<number>
 	}
 	/** An unguessable confirm token. */
 	newToken: () => string
@@ -88,7 +108,11 @@ export type TeamInvoiceDeps = {
 		/** False when another request holds the order. */
 		lock: (orderKey: string) => Promise<boolean>
 		unlock: (orderKey: string) => Promise<void>
-		set: (orderKey: string, result: TeamInvoiceResult) => Promise<void>
+		set: (
+			orderKey: string,
+			result: TeamInvoiceResult,
+			retainUntil?: number,
+		) => Promise<void>
 	}
 	loadProduct: (productId: string) => Promise<TeamInvoiceProduct | null>
 	/**
@@ -158,7 +182,8 @@ export function teamInvoiceDue(
 	if (now.getTime() + days * DAY_MS <= closes.getTime()) {
 		return { kind: 'days', days }
 	}
-	if (closes.getTime() - now.getTime() < DAY_MS) return { kind: 'days', days: 0 }
+	if (closes.getTime() - now.getTime() < DAY_MS)
+		return { kind: 'days', days: 0 }
 	return { kind: 'date', at: Math.floor(closes.getTime() / 1000) }
 }
 
@@ -219,22 +244,70 @@ async function forwardToSupport(
 	}
 }
 
-const saleStateFor = (
-	product: TeamInvoiceProduct,
-	seats: number,
-	now: Date,
-) =>
+const saleStateFor = (product: TeamInvoiceProduct, seats: number, now: Date) =>
 	teamSaleState(product.product, {
 		now,
 		purchaseCount: product.purchaseCount + product.heldSeats,
 		seats,
 	})
 
+async function emailConfirmation(
+	order: PendingTeamInvoice,
+	product: TeamInvoiceProduct,
+	deps: TeamInvoiceDeps,
+): Promise<void> {
+	const { request } = order
+	const token = deps.newToken()
+	if (order.priceLock) {
+		await deps.accepted.bind(
+			token,
+			teamInvoiceOrderKey(request, new Date(order.startedAt)),
+		)
+	} else {
+		await deps.pending.put(token, order)
+	}
+	await deps.sendConfirmation({
+		to: request.billingEmail,
+		productName: product.product.name ?? 'AI Hero',
+		seats: request.seats,
+		token,
+	})
+	await deps.log('team_invoice.confirm_sent', {
+		productId: request.productId,
+		seats: request.seats,
+	})
+}
+
+/** Only a POST requests another link; the old token never authorizes an invoice. */
+export async function recoverTeamInvoice(
+	token: string,
+	context: { ip: string },
+	deps: TeamInvoiceDeps,
+): Promise<{ kind: 'recovery-requested' }> {
+	// Same outward response for unknown tokens and suppressed sends. No order
+	// data (not even the inbox name) leaves the server.
+	const result = { kind: 'recovery-requested' } as const
+	const order = await deps.accepted.findForRecovery(token)
+	if (!order) return result
+	const now = deps.now()
+	if (now.getTime() >= ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL) return result
+	const { request } = order
+	if (!(await deps.rateLimit({ ip: context.ip, email: request.billingEmail })))
+		return result
+	if (!deps.invoicingEnabled(request.productId)) return result
+	const product = await deps.loadProduct(request.productId)
+	if (!product || !saleStateFor(product, request.seats, now).onSale)
+		return result
+	if (!(await deps.dailyCeiling('confirmation'))) return result
+	const orderKey = teamInvoiceOrderKey(request, new Date(order.startedAt))
+	if (await deps.idempotency.get(orderKey)) return result
+	await emailConfirmation(order, product, deps)
+	return result
+}
+
 /**
- * Step one of a self-serve team invoice: bot checks, validation, rate
- * limits, the product's sale state, then a confirm link to the billing
- * email. Nothing reaches Stripe here. Only the email's owner, by clicking,
- * turns the order into an invoice (`confirmTeamInvoice`).
+ * Validate the request and email a link. The active year-end sale price is
+ * captured before the email goes out. No Stripe writes happen until confirm.
  */
 export async function startTeamInvoice(
 	input: TeamInvoiceFormInput & { location?: string },
@@ -242,7 +315,9 @@ export async function startTeamInvoice(
 	deps: TeamInvoiceDeps,
 ): Promise<TeamInvoiceResult> {
 	const now = deps.now()
-	const email = String(input.billingEmail ?? '').trim().toLowerCase()
+	const email = String(input.billingEmail ?? '')
+		.trim()
+		.toLowerCase()
 
 	// Bots get the answer they expect and nothing else, as the inquiry form does.
 	if (input.website) {
@@ -261,14 +336,17 @@ export async function startTeamInvoice(
 		}
 	}
 
-	if (Number(input.seats) > TEAM_INVOICE_MAX_SEATS) return { kind: 'contact-us' }
+	if (Number(input.seats) > TEAM_INVOICE_MAX_SEATS)
+		return { kind: 'contact-us' }
 	const parsed = teamInvoiceSchema.safeParse(input)
 	if (!parsed.success) {
 		return { kind: 'invalid', message: firstIssue(parsed.error) }
 	}
 	const request = parsed.data
 
-	if (!(await deps.rateLimit({ ip: context.ip, email: request.billingEmail }))) {
+	if (
+		!(await deps.rateLimit({ ip: context.ip, email: request.billingEmail }))
+	) {
 		await deps.log('team_invoice.ratelimited', { ip: context.ip })
 		return { kind: 'rate-limited' }
 	}
@@ -299,31 +377,86 @@ export async function startTeamInvoice(
 		return { kind: 'rate-limited' }
 	}
 
-	const token = deps.newToken()
-	await deps.pending.put(token, {
+	const order = {
 		request,
 		location: input.location,
 		startedAt: now.toISOString(),
-	})
-	await deps.sendConfirmation({
-		to: request.billingEmail,
-		productName: product.product.name ?? 'AI Hero',
-		seats: request.seats,
-		token,
-	})
-	await deps.log('team_invoice.confirm_sent', {
-		productId: request.productId,
-		seats: request.seats,
-	})
+	}
+	const orderKey = teamInvoiceOrderKey(request, now)
+	let accepted = isYearEndTeamProduct(request.productId)
+		? await deps.accepted.get(orderKey)
+		: null
+	if (!accepted && canLockYearEndTeamPrice(request.productId, now)) {
+		// The sale beats the public ladder. An unverified billing email must
+		// not select buyer-specific pricing or trigger a purchase lookup.
+		const price = await deps.priceSource(request.productId).price({
+			productId: request.productId,
+			quantity: request.seats,
+			existingSeats: 0,
+			listUnitAmount: product.listUnitAmount,
+		})
+		if (price.kind !== 'priced') {
+			await deps.log('team_invoice.price_unavailable', {
+				productId: request.productId,
+				reason: price.reason,
+			})
+			return { kind: 'price-unavailable' }
+		}
+		const candidate = acceptYearEndTeamInvoice({ ...order, price })
+		if (candidate) {
+			if (await deps.accepted.putIfAbsent(orderKey, candidate)) {
+				accepted = candidate
+				await deps.log('team_invoice.price_accepted', {
+					orderKey,
+					productId: request.productId,
+					seats: request.seats,
+					acceptedAt: candidate.startedAt,
+					...candidate.priceLock,
+				})
+			} else {
+				accepted = await deps.accepted.get(orderKey)
+				if (!accepted) return { kind: 'error' }
+			}
+		}
+	}
+	await emailConfirmation(accepted ?? order, product, deps)
 	return { kind: 'confirm-sent', email: request.billingEmail }
 }
 
-/**
- * Step two, run when the billing email's owner confirms: the product's sale
- * state again, idempotency, the team price, then one Stripe invoice. Every
- * failure is closed: no price, no invoice. A second confirm of the same order
- * returns the first answer.
- */
+async function freshPriceFor(
+	request: TeamInvoiceRequest,
+	product: TeamInvoiceProduct,
+	deps: TeamInvoiceDeps,
+): Promise<TeamPrice> {
+	const buyer = await deps.buyer(request.billingEmail, request.productId)
+	if (!buyer) return { kind: 'unavailable', reason: 'existing-seats-unknown' }
+	return deps.priceSource(request.productId).price({
+		productId: request.productId,
+		quantity: request.seats,
+		existingSeats: buyer.existingSeats,
+		listUnitAmount: product.listUnitAmount,
+		userId: buyer.userId,
+		email: request.billingEmail,
+	})
+}
+
+function lockedPriceFor(
+	order: AcceptedTeamInvoice,
+	product: TeamInvoiceProduct,
+): TeamPrice {
+	const { priceLock, request } = order
+	const amountOff = product.listUnitAmount * request.seats - priceLock.amount
+	if (!Number.isSafeInteger(amountOff) || amountOff <= 0) {
+		return { kind: 'unavailable', reason: 'locked-price-not-reachable' }
+	}
+	return {
+		...priceLock,
+		kind: 'priced',
+		discount: { kind: 'amount-off', amountOff },
+	}
+}
+
+/** Recheck eligibility, then invoice either the accepted price or a fresh price. */
 export async function confirmTeamInvoice(
 	token: string,
 	deps: TeamInvoiceDeps,
@@ -345,6 +478,8 @@ export async function confirmTeamInvoice(
 	if (!(await deps.idempotency.lock(orderKey))) return { kind: 'error' }
 
 	try {
+		const completed = await deps.idempotency.get(orderKey)
+		if (completed) return completed
 		const product = await deps.loadProduct(request.productId)
 		if (!product) return { kind: 'not-on-sale' }
 		const sale = saleStateFor(product, request.seats, now)
@@ -363,29 +498,29 @@ export async function confirmTeamInvoice(
 			return { kind: 'rate-limited' }
 		}
 
-		const buyer = await deps.buyer(request.billingEmail, request.productId)
-		if (!buyer) {
-			await deps.log('team_invoice.price_unavailable', {
-				productId: request.productId,
-				reason: 'existing-seats-unknown',
-			})
-			return { kind: 'price-unavailable' }
-		}
-
-		const price = await deps.priceSource(request.productId).price({
-			productId: request.productId,
-			quantity: request.seats,
-			existingSeats: buyer.existingSeats,
-			listUnitAmount: product.listUnitAmount,
-			userId: buyer.userId,
-			email: request.billingEmail,
-		})
+		const accepted = isYearEndTeamProduct(request.productId)
+			? await deps.accepted.get(orderKey)
+			: null
+		if (pending.priceLock && !accepted) return { kind: 'expired' }
+		const price = accepted
+			? lockedPriceFor(accepted, product)
+			: await freshPriceFor(request, product, deps)
 		if (price.kind !== 'priced') {
 			await deps.log('team_invoice.price_unavailable', {
 				productId: request.productId,
 				reason: price.reason,
 			})
 			return { kind: 'price-unavailable' }
+		}
+
+		if (accepted) {
+			const firstAttempt = await deps.accepted.firstAttempt(orderKey, now)
+			// Stripe can discard idempotency keys after 24 hours. If a past send
+			// has an uncertain outcome, support must reconcile it before retrying.
+			if (now.getTime() - firstAttempt >= 20 * 60 * 60 * 1000) {
+				await deps.log('team_invoice.reconcile_required', { orderKey })
+				return { kind: 'price-unavailable' }
+			}
 		}
 
 		const invoice = await deps.createInvoice({
@@ -415,8 +550,13 @@ export async function confirmTeamInvoice(
 			kind: 'sent',
 			email: request.billingEmail,
 		}
-		await deps.idempotency.set(orderKey, result)
+		await deps.idempotency.set(
+			orderKey,
+			result,
+			accepted ? ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL : undefined,
+		)
 		await deps.log('team_invoice.sent', {
+			orderKey,
 			productId: request.productId,
 			seats: request.seats,
 			invoiceId: invoice.invoiceId,

@@ -4,6 +4,7 @@ import { headers } from 'next/headers'
 import { scheduleProductEvents } from '@/lib/subscriber-marketing/product-events-live'
 import {
 	confirmTeamInvoice,
+	recoverTeamInvoice,
 	startTeamInvoice,
 } from '@/lib/team-invoice/create-team-invoice'
 import type {
@@ -34,6 +35,23 @@ export async function requestTeamInvoice(
 	}
 }
 
+/** An expired link can only ask us to send a fresh one to the same inbox. */
+export async function recoverTeamInvoiceAction(token: string) {
+	try {
+		const headersList = await headers()
+		const ip =
+			headersList.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+		return await recoverTeamInvoice(
+			String(token ?? ''),
+			{ ip },
+			teamInvoiceServerDeps(),
+		)
+	} catch {
+		await log.error('team_invoice.recovery_error', {})
+		return { kind: 'recovery-requested' } as const
+	}
+}
+
 /**
  * The billing email's owner pressed "Send the invoice" on the confirm page.
  * A POST, so a mail scanner that follows the link creates nothing.
@@ -42,11 +60,22 @@ export async function confirmTeamInvoiceAction(
 	token: string,
 ): Promise<TeamInvoiceResult> {
 	try {
-		const result = await confirmTeamInvoice(String(token ?? ''), teamInvoiceServerDeps())
+		const result = await confirmTeamInvoice(
+			String(token ?? ''),
+			teamInvoiceServerDeps(),
+		)
 		if (result.kind === 'sent') {
-			scheduleProductEvents(async () => result.email, [{
-				_tag: 'TeamIntent', intent: 'invoice', sourceId: 'team-invoice', at: Date.now(),
-			}])
+			scheduleProductEvents(
+				async () => result.email,
+				[
+					{
+						_tag: 'TeamIntent',
+						intent: 'invoice',
+						sourceId: 'team-invoice',
+						at: Date.now(),
+					},
+				],
+			)
 		}
 		return result
 	} catch (error) {

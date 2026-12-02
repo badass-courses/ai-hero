@@ -10,7 +10,10 @@ import { Button } from '@coursebuilder/ui'
 import Spinner from '@coursebuilder/ui/primitives/spinner'
 import { cn } from '@coursebuilder/ui/utils/cn'
 
-import { confirmTeamInvoiceAction } from './team-invoice-actions'
+import {
+	confirmTeamInvoiceAction,
+	recoverTeamInvoiceAction,
+} from './team-invoice-actions'
 import { teamInvoiceResultMessage } from './team-invoice-form'
 
 /** The one button that turns a confirmed order into a Stripe invoice. */
@@ -18,6 +21,8 @@ export function TeamInvoiceConfirm({ token }: { token: string }) {
 	const [result, setResult] = React.useState<TeamInvoiceResult>()
 	const [pending, startTransition] = React.useTransition()
 	const message = result ? teamInvoiceResultMessage(result) : null
+
+	if (result?.kind === 'expired') return <TeamInvoiceRecovery token={token} />
 
 	if (message?.tone === 'success') {
 		return (
@@ -65,6 +70,39 @@ export function TeamInvoiceConfirm({ token }: { token: string }) {
 					{message.text}
 				</p>
 			) : null}
+		</div>
+	)
+}
+
+export function TeamInvoiceRecovery({ token }: { token: string }) {
+	const [requested, setRequested] = React.useState(false)
+	const [pending, startTransition] = React.useTransition()
+
+	return requested ? (
+		<p role="status" className={cn(TYPE.meta)}>
+			If we can renew this link, we’ll email a fresh one to the original billing
+			address. If it doesn’t arrive, contact support.
+		</p>
+	) : (
+		<div className="flex flex-col gap-4">
+			<p className={cn(TYPE.meta)}>
+				This link has expired. Request a new one for a year-end sale order, or
+				contact support if you need help.
+			</p>
+			<Button
+				type="button"
+				size="lg"
+				disabled={pending}
+				className={cn(WORKSHOP_CTA_BUTTON, 'w-full')}
+				onClick={() =>
+					startTransition(async () => {
+						await recoverTeamInvoiceAction(token)
+						setRequested(true)
+					})
+				}
+			>
+				{pending ? 'Requesting…' : 'Email me a new link'}
+			</Button>
 		</div>
 	)
 }

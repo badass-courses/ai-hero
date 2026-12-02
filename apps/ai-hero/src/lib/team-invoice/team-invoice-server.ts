@@ -28,8 +28,13 @@ import { formatPricesForProduct } from '@coursebuilder/commerce'
 import type { StripePaymentAdapter } from '@coursebuilder/commerce/stripe-provider'
 
 import {
+	ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL,
+	readAcceptedTeamInvoice,
+} from './accepted-team-invoice'
+import {
 	CONFIRM_TTL_SECONDS,
 	SELF_SERVE_TEAM_INVOICE_SOURCE,
+	teamInvoiceOrderKey,
 	type PendingTeamInvoice,
 	type TeamInvoiceDeps,
 	type TeamInvoiceProduct,
@@ -87,7 +92,10 @@ const appBulk: TeamPriceSource = appBulkPriceSource({
 			// count them. No PPP: a team invoice is not a regional price.
 			userId: request.userId,
 			...(sale
-				? { merchantCouponId: sale.merchantCouponId, usedCouponId: sale.couponId }
+				? {
+						merchantCouponId: sale.merchantCouponId,
+						usedCouponId: sale.couponId,
+					}
 				: {}),
 			autoApplyPPP: false,
 			ctx: courseBuilderAdapter,
@@ -228,6 +236,22 @@ async function dailyCeiling(
 }
 
 const pendingKey = (token: string) => `team_invoice_pending:${token}`
+const recoveryKey = (token: string) => `team_invoice_recovery:${token}`
+const acceptedKey = (orderKey: string) => `${orderKey}:accepted`
+const tokenPattern = /^[\w-]{32,64}$/
+const orderKeyPattern = /^team-invoice-[0-9a-f]{32}$/
+const acceptedExpiresAt = ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL / 1000
+
+const readAccepted = async (orderKey: string) => {
+	if (!orderKeyPattern.test(orderKey)) return null
+	const order = readAcceptedTeamInvoice(
+		await redis.get<unknown>(acceptedKey(orderKey)),
+	)
+	return order &&
+		teamInvoiceOrderKey(order.request, new Date(order.startedAt)) === orderKey
+		? order
+		: null
+}
 
 /** The confirm page for a token. A path segment, so it stays out of query logs. */
 export const teamInvoiceConfirmUrl = (token: string) =>
@@ -241,10 +265,51 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
 			put: async (token, order) => {
 				await redis.set(pendingKey(token), order, { ex: CONFIRM_TTL_SECONDS })
 			},
-			get: (token) =>
-				/^[\w-]{32,64}$/.test(token)
-					? redis.get<PendingTeamInvoice>(pendingKey(token))
-					: Promise.resolve(null),
+			get: async (token) => {
+				if (!tokenPattern.test(token)) return null
+				const pending = await redis.get<PendingTeamInvoice | string>(
+					pendingKey(token),
+				)
+				return typeof pending === 'string' ? readAccepted(pending) : pending
+			},
+		},
+		accepted: {
+			get: readAccepted,
+			putIfAbsent: async (orderKey, order) =>
+				(await redis.set(acceptedKey(orderKey), order, {
+					nx: true,
+					exat: acceptedExpiresAt,
+				})) === 'OK',
+			bind: async (token, orderKey) => {
+				await redis.set(recoveryKey(token), orderKey, {
+					exat: acceptedExpiresAt,
+				})
+				await redis.set(pendingKey(token), orderKey, {
+					exat: Math.min(
+						Math.floor(Date.now() / 1000) + CONFIRM_TTL_SECONDS,
+						acceptedExpiresAt,
+					),
+				})
+			},
+			findForRecovery: async (token) => {
+				if (!tokenPattern.test(token)) return null
+				const orderKey = await redis.get<unknown>(recoveryKey(token))
+				return typeof orderKey === 'string' ? readAccepted(orderKey) : null
+			},
+			firstAttempt: async (orderKey, now) => {
+				const key = `${orderKey}:first-attempt`
+				const at = now.getTime()
+				const saved = await redis.set(key, at, {
+					nx: true,
+					exat: acceptedExpiresAt,
+				})
+				if (saved === 'OK') return at
+				const prior = await redis.get<unknown>(key)
+				if (typeof prior !== 'number' || !Number.isSafeInteger(prior)) {
+					throw new Error('Cannot read first attempt for accepted invoice')
+				}
+				return prior
+			},
 		},
 		newToken: () => randomBytes(32).toString('base64url'),
 		sendConfirmation: async ({ to, productName, seats, token }) => {
@@ -284,10 +349,14 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
 			unlock: async (orderKey) => {
 				await redis.del(`${orderKey}:lock`)
 			},
-			set: async (orderKey, result) => {
-				await redis.set(`${orderKey}:result`, result, {
-					ex: RESULT_TTL_SECONDS,
-				})
+			set: async (orderKey, result, retainUntil) => {
+				await redis.set(
+					`${orderKey}:result`,
+					result,
+					retainUntil
+						? { exat: Math.floor(retainUntil / 1000) }
+						: { ex: RESULT_TTL_SECONDS },
+				)
 			},
 		},
 		loadProduct,
