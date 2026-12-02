@@ -1,3 +1,4 @@
+import { RetryAfterError } from 'inngest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -2544,6 +2545,42 @@ describe('owner fan-out reads', () => {
 		},
 	)
 
+	it('retries both required reads without outboxing when the newsletter read fails before exhaustion', async () => {
+		const batch = [newsletterBirth, authorityFact]
+		mocks.isShadowNewsletterBirth.mockImplementation(
+			(candidate: typeof newsletterBirth) => candidate === newsletterBirth,
+		)
+		mocks.resolveOwnedContactIds
+			.mockResolvedValueOnce(['contact-1'])
+			.mockRejectedValueOnce(new Error('newsletter owner read unavailable'))
+			.mockResolvedValueOnce(['contact-1'])
+			.mockResolvedValueOnce(['newsletter-contact'])
+		const { step, ran } = memoStep()
+
+		await expect(
+			runLive(batch, step, { ...LAST, attempt: LAST.attempt - 1 }),
+		).rejects.toBeInstanceOf(RetryAfterError)
+		expect(ran).toEqual(['resolve-owners'])
+		expect(mocks.capture).not.toHaveBeenCalled()
+		expect(mocks.fanOutOwnedEvents).not.toHaveBeenCalled()
+
+		await expect(runLive(batch, step, LAST)).resolves.toMatchObject({
+			accepted: 1,
+		})
+		expect(ran).toEqual([
+			'resolve-owners',
+			'resolve-owners',
+			'deliver:owner:answer',
+		])
+		expect(mocks.resolveOwnedContactIds.mock.calls).toEqual([
+			[batch],
+			[[newsletterBirth], { journeyId: 'shadow-newsletter' }],
+			[batch],
+			[[newsletterBirth], { journeyId: 'shadow-newsletter' }],
+		])
+		expect(mocks.capture).not.toHaveBeenCalled()
+	})
+
 	it('fans out with no DOI forwards when the DOI read fails', async () => {
 		const batch = [doiAnswer, authorityFact]
 		mocks.resolveOwnedContactIds.mockResolvedValueOnce(['contact-1'])
@@ -2562,6 +2599,44 @@ describe('owner fan-out reads', () => {
 			new Set(),
 		)
 		expect(mocks.capture).not.toHaveBeenCalled()
+	})
+
+	it('uses one owner step and all three sets for a bulk batch with candidates', async () => {
+		const batch = [shadowStop, newsletterBirth, doiAnswer]
+		const ownerCopy = {
+			...shadowStop,
+			tenantId: 'org-aihero',
+			idempotencyKey: 'owner:stop',
+		}
+		mocks.isShadowNewsletterBirth.mockImplementation(
+			(candidate: typeof newsletterBirth) => candidate === newsletterBirth,
+		)
+		mocks.resolveOwnedContactIds
+			.mockResolvedValueOnce(['contact-1'])
+			.mockResolvedValueOnce(['newsletter-contact'])
+		mocks.resolveDoiAnswerForwardContactIds.mockResolvedValueOnce(['doi-contact'])
+		mocks.fanOutOwnedEvents.mockReturnValueOnce([...batch, ownerCopy])
+		const { step, ran } = memoStep()
+		const receipt = await registeredBulk.handler({
+			events: [{ data: { events: batch, source: 'kit-directory-ingest' } }],
+			step,
+			attempt: 0,
+			maxAttempts: 9,
+		})
+
+		expect(ran.filter((id) => id.startsWith('resolve-'))).toEqual([
+			'resolve-owners',
+		])
+		expect(mocks.fanOutOwnedEvents).toHaveBeenCalledWith(
+			batch,
+			new Set(['contact-1']),
+			new Set(['newsletter-contact']),
+			new Set(['doi-contact']),
+		)
+		expect(mocks.deliverBatchOrThrow).toHaveBeenCalledWith(
+			expect.objectContaining({ events: [ownerCopy] }),
+		)
+		expect(receipt).toMatchObject({ accepted: 1 })
 	})
 
 	it('takes no owner step on the bulk lane either', async () => {
