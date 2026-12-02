@@ -1,4 +1,5 @@
 -- Additive exact-money schema for paid EUR invoices (course-builder #1330).
+-- Applied to PlanetScale main as deploy request #54 on 2026-12-02.
 --
 -- Adds five nullable AI_Purchase columns, two non-unique AI_Purchase indexes,
 -- and a new AI_StripeRefund table. Names and types match the #1330
