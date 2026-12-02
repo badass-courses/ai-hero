@@ -33,7 +33,7 @@ type Partner = {
 const PARTNERS: Partner[] = [
 	{
 		name: 'inovex',
-		line: 'Live, instructor-led AI Hero trainings in Europe.',
+		line: 'Live, instructor-led AI Hero trainings in Germany and Switzerland.',
 		logo: {
 			light: '/partners/inovex-logo.svg',
 			dark: '/partners/inovex-logo-white.svg',
@@ -43,7 +43,7 @@ const PARTNERS: Partner[] = [
 	},
 	{
 		name: 'This Dot Labs',
-		line: 'Live, instructor-led AI Hero trainings outside Europe.',
+		line: 'Live, instructor-led AI Hero trainings.',
 		logo: {
 			light: '/partners/thisdot-labs-logo.svg',
 			dark: '/partners/thisdot-labs-logo.svg',
