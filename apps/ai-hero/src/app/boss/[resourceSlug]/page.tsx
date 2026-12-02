@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import LayoutClient from '@/components/layout-client'
 import { DiscountCountdown } from '@/components/mdx/mdx-components'
 import { DiscountDeadline } from '@/components/pricing/discount-deadline'
+import { courseBuilderAdapter } from '@/db'
 import { getCachedDefaultCoupon } from '@/lib/default-coupon'
 import { env } from '@/env.mjs'
 import { getCachedCohort } from '@/lib/cohorts-query'
@@ -13,11 +14,15 @@ import { compileMDX } from '@/utils/compile-mdx'
 import { formatDiscount } from '@/utils/discount-formatter'
 
 import BossLetterArticle from './components/boss-letter-article'
+import { CrashCourseManager } from './components/crash-course-manager'
 import {
+	CRASH_COURSE_PRODUCT_ID,
 	CRASH_COURSE_SLUG,
-	CrashCourseManager,
-	getCampaignDeadline,
-} from './components/crash-course-manager'
+	getCrashCourseOfferCopy,
+} from './components/crash-course-offer'
+
+// The letter and offer must be evaluated per request at the sale boundaries.
+export const dynamic = 'force-dynamic'
 
 const GENERIC_SLUG = 'boss-letter'
 
@@ -77,15 +82,34 @@ export default async function BossPage(props: {
 		return notFound()
 	}
 
-	const defaultCoupon = await getDiscountData(params.resourceSlug)
 	const isCrashCourse = params.resourceSlug === CRASH_COURSE_SLUG
-	const campaignDeadline = isCrashCourse
-		? getCampaignDeadline(defaultCoupon)
+	// Bypass the shared 30-second coupon cache for the campaign. In particular,
+	// a cached miss from before opening must not hide the first live discount.
+	const [coupon, product] = isCrashCourse
+		? await Promise.all([
+				courseBuilderAdapter
+					.getDefaultCoupon([CRASH_COURSE_PRODUCT_ID])
+					.then((result) => result?.defaultCoupon ?? null),
+				courseBuilderAdapter.getProduct(CRASH_COURSE_PRODUCT_ID, false),
+			])
+		: [await getDiscountData(params.resourceSlug), null]
+	const now = Date.now()
+	// The adapter query includes equality at expiry. Checkout's close is exclusive.
+	const defaultCoupon =
+		isCrashCourse &&
+		coupon?.expires &&
+		new Date(coupon.expires).getTime() <= now
+			? null
+			: coupon
+	const offer = isCrashCourse
+		? getCrashCourseOfferCopy({
+				coupon: defaultCoupon,
+				listPriceUsd: product?.price?.unitAmount,
+				now,
+			})
 		: null
-	// An exclusive midnight expiry still means checkout must start the day before.
-	const displayDeadline = campaignDeadline
-		? new Date(campaignDeadline.getTime() - 1)
-		: (defaultCoupon?.expires ?? null)
+	const displayDeadline =
+		offer?.displayDeadline ?? defaultCoupon?.expires ?? null
 
 	const discountFormatted = defaultCoupon ? formatDiscount(defaultCoupon) : null
 
@@ -142,7 +166,7 @@ export default async function BossPage(props: {
 					</h2>
 				</div>
 				<BossLetterArticle>{content}</BossLetterArticle>
-				{isCrashCourse && <CrashCourseManager coupon={defaultCoupon} />}
+				{offer && <CrashCourseManager offer={offer} />}
 			</main>
 		</LayoutClient>
 	)

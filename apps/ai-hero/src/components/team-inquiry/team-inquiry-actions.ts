@@ -8,6 +8,7 @@ import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
 import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
 import { Ratelimit } from '@upstash/ratelimit'
+import { formatInTimeZone } from 'date-fns-tz'
 import sanitizeHtml from 'sanitize-html'
 
 import {
@@ -36,6 +37,7 @@ export async function sendTeamInquiry({
 	timestamp,
 	context,
 }: SendTeamInquiryOptions) {
+	const submissionTime = new Date()
 	try {
 		const headersList = await headers()
 		const ip = headersList.get('x-forwarded-for') || 'unknown'
@@ -54,7 +56,6 @@ export async function sendTeamInquiry({
 		}
 
 		// Validate submission timing
-		const submissionTime = new Date()
 		const startTime = new Date(timestamp)
 		const timeDiff = submissionTime.getTime() - startTime.getTime()
 
@@ -78,11 +79,11 @@ export async function sendTeamInquiry({
 			}
 		}
 
-		let invoiceDetails = ''
+		let invoiceSeats: number | undefined
 		if (context?.source === CRASH_COURSE_TEAM_INVOICE_SOURCE) {
 			const seats = teamInvoiceSeatsSchema.safeParse(invoiceSeatCount)
 			if (!seats.success) return { error: TEAM_INVOICE_SEATS_ERROR }
-			invoiceDetails = `Crash Course seats requested: ${seats.data}`
+			invoiceSeats = seats.data
 		}
 
 		// Rate limiting
@@ -129,12 +130,16 @@ export async function sendTeamInquiry({
 		}
 
 		// Only send email if we pass all spam checks
+		const requestDetails = invoiceSeats === undefined
+			? `Team Size: ${teamSize}`
+			: `Crash Course seats requested: ${invoiceSeats}
+      Received (Pacific): ${formatInTimeZone(submissionTime, 'America/Los_Angeles', 'yyyy-MM-dd h:mm:ss a zzz')}`
 		const body = `
       Name: ${name}
       Company: ${companyName}
-      Team Size: ${teamSize}
+      ${requestDetails}
       Email: ${email}
-      ${partnerDetails}${invoiceDetails}
+      ${partnerDetails}
       Message: ${message ? sanitizeHtml(message) : 'No message provided'}
       
       Source: ${context?.source || 'Direct'}
@@ -154,8 +159,8 @@ export async function sendTeamInquiry({
 			Subject:
 				context?.source === 'training-partners'
 					? `Training partners inquiry from ${companyName} (${teamSize} employees)`
-					: context?.source === CRASH_COURSE_TEAM_INVOICE_SOURCE
-						? `Crash Course team invoice request from ${companyName}`
+					: invoiceSeats !== undefined
+						? `Crash Course team invoice request from ${companyName} (${invoiceSeats} seats)`
 						: `Team Inquiry from ${companyName} (${teamSize} employees)`,
 			To: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 			ReplyTo: email,
@@ -172,7 +177,7 @@ export async function sendTeamInquiry({
 			userAgent,
 			email,
 			companyName,
-			teamSize,
+			...(invoiceSeats === undefined ? { teamSize } : { invoiceSeatCount: invoiceSeats }),
 			country,
 			trainingType,
 			source: context?.source || 'Direct',

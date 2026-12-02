@@ -137,28 +137,30 @@ export const TeamInquiryForm: React.FC<{
 						<Label htmlFor="companyName">Company Name</Label>
 						<Input {...form.register('companyName')} id="companyName" />
 					</div>
-					<div className="space-y-2">
-						<Label htmlFor="teamSize">Team Size</Label>
-						<Select
-							onValueChange={(value) =>
-								form.setValue(
-									'teamSize',
-									value as TeamInquiryFormValues['teamSize'],
-								)
-							}
-							value={form.watch('teamSize')}
-						>
-							<SelectTrigger id="teamSize">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="1-10">1-10 employees</SelectItem>
-								<SelectItem value="11-50">11-50 employees</SelectItem>
-								<SelectItem value="51-200">51-200 employees</SelectItem>
-								<SelectItem value="201+">201+ employees</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
+					{!isCrashCourseTeamInvoice && (
+						<div className="space-y-2">
+							<Label htmlFor="teamSize">Team Size</Label>
+							<Select
+								onValueChange={(value) =>
+									form.setValue(
+										'teamSize',
+										value as TeamInquiryFormValues['teamSize'],
+									)
+								}
+								value={form.watch('teamSize')}
+							>
+								<SelectTrigger id="teamSize">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="1-10">1-10 employees</SelectItem>
+									<SelectItem value="11-50">11-50 employees</SelectItem>
+									<SelectItem value="51-200">51-200 employees</SelectItem>
+									<SelectItem value="201+">201+ employees</SelectItem>
+								</SelectContent>
+							</Select>
+						</div>
+					)}
 				</div>
 
 				{source === 'training-partners' && (

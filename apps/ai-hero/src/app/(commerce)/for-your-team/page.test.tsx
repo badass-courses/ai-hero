@@ -31,8 +31,8 @@ vi.mock('@/components/landing/hero-shader', () => ({ HeroShader: () => null }))
 vi.mock('@/components/pricing/pricing-inline', () => ({
 	PricingInline: () => null,
 }))
-vi.mock('@/components/team-inquiry/team-inquiry-form', () => ({
-	TeamInquiryForm: () => <div data-quote-form="" />,
+vi.mock('@/components/team-inquiry/team-inquiry-actions', () => ({
+	sendTeamInquiry: vi.fn(),
 }))
 vi.mock('@/components/team-invoice/team-invoice-form', () => ({
 	TeamInvoiceForm: ({ productId }: { productId: string }) => (
@@ -102,7 +102,10 @@ describe('team hub C5 card', () => {
 		expect(html).toContain('data-invoice-product="product-s00zs"')
 		expect(html).toContain('href="mailto:team@aihero.dev"')
 		expect(html).toContain('href="#contact"')
-		expect(html).toContain('data-quote-form=""')
+		expect(html).toContain('id="teamSize"')
+		expect(html).toContain('Get team pricing')
+		expect(html).not.toContain('id="invoiceSeatCount"')
+		expect(html).not.toContain('Request team invoice')
 		expect(html).toContain('Already bought Crash Course team seats')
 		expect(html).toContain('That credit is handled manually.')
 	})

@@ -163,7 +163,8 @@ describe('team inquiry email', () => {
 		).toEqual({ success: true })
 		expect(mocks.sendAnEmail).toHaveBeenCalledWith(
 			expect.objectContaining({
-				Subject: 'Crash Course team invoice request from Test Company',
+				Subject:
+					'Crash Course team invoice request from Test Company (2 seats)',
 				To: 'support@example.test',
 				ReplyTo: 'team@example.test',
 				componentProps: expect.objectContaining({
