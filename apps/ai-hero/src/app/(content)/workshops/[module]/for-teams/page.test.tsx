@@ -105,6 +105,17 @@ describe('/workshops/[module]/for-teams', () => {
 		expect(props.story).toBe('## Team story')
 		expect(props.seats).not.toBeNull()
 		expect(props.invoice).toEqual({ productId: 'product-test', mode: 'invoice' })
+		expect(props.quoteHref).toBeUndefined()
+	})
+
+	it('adds the printable quote route only alongside Crash Course self-serve invoicing', async () => {
+		mocks.workshop = workshop('## Team story')
+		mocks.product = product({ id: 'product-ma254' })
+		const props = await render()
+		expect(props.invoice).toEqual({ productId: 'product-ma254', mode: 'invoice' })
+		expect(props.quoteHref).toBe('/team-quote')
+		mocks.product = product({ id: 'product-ma254', fields: { state: 'draft' } })
+		expect((await render()).quoteHref).toBeUndefined()
 	})
 
 	it('offers no seats or invoice for a product that is not self-paced', async () => {

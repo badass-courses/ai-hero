@@ -22,7 +22,8 @@ import {
 	type TeamInvoiceResult,
 } from './schema'
 import { TeamInvoiceTotalMismatch } from './stripe-team-invoice'
-import type { TeamPrice } from './team-price-source'
+import { appBulkPriceSource, type TeamPrice } from './team-price-source'
+import { createTeamQuote } from './team-quote'
 
 const NOW = new Date('2026-10-10T12:00:00.000Z')
 const OPENED = new Date(NOW.getTime() - 60_000).toISOString()
@@ -320,6 +321,56 @@ describe('year-end team sale invoice lock', () => {
 			kind: 'price-unavailable',
 		})
 		expect(deps.createInvoice).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe('public quote and invoice price parity', () => {
+	const productId = 'product-ma254'
+	const product = {
+		...onSaleProduct,
+		product: { ...onSaleProduct.product, id: productId },
+		listUnitAmount: 29_900,
+	}
+
+	it.each([
+		[2, 29_900],
+		[5, 25_415],
+		[10, 22_425],
+		[30, 19_435],
+		[100, 19_435],
+	])('matches a new invoice for %s seats with and without the sale', async (seats, ladderUnit) => {
+		for (const sale of [true, false]) {
+			const at = YEAR_END_TEAM_SALE_CLOSE + (sale ? -1_000 : 1_000)
+			const percent = seats >= 30 ? 0.35 : seats >= 10 ? 0.25 : seats >= 5 ? 0.15 : 0
+			const source = appBulkPriceSource({
+				defaultSaleCoupon: async () => sale ? { merchantCouponId: 'sale', stripeCouponId: 'stripe-sale', amountDiscount: 15_000 } : null,
+				formatPrice: async ({ quantity }) => ({
+					quantity, unitPrice: 299, fullPrice: 299 * quantity, calculatedPrice: ladderUnit * quantity / 100,
+					...(percent > 0 ? { appliedDiscountType: 'bulk', appliedMerchantCoupon: { id: 'bulk', percentageDiscount: percent } } : {}),
+				}),
+				stripeCouponIdFor: async () => 'stripe-bulk',
+			})
+			const deps = makeDeps({
+				now: () => new Date(at),
+				loadProduct: vi.fn().mockResolvedValue(product),
+				priceSource: () => source,
+			})
+			const quote = await createTeamQuote({ companyName: 'Example Co', seats }, deps)
+			const unitAmount = sale ? 14_900 : ladderUnit
+			expect(quote).toMatchObject({
+				kind: 'quoted',
+				quote: {
+					seats, currency: 'usd', unitAmount, total: unitAmount * seats,
+					validThrough: new Date(sale ? YEAR_END_TEAM_SALE_CLOSE - 1 : at + 7 * 24 * 60 * 60 * 1000),
+				},
+			})
+			expect(deps.buyer).not.toHaveBeenCalled()
+			expect(deps.createInvoice).not.toHaveBeenCalled()
+			expect(deps.sendConfirmation).not.toHaveBeenCalled()
+			const result = await createTeamInvoice(form({ productId, seats, timestamp: new Date(at - 10_000).toISOString() }), ctx, deps)
+			expect(result.kind).toBe('sent')
+			expect(deps.createInvoice).toHaveBeenCalledWith(expect.objectContaining({ expectedTotal: unitAmount * seats }))
+		}
 	})
 })
 

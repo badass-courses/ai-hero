@@ -27,7 +27,7 @@ import {
 	type CreatedTeamInvoice,
 	type TeamInvoiceDue,
 } from './stripe-team-invoice'
-import type { TeamPrice, TeamPriceSource } from './team-price-source'
+import { publicTeamPrice, type TeamPrice, type TeamPriceSource } from './team-price-source'
 
 /** `source` on every self-serve invoice, read by fulfillment and support. */
 export const SELF_SERVE_TEAM_INVOICE_SOURCE = 'self_serve_team_invoice'
@@ -389,10 +389,9 @@ export async function startTeamInvoice(
 	if (!accepted && canLockYearEndTeamPrice(request.productId, now)) {
 		// The sale beats the public ladder. An unverified billing email must
 		// not select buyer-specific pricing or trigger a purchase lookup.
-		const price = await deps.priceSource(request.productId).price({
+		const price = await publicTeamPrice(deps.priceSource(request.productId), {
 			productId: request.productId,
 			quantity: request.seats,
-			existingSeats: 0,
 			listUnitAmount: product.listUnitAmount,
 		})
 		if (price.kind !== 'priced') {

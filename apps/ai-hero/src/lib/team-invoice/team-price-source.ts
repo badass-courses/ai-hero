@@ -71,6 +71,19 @@ export interface TeamPriceSource {
 	price(request: TeamPriceRequest): Promise<TeamPrice>
 }
 
+/** Public team price, without purchase history or an unverified buyer identity. */
+export function publicTeamPrice(
+	source: TeamPriceSource,
+	request: Pick<TeamPriceRequest, 'productId' | 'quantity' | 'listUnitAmount'>,
+): Promise<TeamPrice> {
+	return source.price({
+		productId: request.productId,
+		quantity: request.quantity,
+		listUnitAmount: request.listUnitAmount,
+		existingSeats: 0,
+	})
+}
+
 const unavailable = (reason: string): TeamPrice => ({
 	kind: 'unavailable',
 	reason,

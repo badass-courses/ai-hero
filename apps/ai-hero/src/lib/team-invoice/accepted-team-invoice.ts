@@ -53,6 +53,15 @@ export function canLockYearEndTeamPrice(productId: string, now: Date): boolean {
 	)
 }
 
+export function isYearEndTeamSalePrice(price: TeamPrice): boolean {
+	return (
+		price.kind === 'priced' &&
+		price.source === 'app-bulk' &&
+		price.policy === 'app-sale:fixed' &&
+		price.unitAmount === SALE_UNIT_AMOUNT
+	)
+}
+
 /** Only the active $149 fixed sale qualifies, not a ladder or list price. */
 export function acceptYearEndTeamInvoice(input: {
 	request: TeamInvoiceRequest

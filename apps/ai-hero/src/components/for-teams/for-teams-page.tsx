@@ -53,6 +53,8 @@ export type ForTeamsPageProps = {
 	seats: React.ReactNode | null
 	/** "Pay by invoice". Null hides the band. */
 	invoice: ForTeamsInvoice | null
+	/** Self-serve quote form. Other products keep the assisted quote link. */
+	quoteHref?: string
 	/** The page path, for the inquiry and invoice context. */
 	location: string
 	/** Names the product in the inquiry email, e.g. a slug. */
@@ -82,6 +84,7 @@ export function ForTeamsPage({
 	promotion,
 	seats,
 	invoice,
+	quoteHref,
 	location,
 	source,
 }: ForTeamsPageProps) {
@@ -139,8 +142,7 @@ export function ForTeamsPage({
 											: 'Request an invoice'}
 									</a>
 								) : null}
-								{/* Every ask stays on this page, so none wears an arrow. */}
-								<a href="#contact" className={OUTLINE_BUTTON}>
+								<a href={quoteHref ?? '#contact'} className={OUTLINE_BUTTON}>
 									Get a quote for your team
 								</a>
 							</div>
@@ -289,6 +291,11 @@ export function ForTeamsPage({
 										? ' (by the enrollment close for a cohort).'
 										: '.'}
 								</p>
+								{quoteHref ? (
+									<Link href={quoteHref} className={cn(OUTLINE_BUTTON, 'mt-6')}>
+										Get a quote
+									</Link>
+								) : null}
 							</div>
 							<div
 								className={cn(

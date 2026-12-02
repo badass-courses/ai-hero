@@ -1,0 +1,101 @@
+import { createHash } from 'node:crypto'
+
+import type { TeamQuoteResult } from './team-quote'
+
+const money = new Intl.NumberFormat('en-US', {
+	style: 'currency',
+	currency: 'USD',
+})
+const pacificDate = new Intl.DateTimeFormat('en-US', {
+	timeZone: 'America/Los_Angeles',
+	year: 'numeric',
+	month: 'long',
+	day: 'numeric',
+})
+const pacificTime = new Intl.DateTimeFormat('en-US', {
+	timeZone: 'America/Los_Angeles',
+	hour: 'numeric',
+	minute: '2-digit',
+})
+
+const escapeHtml = (text: string) =>
+	text
+		.replaceAll('&', '&amp;')
+		.replaceAll('<', '&lt;')
+		.replaceAll('>', '&gt;')
+		.replaceAll('"', '&quot;')
+		.replaceAll("'", '&#39;')
+
+const styles = `
+:root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+body { margin: auto; max-width: 42rem; padding: 2rem 1rem; }
+h1, h2, p { margin: 0 0 1rem; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; margin: 2rem 0; }
+dd { margin: 0; overflow-wrap: anywhere; }
+dt, th, tfoot { font-weight: 700; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .55rem 0; border-bottom: 1px solid; text-align: end; }
+th:first-child, td:first-child { text-align: start; }
+.quote-note, .actions { margin-top: 2rem; }
+button { font: inherit; padding: .5rem 1rem; cursor: pointer; }
+@media print {
+  :root { color-scheme: light; }
+  body { max-width: none; padding: 0; }
+  .actions { display: none; }
+  table { break-inside: avoid; }
+}`
+const printScript = `const button = document.getElementById('print'); button.hidden = false; button.addEventListener('click', () => window.print());`
+const hash = (content: string) =>
+	`'sha256-${createHash('sha256').update(content).digest('base64')}'`
+const headers = {
+	'Cache-Control': 'private, no-store',
+	'Content-Type': 'text/html; charset=utf-8',
+	'Content-Security-Policy': `default-src 'none'; style-src ${hash(styles)}; script-src ${hash(printScript)}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+	'Referrer-Policy': 'no-referrer',
+	'X-Content-Type-Options': 'nosniff',
+	'X-Robots-Tag': 'noindex, nofollow',
+}
+
+function document(title: string, body: string, status: number): Response {
+	return new Response(
+		`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title><style>${styles}</style></head><body><main>${body}</main></body></html>`,
+		{ headers, status },
+	)
+}
+
+export function printTeamQuote(result: TeamQuoteResult): Response {
+	if (result.kind !== 'quoted') {
+		const message =
+			result.kind === 'invalid'
+				? result.message
+				: 'We couldn’t price these seats right now. Try again, or contact us from the team page.'
+		return document(
+			'Quote unavailable',
+			`<h1>Couldn’t make a quote</h1><p>${escapeHtml(message)}</p><p><a href="/team-quote">Back to the quote form</a></p>`,
+			result.kind === 'invalid' ? 400 : 503,
+		)
+	}
+	const quote = result.quote
+	const body = `
+<p>AI Hero · Skill Recordings Inc.</p>
+<h1>Team training quote</h1>
+<dl>
+<dt>Prepared for</dt><dd>${escapeHtml(quote.companyName)}</dd>
+<dt>Reference</dt><dd>${escapeHtml(quote.reference)}</dd>
+<dt>Issued</dt><dd><time datetime="${quote.issuedAt.toISOString()}">${pacificDate.format(quote.issuedAt)}</time> (Pacific)</dd>
+<dt>Valid through</dt><dd><time datetime="${quote.validThrough.toISOString()}">${pacificDate.format(quote.validThrough)} at ${pacificTime.format(quote.validThrough)}</time> Pacific</dd>
+<dt>Currency</dt><dd>${quote.currency.toUpperCase()}</dd>
+</dl>
+<table aria-label="Quoted training seats">
+<thead><tr><th scope="col">Product</th><th scope="col">Seats</th><th scope="col">Per seat</th></tr></thead>
+<tbody><tr><td>${escapeHtml(quote.productName)}</td><td>${quote.seats}</td><td>${money.format(quote.unitAmount / 100)}</td></tr></tbody>
+<tfoot><tr><th scope="row" colspan="2">Total</th><td>${money.format(quote.total / 100)}</td></tr></tfoot>
+</table>
+<p class="quote-note">This estimate is not an invoice. It does not reserve seats or lock the price of a future order.</p>
+<div class="actions"><button type="button" id="print" hidden>Print / Save as PDF</button>
+<p><a href="/workshops/ai-coding-crash-course/for-teams#invoice">Back to team invoicing</a></p></div>
+<script>${printScript}</script>`
+	return document('AI Hero team training quote', body, 200)
+}
