@@ -12,6 +12,7 @@ import {
 	ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL,
 	readAcceptedTeamInvoice,
 } from './accepted-team-invoice'
+import { teamIpLimits } from './team-ip-limits'
 import { teamInvoiceOrderKey } from './create-team-invoice'
 import { teamInvoiceSchema } from './schema'
 import {
@@ -54,17 +55,33 @@ it.skipIf(!redisBin)(
 			)
 			return JSON.parse(stdout)
 		}
+		const base64 = (value: unknown): unknown =>
+			typeof value === 'string' && value !== 'OK'
+				? Buffer.from(value).toString('base64')
+				: Array.isArray(value)
+					? value.map(base64)
+					: value
 		const server = createServer(async (req, res) => {
 			try {
-				if (req.headers.authorization !== 'Bearer test-only')
+				const readOnly = req.headers.authorization === 'Bearer read-only'
+				if (!readOnly && req.headers.authorization !== 'Bearer test-only')
 					throw new Error('bad test auth')
 				const chunks: Buffer[] = []
 				for await (const chunk of req) chunks.push(chunk)
 				const input = JSON.parse(Buffer.concat(chunks).toString())
 				const run = async (args: string[]) => {
-					if (!['get', 'set', 'del', 'scan'].includes(args[0]?.toLowerCase() ?? ''))
+					const allowed = readOnly
+						? ['get', 'scan']
+						: ['get', 'set', 'del', 'scan', 'script', 'eval', 'evalsha']
+					if (!allowed.includes(args[0]?.toLowerCase() ?? ''))
 						throw new Error('unexpected test command')
-					return { result: await command(...args.map(String)) }
+					const result: unknown = await command(...args.map(String))
+					return {
+						result:
+							req.headers['upstash-encoding'] === 'base64'
+								? base64(result)
+								: result,
+					}
 				}
 				res.setHeader('Content-Type', 'application/json')
 				// Execute pipelines in Redis order; the response is Upstash's wire format.
@@ -99,8 +116,9 @@ it.skipIf(!redisBin)(
 			const address = server.address()
 			if (!address || typeof address === 'string')
 				throw new Error('Missing local test port')
+			const url = `http://127.0.0.1:${address.port}`
 			const redis = new Redis({
-				url: `http://127.0.0.1:${address.port}`,
+				url,
 				token: 'test-only',
 			})
 			const storage = teamInvoiceRedisStorage(redis)
@@ -189,6 +207,50 @@ it.skipIf(!redisBin)(
 			expect(pending).toEqual([
 				{ orderKey: key, order: stored, firstAttempt: first.getTime() },
 			])
+			// Spawn plain tsx, with no app env or provider credentials.
+			// Next augments ProcessEnv to require NODE_ENV in-process. This
+			// child intentionally inherits no environment beyond Upstash.
+			const env = {
+				UPSTASH_REDIS_REST_URL: url,
+				UPSTASH_REDIS_REST_TOKEN: 'read-only',
+			} as unknown as NodeJS.ProcessEnv
+			const runScript = (script: string, ...args: string[]) =>
+				exec(
+					process.execPath,
+					['node_modules/tsx/dist/cli.mjs', `scripts/${script}`, ...args],
+					{ env },
+				)
+			const queue = await runScript('list-unconfirmed-team-invoices.ts')
+			expect(JSON.parse(queue.stdout)).toMatchObject({
+				orderKey: key,
+				status: 'check-stripe-before-invoicing',
+				amountCents: 74500,
+			})
+			expect(queue.stdout).not.toContain(request.billingEmail)
+			const diagnostic = await runScript('retry-stuck-team-invoice.ts', key)
+			expect(JSON.parse(diagnostic.stdout)).toMatchObject({
+				orderKey: key,
+				status: 'attempted',
+			})
+			expect(diagnostic.stdout).not.toContain(request.billingEmail)
+			await expect(
+				runScript('retry-stuck-team-invoice.ts', key, '--retry'),
+			).rejects.toThrow('First reconcile')
+
+			const limits = teamIpLimits(redis)
+			const ip = '203.0.113.10'
+			for (let i = 0; i < 5; i++) expect(await limits.invoice(ip)).toBe(true)
+			expect(await limits.invoice(ip)).toBe(false)
+			for (let i = 0; i < 30; i++) expect(await limits.quote(ip)).toBe(true)
+			expect(await limits.quote(ip)).toBe(false)
+			const secondIp = '203.0.113.11'
+			for (let i = 0; i < 30; i++)
+				expect(await limits.quote(secondIp)).toBe(true)
+			expect(await limits.quote(secondIp)).toBe(false)
+			for (let i = 0; i < 5; i++)
+				expect(await limits.invoice(secondIp)).toBe(true)
+			expect(await limits.invoice(secondIp)).toBe(false)
+
 			const result = { kind: 'sent', email: request.billingEmail } as const
 			await storage.idempotency.set(
 				key,
@@ -211,5 +273,5 @@ it.skipIf(!redisBin)(
 			await rm(cwd, { recursive: true, force: true })
 		}
 	},
-	15_000,
+	30_000,
 )

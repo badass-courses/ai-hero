@@ -12,7 +12,7 @@ import Stripe from 'stripe'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { DrizzleAdapter } from '@coursebuilder/adapter-drizzle'
-import { formatPricesForProduct } from '@coursebuilder/commerce'
+import { appTeamPriceSource } from './app-team-price-source'
 import { StripePaymentAdapter } from '@coursebuilder/commerce/stripe-provider'
 import { courseBuilderCoreFunctions } from '@coursebuilder/server'
 
@@ -27,7 +27,6 @@ import { loadTeamInvoiceProduct } from './load-product'
 import type { TeamInvoiceResult } from './schema'
 import { createAndSendTeamInvoice } from './stripe-team-invoice'
 import {
-	appBulkPriceSource,
 	enginePriceSource,
 	teamPriceSourceFor,
 } from './team-price-source'
@@ -191,40 +190,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(LOCKED_MODE ? (['self-paced'] as
 		const locks = new Set<string>()
 		const created: string[] = []
 
-		const bulk = () =>
-			appBulkPriceSource({
-				formatPrice: (request, sale) =>
-					formatPricesForProduct({
-						productId: request.productId,
-						quantity: request.quantity,
-						userId: request.userId,
-						...(sale
-							? {
-									merchantCouponId: sale.merchantCouponId,
-									usedCouponId: sale.couponId,
-								}
-							: {}),
-						autoApplyPPP: false,
-						ctx: adapter as any,
-					}),
-				stripeCouponIdFor: async (id) =>
-					(await adapter.getMerchantCoupon(id))?.identifier ?? null,
-				defaultSaleCoupon: async (productId) => {
-					const result = await adapter.getDefaultCoupon([productId])
-					const merchantCoupon = result?.defaultMerchantCoupon
-					if (!result || !merchantCoupon?.identifier) return null
-					return {
-						merchantCouponId: merchantCoupon.id,
-						couponId: result.defaultCoupon.id,
-						expires: result.defaultCoupon.expires,
-						stripeCouponId: merchantCoupon.identifier,
-						percentageDiscount: merchantCoupon.percentageDiscount
-							? Number(merchantCoupon.percentageDiscount)
-							: null,
-						amountDiscount: merchantCoupon.amountDiscount ?? null,
-					}
-				},
-			})
+		const bulk = () => appTeamPriceSource(adapter as Parameters<typeof appTeamPriceSource>[0])
 
 		const deps = (): TeamInvoiceDeps => ({
 			now,
@@ -239,7 +205,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(LOCKED_MODE ? (['self-paced'] as
 				unlock: async (key) => void locks.delete(key),
 				set: async (key, result) => void results.set(key, result),
 			},
-			loadProduct: (productId) =>
+			loadProduct: (productId, locked) =>
 				loadTeamInvoiceProduct(
 					{
 						adapter: adapter as any,
@@ -254,6 +220,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(LOCKED_MODE ? (['self-paced'] as
 						openInvoices: async () => [],
 					},
 					productId,
+					locked,
 				),
 			buyer: async () => ({ existingSeats: 0 }),
 			priceSource: () =>
@@ -484,6 +451,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(LOCKED_MODE ? (['self-paced'] as
 				if (LOCKED_MODE) {
 					at = close.getTime() + 60 * 60 * 1000
 					expect((await confirmTeamInvoice(token, deps())).kind).toBe('expired')
+					await stripe.prices.update(stripeIds.price, { active: false })
 					await recoverTeamInvoice(token, { ip: '203.0.113.9' }, deps())
 					const renewed = outbox[1]!
 					expect(renewed.to).toBe(email)
@@ -507,7 +475,12 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(LOCKED_MODE ? (['self-paced'] as
 				expect(invoice.lines.data).toHaveLength(1)
 				const line = invoice.lines.data[0]!
 				expect(line.quantity).toBe(SEATS)
-				expect(line.price?.id).toBe(stripeIds.price)
+				if (LOCKED_MODE) {
+					expect(line.price?.id).not.toBe(stripeIds.price)
+					expect(line.price?.product).toBe(stripeIds.product)
+				} else {
+					expect(line.price?.id).toBe(stripeIds.price)
+				}
 				expect(line.price?.unit_amount).toBe(listCents)
 				expect(invoice.total).toBe(expectedTotal)
 				// A closed cohort still honours the selected Net 30 terms.

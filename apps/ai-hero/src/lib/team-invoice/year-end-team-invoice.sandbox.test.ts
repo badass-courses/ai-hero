@@ -134,6 +134,14 @@ it.skipIf(!key)(
 				).kind,
 			).toBe('confirm-sent')
 			const first = messages[0]!
+			const archived = await stripe.prices.update(stripePrice.id, { active: false })
+			expect(archived.active).toBe(false)
+			const probe = await stripe.customers.create({ metadata })
+			try {
+				await expect(stripe.invoiceItems.create({ customer: probe.id, price: archived.id })).rejects.toThrow(/inactive|active/i)
+			} finally {
+				await stripe.customers.del(probe.id)
+			}
 			at = YEAR_END_TEAM_SALE_CLOSE + 60 * 60 * 1000
 			expect((await confirmTeamInvoice(first, deps)).kind).toBe('expired')
 			await recoverTeamInvoice(first, context, deps)

@@ -2,10 +2,12 @@ import type { Metadata } from 'next'
 import LayoutClient from '@/components/layout-client'
 import { TYPE } from '@/components/landing/type'
 import {
+	ExpiredTeamInvoice,
 	TeamInvoiceConfirm,
 	TeamInvoiceRecovery,
 } from '@/components/team-invoice/team-invoice-confirm'
 import { courseBuilderAdapter } from '@/db'
+import { teamInvoiceOrderKey } from '@/lib/team-invoice/create-team-invoice'
 import { teamInvoiceServerDeps } from '@/lib/team-invoice/team-invoice-server'
 
 import { cn } from '@coursebuilder/ui/utils/cn'
@@ -33,7 +35,12 @@ export default async function ConfirmTeamInvoicePage(props: {
 	params: Promise<{ token: string }>
 }) {
 	const { token } = await props.params
-	const pending = await teamInvoiceServerDeps().pending.get(token)
+	const deps = teamInvoiceServerDeps()
+	const pending = await deps.pending.get(token)
+	const recoverable = !pending && await deps.accepted.findForRecovery(token)
+	const showRecovery = recoverable && !await deps.idempotency.get(
+		teamInvoiceOrderKey(recoverable.request, new Date(recoverable.startedAt)),
+	)
 	const product = pending
 		? await courseBuilderAdapter.getProduct(pending.request.productId)
 		: null
@@ -78,10 +85,12 @@ export default async function ConfirmTeamInvoicePage(props: {
 									</>
 								) : null}
 							</dl>
-							<TeamInvoiceConfirm token={token} />
+							<TeamInvoiceConfirm token={token} locked={Boolean(pending.priceLock)} />
 						</>
-					) : (
+					) : showRecovery ? (
 						<TeamInvoiceRecovery token={token} />
+					) : (
+						<ExpiredTeamInvoice />
 					)}
 				</div>
 			</main>

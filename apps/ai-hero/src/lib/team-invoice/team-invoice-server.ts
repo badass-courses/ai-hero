@@ -24,9 +24,9 @@ import { Effect } from 'effect'
 
 import { price as enginePrice } from '@ai-hero/front-desk-support/pricing'
 
-import { formatPricesForProduct } from '@coursebuilder/commerce'
 import type { StripePaymentAdapter } from '@coursebuilder/commerce/stripe-provider'
 
+import { appTeamPriceSource } from './app-team-price-source'
 import {
 	SELF_SERVE_TEAM_INVOICE_SOURCE,
 	type TeamInvoiceDeps,
@@ -35,15 +35,14 @@ import {
 import { loadTeamInvoiceProduct } from './load-product'
 import { loadTeamQuoteProduct } from './load-quote-product'
 import { teamInvoiceRedisStorage } from './team-invoice-redis'
+import { teamIpLimits } from './team-ip-limits'
 import type { TeamQuoteDeps } from './team-quote'
 import { createAndSendTeamInvoice } from './stripe-team-invoice'
 import type { OpenTeamInvoice } from './team-invoice-expiry'
 import {
-	appBulkPriceSource,
 	enginePriceSource,
 	teamInvoicingEnabled,
 	teamPriceSourceFor,
-	type DefaultSaleCoupon,
 	type TeamPriceSource,
 } from './team-price-source'
 
@@ -58,49 +57,7 @@ export const frontDeskPricingConfigured = () =>
 export const isTeamInvoicingEnabled = (productId: string) =>
 	teamInvoicingEnabled(productId, frontDeskPricingConfigured())
 
-/** The site-wide sale checkout applies on its own, or null. */
-async function defaultSaleCoupon(
-	productId: string,
-): Promise<DefaultSaleCoupon | null> {
-	const result = await courseBuilderAdapter.getDefaultCoupon([productId])
-	const merchantCoupon = result?.defaultMerchantCoupon
-	const stripeCouponId = merchantCoupon?.identifier
-	if (!result || !merchantCoupon || !stripeCouponId) return null
-	return {
-		merchantCouponId: merchantCoupon.id,
-		couponId: result.defaultCoupon.id,
-		expires: result.defaultCoupon.expires,
-		stripeCouponId,
-		percentageDiscount: merchantCoupon.percentageDiscount
-			? Number(merchantCoupon.percentageDiscount)
-			: null,
-		amountDiscount: merchantCoupon.amountDiscount ?? null,
-	}
-}
-
-const appBulk: TeamPriceSource = appBulkPriceSource({
-	formatPrice: (request, sale) =>
-		formatPricesForProduct({
-			productId: request.productId,
-			quantity: request.quantity,
-			// The buyer's own bulk purchase counts toward the ladder, and the
-			// default sale is in play, exactly as checkout and the team card
-			// count them. No PPP: a team invoice is not a regional price.
-			userId: request.userId,
-			...(sale
-				? {
-						merchantCouponId: sale.merchantCouponId,
-						usedCouponId: sale.couponId,
-					}
-				: {}),
-			autoApplyPPP: false,
-			ctx: courseBuilderAdapter,
-		}),
-	stripeCouponIdFor: async (merchantCouponId) =>
-		(await courseBuilderAdapter.getMerchantCoupon(merchantCouponId))
-			?.identifier ?? null,
-	defaultSaleCoupon,
-})
+const appBulk = appTeamPriceSource(courseBuilderAdapter)
 
 const engine = (): TeamPriceSource | null => {
 	const data = frontDeskData()
@@ -139,7 +96,7 @@ export async function openTeamInvoices(
 	})
 }
 
-export const loadProduct = (productId: string) =>
+export const loadProduct: TeamInvoiceDeps['loadProduct'] = (productId, locked) =>
 	loadTeamInvoiceProduct(
 		{
 			adapter: courseBuilderAdapter,
@@ -148,6 +105,7 @@ export const loadProduct = (productId: string) =>
 			openInvoices: openTeamInvoices,
 		},
 		productId,
+		locked,
 	)
 
 /** The same existing-seats count front-desk's pricing facts report. */
@@ -176,12 +134,7 @@ async function buyer(email: string, productId: string) {
 	)
 }
 
-const rateLimitIp = async (ip: string) =>
-	(await new Ratelimit({
-		redis,
-		limiter: Ratelimit.slidingWindow(5, '24 h'),
-		prefix: 'team_invoice_ip',
-	}).limit(ip)).success
+const ipLimits = teamIpLimits(redis)
 const emailLimit = () =>
 	new Ratelimit({
 		redis,
@@ -239,7 +192,7 @@ export function teamQuoteServerDeps(): TeamQuoteDeps {
 		now: () => new Date(),
 		loadProduct: (productId) => loadTeamQuoteProduct(courseBuilderAdapter, productId),
 		priceSource,
-		rateLimitIp,
+		rateLimitIp: ipLimits.quote,
 		invoicingEnabled: isTeamInvoicingEnabled,
 	}
 }
@@ -272,7 +225,7 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
 		},
 		rateLimit: async ({ ip, email }) => {
 			const [byIp, byEmail] = await Promise.all([
-				rateLimitIp(ip),
+				ipLimits.invoice(ip),
 				emailLimit().limit(email),
 			])
 			return byIp && byEmail.success
@@ -287,6 +240,7 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
       Invoice request (not sent automatically: ${context.reason})
       Product: ${context.productName ?? request.productId} (${request.productId})
       Seats: ${request.seats}
+      Submitted at (UTC): ${context.submittedAt ?? 'not recorded'}
       Locked price: ${context.priceLock ? `$${(context.priceLock.unitAmount / 100).toFixed(2)} USD per seat, $${(context.priceLock.amount / 100).toFixed(2)} USD total (sale coupon ${context.priceLock.saleCouponId})` : 'none'}
       Company: ${request.companyName}
       Billing email: ${request.billingEmail}
@@ -318,6 +272,6 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
 				type: 'transactional',
 			})
 		},
-		log: (event, data) => event === 'team_invoice.lock_rejected' ? log.warn(event, data) : log.info(event, data),
+		log: (event, data) => event === 'team_invoice.lock_rejected' || event === 'team_invoice.reconcile_required' ? log.warn(event, data) : log.info(event, data),
 	}
 }

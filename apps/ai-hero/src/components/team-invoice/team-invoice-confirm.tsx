@@ -17,12 +17,12 @@ import {
 import { teamInvoiceResultMessage } from './team-invoice-form'
 
 /** The one button that turns a confirmed order into a Stripe invoice. */
-export function TeamInvoiceConfirm({ token }: { token: string }) {
+export function TeamInvoiceConfirm({ token, locked }: { token: string; locked: boolean }) {
 	const [result, setResult] = React.useState<TeamInvoiceResult>()
 	const [pending, startTransition] = React.useTransition()
 	const message = result ? teamInvoiceResultMessage(result) : null
 
-	if (result?.kind === 'expired') return <TeamInvoiceRecovery token={token} />
+	if (result?.kind === 'expired') return locked ? <TeamInvoiceRecovery token={token} /> : <ExpiredTeamInvoice />
 
 	if (message?.tone === 'success') {
 		return (
@@ -72,6 +72,10 @@ export function TeamInvoiceConfirm({ token }: { token: string }) {
 			) : null}
 		</div>
 	)
+}
+
+export function ExpiredTeamInvoice() {
+	return <p className={cn(TYPE.meta)}>This link has expired or was already used. Start again from the team page.</p>
 }
 
 export function TeamInvoiceRecovery({ token }: { token: string }) {

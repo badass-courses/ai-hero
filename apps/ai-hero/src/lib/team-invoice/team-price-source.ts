@@ -75,7 +75,7 @@ export type TeamPrice =
 			/** Active default fixed coupon, even if a different price won. */
 			fixedSale?: ActiveFixedTeamSale
 	  }
-	| { kind: 'unavailable'; reason: string }
+	| { kind: 'unavailable'; reason: string; fixedSale?: ActiveFixedTeamSale }
 
 export interface TeamPriceSource {
 	price(request: TeamPriceRequest): Promise<TeamPrice>
@@ -95,9 +95,10 @@ export function publicTeamPrice(
 	})
 }
 
-const unavailable = (reason: string): TeamPrice => ({
+const unavailable = (reason: string, fixedSale?: ActiveFixedTeamSale): TeamPrice => ({
 	kind: 'unavailable',
 	reason,
+	...(fixedSale && { fixedSale }),
 })
 
 /** Products whose team prices come from the engine, not the app's rules. */
@@ -343,13 +344,13 @@ export function appBulkPriceSource(deps: {
 				}
 				formatted = await deps.formatPrice(request, sale)
 			} catch {
-				return unavailable('app-price-error')
+				return unavailable('app-price-error', fixedSale)
 			}
 			if (formatted.quantity !== request.quantity) {
-				return unavailable('app-quantity-mismatch')
+				return unavailable('app-quantity-mismatch', fixedSale)
 			}
 			if (Number(formatted.fixedDiscountForUpgrade ?? 0) > 0) {
-				return unavailable('app-upgrade-credit')
+				return unavailable('app-upgrade-credit', fixedSale)
 			}
 			const listTotal = request.listUnitAmount * request.quantity
 			// The hook priced it: checkout charges its decision, so that is the
@@ -357,10 +358,10 @@ export function appBulkPriceSource(deps: {
 			if (formatted.authoritative) {
 				const { authoritative } = formatted
 				if (!authoritative.purchasable)
-					return unavailable(`app-authoritative-${authoritative.kind}`)
+					return unavailable(`app-authoritative-${authoritative.kind}`, fixedSale)
 				const amount = authoritative.amountCents
 				if (!(amount > 0 && amount <= listTotal))
-					return unavailable('app-out-of-range')
+					return unavailable('app-out-of-range', fixedSale)
 				return {
 					kind: 'priced',
 					source: 'app-bulk',
@@ -378,8 +379,8 @@ export function appBulkPriceSource(deps: {
 				Number.isFinite(amount) && amount > 0 && amount <= listTotal
 
 			const checkout = await checkoutCandidate(formatted, sale, listTotal, deps)
-			if ('reason' in checkout) return unavailable(checkout.reason)
-			if (!inRange(checkout.amount)) return unavailable('app-out-of-range')
+			if ('reason' in checkout) return unavailable(checkout.reason, fixedSale)
+			if (!inRange(checkout.amount)) return unavailable('app-out-of-range', fixedSale)
 
 			const saleOnly = sale ? saleCandidate(sale, request, listTotal) : null
 			const best =

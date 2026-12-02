@@ -20,6 +20,7 @@ type TeamInvoiceRedis = Pick<Redis, 'get' | 'set' | 'del'>
 const pendingKey = (token: string) => `team_invoice_pending:${token}`
 const recoveryKey = (token: string) => `team_invoice_recovery:${token}`
 const acceptedKey = (orderKey: string) => `${orderKey}:accepted`
+export const acceptedFirstAttemptKey = (orderKey: string) => `${orderKey}:first-attempt`
 const tokenPattern = /^[\w-]{32,64}$/
 export const orderKeyPattern = /^team-invoice-[0-9a-f]{32}$/
 const unixSeconds = (ms: number) => Math.floor(ms / 1000)
@@ -60,7 +61,7 @@ export async function* unconfirmedAcceptedTeamInvoices(
 			const result = await redis.get<TeamInvoiceResult>(`${orderKey}:result`)
 			if (result?.kind !== 'sent') {
 				const firstAttempt = await redis.get<number>(
-					`${orderKey}:first-attempt`,
+					acceptedFirstAttemptKey(orderKey),
 				)
 				yield { orderKey, order, firstAttempt }
 			}
@@ -111,7 +112,7 @@ export function teamInvoiceRedisStorage(
 				return typeof orderKey === 'string' ? read(orderKey) : null
 			},
 			firstAttempt: async (orderKey, now, retainUntil) => {
-				const key = `${orderKey}:first-attempt`
+				const key = acceptedFirstAttemptKey(orderKey)
 				const at = now.getTime()
 				const saved = await redis.set(key, at, {
 					nx: true,

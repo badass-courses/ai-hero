@@ -8,6 +8,11 @@ import type { TeamPrice } from './team-price-source'
 export const ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL = Date.parse(
 	'2027-01-15T08:00:00Z',
 )
+// Fallback only when the coupon cannot be read. A readable coupon owns its cutoff.
+const YEAR_END_TEAM_SALE_OPEN = Date.parse('2026-12-07T08:00:00Z')
+export const YEAR_END_TEAM_SALE_CLOSE = Date.parse('2026-12-22T08:00:00Z')
+export const inYearEndTeamSaleWindow = (at: Date) =>
+	at.getTime() >= YEAR_END_TEAM_SALE_OPEN && at.getTime() < YEAR_END_TEAM_SALE_CLOSE
 const SUPPORT_BUFFER_MS = 14 * 24 * 60 * 60 * 1000
 
 const acceptedTeamInvoiceSchema = z
@@ -15,6 +20,13 @@ const acceptedTeamInvoiceSchema = z
 		request: teamInvoiceSchema,
 		location: z.string().optional(),
 		startedAt: z.iso.datetime(),
+		// Older snapshots predate this field. Crash Course is self-paced, so
+		// the legacy due terms were already invariant across retries.
+		due: z.discriminatedUnion('kind', [
+			z.object({ kind: z.literal('days'), days: z.number().int().nonnegative() }),
+			z.object({ kind: z.literal('date'), at: z.number().int().positive() }),
+		]).optional(),
+		productSlug: z.string().optional(),
 		priceLock: z.object({
 			currency: z.literal('usd'),
 			unitAmount: z.number().int().positive(),
@@ -62,6 +74,8 @@ export function acceptYearEndTeamInvoice(input: {
 	request: TeamInvoiceRequest
 	location?: string
 	startedAt: string
+	due?: AcceptedTeamInvoice['due']
+	productSlug?: string
 	price: Extract<TeamPrice, { kind: 'priced' }>
 	catalog: {
 		listUnitAmount: number
