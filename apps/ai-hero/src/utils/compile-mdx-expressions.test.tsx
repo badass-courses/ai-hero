@@ -21,8 +21,9 @@ async function render(
 	source: string,
 	options: Parameters<typeof compileMDX>[2] = {},
 	components: Parameters<typeof compileMDX>[1] = {},
+	context?: Parameters<typeof compileMDX>[3],
 ) {
-	const { content } = await compileMDX(source, components, options)
+	const { content } = await compileMDX(source, components, options, context)
 	const stream = await renderToReadableStream(content)
 	return new Response(stream).text()
 }
@@ -68,14 +69,23 @@ describe('CMS MDX expressions carry data, never code (sec-036)', () => {
 
 	it('renders scoped coupon copy without interpolating an unscoped placeholder', async () => {
 		const html = await render(
-			'Save **{discountFormatted} off**. {placeholder}',
-			{
-				scope: { discountFormatted: '$150' },
-			},
+			'Save **{discountFormatted} off**. {percentOff} {placeholder}',
+			{ scope: { discountFormatted: '$150', percentOff: 20 } },
+			{},
+			{ scopedProseIdentifiers: ['discountFormatted', 'placeholder'] },
 		)
 		expect(html).toMatch(/<strong\b[^>]*>\$150(?:<!-- -->)? off<\/strong>/)
 		expect(html).toContain('{placeholder}')
+		expect(html).toContain('{percentOff}')
 		expect(html).not.toContain('{discountFormatted}')
+	})
+
+	it('keeps scoped prose literal unless the caller opts in', async () => {
+		const html = await render('Save **{discountFormatted} off**.', {
+			scope: { discountFormatted: '$150' },
+		})
+		expect(html).toContain('{discountFormatted}')
+		expect(html).not.toContain('$150')
 	})
 
 	it('keeps scope values passed as props', async () => {

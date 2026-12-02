@@ -13,6 +13,7 @@ import { getTableColumns } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/mysql-proxy'
 
 const mocks = vi.hoisted(() => ({
+	connection: vi.fn(async () => undefined),
 	getPage: vi.fn(),
 	getCachedDefaultCoupon: vi.fn(),
 	getCachedWorkshopProduct: vi.fn(),
@@ -32,11 +33,17 @@ vi.mock('@/db', () => ({
 	},
 }))
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
+vi.mock('next/server', async (importOriginal) => ({
+	...(await importOriginal<typeof import('next/server')>()),
+	connection: mocks.connection,
+}))
 vi.mock('@/lib/subscriber-marketing/product-events-live', () => ({
 	scheduleProductEvents: mocks.scheduleProductEvents,
 }))
 vi.mock('@/emails/basic-email', () => ({ default: () => null }))
-vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), error: vi.fn() } }))
+vi.mock('@/server/logger', () => ({
+	log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+}))
 vi.mock('@/server/redis-client', () => ({ redis: {} }))
 vi.mock('@coursebuilder/utils/send-an-email', () => ({
 	sendAnEmail: mocks.sendAnEmail,
@@ -95,7 +102,7 @@ vi.mock('@/utils/compile-mdx', () => ({
 	}),
 }))
 
-import BossPage, { dynamic } from './page'
+import BossPage from './page'
 
 const slug = 'ai-coding-crash-course'
 const starts = '2026-12-07T08:00:00Z'
@@ -230,6 +237,7 @@ describe('Crash Course CMS boss letter', () => {
 		const html = await render('other-workshop')
 		expect(mocks.getCachedDefaultCoupon).toHaveBeenCalledWith(['other-product'])
 		expect(mocks.getDefaultCoupon).not.toHaveBeenCalled()
+		expect(mocks.connection).not.toHaveBeenCalled()
 		expect(html).toContain('CMS letter: boss-other-workshop')
 		expect(html).toContain('<span data-discount-amount=""></span>')
 		expect(html).not.toContain('Countdown')
@@ -237,7 +245,6 @@ describe('Crash Course CMS boss letter', () => {
 	})
 
 	it('reads fresh data across both sale boundaries without using the shared coupon cache', async () => {
-		expect(dynamic).toBe('force-dynamic')
 		vi.setSystemTime(new Date('2026-12-07T07:59:59.999Z'))
 		mocks.getDefaultCoupon.mockResolvedValueOnce(null)
 		const before = await render()
@@ -257,9 +264,39 @@ describe('Crash Course CMS boss letter', () => {
 		expect(after).toContain('Volume pricing starts at five seats')
 		expect(after).not.toContain('Countdown')
 		expect(after).not.toContain('$149 USD')
+		expect(mocks.connection).toHaveBeenCalledTimes(4)
 		expect(mocks.getDefaultCoupon).toHaveBeenCalledTimes(4)
 		expect(mocks.getCachedDefaultCoupon).not.toHaveBeenCalled()
 	})
+
+	it.each(['getDefaultCoupon', 'getProduct'] as const)(
+		'renders the letter and manager form without pricing if %s throws',
+		async (query) => {
+			mocks[query].mockRejectedValueOnce(new Error('db unavailable'))
+			const html = await render()
+			expect(html).toContain(`CMS letter: boss-${slug}`)
+			expect(html).toContain('For managers')
+			expect(html).toContain('Request team invoice')
+			expect(html).not.toContain('Price and timing')
+			expect(html).not.toContain('data-discount-label')
+			expect(html).not.toContain('Countdown')
+		},
+	)
+
+	it.each([
+		['2026-08-25T07:00:00.000Z', 'August 24, 2026 (PT)'],
+		['2026-08-25T19:00:00.000Z', 'August 25, 2026 (PT)'],
+	])(
+		'formats a non-campaign boss deadline in Pacific: %s',
+		async (expiry, label) => {
+			mocks.getCachedDefaultCoupon.mockResolvedValueOnce({
+				defaultCoupon: { ...parsedCoupon, expires: new Date(expiry) },
+			})
+			const html = await render('other-workshop')
+			expect(html).toContain(label)
+			expect(html).toContain(expiry)
+		},
+	)
 
 	it('shows the sale when the matching coupon is active before the planned launch', async () => {
 		vi.setSystemTime(new Date('2026-12-05T12:00:00Z'))
@@ -357,7 +394,9 @@ describe('Crash Course CMS boss letter', () => {
 			expect(body).toContain('Crash Course seats requested: 50')
 			expect(body).toContain('Received (Pacific): 2026-12-21 11:59:55 PM PST')
 			expect(body).toContain('Form Load Time: 2026-12-22T07:59:51.000Z')
-			expect(body).toContain('Source: ai-coding-crash-course-team-invoice')
+			expect(body).toContain(
+				'Source (from form): ai-coding-crash-course-team-invoice',
+			)
 			expect(body).toContain('URL: /boss/ai-coding-crash-course')
 			expect(body).not.toContain('Team Size:')
 			expect(mocks.scheduleProductEvents).toHaveBeenCalledWith(

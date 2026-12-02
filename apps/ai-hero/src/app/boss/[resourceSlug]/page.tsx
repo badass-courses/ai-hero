@@ -1,6 +1,7 @@
 import type { Metadata, ResolvingMetadata } from 'next'
 import { metaDescription } from '@/lib/meta-description'
-import { notFound } from 'next/navigation'
+import { notFound, unstable_rethrow } from 'next/navigation'
+import { connection } from 'next/server'
 import LayoutClient from '@/components/layout-client'
 import { DiscountCountdown } from '@/components/mdx/mdx-components'
 import { DiscountDeadline } from '@/components/pricing/discount-deadline'
@@ -10,8 +11,10 @@ import { env } from '@/env.mjs'
 import { getCachedCohort } from '@/lib/cohorts-query'
 import { getPage } from '@/lib/pages-query'
 import { getCachedWorkshopProduct } from '@/lib/workshops-query'
+import { log } from '@/server/logger'
 import { compileMDX } from '@/utils/compile-mdx'
 import { formatDiscount } from '@/utils/discount-formatter'
+import { formatInTimeZone } from 'date-fns-tz'
 
 import BossLetterArticle from './components/boss-letter-article'
 import { CrashCourseManager } from './components/crash-course-manager'
@@ -20,9 +23,6 @@ import {
 	CRASH_COURSE_SLUG,
 	getCrashCourseOfferCopy,
 } from './components/crash-course-offer'
-
-// The letter and offer must be evaluated per request at the sale boundaries.
-export const dynamic = 'force-dynamic'
 
 const GENERIC_SLUG = 'boss-letter'
 
@@ -48,18 +48,41 @@ async function getDiscountData(resourceSlug: string) {
 
 async function getCrashCoursePricing() {
 	// Bypass the shared coupon cache so activation is visible on the next request.
-	const [result, product] = await Promise.all([
-		courseBuilderAdapter.getDefaultCoupon([CRASH_COURSE_PRODUCT_ID]),
-		courseBuilderAdapter.getProduct(CRASH_COURSE_PRODUCT_ID, false),
-	])
-	const coupon = result?.defaultCoupon
-	// The adapter query includes equality at expiry. Checkout's close is exclusive.
-	const activeCoupon =
-		coupon?.status === 1 &&
-		(!coupon.expires || new Date(coupon.expires).getTime() > Date.now())
-			? coupon
-			: null
-	return [activeCoupon, product] as const
+	try {
+		const [result, product] = await Promise.all([
+			courseBuilderAdapter.getDefaultCoupon([CRASH_COURSE_PRODUCT_ID]),
+			courseBuilderAdapter.getProduct(CRASH_COURSE_PRODUCT_ID, false),
+		])
+		// A missing or unparseable product leaves the price unverified.
+		if (!product) return [null, null] as const
+
+		const coupon = result?.defaultCoupon
+		// The adapter query includes equality at expiry. Checkout's close is exclusive.
+		const activeCoupon =
+			coupon?.status === 1 &&
+			(!coupon.expires || new Date(coupon.expires).getTime() > Date.now())
+				? coupon
+				: null
+		return [activeCoupon, product] as const
+	} catch (error) {
+		unstable_rethrow(error)
+		try {
+			await log.warn('boss.crash_course.pricing_read_failed')
+		} catch {
+			// Logging must not put the letter back on the failure path.
+		}
+		return [null, null] as const
+	}
+}
+
+function bossDisplayDeadline(expires: Date | string | null | undefined) {
+	if (!expires) return null
+	const date = new Date(expires)
+	// A Pacific midnight is the first instant after the advertised last day.
+	return formatInTimeZone(date, 'America/Los_Angeles', 'HH:mm:ss.SSS') ===
+		'00:00:00.000'
+		? new Date(date.getTime() - 1)
+		: date
 }
 
 export async function generateMetadata(
@@ -99,6 +122,8 @@ export default async function BossPage(props: {
 	}
 
 	const isCrashCourse = params.resourceSlug === CRASH_COURSE_SLUG
+	// Only the Crash Course needs the dynamic, uncached pricing read.
+	if (isCrashCourse) await connection()
 	const [defaultCoupon, product] = isCrashCourse
 		? await getCrashCoursePricing()
 		: [await getDiscountData(params.resourceSlug), null]
@@ -108,8 +133,7 @@ export default async function BossPage(props: {
 				listPriceUsd: product?.price?.unitAmount,
 			})
 		: null
-	const displayDeadline =
-		offer?.displayDeadline ?? defaultCoupon?.expires ?? null
+	const displayDeadline = bossDisplayDeadline(defaultCoupon?.expires)
 
 	const discountFormatted = defaultCoupon ? formatDiscount(defaultCoupon) : null
 
@@ -152,6 +176,13 @@ export default async function BossPage(props: {
 						discountFormatted: null,
 					},
 		},
+		defaultCoupon
+			? {
+					scopedProseIdentifiers: discountFormatted
+						? ['percentOff', 'discountFormatted']
+						: ['percentOff'],
+				}
+			: undefined,
 	)
 
 	return (

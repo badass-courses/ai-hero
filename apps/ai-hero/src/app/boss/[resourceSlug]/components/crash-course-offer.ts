@@ -64,7 +64,6 @@ export function getCrashCourseOfferCopy({
 	})
 
 	return {
-		displayDeadline: matches ? lastCheckoutInstant : (coupon?.expires ?? null),
 		// If any other coupon is shown in the letter, leave its price to the letter.
 		standardPrice:
 			!coupon && listPriceCents !== null

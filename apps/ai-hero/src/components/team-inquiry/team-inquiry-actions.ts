@@ -82,15 +82,6 @@ export async function sendTeamInquiry({
 			}
 		}
 
-		let invoiceSeats: number | undefined
-		if (isCrashCourseInvoice) {
-			const seats = teamInvoiceSeatsSchema.safeParse(invoiceSeatCount)
-			if (!seats.success) return { error: TEAM_INVOICE_SEATS_ERROR }
-			invoiceSeats = seats.data
-		} else if (!teamSize) {
-			return { error: 'Choose a team size' }
-		}
-
 		// Rate limiting
 		const ratelimit = new Ratelimit({
 			redis,
@@ -110,6 +101,15 @@ export async function sendTeamInquiry({
 
 		if (!rateLimit.success) {
 			return { success: true }
+		}
+
+		let invoiceSeats: number | undefined
+		if (isCrashCourseInvoice) {
+			const seats = teamInvoiceSeatsSchema.safeParse(invoiceSeatCount)
+			if (!seats.success) return { error: TEAM_INVOICE_SEATS_ERROR }
+			invoiceSeats = seats.data
+		} else if (!teamSize) {
+			return { error: 'Choose a team size' }
 		}
 
 		let partnerDetails = ''
@@ -148,7 +148,7 @@ export async function sendTeamInquiry({
       ${partnerDetails}
       Message: ${message ? sanitizeHtml(message) : 'No message provided'}
       
-      Source: ${context?.source || 'Direct'}
+      Source (from form): ${context?.source || 'Direct'}
       URL: ${context?.url || 'N/A'}
       Submission Time: ${submissionTime.toISOString()}
       Form Load Time: ${timestamp}
@@ -173,17 +173,9 @@ export async function sendTeamInquiry({
 			type: 'transactional',
 		})
 
-		scheduleProductEvents(
-			async () => email,
-			[
-				{
-					_tag: 'TeamIntent',
-					intent: 'seats',
-					sourceId: 'team-inquiry',
-					at: Date.now(),
-				},
-			],
-		)
+		scheduleProductEvents(async () => email, [{
+			_tag: 'TeamIntent', intent: 'seats', sourceId: 'team-inquiry', at: Date.now(),
+		}])
 
 		// Log successful submission
 		await log.info('team_inquiry.submitted', {

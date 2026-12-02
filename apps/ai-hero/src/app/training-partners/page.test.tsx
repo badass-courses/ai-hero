@@ -46,6 +46,15 @@ describe('training partners lead form', () => {
 		}
 	})
 
+	it('keeps the real team-size and partner fields without invoice fields', () => {
+		const html = renderToStaticMarkup(<TrainingPartnersPage />)
+		expect(html).toContain('id="teamSize"')
+		expect(html).toContain('for="teamSize">Team Size</label>')
+		expect(html).toContain('id="country"')
+		expect(html).toContain('Send inquiry')
+		expect(html).not.toContain('id="invoiceSeatCount"')
+	})
+
 	it('uses Send inquiry for the training partners submit button', () => {
 		const html = renderToStaticMarkup(
 			<TeamInquiryForm

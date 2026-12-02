@@ -5,6 +5,12 @@ const mocks = vi.hoisted(() => ({
 	info: vi.fn(),
 	error: vi.fn(),
 	scheduleProductEvents: vi.fn(),
+	limit: vi.fn(async () => ({
+		success: true,
+		limit: 3,
+		remaining: 2,
+		reset: 0,
+	})),
 }))
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
 vi.mock('@/lib/subscriber-marketing/product-events-live', () => ({
@@ -26,9 +32,7 @@ vi.mock('@upstash/ratelimit', () => ({
 		static slidingWindow() {
 			return {}
 		}
-		async limit() {
-			return { success: true, limit: 3, remaining: 2, reset: 0 }
-		}
+		limit = mocks.limit
 	},
 }))
 
@@ -152,6 +156,24 @@ describe('team inquiry email', () => {
 			expect(mocks.scheduleProductEvents).not.toHaveBeenCalled()
 		},
 	)
+
+	it('rate-limits invalid invoice requests before validating seats', async () => {
+		mocks.limit.mockResolvedValueOnce({
+			success: false,
+			limit: 3,
+			remaining: 0,
+			reset: 0,
+		})
+		await expect(
+			sendTeamInquiry({
+				...values(),
+				invoiceSeatCount: 1,
+				context: bossInvoiceContext,
+			}),
+		).resolves.toEqual({ success: true })
+		expect(mocks.limit).toHaveBeenCalledOnce()
+		expect(mocks.sendAnEmail).not.toHaveBeenCalled()
+	})
 
 	it('sends a two-seat request to the existing support inbox', async () => {
 		expect(
