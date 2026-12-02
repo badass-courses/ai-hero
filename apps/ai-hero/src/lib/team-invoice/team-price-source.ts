@@ -39,6 +39,8 @@ export type TeamPriceRequest = {
 	existingSeats: number
 	/** Retail per-seat price in cents, from the product's Stripe price. */
 	listUnitAmount: number
+	/** Clock for the exclusive coupon boundary, supplied by the quote/invoice flow. */
+	at?: Date
 	/** The buyer's app user, when the billing email already has one. */
 	userId?: string
 	/** The billing email, for binding quotes made to it. */
@@ -53,6 +55,12 @@ export type TeamDiscount =
 	/** A one-time amount off, for a price no existing coupon expresses. */
 	| { kind: 'amount-off'; amountOff: number }
 
+export type ActiveFixedTeamSale = {
+	couponId: string | null
+	expiresAt: string | null
+	perSeatOff: number
+}
+
 export type TeamPrice =
 	| {
 			kind: 'priced'
@@ -64,16 +72,33 @@ export type TeamPrice =
 			/** Names the rule that priced it. Goes into invoice metadata. */
 			policy: string
 			discount: TeamDiscount
+			/** Active default fixed coupon, even if a different price won. */
+			fixedSale?: ActiveFixedTeamSale
 	  }
-	| { kind: 'unavailable'; reason: string }
+	| { kind: 'unavailable'; reason: string; fixedSale?: ActiveFixedTeamSale }
 
 export interface TeamPriceSource {
 	price(request: TeamPriceRequest): Promise<TeamPrice>
 }
 
-const unavailable = (reason: string): TeamPrice => ({
+/** Public team price, without purchase history or an unverified buyer identity. */
+export function publicTeamPrice(
+	source: TeamPriceSource,
+	request: Pick<TeamPriceRequest, 'productId' | 'quantity' | 'listUnitAmount' | 'at'>,
+): Promise<TeamPrice> {
+	return source.price({
+		productId: request.productId,
+		quantity: request.quantity,
+		listUnitAmount: request.listUnitAmount,
+		...(request.at ? { at: request.at } : {}),
+		existingSeats: 0,
+	})
+}
+
+const unavailable = (reason: string, fixedSale?: ActiveFixedTeamSale): TeamPrice => ({
 	kind: 'unavailable',
 	reason,
+	...(fixedSale && { fixedSale }),
 })
 
 /** Products whose team prices come from the engine, not the app's rules. */
@@ -274,6 +299,7 @@ export type DefaultSaleCoupon = {
 	percentageDiscount?: number | null
 	/** Per seat, in cents. */
 	amountDiscount?: number | null
+	expires?: Date | string | null
 }
 
 type AppCandidate = {
@@ -303,17 +329,28 @@ export function appBulkPriceSource(deps: {
 		async price(request) {
 			let formatted: AppFormattedPrice
 			let sale: DefaultSaleCoupon | null
+			let fixedSale: ActiveFixedTeamSale | undefined
 			try {
 				sale = await deps.defaultSaleCoupon(request.productId)
+				const expires = sale?.expires ? new Date(sale.expires) : null
+				const expiresMs = expires?.getTime()
+				if (expiresMs !== undefined && expiresMs <= (request.at ?? new Date()).getTime()) sale = null
+				if (sale && Number(sale.amountDiscount) > 0) {
+					fixedSale = {
+						couponId: sale.couponId ?? null,
+						expiresAt: expires && Number.isFinite(expires.getTime()) ? expires.toISOString() : null,
+						perSeatOff: Number(sale.amountDiscount),
+					}
+				}
 				formatted = await deps.formatPrice(request, sale)
 			} catch {
-				return unavailable('app-price-error')
+				return unavailable('app-price-error', fixedSale)
 			}
 			if (formatted.quantity !== request.quantity) {
-				return unavailable('app-quantity-mismatch')
+				return unavailable('app-quantity-mismatch', fixedSale)
 			}
 			if (Number(formatted.fixedDiscountForUpgrade ?? 0) > 0) {
-				return unavailable('app-upgrade-credit')
+				return unavailable('app-upgrade-credit', fixedSale)
 			}
 			const listTotal = request.listUnitAmount * request.quantity
 			// The hook priced it: checkout charges its decision, so that is the
@@ -321,16 +358,17 @@ export function appBulkPriceSource(deps: {
 			if (formatted.authoritative) {
 				const { authoritative } = formatted
 				if (!authoritative.purchasable)
-					return unavailable(`app-authoritative-${authoritative.kind}`)
+					return unavailable(`app-authoritative-${authoritative.kind}`, fixedSale)
 				const amount = authoritative.amountCents
 				if (!(amount > 0 && amount <= listTotal))
-					return unavailable('app-out-of-range')
+					return unavailable('app-out-of-range', fixedSale)
 				return {
 					kind: 'priced',
 					source: 'app-bulk',
 					unitAmount: Math.round(amount / request.quantity),
 					amount,
 					policy: `app-authoritative:${authoritative.policyVersion}`,
+					...(fixedSale && { fixedSale }),
 					discount:
 						amount < listTotal
 							? { kind: 'amount-off', amountOff: listTotal - amount }
@@ -341,8 +379,8 @@ export function appBulkPriceSource(deps: {
 				Number.isFinite(amount) && amount > 0 && amount <= listTotal
 
 			const checkout = await checkoutCandidate(formatted, sale, listTotal, deps)
-			if ('reason' in checkout) return unavailable(checkout.reason)
-			if (!inRange(checkout.amount)) return unavailable('app-out-of-range')
+			if ('reason' in checkout) return unavailable(checkout.reason, fixedSale)
+			if (!inRange(checkout.amount)) return unavailable('app-out-of-range', fixedSale)
 
 			const saleOnly = sale ? saleCandidate(sale, request, listTotal) : null
 			const best =
@@ -358,6 +396,7 @@ export function appBulkPriceSource(deps: {
 				amount: best.amount,
 				policy: best.policy,
 				discount: best.discount,
+				...(fixedSale && { fixedSale }),
 			}
 		},
 	}

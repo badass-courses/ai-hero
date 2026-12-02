@@ -53,7 +53,9 @@ export function teamInvoiceResultMessage(result: TeamInvoiceResult): {
 		case 'sent':
 			return {
 				tone: 'success',
-				text: `Invoice sent to ${result.email}. Once it is paid, you assign seats from your account.`,
+				text: result.email
+					? `Invoice sent to ${result.email}. Once it is paid, you assign seats from your account.`
+					: 'Invoice already sent. Once it is paid, you assign seats from your account.',
 			}
 		case 'requested':
 			return {
@@ -63,6 +65,8 @@ export function teamInvoiceResultMessage(result: TeamInvoiceResult): {
 						? `Got it. We will send the invoice to ${result.email} as soon as seats open.`
 						: `Got it. We will send the invoice to ${result.email} within a working day.`,
 			}
+		case 'reconcile-required':
+			return { tone: 'error', text: 'Contact us for help with this invoice.' }
 		case 'price-unavailable':
 			return { tone: 'error', text: PRICE_UNAVAILABLE_MESSAGE }
 		case 'contact-us':

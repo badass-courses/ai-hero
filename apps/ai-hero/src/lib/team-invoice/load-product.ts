@@ -1,5 +1,6 @@
 import type Stripe from 'stripe'
 
+import type { AcceptedTeamInvoice } from './accepted-team-invoice'
 import type { TeamInvoiceProduct } from './create-team-invoice'
 import { resolveMerchantIds, type MerchantIdsAdapter } from './merchant-ids'
 
@@ -25,24 +26,29 @@ export type LoadProductDeps = {
 export async function loadTeamInvoiceProduct(
 	deps: LoadProductDeps,
 	productId: string,
+	locked?: AcceptedTeamInvoice['priceLock'],
 ): Promise<TeamInvoiceProduct | null> {
 	const [product, merchantIds, purchaseCount] = await Promise.all([
 		deps.adapter.getProduct(productId),
-		resolveMerchantIds(deps.adapter, productId),
+		locked ?? resolveMerchantIds(deps.adapter, productId),
 		deps.purchaseCount(productId),
 	])
 	if (!product || !merchantIds) return null
 	const { stripePriceId, stripeProductId } = merchantIds
 	// The invoice line is the Stripe price, so its amount is the list price
 	// the discount works from, not the app's copy of it.
-	const stripePrice = await deps.stripe.prices.retrieve(stripePriceId)
-	if (
-		!stripePrice.active ||
-		stripePrice.currency !== 'usd' ||
-		stripePrice.type !== 'one_time' ||
-		typeof stripePrice.unit_amount !== 'number'
-	) {
-		return null
+	let listUnitAmount = locked?.listUnitAmount
+	let stripeTaxBehavior = locked?.stripeTaxBehavior
+	if (listUnitAmount === undefined) {
+		const stripePrice = await deps.stripe.prices.retrieve(stripePriceId)
+		if (
+			!stripePrice.active ||
+			stripePrice.currency !== 'usd' ||
+			stripePrice.type !== 'one_time' ||
+			typeof stripePrice.unit_amount !== 'number'
+		) return null
+		listUnitAmount = stripePrice.unit_amount
+		stripeTaxBehavior = stripePrice.tax_behavior ?? undefined
 	}
 	// Only a limited product needs its open invoices counted.
 	const limited = (product.quantityAvailable ?? -1) >= 0
@@ -61,6 +67,7 @@ export async function loadTeamInvoiceProduct(
 		heldSeats,
 		stripePriceId,
 		stripeProductId,
-		listUnitAmount: stripePrice.unit_amount,
+		listUnitAmount,
+		stripeTaxBehavior,
 	}
 }

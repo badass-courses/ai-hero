@@ -4,6 +4,7 @@ import { headers } from 'next/headers'
 import { scheduleProductEvents } from '@/lib/subscriber-marketing/product-events-live'
 import {
 	confirmTeamInvoice,
+	recoverTeamInvoice,
 	startTeamInvoice,
 } from '@/lib/team-invoice/create-team-invoice'
 import type {
@@ -34,6 +35,27 @@ export async function requestTeamInvoice(
 	}
 }
 
+/** An expired link requests a fresh link or support reconciliation, never a charge. */
+export async function recoverTeamInvoiceAction(token: string) {
+	try {
+		const headersList = await headers()
+		const ip =
+			headersList.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+		return await recoverTeamInvoice(
+			String(token ?? ''),
+			{ ip },
+			teamInvoiceServerDeps(),
+		)
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		await log.error('team_invoice.recovery_error', {
+			name: error instanceof Error ? error.name : 'UnknownError',
+			message: typeof token === 'string' && token ? message.replaceAll(token, '[redacted]') : message,
+		})
+		return { kind: 'recovery-requested' } as const
+	}
+}
+
 /**
  * The billing email's owner pressed "Send the invoice" on the confirm page.
  * A POST, so a mail scanner that follows the link creates nothing.
@@ -42,11 +64,23 @@ export async function confirmTeamInvoiceAction(
 	token: string,
 ): Promise<TeamInvoiceResult> {
 	try {
-		const result = await confirmTeamInvoice(String(token ?? ''), teamInvoiceServerDeps())
-		if (result.kind === 'sent') {
-			scheduleProductEvents(async () => result.email, [{
-				_tag: 'TeamIntent', intent: 'invoice', sourceId: 'team-invoice', at: Date.now(),
-			}])
+		const result = await confirmTeamInvoice(
+			String(token ?? ''),
+			teamInvoiceServerDeps(),
+		)
+		if (result.kind === 'sent' && result.email) {
+			const email = result.email
+			scheduleProductEvents(
+				async () => email,
+				[
+					{
+						_tag: 'TeamIntent',
+						intent: 'invoice',
+						sourceId: 'team-invoice',
+						at: Date.now(),
+					},
+				],
+			)
 		}
 		return result
 	} catch (error) {
