@@ -6,12 +6,14 @@ const deps = vi.hoisted(() => ({
 	now: vi.fn(() => new Date('2026-12-21T20:00:00Z')),
 	loadProduct: vi.fn(),
 	price: vi.fn(),
+	rateLimitIp: vi.fn(),
+	invoicingEnabled: vi.fn(),
 	buyer: vi.fn(),
 	createInvoice: vi.fn(),
 	sendConfirmation: vi.fn(),
 }))
 vi.mock('@/lib/team-invoice/team-invoice-server', () => ({
-	teamInvoiceServerDeps: () => ({
+	teamQuoteServerDeps: () => ({
 		...deps,
 		priceSource: () => ({ price: deps.price }),
 	}),
@@ -21,6 +23,7 @@ const url = 'https://example.test/team-quote/print'
 const request = (companyName: string, seats = '5') =>
 	new Request(url, {
 		method: 'POST',
+		headers: { 'x-forwarded-for': '203.0.113.10, 192.0.2.10' },
 		body: new URLSearchParams({ companyName, seats }),
 	})
 const product = {
@@ -36,16 +39,26 @@ const product = {
 	listUnitAmount: 29_900,
 }
 
+const salePrice = {
+	kind: 'priced',
+	source: 'app-bulk',
+	unitAmount: 14_900,
+	amount: 74_500,
+	policy: 'app-sale:fixed',
+	fixedSale: {
+		couponId: 'default-sale',
+		expiresAt: '2026-12-22T08:00:00.000Z',
+		perSeatOff: 15_000,
+	},
+}
+
 beforeEach(() => {
 	vi.clearAllMocks()
+	deps.now.mockReturnValue(new Date('2026-12-21T20:00:00Z'))
+	deps.rateLimitIp.mockResolvedValue(true)
+	deps.invoicingEnabled.mockReturnValue(true)
 	deps.loadProduct.mockResolvedValue(product)
-	deps.price.mockResolvedValue({
-		kind: 'priced',
-		source: 'app-bulk',
-		unitAmount: 14_900,
-		amount: 74_500,
-		policy: 'app-sale:fixed',
-	})
+	deps.price.mockResolvedValue(salePrice)
 })
 
 describe('printable public team quote', () => {
@@ -62,7 +75,9 @@ describe('printable public team quote', () => {
 		const html = await response.text()
 		for (const text of [
 			'Parks &amp; Partners',
-			'AI Hero · Skill Recordings Inc.',
+			'co Skill Recordings Inc.',
+			'3120 Southwest Fwy',
+			'Houston, TX 77098',
 			'AI Coding Crash Course',
 			'December 21, 2026 at 11:59 PM',
 			'AIH-',
@@ -79,7 +94,9 @@ describe('printable public team quote', () => {
 			quantity: 5,
 			listUnitAmount: 29_900,
 			existingSeats: 0,
+			at: new Date('2026-12-21T20:00:00Z'),
 		})
+		expect(deps.rateLimitIp).toHaveBeenCalledWith('203.0.113.10')
 		expect(deps.buyer).not.toHaveBeenCalled()
 		expect(deps.createInvoice).not.toHaveBeenCalled()
 		expect(deps.sendConfirmation).not.toHaveBeenCalled()
@@ -122,10 +139,54 @@ describe('printable public team quote', () => {
 		expect(deps.price).not.toHaveBeenCalled()
 	})
 
-	it('does not print an already expired sale quote at the exclusive boundary', async () => {
-		deps.now
-			.mockReturnValueOnce(new Date('2026-12-22T07:59:59.999Z'))
-			.mockReturnValueOnce(new Date('2026-12-22T08:00:00.000Z'))
+	it('blocks quote floods before loading the product', async () => {
+		deps.rateLimitIp.mockResolvedValue(false)
+		expect((await POST(request('Example Co'))).status).toBe(429)
+		expect(deps.loadProduct).not.toHaveBeenCalled()
+		expect(deps.price).not.toHaveBeenCalled()
+	})
+
+	it('refuses when self-serve invoicing is disabled', async () => {
+		deps.invoicingEnabled.mockReturnValue(false)
 		expect((await POST(request('Example Co'))).status).toBe(503)
+		expect(deps.rateLimitIp).not.toHaveBeenCalled()
+		expect(deps.loadProduct).not.toHaveBeenCalled()
+	})
+
+	it('re-reads the price if the response would cross the exclusive boundary', async () => {
+		const close = new Date('2026-12-22T08:00:00.000Z')
+		deps.now
+			.mockReturnValue(close)
+			.mockReturnValueOnce(new Date(close.getTime() - 1))
+		deps.price.mockResolvedValueOnce(salePrice).mockResolvedValueOnce({
+			...salePrice,
+			unitAmount: 29_900,
+			amount: 149_500,
+			policy: 'app-bulk:list',
+			fixedSale: undefined,
+		})
+		const response = await POST(request('Example Co'))
+		expect(response.status).toBe(200)
+		expect(await response.text()).toContain('$1,495.00')
+		expect(deps.price).toHaveBeenCalledTimes(2)
+	})
+
+	it('uses the coupon’s extended date and updated amount after the old cutoff', async () => {
+		deps.now.mockReturnValue(new Date('2026-12-24T20:00:00Z'))
+		deps.price.mockResolvedValue({
+			...salePrice,
+			unitAmount: 15_900,
+			amount: 79_500,
+			fixedSale: {
+				...salePrice.fixedSale,
+				perSeatOff: 14_000,
+				expiresAt: '2026-12-29T08:00:00.000Z',
+			},
+		})
+		const response = await POST(request('Example Co'))
+		expect(response.status).toBe(200)
+		const html = await response.text()
+		expect(html).toContain('December 28, 2026 at 11:59 PM')
+		expect(html).toContain('$159.00')
 	})
 })

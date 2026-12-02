@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-	ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL,
-	YEAR_END_TEAM_SALE_CLOSE,
-} from './accepted-team-invoice'
+import { ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL } from './accepted-team-invoice'
 import { teamInvoiceTestStorage } from './accepted-team-invoice.test-fixture'
 import {
 	CONFIRM_TTL_SECONDS,
@@ -25,6 +22,7 @@ import { TeamInvoiceTotalMismatch } from './stripe-team-invoice'
 import { appBulkPriceSource, type TeamPrice } from './team-price-source'
 import { createTeamQuote } from './team-quote'
 
+const YEAR_END_TEAM_SALE_CLOSE = Date.parse('2026-12-22T08:00:00Z')
 const NOW = new Date('2026-10-10T12:00:00.000Z')
 const OPENED = new Date(NOW.getTime() - 60_000).toISOString()
 
@@ -149,7 +147,8 @@ describe('year-end team sale invoice lock', () => {
 		unitAmount: 14_900,
 		amount: 74_500,
 		policy: 'app-sale:fixed',
-		discount: { kind: 'stripe-coupon', stripeCouponId: 'public-sale' },
+		discount: { kind: 'amount-off', amountOff: 75_000 },
+		fixedSale: { couponId: 'public-sale', expiresAt: new Date(YEAR_END_TEAM_SALE_CLOSE).toISOString(), perSeatOff: 15_000 },
 	} satisfies TeamPrice
 
 	function setup(at = YEAR_END_TEAM_SALE_CLOSE - 1) {
@@ -193,7 +192,9 @@ describe('year-end team sale invoice lock', () => {
 			quantity: 5,
 			existingSeats: 0,
 			listUnitAmount: 29_900,
+			at: new Date(YEAR_END_TEAM_SALE_CLOSE - 1),
 		})
+		vi.mocked(deps.loadProduct).mockResolvedValue({ ...product, listUnitAmount: 31_900, stripePriceId: 'price_after_accept' })
 		advanceTo(YEAR_END_TEAM_SALE_CLOSE)
 		price.mockResolvedValue({ kind: 'unavailable', reason: 'sale-expired' })
 		expect((await confirmTeamInvoice(token(), deps)).kind).toBe('sent')
@@ -201,6 +202,8 @@ describe('year-end team sale invoice lock', () => {
 			expect.objectContaining({
 				quantity: 5,
 				expectedTotal: 74_500,
+				stripePriceId: 'price_test',
+				metadata: expect.objectContaining({ lockedAt: '2026-12-22T07:59:59.999Z', saleCouponId: 'public-sale', policy: 'app-sale:fixed' }),
 				discount: { kind: 'amount-off', amountOff: 75_000 },
 			}),
 		)
@@ -216,7 +219,7 @@ describe('year-end team sale invoice lock', () => {
 			)
 			await submit()
 			expect((await deps.pending.get(token()))?.priceLock).toBeUndefined()
-			expect(price).not.toHaveBeenCalled()
+			expect(price).toHaveBeenCalledTimes(1)
 			price.mockResolvedValue({
 				...salePrice,
 				unitAmount: 29_900,
@@ -292,6 +295,22 @@ describe('year-end team sale invoice lock', () => {
 		expect((await deps.pending.get(token()))?.priceLock).toBeUndefined()
 	})
 
+	it('alarms support instead of quietly offering an unlocked active-sale invoice', async () => {
+		const { deps, price, submit } = setup()
+		price.mockResolvedValue({ ...salePrice, unitAmount: 14_901 })
+		expect(await submit()).toMatchObject({ kind: 'requested', when: 'working-day' })
+		expect(deps.sendConfirmation).not.toHaveBeenCalled()
+		expect(deps.log).toHaveBeenCalledWith('team_invoice.lock_rejected', expect.objectContaining({ orderKey: expect.stringMatching(/^team-invoice-/), reason: 'fixed-sale-amount-mismatch' }))
+	})
+
+	it('keeps the existing confirmation flow if the price source cannot price', async () => {
+		const { deps, price, submit, token } = setup()
+		price.mockResolvedValue({ kind: 'unavailable', reason: 'app-price-error' })
+		expect((await submit()).kind).toBe('confirm-sent')
+		expect((await deps.pending.get(token()))?.priceLock).toBeUndefined()
+		expect(deps.log).toHaveBeenCalledWith('team_invoice.lock_rejected', expect.objectContaining({ reason: 'app-price-error' }))
+	})
+
 	it('honors product eligibility and the invoicing switch after acceptance', async () => {
 		const { deps, submit, token } = setup()
 		await submit()
@@ -304,6 +323,7 @@ describe('year-end team sale invoice lock', () => {
 		})
 		vi.mocked(deps.invoicingEnabled).mockReturnValue(false)
 		expect((await confirmTeamInvoice(token(), deps)).kind).toBe('requested')
+		expect(deps.forwardRequest).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ priceLock: expect.objectContaining({ currency: 'usd', amount: 74_500, saleCouponId: 'public-sale' }) }))
 		expect(deps.createInvoice).not.toHaveBeenCalled()
 	})
 
@@ -343,7 +363,7 @@ describe('public quote and invoice price parity', () => {
 			const at = YEAR_END_TEAM_SALE_CLOSE + (sale ? -1_000 : 1_000)
 			const percent = seats >= 30 ? 0.35 : seats >= 10 ? 0.25 : seats >= 5 ? 0.15 : 0
 			const source = appBulkPriceSource({
-				defaultSaleCoupon: async () => sale ? { merchantCouponId: 'sale', stripeCouponId: 'stripe-sale', amountDiscount: 15_000 } : null,
+				defaultSaleCoupon: async () => sale ? { merchantCouponId: 'sale', couponId: 'sale-id', stripeCouponId: 'stripe-sale', amountDiscount: 15_000, expires: new Date(YEAR_END_TEAM_SALE_CLOSE) } : null,
 				formatPrice: async ({ quantity }) => ({
 					quantity, unitPrice: 299, fullPrice: 299 * quantity, calculatedPrice: ladderUnit * quantity / 100,
 					...(percent > 0 ? { appliedDiscountType: 'bulk', appliedMerchantCoupon: { id: 'bulk', percentageDiscount: percent } } : {}),
@@ -355,7 +375,7 @@ describe('public quote and invoice price parity', () => {
 				loadProduct: vi.fn().mockResolvedValue(product),
 				priceSource: () => source,
 			})
-			const quote = await createTeamQuote({ companyName: 'Example Co', seats }, deps)
+			const quote = await createTeamQuote({ companyName: 'Example Co', seats }, ctx, { ...deps, rateLimitIp: async () => true })
 			const unitAmount = sale ? 14_900 : ladderUnit
 			expect(quote).toMatchObject({
 				kind: 'quoted',

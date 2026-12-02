@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import Stripe from 'stripe'
 import { expect, it } from 'vitest'
 
-import { YEAR_END_TEAM_SALE_CLOSE } from './accepted-team-invoice'
 import { teamInvoiceTestStorage } from './accepted-team-invoice.test-fixture'
 import {
 	confirmTeamInvoice,
@@ -15,6 +14,7 @@ import { createAndSendTeamInvoice } from './stripe-team-invoice'
 import { appBulkPriceSource } from './team-price-source'
 
 const key = process.env.AIH_STRIPE_SANDBOX_KEY ?? ''
+const YEAR_END_TEAM_SALE_CLOSE = Date.parse('2026-12-22T08:00:00Z')
 
 // Commerce-rig sandbox receipt: real Stripe writes on a synthetic catalog;
 // in-memory verification/order storage and intercepted confirmation mail.
@@ -57,6 +57,8 @@ it.skipIf(!key)(
 					at < YEAR_END_TEAM_SALE_CLOSE
 						? {
 								merchantCouponId: 'rig-fixed-sale',
+								couponId: 'rig-app-sale',
+								expires: new Date(YEAR_END_TEAM_SALE_CLOSE),
 								stripeCouponId: 'never-used',
 								amountDiscount: 15_000,
 							}

@@ -20,6 +20,7 @@ import {
 } from '@/lib/invoice-access-rules'
 import { drizzleInvoiceSettingsDataSource } from '@/lib/invoice-settings'
 import { formatInvoiceAmount } from '@/lib/invoice-amounts'
+import { INVOICE_ISSUER_LINES } from '@/lib/invoice-issuer'
 import {
 	drizzleInvoiceLinkDataSource,
 	invoiceLinkConfiguration,
@@ -346,16 +347,12 @@ const Invoice = async (props: {
 											From
 										</h2>
 										<span className="font-semibold">{productName}</span>
-										<br />
-										co Skill Recordings Inc.
-										<br />
-										3120 Southwest Fwy
-										<br />
-										Ste 101, PMB 97429
-										<br />
-										Houston, TX 77098
-										<br />
-										972-992-5951
+										{INVOICE_ISSUER_LINES.map((line) => (
+											<React.Fragment key={line}>
+												<br />
+												{line}
+											</React.Fragment>
+										))}
 									</div>
 								</div>
 								<div className="grid grid-cols-3 gap-5 pb-64 print:pb-10">

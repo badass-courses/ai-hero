@@ -28,19 +28,14 @@ import { formatPricesForProduct } from '@coursebuilder/commerce'
 import type { StripePaymentAdapter } from '@coursebuilder/commerce/stripe-provider'
 
 import {
-	ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL,
-	readAcceptedTeamInvoice,
-} from './accepted-team-invoice'
-import {
-	CONFIRM_TTL_SECONDS,
 	SELF_SERVE_TEAM_INVOICE_SOURCE,
-	teamInvoiceOrderKey,
-	type PendingTeamInvoice,
 	type TeamInvoiceDeps,
 	type TeamInvoiceProduct,
 } from './create-team-invoice'
 import { loadTeamInvoiceProduct } from './load-product'
-import type { TeamInvoiceResult } from './schema'
+import { loadTeamQuoteProduct } from './load-quote-product'
+import { teamInvoiceRedisStorage } from './team-invoice-redis'
+import type { TeamQuoteDeps } from './team-quote'
 import { createAndSendTeamInvoice } from './stripe-team-invoice'
 import type { OpenTeamInvoice } from './team-invoice-expiry'
 import {
@@ -74,6 +69,7 @@ async function defaultSaleCoupon(
 	return {
 		merchantCouponId: merchantCoupon.id,
 		couponId: result.defaultCoupon.id,
+		expires: result.defaultCoupon.expires,
 		stripeCouponId,
 		percentageDiscount: merchantCoupon.percentageDiscount
 			? Number(merchantCoupon.percentageDiscount)
@@ -180,21 +176,18 @@ async function buyer(email: string, productId: string) {
 	)
 }
 
-const ipLimit = () =>
-	new Ratelimit({
+const rateLimitIp = async (ip: string) =>
+	(await new Ratelimit({
 		redis,
 		limiter: Ratelimit.slidingWindow(5, '24 h'),
 		prefix: 'team_invoice_ip',
-	})
+	}).limit(ip)).success
 const emailLimit = () =>
 	new Ratelimit({
 		redis,
 		limiter: Ratelimit.slidingWindow(3, '24 h'),
 		prefix: 'team_invoice_email',
 	})
-
-const RESULT_TTL_SECONDS = 2 * 24 * 60 * 60
-const LOCK_TTL_SECONDS = 120
 
 /**
  * Site-wide ceilings per UTC day. Per-IP and per-email limits cap one sender
@@ -235,82 +228,27 @@ async function dailyCeiling(
 	return false
 }
 
-const pendingKey = (token: string) => `team_invoice_pending:${token}`
-const recoveryKey = (token: string) => `team_invoice_recovery:${token}`
-const acceptedKey = (orderKey: string) => `${orderKey}:accepted`
-const tokenPattern = /^[\w-]{32,64}$/
-const orderKeyPattern = /^team-invoice-[0-9a-f]{32}$/
-const acceptedExpiresAt = ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL / 1000
-
-const readAccepted = async (orderKey: string) => {
-	if (!orderKeyPattern.test(orderKey)) return null
-	const order = readAcceptedTeamInvoice(
-		await redis.get<unknown>(acceptedKey(orderKey)),
-	)
-	return order &&
-		teamInvoiceOrderKey(order.request, new Date(order.startedAt)) === orderKey
-		? order
-		: null
-}
-
 /** The confirm page for a token. A path segment, so it stays out of query logs. */
 export const teamInvoiceConfirmUrl = (token: string) =>
 	new URL(`/team-invoice/confirm/${token}`, env.NEXT_PUBLIC_URL).toString()
+
+const priceSource = (productId: string) => teamPriceSourceFor(productId, { appBulk, engine: engine() })
+
+export function teamQuoteServerDeps(): TeamQuoteDeps {
+	return {
+		now: () => new Date(),
+		loadProduct: (productId) => loadTeamQuoteProduct(courseBuilderAdapter, productId),
+		priceSource,
+		rateLimitIp,
+		invoicingEnabled: isTeamInvoicingEnabled,
+	}
+}
 
 export function teamInvoiceServerDeps(): TeamInvoiceDeps {
 	return {
 		now: () => new Date(),
 		dailyCeiling,
-		pending: {
-			put: async (token, order) => {
-				await redis.set(pendingKey(token), order, { ex: CONFIRM_TTL_SECONDS })
-			},
-			get: async (token) => {
-				if (!tokenPattern.test(token)) return null
-				const pending = await redis.get<PendingTeamInvoice | string>(
-					pendingKey(token),
-				)
-				return typeof pending === 'string' ? readAccepted(pending) : pending
-			},
-		},
-		accepted: {
-			get: readAccepted,
-			putIfAbsent: async (orderKey, order) =>
-				(await redis.set(acceptedKey(orderKey), order, {
-					nx: true,
-					exat: acceptedExpiresAt,
-				})) === 'OK',
-			bind: async (token, orderKey) => {
-				await redis.set(recoveryKey(token), orderKey, {
-					exat: acceptedExpiresAt,
-				})
-				await redis.set(pendingKey(token), orderKey, {
-					exat: Math.min(
-						Math.floor(Date.now() / 1000) + CONFIRM_TTL_SECONDS,
-						acceptedExpiresAt,
-					),
-				})
-			},
-			findForRecovery: async (token) => {
-				if (!tokenPattern.test(token)) return null
-				const orderKey = await redis.get<unknown>(recoveryKey(token))
-				return typeof orderKey === 'string' ? readAccepted(orderKey) : null
-			},
-			firstAttempt: async (orderKey, now) => {
-				const key = `${orderKey}:first-attempt`
-				const at = now.getTime()
-				const saved = await redis.set(key, at, {
-					nx: true,
-					exat: acceptedExpiresAt,
-				})
-				if (saved === 'OK') return at
-				const prior = await redis.get<unknown>(key)
-				if (typeof prior !== 'number' || !Number.isSafeInteger(prior)) {
-					throw new Error('Cannot read first attempt for accepted invoice')
-				}
-				return prior
-			},
-		},
+		...teamInvoiceRedisStorage(redis),
 		newToken: () => randomBytes(32).toString('base64url'),
 		sendConfirmation: async ({ to, productName, seats, token }) => {
 			// Only our own words, the product's name and a number: nothing the
@@ -334,35 +272,14 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
 		},
 		rateLimit: async ({ ip, email }) => {
 			const [byIp, byEmail] = await Promise.all([
-				ipLimit().limit(ip),
+				rateLimitIp(ip),
 				emailLimit().limit(email),
 			])
-			return byIp.success && byEmail.success
-		},
-		idempotency: {
-			get: (orderKey) => redis.get<TeamInvoiceResult>(`${orderKey}:result`),
-			lock: async (orderKey) =>
-				(await redis.set(`${orderKey}:lock`, '1', {
-					nx: true,
-					ex: LOCK_TTL_SECONDS,
-				})) === 'OK',
-			unlock: async (orderKey) => {
-				await redis.del(`${orderKey}:lock`)
-			},
-			set: async (orderKey, result, retainUntil) => {
-				await redis.set(
-					`${orderKey}:result`,
-					result,
-					retainUntil
-						? { exat: Math.floor(retainUntil / 1000) }
-						: { ex: RESULT_TTL_SECONDS },
-				)
-			},
+			return byIp && byEmail.success
 		},
 		loadProduct,
 		buyer,
-		priceSource: (productId) =>
-			teamPriceSourceFor(productId, { appBulk, engine: engine() }),
+		priceSource,
 		invoicingEnabled: isTeamInvoicingEnabled,
 		createInvoice: (input) => createAndSendTeamInvoice(stripe(), input),
 		forwardRequest: async (request, context) => {
@@ -370,6 +287,7 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
       Invoice request (not sent automatically: ${context.reason})
       Product: ${context.productName ?? request.productId} (${request.productId})
       Seats: ${request.seats}
+      Locked price: ${context.priceLock ? `$${(context.priceLock.unitAmount / 100).toFixed(2)} USD per seat, $${(context.priceLock.amount / 100).toFixed(2)} USD total (sale coupon ${context.priceLock.saleCouponId})` : 'none'}
       Company: ${request.companyName}
       Billing email: ${request.billingEmail}
       Terms: ${request.terms}
@@ -400,6 +318,6 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
 				type: 'transactional',
 			})
 		},
-		log: (event, data) => log.info(event, data),
+		log: (event, data) => event === 'team_invoice.lock_rejected' ? log.warn(event, data) : log.info(event, data),
 	}
 }

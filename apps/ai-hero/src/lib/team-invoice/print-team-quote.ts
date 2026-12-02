@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { INVOICE_ISSUER_LINES } from '@/lib/invoice-issuer'
 
 import type { TeamQuoteResult } from './team-quote'
 
@@ -67,20 +68,32 @@ function document(title: string, body: string, status: number): Response {
 
 export function printTeamQuote(result: TeamQuoteResult): Response {
 	if (result.kind !== 'quoted') {
-		const message =
+		const { status, message } =
 			result.kind === 'invalid'
-				? result.message
-				: 'We couldn’t price these seats right now. Try again, or contact us from the team page.'
+				? { status: 400, message: result.message }
+				: result.kind === 'rate-limited'
+					? {
+							status: 429,
+							message:
+								'Too many quote requests. Try again later or contact us from the team page.',
+						}
+					: {
+							status: 503,
+							message:
+								'We couldn’t price these seats right now. Try again, or contact us from the team page.',
+						}
 		return document(
 			'Quote unavailable',
 			`<h1>Couldn’t make a quote</h1><p>${escapeHtml(message)}</p><p><a href="/team-quote">Back to the quote form</a></p>`,
-			result.kind === 'invalid' ? 400 : 503,
+			status,
 		)
 	}
 	const quote = result.quote
 	const body = `
-<p>AI Hero · Skill Recordings Inc.</p>
+<p>AI Hero</p>
 <h1>Team training quote</h1>
+<h2>From</h2>
+<p><strong>${escapeHtml(quote.productName)}</strong><br>${INVOICE_ISSUER_LINES.map(escapeHtml).join('<br>')}</p>
 <dl>
 <dt>Prepared for</dt><dd>${escapeHtml(quote.companyName)}</dd>
 <dt>Reference</dt><dd>${escapeHtml(quote.reference)}</dd>

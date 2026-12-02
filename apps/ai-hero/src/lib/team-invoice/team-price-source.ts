@@ -39,6 +39,8 @@ export type TeamPriceRequest = {
 	existingSeats: number
 	/** Retail per-seat price in cents, from the product's Stripe price. */
 	listUnitAmount: number
+	/** Clock for the exclusive coupon boundary, supplied by the quote/invoice flow. */
+	at?: Date
 	/** The buyer's app user, when the billing email already has one. */
 	userId?: string
 	/** The billing email, for binding quotes made to it. */
@@ -53,6 +55,12 @@ export type TeamDiscount =
 	/** A one-time amount off, for a price no existing coupon expresses. */
 	| { kind: 'amount-off'; amountOff: number }
 
+export type ActiveFixedTeamSale = {
+	couponId: string | null
+	expiresAt: string | null
+	perSeatOff: number
+}
+
 export type TeamPrice =
 	| {
 			kind: 'priced'
@@ -64,6 +72,8 @@ export type TeamPrice =
 			/** Names the rule that priced it. Goes into invoice metadata. */
 			policy: string
 			discount: TeamDiscount
+			/** Active default fixed coupon, even if a different price won. */
+			fixedSale?: ActiveFixedTeamSale
 	  }
 	| { kind: 'unavailable'; reason: string }
 
@@ -74,12 +84,13 @@ export interface TeamPriceSource {
 /** Public team price, without purchase history or an unverified buyer identity. */
 export function publicTeamPrice(
 	source: TeamPriceSource,
-	request: Pick<TeamPriceRequest, 'productId' | 'quantity' | 'listUnitAmount'>,
+	request: Pick<TeamPriceRequest, 'productId' | 'quantity' | 'listUnitAmount' | 'at'>,
 ): Promise<TeamPrice> {
 	return source.price({
 		productId: request.productId,
 		quantity: request.quantity,
 		listUnitAmount: request.listUnitAmount,
+		...(request.at ? { at: request.at } : {}),
 		existingSeats: 0,
 	})
 }
@@ -287,6 +298,7 @@ export type DefaultSaleCoupon = {
 	percentageDiscount?: number | null
 	/** Per seat, in cents. */
 	amountDiscount?: number | null
+	expires?: Date | string | null
 }
 
 type AppCandidate = {
@@ -316,8 +328,19 @@ export function appBulkPriceSource(deps: {
 		async price(request) {
 			let formatted: AppFormattedPrice
 			let sale: DefaultSaleCoupon | null
+			let fixedSale: ActiveFixedTeamSale | undefined
 			try {
 				sale = await deps.defaultSaleCoupon(request.productId)
+				const expires = sale?.expires ? new Date(sale.expires) : null
+				const expiresMs = expires?.getTime()
+				if (expiresMs !== undefined && expiresMs <= (request.at ?? new Date()).getTime()) sale = null
+				if (sale && Number(sale.amountDiscount) > 0) {
+					fixedSale = {
+						couponId: sale.couponId ?? null,
+						expiresAt: expires && Number.isFinite(expires.getTime()) ? expires.toISOString() : null,
+						perSeatOff: Number(sale.amountDiscount),
+					}
+				}
 				formatted = await deps.formatPrice(request, sale)
 			} catch {
 				return unavailable('app-price-error')
@@ -344,6 +367,7 @@ export function appBulkPriceSource(deps: {
 					unitAmount: Math.round(amount / request.quantity),
 					amount,
 					policy: `app-authoritative:${authoritative.policyVersion}`,
+					...(fixedSale && { fixedSale }),
 					discount:
 						amount < listTotal
 							? { kind: 'amount-off', amountOff: listTotal - amount }
@@ -371,6 +395,7 @@ export function appBulkPriceSource(deps: {
 				amount: best.amount,
 				policy: best.policy,
 				discount: best.discount,
+				...(fixedSale && { fixedSale }),
 			}
 		},
 	}

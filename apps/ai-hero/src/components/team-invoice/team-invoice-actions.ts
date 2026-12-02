@@ -46,8 +46,12 @@ export async function recoverTeamInvoiceAction(token: string) {
 			{ ip },
 			teamInvoiceServerDeps(),
 		)
-	} catch {
-		await log.error('team_invoice.recovery_error', {})
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		await log.error('team_invoice.recovery_error', {
+			name: error instanceof Error ? error.name : 'UnknownError',
+			message: typeof token === 'string' && token ? message.replaceAll(token, '[redacted]') : message,
+		})
 		return { kind: 'recovery-requested' } as const
 	}
 }

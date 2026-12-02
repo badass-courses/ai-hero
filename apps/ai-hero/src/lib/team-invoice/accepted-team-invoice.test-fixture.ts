@@ -1,5 +1,5 @@
 import {
-	ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL,
+	retainAcceptedTeamInvoiceUntil,
 	type AcceptedTeamInvoice,
 } from './accepted-team-invoice'
 import {
@@ -19,10 +19,13 @@ export function teamInvoiceTestStorage(
 	>()
 	const recovery = new Map<string, string>()
 	const attempts = new Map<string, number>()
-	const get = async (key: string) =>
-		now().getTime() < ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL
-			? (orders.get(key) ?? null)
+	const get = async (key: string) => {
+		const order = orders.get(key)
+		return order &&
+			now().getTime() < retainAcceptedTeamInvoiceUntil(order.priceLock)
+			? order
 			: null
+	}
 	const put = (token: string, record: PendingTeamInvoice | string) =>
 		void pending.set(token, {
 			record,

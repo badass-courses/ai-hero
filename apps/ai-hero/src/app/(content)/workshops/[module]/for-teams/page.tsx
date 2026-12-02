@@ -95,9 +95,11 @@ export default async function WorkshopForTeamsPage(props: Props) {
 	const product = await getCachedWorkshopProduct(params.module)
 	const sellsSeats = product?.type === 'self-paced'
 	const invoice = sellsSeats ? teamInvoiceBand(product) : null
-	const quoteHref = invoice?.mode === 'invoice' && invoice.productId === AI_CODING_CRASH_COURSE_PRODUCT_ID
-		? '/team-quote'
-		: undefined
+	const quoteHref =
+		invoice?.mode === 'invoice' &&
+		invoice.productId === AI_CODING_CRASH_COURSE_PRODUCT_ID
+			? '/team-quote'
+			: undefined
 	const workshopHref = `/workshops/${params.module}`
 	const location = `${workshopHref}/for-teams`
 

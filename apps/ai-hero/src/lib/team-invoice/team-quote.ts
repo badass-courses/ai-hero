@@ -1,11 +1,7 @@
 import { AI_CODING_CRASH_COURSE_PRODUCT_ID } from '@/lib/crash-course-purchaser-tag'
 import { randomUUID } from 'node:crypto'
 
-import {
-	YEAR_END_TEAM_SALE_CLOSE,
-	isYearEndTeamSalePrice,
-} from './accepted-team-invoice'
-import type { TeamInvoiceDeps } from './create-team-invoice'
+import type { TeamInvoiceDeps, TeamInvoiceProduct } from './create-team-invoice'
 import { teamSaleState } from './sale-state'
 import { teamInvoiceSchema } from './schema'
 import { publicTeamPrice } from './team-price-source'
@@ -29,11 +25,20 @@ export type TeamQuoteResult =
 	| { kind: 'quoted'; quote: TeamQuote }
 	| { kind: 'invalid'; message: string }
 	| { kind: 'unavailable' }
+	| { kind: 'rate-limited' }
 
-type TeamQuoteDeps = Pick<
-	TeamInvoiceDeps,
-	'now' | 'loadProduct' | 'priceSource'
+export type TeamQuoteProduct = Pick<
+	TeamInvoiceProduct,
+	'product' | 'purchaseCount' | 'heldSeats' | 'listUnitAmount'
 >
+
+export type TeamQuoteDeps = Pick<
+	TeamInvoiceDeps,
+	'now' | 'priceSource' | 'invoicingEnabled'
+> & {
+	loadProduct: (productId: string) => Promise<TeamQuoteProduct | null>
+	rateLimitIp: (ip: string) => Promise<boolean>
+}
 
 const teamQuoteInput = teamInvoiceSchema.pick({
 	companyName: true,
@@ -43,6 +48,7 @@ const teamQuoteInput = teamInvoiceSchema.pick({
 /** A public estimate, not an order. It has no buyer, writes or redeemable ID. */
 export async function createTeamQuote(
 	input: unknown,
+	context: { ip: string },
 	deps: TeamQuoteDeps,
 ): Promise<TeamQuoteResult> {
 	const parsed = teamQuoteInput.safeParse(input)
@@ -56,6 +62,8 @@ export async function createTeamQuote(
 	}
 	const { companyName, seats } = parsed.data
 	const productId = AI_CODING_CRASH_COURSE_PRODUCT_ID
+	if (!deps.invoicingEnabled(productId)) return { kind: 'unavailable' }
+	if (!(await deps.rateLimitIp(context.ip))) return { kind: 'rate-limited' }
 	const now = deps.now()
 	const product = await deps.loadProduct(productId)
 	if (
@@ -68,11 +76,25 @@ export async function createTeamQuote(
 	)
 		return { kind: 'unavailable' }
 
-	const price = await publicTeamPrice(deps.priceSource(productId), {
-		productId,
-		quantity: seats,
-		listUnitAmount: product.listUnitAmount,
-	})
+	const priceAt = (at: Date) =>
+		publicTeamPrice(deps.priceSource(productId), {
+			productId,
+			quantity: seats,
+			listUnitAmount: product.listUnitAmount,
+			at,
+		})
+	const saleClose = (price: Awaited<ReturnType<typeof priceAt>>) =>
+		price.kind === 'priced' && price.fixedSale?.expiresAt
+			? Date.parse(price.fixedSale.expiresAt)
+			: null
+	let price = await priceAt(now)
+	let issuedAt = deps.now()
+	const firstClose = saleClose(price)
+	if (firstClose !== null && issuedAt.getTime() >= firstClose) {
+		// A request straddled expiry. Ask for the current price, not yesterday's.
+		price = await priceAt(issuedAt)
+		issuedAt = deps.now()
+	}
 	if (
 		price.kind !== 'priced' ||
 		!Number.isSafeInteger(price.amount) ||
@@ -81,16 +103,15 @@ export async function createTeamQuote(
 	)
 		return { kind: 'unavailable' }
 
-	const issuedAt = deps.now()
-	const yearEnd = isYearEndTeamSalePrice(price)
-	// Never print a sale quote already past its validity, even if a pricing
-	// read began just before the sale closed.
-	if (yearEnd && issuedAt.getTime() >= YEAR_END_TEAM_SALE_CLOSE)
+	const close = saleClose(price)
+	if (price.policy === 'app-sale:fixed' && close === null)
+		return { kind: 'unavailable' }
+	if (close !== null && issuedAt.getTime() >= close)
 		return { kind: 'unavailable' }
 	const validThrough = new Date(
-		yearEnd
-			? YEAR_END_TEAM_SALE_CLOSE - 1
-			: issuedAt.getTime() + STANDARD_QUOTE_VALIDITY_MS,
+		close === null
+			? issuedAt.getTime() + STANDARD_QUOTE_VALIDITY_MS
+			: close - 1,
 	)
 	return {
 		kind: 'quoted',

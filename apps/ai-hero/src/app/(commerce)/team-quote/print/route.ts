@@ -1,5 +1,5 @@
 import { printTeamQuote } from '@/lib/team-invoice/print-team-quote'
-import { teamInvoiceServerDeps } from '@/lib/team-invoice/team-invoice-server'
+import { teamQuoteServerDeps } from '@/lib/team-invoice/team-invoice-server'
 import { createTeamQuote } from '@/lib/team-invoice/team-quote'
 
 const BODY_LIMIT_BYTES = 2_048
@@ -44,7 +44,11 @@ export async function POST(request: Request): Promise<Response> {
 				kind: 'invalid',
 				message: 'Submit a company name and seat count on the quote form.',
 			})
-		return printTeamQuote(await createTeamQuote(input, teamInvoiceServerDeps()))
+		const ip =
+			request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+		return printTeamQuote(
+			await createTeamQuote(input, { ip }, teamQuoteServerDeps()),
+		)
 	} catch {
 		return printTeamQuote({ kind: 'unavailable' })
 	}

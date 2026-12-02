@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
 
 import {
-	ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL,
 	acceptYearEndTeamInvoice,
-	canLockYearEndTeamPrice,
 	isYearEndTeamProduct,
+	retainAcceptedTeamInvoiceUntil,
 	type AcceptedTeamInvoice,
 } from './accepted-team-invoice'
 import {
@@ -86,10 +85,10 @@ export type TeamInvoiceDeps = {
 			orderKey: string,
 			order: AcceptedTeamInvoice,
 		) => Promise<boolean>
-		bind: (token: string, orderKey: string) => Promise<void>
+		bind: (token: string, orderKey: string, retainUntil: number) => Promise<void>
 		findForRecovery: (token: string) => Promise<AcceptedTeamInvoice | null>
 		/** Persist the first Stripe attempt, including when the result is uncertain. */
-		firstAttempt: (orderKey: string, now: Date) => Promise<number>
+		firstAttempt: (orderKey: string, now: Date, retainUntil: number) => Promise<number>
 	}
 	/** An unguessable confirm token. */
 	newToken: () => string
@@ -129,7 +128,7 @@ export type TeamInvoiceDeps = {
 	/** Hands an order the app cannot invoice yet to support, by email. */
 	forwardRequest: (
 		request: TeamInvoiceRequest,
-		context: { productName?: string; reason: string; location?: string },
+		context: { productName?: string; reason: string; location?: string; priceLock?: AcceptedTeamInvoice['priceLock'] },
 	) => Promise<void>
 	log: (event: string, data: Record<string, unknown>) => Promise<void> | void
 	/** Extra invoice metadata, e.g. the sandbox rig labels. */
@@ -226,11 +225,13 @@ async function forwardToSupport(
 	product: TeamInvoiceProduct,
 	reason: string,
 	location?: string,
+	priceLock?: AcceptedTeamInvoice['priceLock'],
 ): Promise<TeamInvoiceResult> {
 	await deps.forwardRequest(request, {
 		productName: product.product.name,
 		reason,
 		location,
+		...(priceLock && { priceLock }),
 	})
 	await deps.log('team_invoice.requested', {
 		productId: request.productId,
@@ -240,7 +241,7 @@ async function forwardToSupport(
 	return {
 		kind: 'requested',
 		email: request.billingEmail,
-		when: reason === 'invoicing-disabled' ? 'working-day' : 'seats-open',
+		when: REQUESTABLE_REASONS.has(reason) ? 'seats-open' : 'working-day',
 	}
 }
 
@@ -262,6 +263,7 @@ async function emailConfirmation(
 		await deps.accepted.bind(
 			token,
 			teamInvoiceOrderKey(request, new Date(order.startedAt)),
+			retainAcceptedTeamInvoiceUntil(order.priceLock),
 		)
 	} else {
 		await deps.pending.put(token, order)
@@ -290,7 +292,7 @@ export async function recoverTeamInvoice(
 	const order = await deps.accepted.findForRecovery(token)
 	if (!order) return result
 	const now = deps.now()
-	if (now.getTime() >= ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL) return result
+	if (now.getTime() >= retainAcceptedTeamInvoiceUntil(order.priceLock)) return result
 	const { request } = order
 	if (!(await deps.rateLimit({ ip: context.ip, email: request.billingEmail })))
 		return result
@@ -386,35 +388,41 @@ export async function startTeamInvoice(
 	let accepted = isYearEndTeamProduct(request.productId)
 		? await deps.accepted.get(orderKey)
 		: null
-	if (!accepted && canLockYearEndTeamPrice(request.productId, now)) {
-		// The sale beats the public ladder. An unverified billing email must
-		// not select buyer-specific pricing or trigger a purchase lookup.
+	if (!accepted && isYearEndTeamProduct(request.productId)) {
+		// Do not let an unverified billing inbox select buyer-specific pricing.
 		const price = await publicTeamPrice(deps.priceSource(request.productId), {
 			productId: request.productId,
 			quantity: request.seats,
 			listUnitAmount: product.listUnitAmount,
-		})
+			at: now,
+		}).catch((): TeamPrice => ({ kind: 'unavailable', reason: 'app-price-error' }))
 		if (price.kind !== 'priced') {
-			await deps.log('team_invoice.price_unavailable', {
-				productId: request.productId,
-				reason: price.reason,
-			})
-			return { kind: 'price-unavailable' }
-		}
-		const candidate = acceptYearEndTeamInvoice({ ...order, price })
-		if (candidate) {
-			if (await deps.accepted.putIfAbsent(orderKey, candidate)) {
-				accepted = candidate
-				await deps.log('team_invoice.price_accepted', {
-					orderKey,
-					productId: request.productId,
-					seats: request.seats,
-					acceptedAt: candidate.startedAt,
-					...candidate.priceLock,
-				})
-			} else {
-				accepted = await deps.accepted.get(orderKey)
-				if (!accepted) return { kind: 'error' }
+			// Preserve the previous confirmation flow during a pricing outage.
+			await deps.log('team_invoice.lock_rejected', { orderKey, productId: request.productId, reason: price.reason })
+		} else {
+			const decision = acceptYearEndTeamInvoice({ ...order, price, catalog: product })
+			if (decision.kind === 'rejected') {
+				await deps.log('team_invoice.lock_rejected', { orderKey, productId: request.productId, reason: decision.reason })
+				return forwardToSupport(deps, request, product, 'sale-lock-rejected', input.location)
+			}
+			if (decision.kind === 'accepted') {
+				const candidate = decision.order
+				if (await deps.accepted.putIfAbsent(orderKey, candidate)) {
+					accepted = candidate
+					await deps.log('team_invoice.price_accepted', {
+						orderKey,
+						productId: request.productId,
+						seats: request.seats,
+						acceptedAt: candidate.startedAt,
+						...candidate.priceLock,
+					})
+				} else {
+					accepted = await deps.accepted.get(orderKey)
+					if (!accepted) {
+						await deps.log('team_invoice.lock_rejected', { orderKey, productId: request.productId, reason: 'accepted-order-missing' })
+						return forwardToSupport(deps, request, product, 'sale-lock-rejected', input.location)
+					}
+				}
 			}
 		}
 	}
@@ -434,24 +442,17 @@ async function freshPriceFor(
 		quantity: request.seats,
 		existingSeats: buyer.existingSeats,
 		listUnitAmount: product.listUnitAmount,
+		...(isYearEndTeamProduct(request.productId) && { at: deps.now() }),
 		userId: buyer.userId,
 		email: request.billingEmail,
 	})
 }
 
-function lockedPriceFor(
-	order: AcceptedTeamInvoice,
-	product: TeamInvoiceProduct,
-): TeamPrice {
-	const { priceLock, request } = order
-	const amountOff = product.listUnitAmount * request.seats - priceLock.amount
-	if (!Number.isSafeInteger(amountOff) || amountOff <= 0) {
-		return { kind: 'unavailable', reason: 'locked-price-not-reachable' }
-	}
+function lockedPriceFor({ priceLock }: AcceptedTeamInvoice): TeamPrice {
 	return {
 		...priceLock,
 		kind: 'priced',
-		discount: { kind: 'amount-off', amountOff },
+		discount: { kind: 'amount-off', amountOff: priceLock.amountOff },
 	}
 }
 
@@ -483,6 +484,10 @@ export async function confirmTeamInvoice(
 		if (!product) return { kind: 'not-on-sale' }
 		const sale = saleStateFor(product, request.seats, now)
 		if (!sale.onSale) return { kind: 'not-on-sale' }
+		const accepted = isYearEndTeamProduct(request.productId)
+			? await deps.accepted.get(orderKey)
+			: null
+		if (pending.priceLock && !accepted) return { kind: 'expired' }
 		if (!deps.invoicingEnabled(request.productId)) {
 			return forwardToSupport(
 				deps,
@@ -490,6 +495,7 @@ export async function confirmTeamInvoice(
 				product,
 				'invoicing-disabled',
 				pending.location,
+				accepted?.priceLock,
 			)
 		}
 		if (!(await deps.dailyCeiling('invoice'))) {
@@ -497,12 +503,8 @@ export async function confirmTeamInvoice(
 			return { kind: 'rate-limited' }
 		}
 
-		const accepted = isYearEndTeamProduct(request.productId)
-			? await deps.accepted.get(orderKey)
-			: null
-		if (pending.priceLock && !accepted) return { kind: 'expired' }
 		const price = accepted
-			? lockedPriceFor(accepted, product)
+			? lockedPriceFor(accepted)
 			: await freshPriceFor(request, product, deps)
 		if (price.kind !== 'priced') {
 			await deps.log('team_invoice.price_unavailable', {
@@ -512,8 +514,9 @@ export async function confirmTeamInvoice(
 			return { kind: 'price-unavailable' }
 		}
 
-		if (accepted) {
-			const firstAttempt = await deps.accepted.firstAttempt(orderKey, now)
+		const retainUntil = accepted ? retainAcceptedTeamInvoiceUntil(accepted.priceLock) : undefined
+		if (retainUntil) {
+			const firstAttempt = await deps.accepted.firstAttempt(orderKey, now, retainUntil)
 			// Stripe can discard idempotency keys after 24 hours. If a past send
 			// has an uncertain outcome, support must reconcile it before retrying.
 			if (now.getTime() - firstAttempt >= 20 * 60 * 60 * 1000) {
@@ -530,8 +533,8 @@ export async function confirmTeamInvoice(
 			taxId: request.taxId,
 			poNumber: request.poNumber,
 			due: teamInvoiceDue(request.terms, product.product, now),
-			stripePriceId: product.stripePriceId,
-			stripeProductId: product.stripeProductId,
+			stripePriceId: accepted?.priceLock.stripePriceId ?? product.stripePriceId,
+			stripeProductId: accepted?.priceLock.stripeProductId ?? product.stripeProductId,
 			quantity: request.seats,
 			discount: price.discount,
 			expectedTotal: price.amount,
@@ -541,7 +544,10 @@ export async function confirmTeamInvoice(
 				orderKey,
 				policy: price.policy,
 				priceSource: price.source,
-				extra: deps.extraMetadata,
+				extra: {
+					...deps.extraMetadata,
+					...(accepted && { lockedAt: accepted.startedAt, saleCouponId: accepted.priceLock.saleCouponId }),
+				},
 			}),
 		})
 
@@ -552,7 +558,7 @@ export async function confirmTeamInvoice(
 		await deps.idempotency.set(
 			orderKey,
 			result,
-			accepted ? ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL : undefined,
+			retainUntil,
 		)
 		await deps.log('team_invoice.sent', {
 			orderKey,
