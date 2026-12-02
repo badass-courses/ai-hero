@@ -1,9 +1,10 @@
 import { AI_CODING_CRASH_COURSE_PRODUCT_ID } from '@/lib/crash-course-purchaser-tag'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 
 import type { TeamInvoiceDeps, TeamInvoiceProduct } from './create-team-invoice'
 import { teamSaleState } from './sale-state'
-import { teamInvoiceSchema } from './schema'
+import { TEAM_INVOICE_MAX_SEATS, teamInvoiceSchema } from './schema'
 import { publicTeamPrice } from './team-price-source'
 
 /** The ordinary public team ladder has no scheduled expiry. */
@@ -24,6 +25,7 @@ export type TeamQuote = {
 export type TeamQuoteResult =
 	| { kind: 'quoted'; quote: TeamQuote }
 	| { kind: 'invalid'; message: string }
+	| { kind: 'contact-us' }
 	| { kind: 'unavailable' }
 	| { kind: 'rate-limited' }
 
@@ -45,12 +47,15 @@ const teamQuoteInput = teamInvoiceSchema.pick({
 	seats: true,
 })
 
+const largeTeam = z.object({ seats: z.coerce.number().int().gt(TEAM_INVOICE_MAX_SEATS) })
+
 /** A public estimate, not an order. It has no buyer, writes or redeemable ID. */
 export async function createTeamQuote(
 	input: unknown,
 	context: { ip: string },
 	deps: TeamQuoteDeps,
 ): Promise<TeamQuoteResult> {
+	if (largeTeam.safeParse(input).success) return { kind: 'contact-us' }
 	const parsed = teamQuoteInput.safeParse(input)
 	if (!parsed.success) {
 		return {

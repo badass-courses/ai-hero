@@ -48,6 +48,7 @@ export type CreateTeamInvoiceInput = {
 	stripeProductId: string
 	/** Locked USD list amount; independent of the Stripe Price's active state. */
 	lockedListUnitAmount?: number
+	lockedTaxBehavior?: Stripe.InvoiceItemCreateParams.PriceData['tax_behavior']
 	quantity: number
 	discount: TeamDiscount
 	/** What the invoice must total after discount, in cents. */
@@ -243,6 +244,7 @@ export async function createAndSendTeamInvoice(
 							currency: 'usd',
 							product: input.stripeProductId,
 							unit_amount: input.lockedListUnitAmount,
+							tax_behavior: input.lockedTaxBehavior,
 						},
 					}),
 			quantity: input.quantity,

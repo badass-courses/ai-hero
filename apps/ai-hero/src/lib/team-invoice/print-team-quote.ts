@@ -67,6 +67,13 @@ function document(title: string, body: string, status: number): Response {
 }
 
 export function printTeamQuote(result: TeamQuoteResult): Response {
+	if (result.kind === 'contact-us') {
+		return document(
+			'Get a quote for a larger team',
+			'<h1>Get a quote for a larger team</h1><p>Need more than 100 seats? Tell us what your team needs and we’ll help with a quote.</p><p><a href="/workshops/ai-coding-crash-course/for-teams#contact">Talk to us</a></p>',
+			200,
+		)
+	}
 	if (result.kind !== 'quoted') {
 		const { status, message } =
 			result.kind === 'invalid'
@@ -98,7 +105,6 @@ export function printTeamQuote(result: TeamQuoteResult): Response {
 <dt>Prepared for</dt><dd>${escapeHtml(quote.companyName)}</dd>
 <dt>Reference</dt><dd>${escapeHtml(quote.reference)}</dd>
 <dt>Issued</dt><dd><time datetime="${quote.issuedAt.toISOString()}">${pacificDate.format(quote.issuedAt)}</time> (Pacific)</dd>
-<dt>Valid through</dt><dd><time datetime="${quote.validThrough.toISOString()}">${pacificDate.format(quote.validThrough)} at ${pacificTime.format(quote.validThrough)}</time> Pacific</dd>
 <dt>Currency</dt><dd>${quote.currency.toUpperCase()}</dd>
 </dl>
 <table aria-label="Quoted training seats">
@@ -106,7 +112,7 @@ export function printTeamQuote(result: TeamQuoteResult): Response {
 <tbody><tr><td>${escapeHtml(quote.productName)}</td><td>${quote.seats}</td><td>${money.format(quote.unitAmount / 100)}</td></tr></tbody>
 <tfoot><tr><th scope="row" colspan="2">Total</th><td>${money.format(quote.total / 100)}</td></tr></tfoot>
 </table>
-<p class="quote-note">This estimate is not an invoice. It does not reserve seats or lock the price of a future order.</p>
+<p class="quote-note">Price valid through <time datetime="${quote.validThrough.toISOString()}">${pacificDate.format(quote.validThrough)} at ${pacificTime.format(quote.validThrough)}</time> Pacific. This quote is not an invoice.</p>
 <div class="actions"><button type="button" id="print" hidden>Print / Save as PDF</button>
 <p><a href="/workshops/ai-coding-crash-course/for-teams#invoice">Back to team invoicing</a></p></div>
 <script>${printScript}</script>`

@@ -241,6 +241,7 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
       Product: ${context.productName ?? request.productId} (${request.productId})
       Seats: ${request.seats}
       Submitted at (UTC): ${context.submittedAt ?? 'not recorded'}
+      ${context.orderKey ? `Order key: ${context.orderKey}` : ''}
       Locked price: ${context.priceLock ? `$${(context.priceLock.unitAmount / 100).toFixed(2)} USD per seat, $${(context.priceLock.amount / 100).toFixed(2)} USD total (sale coupon ${context.priceLock.saleCouponId})` : 'none'}
       Company: ${request.companyName}
       Billing email: ${request.billingEmail}

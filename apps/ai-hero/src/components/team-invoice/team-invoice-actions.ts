@@ -35,7 +35,7 @@ export async function requestTeamInvoice(
 	}
 }
 
-/** An expired link can only ask us to send a fresh one to the same inbox. */
+/** An expired link requests a fresh link or support reconciliation, never a charge. */
 export async function recoverTeamInvoiceAction(token: string) {
 	try {
 		const headersList = await headers()
@@ -68,9 +68,10 @@ export async function confirmTeamInvoiceAction(
 			String(token ?? ''),
 			teamInvoiceServerDeps(),
 		)
-		if (result.kind === 'sent') {
+		if (result.kind === 'sent' && result.email) {
+			const email = result.email
 			scheduleProductEvents(
-				async () => result.email,
+				async () => email,
 				[
 					{
 						_tag: 'TeamIntent',

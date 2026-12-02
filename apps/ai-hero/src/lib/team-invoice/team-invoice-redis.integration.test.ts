@@ -129,6 +129,8 @@ it.skipIf(!redisBin)(
 				billingEmail: 'billing@example.test',
 				seats: 5,
 				timestamp: startedAt,
+				address: { line1: '1 Sandbox Way', country: 'US' },
+				taxId: 'TEST123',
 			})
 			const order = {
 				request,
@@ -251,14 +253,17 @@ it.skipIf(!redisBin)(
 				expect(await limits.invoice(secondIp)).toBe(true)
 			expect(await limits.invoice(secondIp)).toBe(false)
 
-			const result = { kind: 'sent', email: request.billingEmail } as const
-			await storage.idempotency.set(
-				key,
-				result,
-				ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL,
-			)
-			expect(await storage.idempotency.get(key)).toEqual(result)
-			expect(await command('EXPIRETIME', `${key}:result`)).toBe(expires)
+			const receipt = { kind: 'sent', invoiceId: 'in_test', currency: 'usd', amount: 74500, unitAmount: 14900 } as const
+			await storage.accepted.finish(key, receipt, ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL)
+			expect(await redis.get(`${key}:accepted`)).toEqual(receipt)
+			expect(await redis.get(`${key}:result`)).toBeNull()
+			expect(await command('EXPIRETIME', `${key}:accepted`)).toBe(expires)
+			expect(await storage.idempotency.get(key)).toEqual({ kind: 'sent' })
+			expect(await storage.accepted.putIfAbsent(key, order)).toBe(false)
+			expect(await storage.pending.get(fresh)).toBeNull()
+			expect(await storage.accepted.findForRecovery(old)).toBeNull()
+			const sentDiagnostic = await runScript('retry-stuck-team-invoice.ts', key)
+			expect(JSON.parse(sentDiagnostic.stdout)).toMatchObject({ status: 'sent', invoiceId: 'in_test', totalCents: 74500 })
 			const confirmed = []
 			for await (const row of unconfirmedAcceptedTeamInvoices(redis))
 				confirmed.push(row)

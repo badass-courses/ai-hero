@@ -149,6 +149,12 @@ export function ForTeamsPage({
 							<p className={cn(TYPE.metaSm, 'text-muted-foreground mt-4')}>
 								{heroNote}
 							</p>
+							{quoteHref ? (
+								<p className={cn(TYPE.meta, 'mt-2')}>
+									Larger team or custom terms?{' '}
+									<a href="#contact" className="font-semibold underline underline-offset-4">Talk to us</a>
+								</p>
+							) : null}
 						</div>
 						{cover && (
 							<div className="flex items-center px-[18px] pb-2 pt-8 sm:px-11 md:border-l md:py-[52px]">

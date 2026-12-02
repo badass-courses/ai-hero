@@ -39,6 +39,8 @@ it('renders the quote link in the hero and invoice band without losing the assis
 	expect(html).toMatch(
 		/<section[^>]*id="invoice"[^>]*>.*href="\/team-quote"[^>]*>Get a quote<\/a>/,
 	)
+	expect(html).toMatch(/Larger team or custom terms\?\s*<a[^>]*href="#contact"[^>]*>Talk to us<\/a>/)
+	expect(html).toContain('id="contact"')
 	expect(html).toContain('Invoice form')
 	expect(html).toContain('Assisted inquiry')
 })

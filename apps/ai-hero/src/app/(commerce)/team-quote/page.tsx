@@ -63,7 +63,6 @@ export default function TeamQuotePage() {
 									name="seats"
 									type="number"
 									min={TEAM_INVOICE_MIN_SEATS}
-									max={TEAM_INVOICE_MAX_SEATS}
 									step={1}
 									className={inputStyle}
 								/>

@@ -1,12 +1,13 @@
 import { Redis } from '@upstash/redis'
 import Stripe from 'stripe'
 
-import { retainAcceptedTeamInvoiceUntil } from '../src/lib/team-invoice/accepted-team-invoice'
+import { retainAcceptedTeamInvoiceUntil, TEAM_INVOICE_RECONCILE_AFTER_MS } from '../src/lib/team-invoice/accepted-team-invoice'
 import { retryStuckTeamInvoice } from '../src/lib/team-invoice/create-team-invoice'
 import { createAndSendTeamInvoice } from '../src/lib/team-invoice/stripe-team-invoice'
 import {
 	acceptedFirstAttemptKey,
 	orderKeyPattern,
+	readTeamInvoiceReceipt,
 	teamInvoiceRedisStorage,
 } from '../src/lib/team-invoice/team-invoice-redis'
 
@@ -31,10 +32,11 @@ if (
 const redis = Redis.fromEnv()
 const storage = teamInvoiceRedisStorage(redis)
 const attemptKey = acceptedFirstAttemptKey(orderKey)
-const [order, completed, firstAttempt] = await Promise.all([
+const [order, completed, firstAttempt, receipt] = await Promise.all([
 	storage.accepted.get(orderKey),
 	storage.idempotency.get(orderKey),
 	redis.get<number>(attemptKey),
+	readTeamInvoiceReceipt(redis, orderKey),
 ])
 console.log(
 	JSON.stringify({
@@ -49,7 +51,8 @@ console.log(
 		acceptedAt: order?.startedAt,
 		firstAttempt,
 		seats: order?.request.seats,
-		totalCents: order?.priceLock.amount,
+		totalCents: receipt?.amount ?? order?.priceLock.amount,
+		invoiceId: receipt?.invoiceId,
 	}),
 )
 
@@ -85,10 +88,10 @@ if (flag === '--retry') {
 				if (
 					typeof attempt !== 'number' ||
 					!Number.isSafeInteger(attempt) ||
-					Date.now() - attempt < 24 * 60 * 60 * 1000
+					Date.now() - attempt < TEAM_INVOICE_RECONCILE_AFTER_MS
 				) {
 					throw new Error(
-						'Only confirmed attempts at least 24 hours old can be reset; use the original link or reconcile in Stripe instead',
+						'Only confirmed attempts at least 20 hours old can be reset; use the original link or reconcile in Stripe instead',
 					)
 				}
 				// Refuse a Stripe account that does not own the locked catalog product.

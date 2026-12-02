@@ -22,6 +22,7 @@ export function TeamInvoiceConfirm({ token, locked }: { token: string; locked: b
 	const [pending, startTransition] = React.useTransition()
 	const message = result ? teamInvoiceResultMessage(result) : null
 
+	if (result?.kind === 'reconcile-required') return <TeamInvoiceRecovery token={token} needsSupport />
 	if (result?.kind === 'expired') return locked ? <TeamInvoiceRecovery token={token} /> : <ExpiredTeamInvoice />
 
 	if (message?.tone === 'success') {
@@ -78,20 +79,22 @@ export function ExpiredTeamInvoice() {
 	return <p className={cn(TYPE.meta)}>This link has expired or was already used. Start again from the team page.</p>
 }
 
-export function TeamInvoiceRecovery({ token }: { token: string }) {
-	const [requested, setRequested] = React.useState(false)
+export function TeamInvoiceRecovery({ token, needsSupport = false }: { token: string; needsSupport?: boolean }) {
+	const [result, setResult] = React.useState<Awaited<ReturnType<typeof recoverTeamInvoiceAction>>>()
 	const [pending, startTransition] = React.useTransition()
 
-	return requested ? (
+	return result ? (
 		<p role="status" className={cn(TYPE.meta)}>
-			If we can renew this link, we’ll email a fresh one to the original billing
-			address. If it doesn’t arrive, contact support.
+			{result.kind === 'support-requested'
+				? 'We’ll send your invoice to the original billing address.'
+				: 'If we can renew this link, we’ll email a fresh one to the original billing address. If it doesn’t arrive, contact support.'}
 		</p>
 	) : (
 		<div className="flex flex-col gap-4">
 			<p className={cn(TYPE.meta)}>
-				This link has expired. Request a new one for a year-end sale order, or
-				contact support if you need help.
+				{needsSupport
+					? 'We need to check this invoice before we can send it.'
+					: 'This link has expired. Request a new one for a year-end sale order, or contact support if you need help.'}
 			</p>
 			<Button
 				type="button"
@@ -100,12 +103,11 @@ export function TeamInvoiceRecovery({ token }: { token: string }) {
 				className={cn(WORKSHOP_CTA_BUTTON, 'w-full')}
 				onClick={() =>
 					startTransition(async () => {
-						await recoverTeamInvoiceAction(token)
-						setRequested(true)
+						setResult(await recoverTeamInvoiceAction(token))
 					})
 				}
 			>
-				{pending ? 'Requesting…' : 'Email me a new link'}
+				{pending ? 'Requesting…' : needsSupport ? 'Send my request to support' : 'Email me a new link'}
 			</Button>
 		</div>
 	)

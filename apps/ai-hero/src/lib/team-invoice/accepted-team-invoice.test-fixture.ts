@@ -1,6 +1,7 @@
 import {
 	retainAcceptedTeamInvoiceUntil,
 	type AcceptedTeamInvoice,
+	type AcceptedTeamInvoiceReceipt,
 } from './accepted-team-invoice'
 import {
 	CONFIRM_TTL_SECONDS,
@@ -11,7 +12,7 @@ import {
 /** Separate in-memory order, verification, and recovery records for flow tests. */
 export function teamInvoiceTestStorage(
 	now: () => Date,
-): Pick<TeamInvoiceDeps, 'pending' | 'accepted'> {
+) {
 	const orders = new Map<string, AcceptedTeamInvoice>()
 	const pending = new Map<
 		string,
@@ -19,6 +20,7 @@ export function teamInvoiceTestStorage(
 	>()
 	const recovery = new Map<string, string>()
 	const attempts = new Map<string, number>()
+	const receipts = new Map<string, AcceptedTeamInvoiceReceipt>()
 	const get = async (key: string) => {
 		const order = orders.get(key)
 		return order &&
@@ -32,6 +34,7 @@ export function teamInvoiceTestStorage(
 			expires: now().getTime() + CONFIRM_TTL_SECONDS * 1000,
 		})
 	return {
+		receipt: (key: string) => receipts.get(key),
 		pending: {
 			put: async (token, order) => put(token, structuredClone(order)),
 			get: async (token) => {
@@ -45,7 +48,7 @@ export function teamInvoiceTestStorage(
 		accepted: {
 			get,
 			putIfAbsent: async (key, order) => {
-				if (orders.has(key)) return false
+				if (orders.has(key) || receipts.has(key)) return false
 				orders.set(key, structuredClone(order))
 				return true
 			},
@@ -57,6 +60,11 @@ export function teamInvoiceTestStorage(
 				const key = recovery.get(token)
 				return key ? get(key) : null
 			},
+			attemptedAt: async (key) => attempts.get(key) ?? null,
+			finish: async (key, receipt) => {
+				orders.delete(key)
+				receipts.set(key, structuredClone(receipt))
+			},
 			firstAttempt: async (key, at) => {
 				const prior = attempts.get(key)
 				if (prior !== undefined) return prior
@@ -65,5 +73,7 @@ export function teamInvoiceTestStorage(
 				return first
 			},
 		},
+	} satisfies Pick<TeamInvoiceDeps, 'pending' | 'accepted'> & {
+		receipt: (key: string) => AcceptedTeamInvoiceReceipt | undefined
 	}
 }

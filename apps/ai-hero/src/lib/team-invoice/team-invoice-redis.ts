@@ -2,6 +2,7 @@ import type { Redis } from '@upstash/redis'
 
 import {
 	readAcceptedTeamInvoice,
+	readAcceptedTeamInvoiceReceipt,
 	retainAcceptedTeamInvoiceUntil,
 } from './accepted-team-invoice'
 import {
@@ -24,6 +25,11 @@ export const acceptedFirstAttemptKey = (orderKey: string) => `${orderKey}:first-
 const tokenPattern = /^[\w-]{32,64}$/
 export const orderKeyPattern = /^team-invoice-[0-9a-f]{32}$/
 const unixSeconds = (ms: number) => Math.floor(ms / 1000)
+
+export async function readTeamInvoiceReceipt(redis: Pick<TeamInvoiceRedis, 'get'>, orderKey: string) {
+	if (!orderKeyPattern.test(orderKey)) return null
+	return readAcceptedTeamInvoiceReceipt(await redis.get<unknown>(acceptedKey(orderKey)))
+}
 
 const readAccepted = async (
 	redis: Pick<TeamInvoiceRedis, 'get'>,
@@ -111,6 +117,12 @@ export function teamInvoiceRedisStorage(
 				const orderKey = await redis.get<unknown>(recoveryKey(token))
 				return typeof orderKey === 'string' ? read(orderKey) : null
 			},
+			attemptedAt: (orderKey) => redis.get<number>(acceptedFirstAttemptKey(orderKey)),
+			finish: async (orderKey, receipt, retainUntil) => {
+				// Replace the order, rather than writing a second result and later
+				// deleting PII. The same key still prevents a same-day reaccept.
+				await redis.set(acceptedKey(orderKey), receipt, { exat: unixSeconds(retainUntil) })
+			},
 			firstAttempt: async (orderKey, now, retainUntil) => {
 				const key = acceptedFirstAttemptKey(orderKey)
 				const at = now.getTime()
@@ -127,7 +139,11 @@ export function teamInvoiceRedisStorage(
 			},
 		},
 		idempotency: {
-			get: (orderKey) => redis.get<TeamInvoiceResult>(`${orderKey}:result`),
+			get: async (orderKey) => {
+				const result = await redis.get<TeamInvoiceResult>(`${orderKey}:result`)
+				if (result) return result
+				return await readTeamInvoiceReceipt(redis, orderKey) ? { kind: 'sent' } : null
+			},
 			lock: async (orderKey) =>
 				(await redis.set(`${orderKey}:lock`, '1', {
 					nx: true,

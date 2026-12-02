@@ -15,7 +15,8 @@ it('renders a native quote form with only company and seats, and a link back to 
 	)
 	expect(html).toContain('name="companyName"')
 	expect(html).toContain('name="seats"')
-	expect(html).toContain('min="2" max="100"')
+	expect(html).toContain('min="2"')
+	expect(html).not.toContain('max="100"')
 	expect(html).not.toContain('name="email"')
 	expect(html).toContain(
 		'href="/workshops/ai-coding-crash-course/for-teams#invoice"',

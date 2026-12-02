@@ -42,6 +42,7 @@ it.skipIf(!key)(
 				product: stripeProduct.id,
 				currency: 'usd',
 				unit_amount: 29_900,
+				tax_behavior: 'exclusive',
 				metadata,
 			})
 			stripePriceId = stripePrice.id
@@ -100,6 +101,7 @@ it.skipIf(!key)(
 					stripePriceId: stripePrice.id,
 					stripeProductId: stripeProduct.id,
 					listUnitAmount: 29_900,
+					stripeTaxBehavior: stripePrice.tax_behavior ?? undefined,
 				}),
 				buyer: async () => {
 					throw new Error('A locked order must not look up a buyer')
@@ -162,7 +164,7 @@ it.skipIf(!key)(
 					policy: 'app-sale:fixed',
 					seats: '5',
 				},
-				lines: { data: [{ quantity: 5 }] },
+				lines: { data: [{ quantity: 5, price: { tax_behavior: 'exclusive' } }] },
 				total_discount_amounts: [{ amount: 75_000 }],
 			})
 			console.info('Sandbox locked team invoice proof', {

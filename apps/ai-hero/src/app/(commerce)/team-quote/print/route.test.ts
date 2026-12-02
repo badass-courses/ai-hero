@@ -79,7 +79,8 @@ describe('printable public team quote', () => {
 			'3120 Southwest Fwy',
 			'Houston, TX 77098',
 			'AI Coding Crash Course',
-			'December 21, 2026 at 11:59 PM',
+			'Price valid through <time',
+			'December 21, 2026 at 11:59 PM</time> Pacific. This quote is not an invoice.',
 			'AIH-',
 			'$149.00',
 			'$745.00',
@@ -105,7 +106,6 @@ describe('printable public team quote', () => {
 	it.each([
 		['<svg onload=alert(1)>', '5'],
 		['Example Co', '1'],
-		['Example Co', '101'],
 		['Example Co', '2.1'],
 	])(
 		'rejects invalid form values without doing a pricing read',
@@ -116,6 +116,15 @@ describe('printable public team quote', () => {
 			expect(deps.loadProduct).not.toHaveBeenCalled()
 		},
 	)
+
+	it('offers the assisted inquiry form for 101 seats instead of a validation error', async () => {
+		const response = await POST(request('Example Co', '101'))
+		expect(response.status).toBe(200)
+		const html = await response.text()
+		expect(html).toContain('Get a quote for a larger team')
+		expect(html).toContain('/workshops/ai-coding-crash-course/for-teams#contact')
+		expect(deps.loadProduct).not.toHaveBeenCalled()
+	})
 
 	it('rejects an oversized body and ignores values encoded in the URL', async () => {
 		const oversized = await POST(request('A'.repeat(2_049)))

@@ -13,6 +13,7 @@ const YEAR_END_TEAM_SALE_OPEN = Date.parse('2026-12-07T08:00:00Z')
 export const YEAR_END_TEAM_SALE_CLOSE = Date.parse('2026-12-22T08:00:00Z')
 export const inYearEndTeamSaleWindow = (at: Date) =>
 	at.getTime() >= YEAR_END_TEAM_SALE_OPEN && at.getTime() < YEAR_END_TEAM_SALE_CLOSE
+export const TEAM_INVOICE_RECONCILE_AFTER_MS = 20 * 60 * 60 * 1000
 const SUPPORT_BUFFER_MS = 14 * 24 * 60 * 60 * 1000
 
 const acceptedTeamInvoiceSchema = z
@@ -39,6 +40,7 @@ const acceptedTeamInvoiceSchema = z
 			saleExpiresAt: z.iso.datetime(),
 			stripePriceId: z.string().min(1),
 			stripeProductId: z.string().min(1),
+			stripeTaxBehavior: z.enum(['inclusive', 'exclusive', 'unspecified']).optional(),
 		}),
 	})
 	.refine(
@@ -50,6 +52,19 @@ const acceptedTeamInvoiceSchema = z
 	)
 
 export type AcceptedTeamInvoice = z.output<typeof acceptedTeamInvoiceSchema>
+
+const sentReceiptSchema = z.object({
+	kind: z.literal('sent'),
+	invoiceId: z.string().min(1),
+	unitAmount: z.number().int().positive(),
+	amount: z.number().int().positive(),
+	currency: z.literal('usd'),
+})
+export type AcceptedTeamInvoiceReceipt = z.output<typeof sentReceiptSchema>
+export function readAcceptedTeamInvoiceReceipt(raw: unknown): AcceptedTeamInvoiceReceipt | null {
+	const parsed = sentReceiptSchema.safeParse(raw)
+	return parsed.success ? parsed.data : null
+}
 
 export function readAcceptedTeamInvoice(
 	raw: unknown,
@@ -81,6 +96,7 @@ export function acceptYearEndTeamInvoice(input: {
 		listUnitAmount: number
 		stripePriceId: string
 		stripeProductId: string
+		stripeTaxBehavior?: AcceptedTeamInvoice['priceLock']['stripeTaxBehavior']
 	}
 }):
 	| { kind: 'accepted'; order: AcceptedTeamInvoice }

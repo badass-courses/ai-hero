@@ -349,6 +349,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(LOCKED_MODE ? (['self-paced'] as
 				product: product.id,
 				unit_amount: listCents,
 				currency: 'usd',
+				...(LOCKED_MODE ? { tax_behavior: 'exclusive' as const } : {}),
 				metadata: RIG,
 			})
 			const coupon = await stripe.coupons.create({
@@ -462,7 +463,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(LOCKED_MODE ? (['self-paced'] as
 				expect(first).toEqual({ kind: 'sent', email })
 				expect(created).toHaveLength(1)
 				const second = await confirmTeamInvoice(token, deps())
-				expect(second).toEqual(first)
+				expect(second).toEqual(LOCKED_MODE ? { kind: 'expired' } : first)
 				expect(created).toHaveLength(1)
 
 				const invoiceId = created[0]!
@@ -478,6 +479,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(LOCKED_MODE ? (['self-paced'] as
 				if (LOCKED_MODE) {
 					expect(line.price?.id).not.toBe(stripeIds.price)
 					expect(line.price?.product).toBe(stripeIds.product)
+					expect(line.price?.tax_behavior).toBe('exclusive')
 				} else {
 					expect(line.price?.id).toBe(stripeIds.price)
 				}

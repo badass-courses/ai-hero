@@ -79,6 +79,7 @@ function makeDeps(overrides: Partial<TeamInvoiceDeps> = {}) {
 		rateLimit: vi.fn().mockResolvedValue(true),
 		dailyCeiling: vi.fn().mockResolvedValue(true),
 		...storage,
+		accepted: { ...storage.accepted, finish: vi.fn(storage.accepted.finish) },
 		pending: {
 			put: vi.fn(storage.pending.put),
 			get: vi.fn(storage.pending.get),
@@ -86,7 +87,7 @@ function makeDeps(overrides: Partial<TeamInvoiceDeps> = {}) {
 		newToken: vi.fn(() => `token-${++tokens}-${'x'.repeat(32)}`),
 		sendConfirmation: vi.fn().mockResolvedValue(undefined),
 		idempotency: {
-			get: vi.fn(async (key) => store.get(key) ?? null),
+			get: vi.fn(async (key): Promise<TeamInvoiceResult | null> => store.get(key) ?? (storage.receipt(key) ? { kind: 'sent' } : null)),
 			lock: vi.fn(async (key) => {
 				if (locks.has(key)) return false
 				locks.add(key)
@@ -257,14 +258,17 @@ describe('year-end team sale invoice lock', () => {
 		const firstRecovery = token()
 		await recoverTeamInvoice(expired, ctx, deps)
 		expect((await confirmTeamInvoice(firstRecovery, deps)).kind).toBe('sent')
-		expect((await confirmTeamInvoice(token(), deps)).kind).toBe('sent')
+		expect((await confirmTeamInvoice(token(), deps)).kind).toBe('expired')
+		expect(await deps.accepted.get(orderKey)).toBeNull()
+		expect((await submit()).kind).toBe('sent')
+		expect(deps.sendConfirmation).toHaveBeenCalledTimes(3)
 		expect(deps.createInvoice).toHaveBeenCalledTimes(1)
 		expect(deps.createInvoice).toHaveBeenCalledWith(
 			expect.objectContaining({ orderKey }),
 		)
-		expect(deps.idempotency.set).toHaveBeenCalledWith(
+		expect(deps.accepted.finish).toHaveBeenCalledWith(
 			orderKey,
-			expect.objectContaining({ kind: 'sent' }),
+			{ kind: 'sent', invoiceId: 'in_test', amount: 74_500, unitAmount: 14_900, currency: 'usd' },
 			ACCEPTED_TEAM_INVOICE_RETAIN_UNTIL,
 		)
 		expect(deps.log).toHaveBeenCalledWith(
@@ -289,11 +293,22 @@ describe('year-end team sale invoice lock', () => {
 		expect(deps.createInvoice).not.toHaveBeenCalled()
 	})
 
-	it('does not lock a normal ladder price', async () => {
-		const { deps, price, submit, token } = setup()
-		price.mockResolvedValue(priced)
-		await submit()
-		expect((await deps.pending.get(token()))?.priceLock).toBeUndefined()
+	it.each([priced, { ...priced, policy: 'app-sale:50' }])('assists at close minus 1ms without a fixed sale ($policy)', async (nonFixed) => {
+		const { deps, price, submit } = setup()
+		price.mockResolvedValue(nonFixed)
+		expect((await submit()).kind).toBe('requested')
+		expect(deps.forwardRequest).toHaveBeenCalledWith(expect.objectContaining({ productId, seats: 5 }), expect.objectContaining({ submittedAt: '2026-12-22T07:59:59.999Z' }))
+		expect(deps.sendConfirmation).not.toHaveBeenCalled()
+	})
+
+	it('does not charge a legacy unlocked token from the sale window', async () => {
+		const { deps, input, advanceTo } = setup()
+		const order = { request: teamInvoiceSchema.parse(input()), startedAt: deps.now().toISOString() }
+		await deps.pending.put('legacy-token', order)
+		advanceTo(YEAR_END_TEAM_SALE_CLOSE)
+		expect((await confirmTeamInvoice('legacy-token', deps)).kind).toBe('requested')
+		expect(deps.forwardRequest).toHaveBeenCalledWith(expect.objectContaining({ productId }), expect.objectContaining({ submittedAt: order.startedAt }))
+		expect(deps.createInvoice).not.toHaveBeenCalled()
 	})
 
 	it('alarms support instead of quietly offering an unlocked active-sale invoice', async () => {
@@ -335,6 +350,14 @@ describe('year-end team sale invoice lock', () => {
 		expect(deps.sendConfirmation).not.toHaveBeenCalled()
 	})
 
+	it('assists when the lock write is unavailable during the sale', async () => {
+		const { deps, submit } = setup()
+		vi.spyOn(deps.accepted, 'putIfAbsent').mockRejectedValue(new Error('Redis write unavailable'))
+		expect((await submit()).kind).toBe('requested')
+		expect(deps.sendConfirmation).not.toHaveBeenCalled()
+		expect(deps.log).toHaveBeenCalledWith('team_invoice.lock_rejected', expect.objectContaining({ reason: 'lock-storage-unavailable' }))
+	})
+
 	it('sends a support request when an extended coupon is visible but formatting fails', async () => {
 		const { deps, submit } = setup(YEAR_END_TEAM_SALE_CLOSE + 1)
 		vi.mocked(deps.priceSource).mockReturnValue(appBulkPriceSource({
@@ -371,7 +394,7 @@ describe('year-end team sale invoice lock', () => {
 		const orderKey = teamInvoiceOrderKey(teamInvoiceSchema.parse(input()), deps.now())
 		vi.mocked(deps.createInvoice).mockRejectedValueOnce(new Error('failed before invoice creation'))
 		await confirmTeamInvoice(token(), deps)
-		advanceTo(YEAR_END_TEAM_SALE_CLOSE + 25 * 60 * 60 * 1000)
+		advanceTo(YEAR_END_TEAM_SALE_CLOSE - 1 + 20 * 60 * 60 * 1000)
 		const reconcile = vi.fn(async () => {
 			expect(await deps.idempotency.lock(orderKey)).toBe(false)
 			vi.spyOn(deps.accepted, 'firstAttempt').mockResolvedValue(deps.now().getTime())
@@ -400,19 +423,27 @@ describe('year-end team sale invoice lock', () => {
 		expect(deps.createInvoice).not.toHaveBeenCalled()
 	})
 
-	it('does not retry an uncertain Stripe attempt beyond the idempotency window', async () => {
-		const { deps, submit, token, advanceTo } = setup()
+	it('routes overdue recovery to support at exactly 20 hours, without sending another link', async () => {
+		const { deps, submit, token, advanceTo, input } = setup()
 		await submit()
 		const first = token()
 		vi.mocked(deps.createInvoice).mockRejectedValueOnce(
 			new Error('send response lost'),
 		)
 		expect(await confirmTeamInvoice(first, deps)).toEqual({ kind: 'error' })
-		advanceTo(YEAR_END_TEAM_SALE_CLOSE + 24 * 60 * 60 * 1000)
-		await recoverTeamInvoice(first, ctx, deps)
-		expect(await confirmTeamInvoice(token(), deps)).toEqual({
-			kind: 'price-unavailable',
-		})
+		const orderKey = teamInvoiceOrderKey(teamInvoiceSchema.parse(input()), deps.now())
+		const threshold = deps.now().getTime() + 20 * 60 * 60 * 1000
+		advanceTo(threshold - 1)
+		expect(await recoverTeamInvoice(first, ctx, deps)).toEqual({ kind: 'recovery-requested' })
+		expect(deps.sendConfirmation).toHaveBeenCalledTimes(2)
+		advanceTo(threshold)
+		expect(await confirmTeamInvoice(token(), deps)).toEqual({ kind: 'reconcile-required' })
+		expect(await recoverTeamInvoice(first, ctx, deps)).toEqual({ kind: 'support-requested' })
+		expect(deps.sendConfirmation).toHaveBeenCalledTimes(2)
+		expect(deps.forwardRequest).toHaveBeenCalledWith(
+			expect.objectContaining({ billingEmail: 'billing@example.test' }),
+			expect.objectContaining({ orderKey, reason: 'reconcile-required', priceLock: expect.objectContaining({ amount: 74500 }) }),
+		)
 		expect(deps.createInvoice).toHaveBeenCalledTimes(1)
 	})
 })
