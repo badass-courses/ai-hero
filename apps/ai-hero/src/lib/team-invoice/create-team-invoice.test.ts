@@ -213,6 +213,26 @@ describe('year-end team sale invoice lock', () => {
 		expect(deps.buyer).not.toHaveBeenCalled()
 	})
 
+	it('reissues and confirms an accepted order after the sale closes and its Stripe Price is archived', async () => {
+		const { deps, price, submit, token, advanceTo } = setup()
+		expect((await submit()).kind).toBe('confirm-sent')
+		const firstToken = token()
+		const accepted = await deps.pending.get(firstToken)
+		vi.mocked(deps.loadProduct).mockImplementation(async (_id, lock) =>
+			lock ? product : null,
+		)
+		advanceTo(YEAR_END_TEAM_SALE_CLOSE)
+
+		expect((await submit()).kind).toBe('confirm-sent')
+		expect(deps.loadProduct).toHaveBeenLastCalledWith(productId, accepted?.priceLock)
+		expect(token()).not.toBe(firstToken)
+		expect(await deps.pending.get(token())).toEqual(accepted)
+		expect(deps.forwardRequest).not.toHaveBeenCalled()
+		expect(price).toHaveBeenCalledTimes(1)
+		expect((await confirmTeamInvoice(token(), deps)).kind).toBe('sent')
+		expect(deps.createInvoice).toHaveBeenCalledWith(expect.objectContaining({ expectedTotal: 74_500 }))
+	})
+
 	it.each([0, 1])(
 		'does not lock a new submission at close + %sms',
 		async (offset) => {

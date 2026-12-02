@@ -392,7 +392,7 @@ export async function startTeamInvoice(
 
 	let product: TeamInvoiceProduct | null
 	try {
-		product = await deps.loadProduct(request.productId)
+		product = await deps.loadProduct(request.productId, accepted?.priceLock)
 	} catch (error) {
 		if (!inSaleWindow) throw error
 		return rejectLock('catalog-unavailable', null)
