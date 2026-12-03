@@ -22,6 +22,7 @@ import path from 'node:path'
 
 import { FEATURED_PROMO } from '@/components/navigation/promo-config'
 import proxy, { config, hasSessionCookie, SESSION_COOKIE_PREFIXES } from './proxy'
+import type { OrganizationRole } from './utils/determine-org-access'
 
 const doesProxyMatch = (url: string) =>
 	unstable_doesMiddlewareMatch({ config, url })
@@ -282,7 +283,7 @@ describe('admin entry', () => {
 	function request(
 		path: string,
 		roles: string[] | null,
-		organizationRoles: (typeof learnerOrg)[] = [],
+		organizationRoles: OrganizationRole[] = [],
 		currentOrgId?: string,
 	) {
 		const request = new NextRequest(`https://example.test${path}`)
@@ -349,7 +350,8 @@ describe('admin entry', () => {
 		async (_, cookie) => {
 			for (const name of ['billing_admin', 'member', 'admin']) {
 				const roles = ['analytics_viewer', 'reviewer']
-				const orgs = [{ ...billingOrg, name }]
+				const org: OrganizationRole = { ...billingOrg, name }
+				const orgs = [org]
 				const entry = await runProxy(request('/admin', roles, orgs, cookie))
 				expect(entry.status).toBe(307)
 				expect(entry.headers.get('location')).toBe(
@@ -366,7 +368,7 @@ describe('admin entry', () => {
 				expect(picker.headers.get('x-middleware-next')).toBe('1')
 
 				// After the existing picker sets the selected org, revisit /admin.
-				const selected = orgs[0].organizationId
+				const selected = org.organizationId
 				const next = await runProxy(request('/admin', roles, orgs, selected))
 				expect(next.headers.get('location')).toBe(
 					'https://example.test/admin/analytics',
