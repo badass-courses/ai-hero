@@ -5,10 +5,15 @@ import { createHash } from 'node:crypto'
 import { isSyntheticPrincipalId } from '@/lib/synthetic-principal'
 
 import {
+	CONSENT_IDENTITY_CHANGED_HOLD,
 	CONSENT_RECORD_MISSING_HOLD,
+	CONSENT_SCHEMA_MISSING_HOLD,
+	consentStillBound,
+	isConsentSchemaMissing,
 	isPurchaseInitEventId,
 	PURCHASE_CONSENT_UNPROVED_HOLD,
 	toProfileConsent,
+	type ConsentSchemaMissing,
 	type ContactPurchaseConsent,
 	type ProfileConsent,
 } from './contact-consent'
@@ -326,8 +331,8 @@ export async function readContactProfileSnapshot(args: {
 	/** Read only for a purchase-init state. Unwired, such a state stays held. */
 	readPurchaseConsent?: (
 		contactId: string,
-	) => Promise<ContactPurchaseConsent | undefined>
-	/** drovr persists and reads back the purchase basis (a named proof). */
+	) => Promise<ContactPurchaseConsent | undefined | ConsentSchemaMissing>
+	/** drovr persists and reads back the purchase basis (reviewed code constant). */
 	purchaseConsentReceiverProved?: boolean
 }): Promise<ContactProfileSnapshot | undefined> {
 	const standing = await readContactSendStanding({
@@ -339,11 +344,21 @@ export async function readContactProfileSnapshot(args: {
 	const holds = contactProfileHolds(standing.reasons)
 	let consent: ProfileConsent | undefined
 	if (isPurchaseInitEventId(standing.stateEventId)) {
+		// Fail closed: the basis is attached only when its row is present,
+		// is this state's, and still names the contact's user and address.
 		const record = await args.readPurchaseConsent?.(standing.contact.id)
-		if (!record || record.stateEventId !== standing.stateEventId) {
-			holds.push(CONSENT_RECORD_MISSING_HOLD)
-			args.warn?.('drovr.profile_sync.consent_record_missing', {
+		const failed = isConsentSchemaMissing(record)
+			? CONSENT_SCHEMA_MISSING_HOLD
+			: !record || record.stateEventId !== standing.stateEventId
+				? CONSENT_RECORD_MISSING_HOLD
+				: !consentStillBound(record, standing.contact)
+					? CONSENT_IDENTITY_CHANGED_HOLD
+					: undefined
+		if (failed || !record || isConsentSchemaMissing(record)) {
+			holds.push(failed ?? CONSENT_RECORD_MISSING_HOLD)
+			args.warn?.('drovr.profile_sync.consent_unusable', {
 				contactId: standing.contact.id,
+				hold: failed,
 			})
 		} else {
 			consent = toProfileConsent(record)

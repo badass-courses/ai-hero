@@ -1,7 +1,12 @@
 import { contactConsent, contactState } from '@/db/schema'
 import { describe, expect, it } from 'vitest'
 
-import { insertStateWithPurchaseConsentIfAbsent } from './contact-consent-drizzle'
+import {
+	consentSchemaReady,
+	findContactConsent,
+	insertStateWithPurchaseConsentIfAbsent,
+	readStateAndConsent,
+} from './contact-consent-drizzle'
 import type { ContactPurchaseConsent } from './contact-consent'
 import type { ContactState } from './types'
 
@@ -64,6 +69,38 @@ describe('state and consent in one transaction', () => {
 			insertStateWithPurchaseConsentIfAbsent(db, state, consent),
 		).resolves.toEqual({ inserted: false })
 		expect(db.committed).toEqual([])
+	})
+
+	it('returns a structured refusal when the consent table is not deployed', async () => {
+		const missing = Object.assign(new Error("Table 'AI_ContactConsent' doesn't exist"), {
+			errno: 1146,
+		})
+		const db = fakeDb({ table: contactConsent, error: missing })
+		await expect(
+			insertStateWithPurchaseConsentIfAbsent(db, state, consent),
+		).resolves.toEqual({ refusal: 'consent-schema-missing' })
+		expect(db.committed).toEqual([])
+		// Every read of the table answers the same refusal instead of throwing.
+		const failingSelect = {
+			select: () => {
+				const chain: Record<string, unknown> = {}
+				for (const step of ['from', 'leftJoin', 'where'])
+					chain[step] = () => chain
+				chain.limit = async () => {
+					throw { cause: { errno: 1146 } }
+				}
+				return chain
+			},
+		}
+		await expect(consentSchemaReady(failingSelect)).resolves.toEqual({
+			refusal: 'consent-schema-missing',
+		})
+		await expect(findContactConsent(failingSelect, 'c1')).resolves.toEqual({
+			refusal: 'consent-schema-missing',
+		})
+		await expect(readStateAndConsent(failingSelect, 'c1')).resolves.toEqual({
+			refusal: 'consent-schema-missing',
+		})
 	})
 
 	it('rethrows any other failure, committing nothing', async () => {

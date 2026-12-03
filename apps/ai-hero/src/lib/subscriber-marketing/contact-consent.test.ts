@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+	consentStillBound,
+	isMissingTableError,
 	isPurchaseInitEventId,
-	purchaseConsentReceiverProof,
+	PURCHASE_CONSENT_RECEIVER_PROVED,
 	selectPurchaseEvidence,
 	toProfileConsent,
 	type PurchaseRow,
@@ -128,14 +130,24 @@ describe('purchase-basis helpers', () => {
 		expect(isPurchaseInitEventId(undefined)).toBe(false)
 	})
 
-	it('reads the receiver proof only when named', () => {
-		expect(purchaseConsentReceiverProof({})).toBeUndefined()
-		expect(
-			purchaseConsentReceiverProof({ AIH_DROVR_PURCHASE_CONSENT_RECEIVER_PROOF: ' ' }),
-		).toBeUndefined()
-		expect(
-			purchaseConsentReceiverProof({ AIH_DROVR_PURCHASE_CONSENT_RECEIVER_PROOF: 'review-1' }),
-		).toBe('review-1')
+	it('keeps purchase release off: no env value can prove the receiver', () => {
+		expect(PURCHASE_CONSENT_RECEIVER_PROVED).toBe(false)
+	})
+
+	it('a consent row stays bound only to the same user and address', () => {
+		const record = { userId: 'u1', email: 'ada@example.test' }
+		expect(consentStillBound(record, { userId: 'u1', email: ' Ada@Example.test' })).toBe(true)
+		expect(consentStillBound(record, { userId: 'u2', email: 'ada@example.test' })).toBe(false)
+		expect(consentStillBound(record, { userId: 'u1', email: 'bob@example.test' })).toBe(false)
+		expect(consentStillBound(record, { userId: null, email: 'ada@example.test' })).toBe(false)
+		expect(consentStillBound(record, { userId: 'u1', email: null })).toBe(false)
+	})
+
+	it('recognizes a missing table, directly or as a driver cause', () => {
+		expect(isMissingTableError({ errno: 1146 })).toBe(true)
+		expect(isMissingTableError({ cause: { errno: 1146 } })).toBe(true)
+		expect(isMissingTableError({ errno: 1062 })).toBe(false)
+		expect(isMissingTableError(null)).toBe(false)
 	})
 
 	it('sends drovr the basis and provenance, not the bound user or address', () => {

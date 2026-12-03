@@ -36,7 +36,7 @@ export const drovrContactProfileSync = inngest.createFunction(
 			{ createDirectoryBirth },
 			{ contactSyncSendOrOutbox },
 			{ findContactConsent },
-			{ purchaseConsentReceiverProof },
+			{ PURCHASE_CONSENT_RECEIVER_PROVED },
 		] = await Promise.all([
 			import('@/db'),
 			import('@/env.mjs'),
@@ -79,9 +79,7 @@ export const drovrContactProfileSync = inngest.createFunction(
 					now: new Date().toISOString(),
 					warn: log.warn,
 					readPurchaseConsent: (id) => findContactConsent(db, id),
-					purchaseConsentReceiverProved: Boolean(
-						purchaseConsentReceiverProof(process.env),
-					),
+					purchaseConsentReceiverProved: PURCHASE_CONSENT_RECEIVER_PROVED,
 				}),
 			versionFor: (contactId, contentHash) =>
 				createDrizzleContactProfileVersionStore(db).versionFor(

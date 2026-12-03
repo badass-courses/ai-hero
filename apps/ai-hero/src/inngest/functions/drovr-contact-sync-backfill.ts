@@ -34,7 +34,7 @@ export const drovrContactSyncBackfill = inngest.createFunction(
 			{ stopFactsFor },
 			{ createDrizzleBackfillScan },
 			{ findContactConsent },
-			{ purchaseConsentReceiverProof },
+			{ PURCHASE_CONSENT_RECEIVER_PROVED },
 		] = await Promise.all([
 			import('@/db'),
 			import('@/env.mjs'),
@@ -85,9 +85,7 @@ export const drovrContactSyncBackfill = inngest.createFunction(
 						now,
 						warn: log.warn,
 						readPurchaseConsent: (id) => findContactConsent(db, id),
-						purchaseConsentReceiverProved: Boolean(
-							purchaseConsentReceiverProof(process.env),
-						),
+						purchaseConsentReceiverProved: PURCHASE_CONSENT_RECEIVER_PROVED,
 					})
 				},
 				versionFor: (contactId, contentHash) =>

@@ -21,11 +21,12 @@ import {
 	parseDrovrProfileSyncConfig,
 	requestContactProfileSync,
 } from '@/lib/subscriber-marketing/drovr-contact-profile-sync'
-import { purchaseConsentReceiverProof } from '@/lib/subscriber-marketing/contact-consent'
+import { PURCHASE_CONSENT_RECEIVER_PROVED } from '@/lib/subscriber-marketing/contact-consent'
 import {
-	findContactConsent,
+	consentSchemaReady,
 	findPurchaseEvidence,
 	insertStateWithPurchaseConsentIfAbsent,
+	readStateAndConsent,
 } from '@/lib/subscriber-marketing/contact-consent-drizzle'
 import { findContactKitIdentity } from '@/lib/subscriber-marketing/contact-kit-identity-drizzle'
 import {
@@ -1804,8 +1805,9 @@ async function buildContactStateInitFromFile(args: {
 			evidenceFor: (contactId) => findPurchaseEvidence(db, contactId),
 			insertStateWithConsentIfAbsent: (state, consent) =>
 				insertStateWithPurchaseConsentIfAbsent(db, state, consent),
-			findConsent: (contactId) => findContactConsent(db, contactId),
-			receiverProved: Boolean(purchaseConsentReceiverProof(process.env)),
+			schemaReady: () => consentSchemaReady(db),
+			readPair: (contactId) => readStateAndConsent(db, contactId),
+			receiverProved: PURCHASE_CONSENT_RECEIVER_PROVED,
 		},
 		requestSync: (request, options) =>
 			requestContactProfileSync(request, options),

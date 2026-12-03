@@ -41,6 +41,12 @@ function harness(
 		consentRaceFor?: string
 		/** The consent row does not read back for this contact. */
 		consentLostFor?: string
+		/** AI_ContactConsent is not deployed. */
+		schemaMissing?: boolean
+		/** The proof evidenceFor returns now (default purchase-<id>). */
+		purchaseIdFor?: string
+		/** Runs inside the write, after both rows land. */
+		afterInsert?: (contacts: Map<string, ContactRecord>) => void
 		sync?: 'requested' | 'off' | 'failed'
 		syncEnabled?: boolean
 		/** Kit identity read count at which this contact gains a conflict. */
@@ -68,7 +74,7 @@ function harness(
 				? {
 						source: 'purchase' as const,
 						productId: 'product-s00zs',
-						purchaseId: `purchase-${id}`,
+						purchaseId: overrides.purchaseIdFor ?? `purchase-${id}`,
 						purchasedAt: '2026-11-04T10:00:00.000Z',
 						userId: `user-${id}`,
 						email: `${id}@example.test`,
@@ -86,15 +92,26 @@ function harness(
 					lifecycle: 'classified',
 					lastEventId: 'their-event',
 				})
+			if (overrides.schemaMissing) return { refusal: 'consent-schema-missing' }
 			if (states.has(state.contactId) || consents.has(state.contactId))
 				return { inserted: false }
 			inserts.push(state)
 			states.set(state.contactId, state)
 			consents.set(state.contactId, consent)
+			overrides.afterInsert?.(contacts)
 			return { inserted: true }
 		},
-		findConsent: async (id) =>
-			overrides.consentLostFor === id ? undefined : consents.get(id),
+		schemaReady: async () =>
+			overrides.schemaMissing ? { refusal: 'consent-schema-missing' } : true,
+		readPair: async (id) => {
+			const state = states.get(id)
+			const consent =
+				overrides.consentLostFor === id ? undefined : consents.get(id)
+			return {
+				...(state ? { state: { id: state.id, lastEventId: state.lastEventId } } : {}),
+				...(consent ? { consent } : {}),
+			}
+		},
 		receiverProved: overrides.receiverProved ?? true,
 	}
 	const repository: StateInitRepository = {
@@ -169,7 +186,7 @@ function harness(
 		expect(error).toBeInstanceOf(StateInitStopped)
 		return error as StateInitStopped
 	}
-	return { run, inserts, states, consents, requestSync, stopped }
+	return { run, inserts, states, consents, contacts, requestSync, stopped }
 }
 
 describe('contact state init from an id file', () => {
@@ -222,9 +239,20 @@ describe('contact state init from an id file', () => {
 		).resolves.toMatchObject({ counts: { 'refused:no-kit-consent': 1 } })
 	})
 
+	it('kit-only resume re-checks standing: an unsubscribe after the write stops the rerun', async () => {
+		const events: Record<string, string[]> = {}
+		const h = harness({ events })
+		await h.run({ ids: ['kit-buyer'], allowWrite: true })
+		events['kit-buyer'] = ['contact.unsubscribed']
+		const stop = await h.stopped(h.run({ ids: ['kit-buyer'], allowWrite: true }))
+		expect(stop.kind).toBe('guard')
+		expect(stop.receipt.counts).toEqual({ 'refused:unsubscribed': 1 })
+		expect(h.requestSync).toHaveBeenCalledTimes(1)
+	})
+
 	describe('purchase mode (ruling 3n3ql6tzzof5s)', () => {
 		const PURCHASE = stateInitEventId(RULING, 'purchase')
-		const buyer = () => contact('plain-buyer')
+		const buyer = () => contact('plain-buyer', { userId: 'user-plain-buyer' })
 
 		it('writes the state and its consent record together, reads both back, then syncs once', async () => {
 			const h = harness({ contacts: [buyer()], buyers: ['plain-buyer'] })
@@ -335,7 +363,7 @@ describe('contact state init from an id file', () => {
 			])
 		})
 
-		it('a rerun over an own state whose consent row is gone stops without syncing', async () => {
+		it('a rerun over an own state whose consent row is gone stops before any write or sync', async () => {
 			const h = harness({
 				contacts: [buyer()],
 				buyers: ['plain-buyer'],
@@ -346,7 +374,101 @@ describe('contact state init from an id file', () => {
 			const stop = await h.stopped(
 				h.run({ ids: ['plain-buyer'], consent: 'purchase', allowWrite: true }),
 			)
+			expect(stop.kind).toBe('guard')
+			expect(stop.receipt.counts).toEqual({ 'refused:consent-record-missing': 1 })
+			expect(h.requestSync).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			[
+				'the address changed',
+				(h: ReturnType<typeof harness>) =>
+					h.contacts.set('plain-buyer', {
+						...buyer(),
+						email: 'someone-else@example.test',
+					}),
+				'consent-identity-changed',
+			],
+			[
+				'the user link changed',
+				(h: ReturnType<typeof harness>) =>
+					h.contacts.set('plain-buyer', { ...buyer(), userId: 'user-other' }),
+				'consent-identity-changed',
+			],
+			[
+				'the purchase was refunded',
+				(h: ReturnType<typeof harness>, o: { buyers: string[] }) =>
+					o.buyers.splice(0),
+				'no-verified-purchase',
+			],
+			[
+				'the recorded purchase is no longer the proof',
+				(_: ReturnType<typeof harness>, o: { purchaseIdFor?: string }) => {
+					o.purchaseIdFor = 'purchase-later'
+				},
+				'consent-evidence-changed',
+			],
+			[
+				'the contact unsubscribed',
+				(_: ReturnType<typeof harness>, o: { events: Record<string, string[]> }) => {
+					o.events['plain-buyer'] = ['contact.unsubscribed']
+				},
+				'unsubscribed',
+			],
+		] as const)(
+			'resume re-checks standing and the bound purchase: stops when %s',
+			async (_, change, reason) => {
+				const options = {
+					contacts: [buyer()],
+					buyers: ['plain-buyer'],
+					events: {} as Record<string, string[]>,
+				} as Parameters<typeof harness>[0] & {
+					buyers: string[]
+					events: Record<string, string[]>
+				}
+				const h = harness(options)
+				await h.run({ ids: ['plain-buyer'], consent: 'purchase', allowWrite: true })
+				;(change as (h: unknown, o: unknown) => void)(h, options)
+				const stop = await h.stopped(
+					h.run({ ids: ['plain-buyer'], consent: 'purchase', allowWrite: true }),
+				)
+				expect(stop.kind).toBe('guard')
+				expect(stop.receipt.counts).toEqual({ [`refused:${reason}`]: 1 })
+				expect(h.requestSync).toHaveBeenCalledTimes(1)
+				expect(h.inserts).toHaveLength(1)
+			},
+		)
+
+		it('does not sync when the address changes between the write and its read-back', async () => {
+			const h = harness({
+				contacts: [buyer()],
+				buyers: ['plain-buyer'],
+				afterInsert: (contacts) =>
+					contacts.set('plain-buyer', {
+						...buyer(),
+						email: 'someone-else@example.test',
+					}),
+			})
+			const stop = await h.stopped(
+				h.run({ ids: ['plain-buyer'], consent: 'purchase', allowWrite: true }),
+			)
 			expect(stop.kind).toBe('readback')
+			expect(stop.reason).toBe('consent-identity-changed')
+			expect(h.requestSync).not.toHaveBeenCalled()
+		})
+
+		it('refuses with a structured reason when the consent table is not deployed', async () => {
+			const h = harness({
+				contacts: [buyer()],
+				buyers: ['plain-buyer'],
+				schemaMissing: true,
+			})
+			const stop = await h.stopped(
+				h.run({ ids: ['plain-buyer'], consent: 'purchase', allowWrite: true }),
+			)
+			expect(stop.kind).toBe('guard')
+			expect(stop.reason).toBe('consent-schema-missing')
+			expect(h.inserts).toEqual([])
 			expect(h.requestSync).not.toHaveBeenCalled()
 		})
 
@@ -381,15 +503,19 @@ describe('contact state init from an id file', () => {
 						productId: 'p',
 						purchaseId: 'x',
 						purchasedAt: now,
-						userId: 'u',
-						email: 'e@example.test',
+						userId: 'user-plain-buyer',
+						email: 'plain-buyer@example.test',
 					}),
 					insertStateWithConsentIfAbsent: async (state, consent) => {
 						h.states.set(state.contactId, state)
 						h.consents.set(state.contactId, consent)
 						return { inserted: true }
 					},
-					findConsent: async (id) => h.consents.get(id),
+					schemaReady: async () => true,
+					readPair: async (id) => ({
+						state: h.states.get(id),
+						consent: h.consents.get(id),
+					}),
 					receiverProved: true,
 				},
 				requestSync: h.requestSync,

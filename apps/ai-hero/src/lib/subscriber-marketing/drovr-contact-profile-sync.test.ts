@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { DROVR_CONTACT_PROFILE_SYNC_EVENT } from '@/inngest/events/drovr'
 
+import { PURCHASE_CONSENT_RECEIVER_PROVED } from './contact-consent'
 import {
 	buildContactProfileEvents,
 	hasUnrevokedBuyerFact,
@@ -503,10 +504,12 @@ describe('contact profile sync: one contact snapshot', () => {
 			state?: ContactState
 			unsubscribed?: number
 			coupon?: SideEffectIntent
+			contact?: ContactRecord
 		} = {},
 	): DrovrPersonalizeRepository {
+		const current = overrides.contact ?? contact
 		return {
-			findContactById: (id) => (id === contact.id ? contact : undefined),
+			findContactById: (id) => (id === current.id ? current : undefined),
 			findCurrentContactState: () => overrides.state ?? state,
 			findContactEventsByType: (_, type) =>
 				type === 'contact.unsubscribed'
@@ -591,8 +594,10 @@ describe('contact profile sync: one contact snapshot', () => {
 
 	describe('purchase consent basis on the profile (ruling 3n3ql6tzzof5s)', () => {
 		const PURCHASE = 'stale-state-init:3n3ql6tzzof5s:purchase'
-		const purchaseState = () =>
+		const buyer = { ...contact, userId: 'user-1' }
+		const purchaseState = (changed: Partial<ContactRecord> = {}) =>
 			repository({
+				contact: { ...buyer, ...changed },
 				state: {
 					...state,
 					lifecycle: 'customer',
@@ -615,7 +620,11 @@ describe('contact profile sync: one contact snapshot', () => {
 		const readWith = (
 			repo: DrovrPersonalizeRepository,
 			extra: {
-				readPurchaseConsent?: (id: string) => Promise<typeof record | undefined>
+				readPurchaseConsent?: (
+					id: string,
+				) => Promise<
+					typeof record | undefined | { refusal: 'consent-schema-missing' }
+				>
 				purchaseConsentReceiverProved?: boolean
 			},
 		) =>
@@ -670,6 +679,41 @@ describe('contact profile sync: one contact snapshot', () => {
 			})
 			expect(snapshot?.profile.holds).toEqual(['consent-record-missing'])
 			expect(snapshot?.profile.consent).toBeUndefined()
+		})
+
+		it.each([
+			['the contact now has another address', { email: 'bob@example.test' }],
+			['the contact is now linked to another user', { userId: 'user-2' }],
+			['the contact lost its user link', { userId: null }],
+		] as const)(
+			'never attaches or releases the basis when %s',
+			async (_, changed) => {
+				const snapshot = await readWith(purchaseState(changed), {
+					readPurchaseConsent: async () => record,
+					purchaseConsentReceiverProved: true,
+				})
+				expect(snapshot?.profile.holds).toEqual(['consent-identity-changed'])
+				expect(snapshot?.profile.consent).toBeUndefined()
+			},
+		)
+
+		it('holds with a structured reason when the consent table is not deployed', async () => {
+			const snapshot = await readWith(purchaseState(), {
+				readPurchaseConsent: async () => ({
+					refusal: 'consent-schema-missing' as const,
+				}),
+				purchaseConsentReceiverProved: true,
+			})
+			expect(snapshot?.profile.holds).toEqual(['consent-schema-missing'])
+			expect(snapshot?.profile.consent).toBeUndefined()
+		})
+
+		it('production wiring keeps the hold: release is a reviewed constant, off', async () => {
+			const snapshot = await readWith(purchaseState(), {
+				readPurchaseConsent: async () => record,
+				purchaseConsentReceiverProved: PURCHASE_CONSENT_RECEIVER_PROVED,
+			})
+			expect(snapshot?.profile.holds).toEqual(['purchase-consent-unproved'])
 		})
 
 		it('never reads consent, or changes the profile, for any other state', async () => {

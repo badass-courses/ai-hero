@@ -9,7 +9,10 @@ import { isMysqlDuplicateEntryError } from '@/lib/mysql-primary-key-retry'
 import { eq, inArray } from 'drizzle-orm'
 
 import {
+	CONSENT_SCHEMA_MISSING,
+	isMissingTableError,
 	selectPurchaseEvidence,
+	type ConsentSchemaMissing,
 	type ContactPurchaseConsent,
 	type PurchaseEvidence,
 	type PurchaseEvidenceRefusal,
@@ -88,6 +91,31 @@ export async function findPurchaseEvidence(
 	})
 }
 
+/** A rejected read or write on an absent consent table becomes a refusal. */
+async function orSchemaMissing<T>(
+	run: () => Promise<T>,
+): Promise<T | ConsentSchemaMissing> {
+	try {
+		return await run()
+	} catch (cause) {
+		if (isMissingTableError(cause)) return CONSENT_SCHEMA_MISSING
+		throw cause
+	}
+}
+
+/** Is AI_ContactConsent deployed here? Reads one id at most. */
+export async function consentSchemaReady(
+	database: AiHeroDatabase,
+): Promise<true | ConsentSchemaMissing> {
+	return orSchemaMissing(async () => {
+		await database
+			.select({ id: contactConsent.id })
+			.from(contactConsent)
+			.limit(1)
+		return true as const
+	})
+}
+
 /**
  * One transaction: the ContactState and its consent row, both insert-if-
  * absent on their contactId unique keys. If either exists, both roll back
@@ -97,7 +125,7 @@ export async function insertStateWithPurchaseConsentIfAbsent(
 	database: AiHeroDatabase,
 	state: ContactState,
 	consent: ContactPurchaseConsent,
-): Promise<{ inserted: boolean }> {
+): Promise<{ inserted: boolean } | ConsentSchemaMissing> {
 	try {
 		await database.transaction(async (tx: AiHeroDatabase) => {
 			await tx.insert(contactState).values({
@@ -115,32 +143,76 @@ export async function insertStateWithPurchaseConsentIfAbsent(
 		return { inserted: true }
 	} catch (cause) {
 		if (isMysqlDuplicateEntryError(cause)) return { inserted: false }
+		if (isMissingTableError(cause)) return CONSENT_SCHEMA_MISSING
 		throw cause
 	}
 }
 
+type ConsentRow = typeof contactConsent.$inferSelect
+
+const toConsent = (row: ConsentRow): ContactPurchaseConsent | undefined =>
+	row.basis !== 'purchase'
+		? undefined
+		: {
+				id: row.id,
+				contactId: row.contactId,
+				basis: 'purchase',
+				source: row.source as ContactPurchaseConsent['source'],
+				productId: row.productId,
+				purchaseId: row.purchaseId,
+				...(row.bulkPurchaseId ? { bulkPurchaseId: row.bulkPurchaseId } : {}),
+				purchasedAt: iso(row.purchasedAt),
+				userId: row.userId,
+				email: row.email,
+				stateEventId: row.stateEventId,
+				recordedAt: iso(row.recordedAt),
+			}
+
 export async function findContactConsent(
 	database: AiHeroDatabase,
 	contactId: string,
-): Promise<ContactPurchaseConsent | undefined> {
-	const [row] = await database
-		.select()
-		.from(contactConsent)
-		.where(eq(contactConsent.contactId, contactId))
-		.limit(1)
-	if (!row || row.basis !== 'purchase') return undefined
-	return {
-		id: row.id,
-		contactId: row.contactId,
-		basis: 'purchase',
-		source: row.source,
-		productId: row.productId,
-		purchaseId: row.purchaseId,
-		...(row.bulkPurchaseId ? { bulkPurchaseId: row.bulkPurchaseId } : {}),
-		purchasedAt: iso(row.purchasedAt),
-		userId: row.userId,
-		email: row.email,
-		stateEventId: row.stateEventId,
-		recordedAt: iso(row.recordedAt),
-	}
+): Promise<ContactPurchaseConsent | undefined | ConsentSchemaMissing> {
+	return orSchemaMissing(async () => {
+		const [row] = await database
+			.select()
+			.from(contactConsent)
+			.where(eq(contactConsent.contactId, contactId))
+			.limit(1)
+		return row ? toConsent(row) : undefined
+	})
+}
+
+/**
+ * The state and its consent row in one statement, so the pair checked
+ * before a sync is one consistent read, never two reads a writer can
+ * land between.
+ */
+export async function readStateAndConsent(
+	database: AiHeroDatabase,
+	contactId: string,
+): Promise<
+	| {
+			state?: { id: string; lastEventId: string | null }
+			consent?: ContactPurchaseConsent
+	  }
+	| ConsentSchemaMissing
+> {
+	return orSchemaMissing(async () => {
+		const [row] = await database
+			.select({
+				stateId: contactState.id,
+				lastEventId: contactState.lastEventId,
+				consent: contactConsent,
+			})
+			.from(contactState)
+			.leftJoin(contactConsent, eq(contactConsent.contactId, contactState.contactId))
+			.where(eq(contactState.contactId, contactId))
+			.limit(1)
+		if (!row) return {}
+		const consent = row.consent ? toConsent(row.consent) : undefined
+		return {
+			state: { id: row.stateId, lastEventId: row.lastEventId },
+			...(consent ? { consent } : {}),
+		}
+	})
 }

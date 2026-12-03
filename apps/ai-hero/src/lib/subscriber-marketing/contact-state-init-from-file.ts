@@ -2,10 +2,13 @@ import type { ContactKitIdentity } from './drovr-contact-profile-sync'
 import type { DrovrPersonalizeRepository } from './drovr-personalize'
 import { readContactSendStanding } from './drovr-personalize'
 import type { DrovrContactProfileSyncRequested } from '@/inngest/events/drovr'
-import type {
-	ContactPurchaseConsent,
-	PurchaseEvidence,
-	PurchaseEvidenceRefusal,
+import {
+	consentStillBound,
+	isConsentSchemaMissing,
+	type ConsentSchemaMissing,
+	type ContactPurchaseConsent,
+	type PurchaseEvidence,
+	type PurchaseEvidenceRefusal,
 } from './contact-consent'
 import { CONTACT_STATE_SCHEMA_VERSION, type ContactState } from './types'
 
@@ -21,9 +24,10 @@ import { CONTACT_STATE_SCHEMA_VERSION, type ContactState } from './types'
  * - `purchase` (ruling 3n3ql6tzzof5s): only a verified purchase or seat
  *   claim bound to the contact's user and address. The state and a consent
  *   row (basis `purchase`, product, purchase id, original time) are written
- *   in one transaction, insert-if-absent; the profile push carries the
- *   basis. Writing needs the proved drovr receiver: until then the purchase
- *   basis never releases a hold.
+ *   in one transaction, insert-if-absent, then read back as one pair; the
+ *   profile push carries the basis. Writing needs the proved drovr receiver
+ *   (a reviewed code constant) and the deployed consent table: until then
+ *   the purchase basis never releases a hold.
  *
  * Dry run unless `allowWrite`. A write must name the reviewed plan: the
  * input file's sha256 and the exact planned count. Before any mutation a
@@ -58,13 +62,22 @@ export type PurchaseConsentStore = {
 	evidenceFor(
 		contactId: string,
 	): Promise<PurchaseEvidence | { refusal: PurchaseEvidenceRefusal }>
+	/** Is the consent table deployed? */
+	schemaReady(): Promise<true | ConsentSchemaMissing>
 	/** One transaction: the state and its consent row, both insert-if-absent. */
 	insertStateWithConsentIfAbsent(
 		state: ContactState,
 		consent: ContactPurchaseConsent,
-	): Promise<{ inserted: boolean }>
-	findConsent(contactId: string): Promise<ContactPurchaseConsent | undefined>
-	/** drovr persists and reads back the purchase basis (a named proof). */
+	): Promise<{ inserted: boolean } | ConsentSchemaMissing>
+	/** The state and its consent row as one consistent read. */
+	readPair(contactId: string): Promise<
+		| {
+				state?: { id: string; lastEventId: string | null }
+				consent?: ContactPurchaseConsent
+		  }
+		| ConsentSchemaMissing
+	>
+	/** drovr persists and reads back the purchase basis (reviewed code constant). */
 	receiverProved: boolean
 }
 
@@ -127,6 +140,8 @@ export class StateInitStopped extends Error {
 		readonly kind: 'guard' | 'drift' | 'readback' | 'sync',
 		message: string,
 		readonly receipt: Receipt,
+		/** A machine-readable cause, e.g. `consent-schema-missing`. */
+		readonly reason?: string,
 	) {
 		super(message)
 	}
@@ -172,15 +187,19 @@ export async function initContactStatesFromIds(args: {
 		const contact = await args.repository.findContactById(contactId)
 		if (!contact) return refused('contact-missing')
 		const existing = await args.repository.findCurrentContactState(contactId)
-		if (existing) {
+		// Our own earlier write is re-checked like a new one (standing, then
+		// consent); only one that still holds is resumed.
+		const ours = existing?.lastEventId === lastEventId
+		if (existing && !ours) {
 			const reason =
-				existing.lastEventId === lastEventId
-					? OWN_EARLIER_WRITE
-					: existing.lifecycle === 'human-review'
-						? 'human-review'
-						: 'contact-state-exists'
+				existing.lifecycle === 'human-review'
+					? 'human-review'
+					: 'contact-state-exists'
 			return { decision: { status: 'skipped', contactId, reason } }
 		}
+		const ready: StateInitDecision = ours
+			? { status: 'skipped', contactId, reason: OWN_EARLIER_WRITE }
+			: { status: 'planned', contactId }
 		if (contact.lifecycle === 'human-review') return refused('human-review')
 		const kit = await args.kitIdentityFor(contactId)
 		const standing = await readContactSendStanding({
@@ -194,12 +213,24 @@ export async function initContactStatesFromIds(args: {
 		if (!standing || refusal) return refused(refusal ?? 'contact-missing')
 		if (!purchaseMode) {
 			if (!kit.kitSubscriberId) return refused('no-kit-consent')
-			return { decision: { status: 'planned', contactId } }
+			return { decision: ready }
 		}
 		if (!args.purchase) return refused('purchase-store-missing')
 		const evidence = await args.purchase.evidenceFor(contactId)
 		if ('refusal' in evidence) return refused(evidence.refusal)
-		return { decision: { status: 'planned', contactId }, evidence }
+		if (ours) {
+			// Resume: the recorded purchase must still be the valid, bound proof.
+			const pair = await args.purchase.readPair(contactId)
+			if (isConsentSchemaMissing(pair)) return refused(pair.refusal)
+			const recorded = pair.consent
+			if (!recorded || recorded.stateEventId !== lastEventId)
+				return refused('consent-record-missing')
+			if (!consentStillBound(recorded, contact))
+				return refused('consent-identity-changed')
+			if (recorded.purchaseId !== evidence.purchaseId)
+				return refused('consent-evidence-changed')
+		}
+		return { decision: ready, evidence }
 	}
 
 	const tally = (decisions: StateInitDecision[]) => {
@@ -240,6 +271,16 @@ export async function initContactStatesFromIds(args: {
 		guard(
 			'purchase mode writes only after the drovr receiver persists and reads back the purchase basis',
 		)
+	if (purchaseMode) {
+		const schema = await args.purchase!.schemaReady()
+		if (schema !== true)
+			throw new StateInitStopped(
+				'guard',
+				'the AI_ContactConsent table is not deployed; apply its DR first',
+				{ counts: tally(plan), decisions: plan },
+				schema.refusal,
+			)
+	}
 	if (expected.inputSha256.toLowerCase() !== args.inputSha256.toLowerCase())
 		guard('the input file is not the reviewed file (sha256 differs)')
 	const off = plan.filter(
@@ -259,15 +300,17 @@ export async function initContactStatesFromIds(args: {
 	// Pass 2: write, re-deciding each contact at write time.
 	const done: StateInitDecision[] = []
 	const stop = (
-		kind: 'drift' | 'readback' | 'sync',
+		kind: 'guard' | 'drift' | 'readback' | 'sync',
 		decision: StateInitDecision,
 		message: string,
 	): never => {
 		done.push(decision)
-		throw new StateInitStopped(kind, message, {
-			counts: tally(done),
-			decisions: done,
-		})
+		throw new StateInitStopped(
+			kind,
+			message,
+			{ counts: tally(done), decisions: done },
+			'reason' in decision ? decision.reason : undefined,
+		)
 	}
 	const sync = async (contactId: string) => {
 		const answer = await args.requestSync(
@@ -281,33 +324,45 @@ export async function initContactStatesFromIds(args: {
 				`profile sync was ${answer} for a written state; rerun to resync`,
 			)
 	}
-	/** Both rows are ours and match, or the contact is not synced. */
+	/** Both rows are ours and match, read as one pair, or the contact is not synced. */
 	const readBack = async (
 		contactId: string,
-		expect?: { stateId: string; purchaseId: string },
+		expect?: { stateId: string; purchaseId?: string },
 	) => {
-		const state = await args.repository.findCurrentContactState(contactId)
-		const stateOk =
-			state?.lastEventId === lastEventId &&
-			(!expect || state.id === expect.stateId)
-		const consent = purchaseMode
-			? await args.purchase!.findConsent(contactId)
-			: undefined
-		const consentOk =
-			!purchaseMode ||
-			(consent?.stateEventId === lastEventId &&
-				consent.basis === 'purchase' &&
-				(!expect || consent.purchaseId === expect.purchaseId))
-		if (!stateOk || !consentOk)
+		const fail = (reason: string): never =>
 			stop(
 				'readback',
-				{
-					status: 'refused',
-					contactId,
-					reason: !stateOk ? 'readback-state-mismatch' : 'consent-record-missing',
-				},
+				{ status: 'refused', contactId, reason },
 				'the written rows did not read back as written; nothing synced for this contact',
 			)
+		if (!purchaseMode) {
+			const state = await args.repository.findCurrentContactState(contactId)
+			if (
+				state?.lastEventId !== lastEventId ||
+				(expect && state.id !== expect.stateId)
+			)
+				fail('readback-state-mismatch')
+			return
+		}
+		const pair = await args.purchase!.readPair(contactId)
+		if (isConsentSchemaMissing(pair)) return fail(pair.refusal)
+		if (
+			pair.state?.lastEventId !== lastEventId ||
+			(expect && pair.state.id !== expect.stateId)
+		)
+			fail('readback-state-mismatch')
+		const consent = pair.consent
+		if (
+			!consent ||
+			consent.stateEventId !== lastEventId ||
+			consent.basis !== 'purchase' ||
+			(expect?.purchaseId !== undefined &&
+				consent.purchaseId !== expect.purchaseId)
+		)
+			return fail('consent-record-missing')
+		const contact = await args.repository.findContactById(contactId)
+		if (!contact || !consentStillBound(consent, contact))
+			fail('consent-identity-changed')
 	}
 
 	for (const contactId of contactIds) {
@@ -345,11 +400,17 @@ export async function initContactStatesFromIds(args: {
 				stateEventId: lastEventId,
 				recordedAt: args.now,
 			}
-			const { inserted } = await args.purchase!.insertStateWithConsentIfAbsent(
+			const written = await args.purchase!.insertStateWithConsentIfAbsent(
 				state,
 				consent,
 			)
-			if (!inserted) lost()
+			if (isConsentSchemaMissing(written))
+				stop(
+					'guard',
+					{ status: 'refused', contactId, reason: written.refusal },
+					'the AI_ContactConsent table is not deployed; apply its DR first',
+				)
+			else if (!written.inserted) lost()
 			await readBack(contactId, {
 				stateId: state.id,
 				purchaseId: consent.purchaseId,
@@ -357,7 +418,7 @@ export async function initContactStatesFromIds(args: {
 		} else {
 			const winner = await args.repository.insertContactStateIfAbsent(state)
 			if (winner.id !== state.id || winner.lastEventId !== lastEventId) lost()
-			await readBack(contactId, { stateId: state.id, purchaseId: '' })
+			await readBack(contactId, { stateId: state.id })
 		}
 		await sync(contactId)
 		done.push({ status: 'created', contactId })
