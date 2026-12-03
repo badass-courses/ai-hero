@@ -272,6 +272,13 @@ describe('analytics API agent contract', () => {
 				request('?surface=learning/progress&productId=product-s00zs'),
 			)
 			expect(response.status).toBe(401)
+			const body = await response.json()
+			expect(body.error.code).toBe('AUTH_REQUIRED')
+			expect(body.fix).toContain('/admin/analytics')
+			expect(body.fix).toContain('Copy agent prompt')
+			expect(
+				body.next_actions.map((action: { command: string }) => action.command),
+			).toEqual(['GET /login', 'GET /admin/analytics'])
 			expect(mocks.query).not.toHaveBeenCalled()
 		},
 	)

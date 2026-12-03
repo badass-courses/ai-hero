@@ -279,16 +279,16 @@ export const GET = withSkill(async (request: NextRequest) => {
 					message: 'Unauthorized',
 					code: 'AUTH_REQUIRED',
 				},
-				fix: 'Authenticate with an admin device token or an admin session cookie.',
+				fix: 'Sign in with an account that has analytics access, open /admin/analytics, and choose Copy agent prompt to get a fresh read-only token.',
 				next_actions: [
 					{
-						command: 'GET /api/coursebuilder/devices',
-						description:
-							'Start device verification flow to obtain a Bearer token',
+						command: 'GET /login',
+						description: 'Sign in with an account that has analytics access',
 					},
 					{
-						command: 'GET /login',
-						description: 'Log in as an admin to use session-based auth',
+						command: 'GET /admin/analytics',
+						description:
+							'In your signed-in browser, choose Copy agent prompt. Retry with the new Bearer token.',
 					},
 				],
 			},
