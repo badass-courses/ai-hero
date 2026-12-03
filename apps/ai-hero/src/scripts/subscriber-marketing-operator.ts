@@ -16,7 +16,17 @@ import {
 	stateTransition,
 	valuePathCertificateShare,
 } from '@/db/schema'
-import { requestContactProfileSync } from '@/lib/subscriber-marketing/drovr-contact-profile-sync'
+import {
+	hasUnrevokedBuyerFact,
+	parseDrovrProfileSyncConfig,
+	requestContactProfileSync,
+} from '@/lib/subscriber-marketing/drovr-contact-profile-sync'
+import { findContactKitIdentity } from '@/lib/subscriber-marketing/contact-kit-identity-drizzle'
+import {
+	initContactStatesFromIds,
+	STATE_INIT_CONSENTS,
+	type StateInitConsent,
+} from '@/lib/subscriber-marketing/contact-state-init-from-file'
 import { captureFrontQuickQuestionCsv } from '@/lib/subscriber-marketing/capture-front-quick-question-csv'
 import { captureFrontQuickQuestion } from '@/lib/subscriber-marketing/capture-quick-question'
 import {
@@ -813,6 +823,26 @@ if (command === 'lookup') {
 		createdById:
 			readFlag(args, '--created-by-id') ??
 			'7febadb0-d116-4bb5-8495-1ef3f5e5c91b',
+	})
+	console.log(JSON.stringify(result, null, 2))
+} else if (command === 'contact-state-init-from-file') {
+	// Dry run by default; only --allow-write writes.
+	const allowWrite = args.includes('--allow-write')
+	const idsPath = readFlag(args, '--ids')
+	const consent = readFlag(args, '--consent')
+	const ruling = readFlag(args, '--ruling')
+	if (
+		!idsPath ||
+		!ruling ||
+		!STATE_INIT_CONSENTS.includes(consent as StateInitConsent)
+	)
+		printUsageAndExit()
+	const result = await buildContactStateInitFromFile({
+		idsPath,
+		consent: consent as StateInitConsent,
+		ruling,
+		allowWrite,
+		decisionsOut: readFlag(args, '--decisions-out'),
 	})
 	console.log(JSON.stringify(result, null, 2))
 } else if (command === 'value-path-contact-state-init') {
@@ -1691,6 +1721,64 @@ async function buildValuePathGateDStatus() {
 		grouped,
 		eventTypes,
 		byContact,
+	}
+}
+
+/** Counts only on stdout; per-contact decisions go to a 0600 file if asked. */
+async function buildContactStateInitFromFile(args: {
+	idsPath: string
+	consent: StateInitConsent
+	ruling: string
+	allowWrite: boolean
+	decisionsOut?: string
+}) {
+	const { db } = await import('@/db')
+	const repository = await createCaptureRepository()
+	const contactIds = (await readFile(resolve(args.idsPath), 'utf8'))
+		.split('\n')
+		.map((line) => line.split('\t')[0]!.trim())
+		.filter(Boolean)
+	const result = await initContactStatesFromIds({
+		repository,
+		contactIds,
+		consent: args.consent,
+		ruling: args.ruling,
+		allowWrite: args.allowWrite,
+		now: new Date().toISOString(),
+		syncEnabled: parseDrovrProfileSyncConfig(process.env).enabled,
+		kitIdentityFor: (contactId) => findContactKitIdentity(db, contactId),
+		hasBuyerFact: async (contactId) =>
+			hasUnrevokedBuyerFact(
+				(
+					await Promise.all(
+						[
+							'purchase.recorded',
+							'entitlement.granted',
+							'entitlement.revoked',
+						].map((type) =>
+							repository.findContactEventsByType(contactId, type),
+						),
+					)
+				).flat(),
+			),
+		requestSync: (request, options) =>
+			requestContactProfileSync(request, options),
+	})
+	if (args.decisionsOut) {
+		await writeFile(
+			resolve(args.decisionsOut),
+			JSON.stringify(result.decisions, null, 2),
+			{ mode: 0o600 },
+		)
+	}
+	return {
+		mode: result.mode,
+		consent: result.consent,
+		ruling: args.ruling,
+		input: contactIds.length,
+		counts: result.counts,
+		kitWrites: false,
+		sequenceEnrollments: false,
 	}
 }
 
@@ -3180,6 +3268,7 @@ function printUsageAndExit(): never {
   pnpm --filter ai-hero subscriber-marketing:operator lookup --user-id user_123
   pnpm --filter ai-hero subscriber-marketing:operator lookup --provider kit --external-id sub_123
   pnpm --filter ai-hero subscriber-marketing:operator replay-preview --contact-id contact_123 [--event-id event_123]
+  pnpm --filter ai-hero subscriber-marketing:operator contact-state-init-from-file --ids /path/ids.txt --consent kit-only|purchase --ruling <id> [--allow-write] [--decisions-out /path/out.json]
   pnpm --filter ai-hero subscriber-marketing:operator signup-gap-preview --form-id 9376133 --from 2026-07-14T22:00:00-07:00 --to 2026-07-15T08:00:00-07:00
   pnpm --filter ai-hero subscriber-marketing:operator signup-gap-replay --form-id 9376133 --from 2026-07-14T22:00:00-07:00 --to 2026-07-15T08:00:00-07:00 --allow-write [--source signup-gap-replay]
   pnpm --filter ai-hero subscriber-marketing:operator seen-content-preview --contact-id contact_123 [--limit 100]

@@ -589,6 +589,24 @@ describe('contact profile sync: one contact snapshot', () => {
 		expect(unsubscribed?.links).toEqual([])
 	})
 
+	it('marks a contact with no ContactState as never classified, but not a stale one', async () => {
+		const stateless: DrovrPersonalizeRepository = {
+			...repository(),
+			findCurrentContactState: () => undefined,
+		}
+		const missing = await read(stateless)
+		expect(missing?.profile.holds).toEqual(['stale-state'])
+		expect(missing?.noMarketingState).toBe(true)
+		const stale = await read(
+			repository({
+				state: { ...state, lifecycle: 'stale' } as ContactState,
+			}),
+		)
+		expect(stale?.profile.holds).toEqual(['stale-state'])
+		expect(stale?.noMarketingState).toBeUndefined()
+		expect((await read(repository()))?.noMarketingState).toBeUndefined()
+	})
+
 	it('carries the issued evergreen offer with the fields live personalize answers', async () => {
 		const coupon = {
 			id: 'intent-coupon',
