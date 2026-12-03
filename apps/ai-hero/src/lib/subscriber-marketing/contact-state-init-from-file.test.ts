@@ -2,13 +2,18 @@ import { describe, expect, it, vi } from 'vitest'
 
 import {
 	initContactStatesFromIds,
-	StateInitSyncError,
+	StateInitStopped,
 	stateInitEventId,
 	type StateInitRepository,
 } from './contact-state-init-from-file'
 import type { ContactEventRecord, ContactRecord, ContactState } from './types'
 
 const now = '2026-12-03T20:30:00.000Z'
+const RULING = '3n3qidvgjksdl'
+const OURS = `stale-state-init:${RULING}:kit-only`
+const SHA = 'a'.repeat(64)
+const OTHER_SHA = 'b'.repeat(64)
+
 const contact = (id: string, extra: Partial<ContactRecord> = {}) =>
 	({
 		id,
@@ -30,6 +35,10 @@ function harness(
 		buyers?: string[]
 		sync?: 'requested' | 'off' | 'failed'
 		syncEnabled?: boolean
+		/** Kit identity read count at which this contact gains a conflict. */
+		conflictOnRead?: Record<string, number>
+		/** Another writer lands a state for this contact just before our insert. */
+		raceFor?: string
 	} = {},
 ) {
 	const contacts = new Map(
@@ -41,7 +50,9 @@ function harness(
 			{ id: `state-${id}`, contactId: id, reviewSignals: [], ...s } as ContactState,
 		]),
 	)
-	const upserts: ContactState[] = []
+	const inserts: ContactState[] = []
+	const kitReads = new Map<string, number>()
+	let ids = 0
 	const repository: StateInitRepository = {
 		findContactById: (id) => contacts.get(id),
 		findCurrentContactState: (id) => states.get(id),
@@ -54,45 +65,80 @@ function harness(
 				),
 		findValuePathEmailSideEffectIntentsByContact: () => [],
 		findSideEffectIntentByIdempotencyKey: () => undefined,
-		upsertContactState: (state) => {
-			upserts.push(state)
+		insertContactStateIfAbsent: (state) => {
+			if (overrides.raceFor === state.contactId && !states.has(state.contactId))
+				states.set(state.contactId, {
+					...state,
+					id: 'their-state',
+					lifecycle: 'classified',
+					lastEventId: 'their-event',
+				})
+			const existing = states.get(state.contactId)
+			if (existing) return existing
+			inserts.push(state)
 			states.set(state.contactId, state)
 			return state
 		},
-		newId: (kind) => `${kind}-${upserts.length + 1}`,
+		newId: (kind) => `${kind}-${++ids}`,
 	}
 	const requestSync = vi.fn(async () => overrides.sync ?? 'requested')
 	const run = (args: {
 		ids: string[]
-		consent: 'kit-only' | 'purchase'
+		consent?: 'kit-only' | 'purchase'
 		allowWrite?: boolean
+		expect?: { planned: number; inputSha256: string } | null
+		inputSha256?: string
 	}) =>
 		initContactStatesFromIds({
 			repository,
 			contactIds: args.ids,
-			consent: args.consent,
-			ruling: '3n3qidvgjksdl',
+			consent: args.consent ?? 'kit-only',
+			ruling: RULING,
 			allowWrite: args.allowWrite ?? false,
+			expect:
+				args.expect === null
+					? undefined
+					: (args.expect ?? { planned: new Set(args.ids).size, inputSha256: SHA }),
+			inputSha256: args.inputSha256 ?? SHA,
 			now,
 			syncEnabled: overrides.syncEnabled ?? true,
-			kitIdentityFor: async (id) =>
-				overrides.kit?.[id] ??
-				(id.startsWith('kit')
-					? { kitSubscriberId: `sub-${id}`, identityConflict: false }
-					: { identityConflict: false }),
+			kitIdentityFor: async (id) => {
+				const read = (kitReads.get(id) ?? 0) + 1
+				kitReads.set(id, read)
+				if (read >= (overrides.conflictOnRead?.[id] ?? Infinity))
+					return { kitSubscriberId: `sub-${id}`, identityConflict: true }
+				return (
+					overrides.kit?.[id] ??
+					(id.startsWith('kit')
+						? { kitSubscriberId: `sub-${id}`, identityConflict: false }
+						: { identityConflict: false })
+				)
+			},
 			hasBuyerFact: async (id) => (overrides.buyers ?? []).includes(id),
 			requestSync,
 		})
-	return { run, upserts, requestSync }
+	const stopped = async (promise: Promise<unknown>) => {
+		const error = await promise.then(
+			() => undefined,
+			(e: unknown) => e,
+		)
+		expect(error).toBeInstanceOf(StateInitStopped)
+		return error as StateInitStopped
+	}
+	return { run, inserts, states, requestSync, stopped }
 }
 
 describe('contact state init from an id file', () => {
 	it('is a dry run by default: plans, writes nothing, asks for no sync', async () => {
 		const h = harness()
 		await expect(
-			h.run({ ids: ['kit-buyer'], consent: 'kit-only' }),
-		).resolves.toMatchObject({ mode: 'dry-run', counts: { planned: 1 } })
-		expect(h.upserts).toEqual([])
+			h.run({ ids: ['kit-buyer'], expect: null }),
+		).resolves.toMatchObject({
+			mode: 'dry-run',
+			inputSha256: SHA,
+			counts: { planned: 1 },
+		})
+		expect(h.inserts).toEqual([])
 		expect(h.requestSync).not.toHaveBeenCalled()
 	})
 
@@ -100,12 +146,11 @@ describe('contact state init from an id file', () => {
 		const h = harness()
 		const result = await h.run({
 			ids: ['kit-buyer', 'kit-buyer'],
-			consent: 'kit-only',
 			allowWrite: true,
 		})
 		expect(result.counts).toEqual({ created: 1 })
-		expect(h.upserts).toHaveLength(1)
-		const [state] = h.upserts
+		expect(h.inserts).toHaveLength(1)
+		const [state] = h.inserts
 		expect(state).toMatchObject({
 			contactId: 'kit-buyer',
 			lifecycle: 'customer',
@@ -113,13 +158,13 @@ describe('contact state init from an id file', () => {
 			humanReview: false,
 			reviewSignals: [],
 			optInAttribution: null,
-			lastEventId: 'stale-state-init:3n3qidvgjksdl:kit-only',
+			lastEventId: OURS,
 		})
 		expect(state!.rationale.join(' ')).toContain('Kit-consented buyer')
 		expect(state!.rationale.join(' ')).not.toMatch(/Gate D|Value Path/i)
 		expect(h.requestSync).toHaveBeenCalledWith(
 			{ contactId: 'kit-buyer', reason: 'state-initialized' },
-			{ eventId: 'stale-state-init:3n3qidvgjksdl:kit-only:kit-buyer' },
+			{ eventId: `${OURS}:kit-buyer` },
 		)
 	})
 
@@ -127,7 +172,7 @@ describe('contact state init from an id file', () => {
 		const contacts = [contact('plain-buyer')]
 		const kitOnly = harness({ contacts, buyers: ['plain-buyer'] })
 		await expect(
-			kitOnly.run({ ids: ['plain-buyer'], consent: 'kit-only' }),
+			kitOnly.run({ ids: ['plain-buyer'], expect: null }),
 		).resolves.toMatchObject({ counts: { 'refused:no-kit-consent': 1 } })
 
 		const purchase = harness({ contacts, buyers: ['plain-buyer'] })
@@ -136,10 +181,10 @@ describe('contact state init from an id file', () => {
 			consent: 'purchase',
 			allowWrite: true,
 		})
-		expect(purchase.upserts[0]).toMatchObject({
-			lastEventId: stateInitEventId('3n3qidvgjksdl', 'purchase'),
+		expect(purchase.inserts[0]).toMatchObject({
+			lastEventId: stateInitEventId(RULING, 'purchase'),
 		})
-		expect(purchase.upserts[0]!.rationale.join(' ')).toContain(
+		expect(purchase.inserts[0]!.rationale.join(' ')).toContain(
 			'consent reason purchase',
 		)
 	})
@@ -147,11 +192,11 @@ describe('contact state init from an id file', () => {
 	it('purchase refuses a contact without a buyer fact', async () => {
 		const h = harness({ contacts: [contact('kit-reader')] })
 		await expect(
-			h.run({ ids: ['kit-reader'], consent: 'purchase' }),
+			h.run({ ids: ['kit-reader'], consent: 'purchase', expect: null }),
 		).resolves.toMatchObject({ counts: { 'refused:no-buyer-fact': 1 } })
 	})
 
-	it('leaves stops, conflicts, human review and existing state untouched', async () => {
+	it('dry-runs stops, conflicts, human review and existing state as refused or skipped', async () => {
 		const h = harness({
 			contacts: [
 				contact('kit-unsub'),
@@ -183,8 +228,7 @@ describe('contact state init from an id file', () => {
 				'kit-conflict',
 				'kit-missing',
 			],
-			consent: 'kit-only',
-			allowWrite: true,
+			expect: null,
 		})
 		expect(result.counts).toEqual({
 			'refused:unsubscribed': 1,
@@ -196,53 +240,150 @@ describe('contact state init from an id file', () => {
 			'refused:identity-conflict': 1,
 			'refused:contact-missing': 1,
 		})
-		expect(h.upserts).toEqual([])
+		expect(h.inserts).toEqual([])
+	})
+
+	describe('the prewrite guard (nothing written when it fails)', () => {
+		it('needs the reviewed plan to write', async () => {
+			const h = harness()
+			const stop = await h.stopped(
+				h.run({ ids: ['kit-buyer'], allowWrite: true, expect: null }),
+			)
+			expect(stop.kind).toBe('guard')
+			expect(h.inserts).toEqual([])
+			expect(h.requestSync).not.toHaveBeenCalled()
+		})
+
+		it('refuses a different file with the same count', async () => {
+			const h = harness({ contacts: [contact('kit-a'), contact('kit-b')] })
+			const stop = await h.stopped(
+				h.run({
+					ids: ['kit-b'],
+					allowWrite: true,
+					expect: { planned: 1, inputSha256: SHA },
+					inputSha256: OTHER_SHA,
+				}),
+			)
+			expect(stop).toMatchObject({ kind: 'guard' })
+			expect(stop.message).toContain('sha256')
+			expect(h.inserts).toEqual([])
+		})
+
+		it('refuses a planned count that differs from the reviewed one', async () => {
+			const h = harness({ contacts: [contact('kit-a'), contact('kit-b')] })
+			const stop = await h.stopped(
+				h.run({
+					ids: ['kit-a', 'kit-b'],
+					allowWrite: true,
+					expect: { planned: 3, inputSha256: SHA },
+				}),
+			)
+			expect(stop.message).toContain('planned 2, reviewed 3')
+			expect(h.inserts).toEqual([])
+		})
+
+		it('refuses a file holding any contact that is not planned, with a receipt', async () => {
+			const h = harness({
+				contacts: [contact('kit-a'), contact('kit-unsub')],
+				events: { 'kit-unsub': ['contact.unsubscribed'] },
+			})
+			const stop = await h.stopped(
+				h.run({
+					ids: ['kit-a', 'kit-unsub'],
+					allowWrite: true,
+					expect: { planned: 1, inputSha256: SHA },
+				}),
+			)
+			expect(stop.kind).toBe('guard')
+			expect(stop.receipt.counts).toEqual({
+				planned: 1,
+				'refused:unsubscribed': 1,
+			})
+			expect(h.inserts).toEqual([])
+		})
+
+		it('refuses to start while profile sync is off', async () => {
+			const h = harness({ syncEnabled: false })
+			const stop = await h.stopped(
+				h.run({ ids: ['kit-buyer'], allowWrite: true }),
+			)
+			expect(stop.kind).toBe('guard')
+			expect(h.inserts).toEqual([])
+		})
+	})
+
+	it('fails on drift after the guard, without writing or syncing that contact, and keeps the partial receipt', async () => {
+		const h = harness({
+			contacts: [contact('kit-a'), contact('kit-b'), contact('kit-c')],
+			// kit-b gains an identity conflict between the plan and its write.
+			conflictOnRead: { 'kit-b': 2 },
+		})
+		const stop = await h.stopped(
+			h.run({ ids: ['kit-a', 'kit-b', 'kit-c'], allowWrite: true }),
+		)
+		expect(stop.kind).toBe('drift')
+		expect(stop.receipt.counts).toEqual({
+			created: 1,
+			'refused:identity-conflict': 1,
+		})
+		expect(h.inserts.map((s) => s.contactId)).toEqual(['kit-a'])
+		expect(h.requestSync).toHaveBeenCalledTimes(1)
+		expect(h.requestSync).not.toHaveBeenCalledWith(
+			expect.objectContaining({ contactId: 'kit-b' }),
+			expect.anything(),
+		)
+	})
+
+	it('never overwrites a state a concurrent writer created, and sends no sync for it', async () => {
+		const h = harness({ raceFor: 'kit-buyer' })
+		const stop = await h.stopped(
+			h.run({ ids: ['kit-buyer'], allowWrite: true }),
+		)
+		expect(stop.kind).toBe('drift')
+		expect(stop.receipt.counts).toEqual({ 'skipped:concurrent-state': 1 })
+		expect(h.inserts).toEqual([])
+		expect(h.states.get('kit-buyer')).toMatchObject({
+			id: 'their-state',
+			lifecycle: 'classified',
+			lastEventId: 'their-event',
+		})
 		expect(h.requestSync).not.toHaveBeenCalled()
 	})
 
-	it('refuses to start a write while profile sync is off', async () => {
-		const h = harness({ syncEnabled: false })
-		await expect(
-			h.run({ ids: ['kit-buyer'], consent: 'kit-only', allowWrite: true }),
-		).rejects.toBeInstanceOf(StateInitSyncError)
-		expect(h.upserts).toEqual([])
-	})
-
 	it.each(['off', 'failed'] as const)(
-		'stops loudly at a sync that answers %s',
+		'stops loudly at a sync that answers %s, naming the written contact',
 		async (sync) => {
 			const h = harness({
 				contacts: [contact('kit-a'), contact('kit-b')],
 				sync,
 			})
-			await expect(
-				h.run({ ids: ['kit-a', 'kit-b'], consent: 'kit-only', allowWrite: true }),
-			).rejects.toThrow(`profile sync was ${sync}`)
-			expect(h.upserts).toHaveLength(1)
+			const stop = await h.stopped(
+				h.run({ ids: ['kit-a', 'kit-b'], allowWrite: true }),
+			)
+			expect(stop.kind).toBe('sync')
+			expect(stop.message).toContain(`profile sync was ${sync}`)
+			expect(stop.receipt.counts).toEqual({ [`refused:written-sync-${sync}`]: 1 })
+			expect(h.inserts.map((s) => s.contactId)).toEqual(['kit-a'])
 		},
 	)
 
-	it('a re-run re-requests the sync for its own earlier writes, under the same event id', async () => {
+	it('resumes: the same reviewed plan passes the guard after a partial run and resyncs its own writes', async () => {
 		const h = harness({
-			states: {
-				'kit-buyer': {
-					lifecycle: 'customer',
-					lastEventId: 'stale-state-init:3n3qidvgjksdl:kit-only',
-				},
-			},
+			contacts: [contact('kit-a'), contact('kit-b')],
+			states: { 'kit-a': { lifecycle: 'customer', lastEventId: OURS } },
 		})
 		await expect(
-			h.run({ ids: ['kit-buyer'], consent: 'kit-only' }),
+			h.run({ ids: ['kit-a', 'kit-b'], expect: null }),
 		).resolves.toMatchObject({
-			counts: { 'skipped:initialized-by-this-ruling': 1 },
+			counts: { 'skipped:initialized-by-this-ruling': 1, planned: 1 },
 		})
 		await expect(
-			h.run({ ids: ['kit-buyer'], consent: 'kit-only', allowWrite: true }),
-		).resolves.toMatchObject({ counts: { resynced: 1 } })
-		expect(h.upserts).toEqual([])
+			h.run({ ids: ['kit-a', 'kit-b'], allowWrite: true }),
+		).resolves.toMatchObject({ counts: { resynced: 1, created: 1 } })
+		expect(h.inserts.map((s) => s.contactId)).toEqual(['kit-b'])
 		expect(h.requestSync).toHaveBeenCalledWith(
-			{ contactId: 'kit-buyer', reason: 'state-initialized' },
-			{ eventId: 'stale-state-init:3n3qidvgjksdl:kit-only:kit-buyer' },
+			{ contactId: 'kit-a', reason: 'state-initialized' },
+			{ eventId: `${OURS}:kit-a` },
 		)
 	})
 
@@ -255,6 +396,7 @@ describe('contact state init from an id file', () => {
 				consent: 'kit-only',
 				ruling: '',
 				allowWrite: false,
+				inputSha256: SHA,
 				now,
 				syncEnabled: true,
 				kitIdentityFor: async () => ({ identityConflict: false }),

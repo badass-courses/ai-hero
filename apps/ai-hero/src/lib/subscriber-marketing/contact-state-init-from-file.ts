@@ -11,14 +11,19 @@ import { CONTACT_STATE_SCHEMA_VERSION, type ContactState } from './types'
  * path entry: the state says `customer`, carries the consent reason it was
  * initialized under, and never the Gate D value-path rationale.
  *
- * - `kit-only`: only contacts with exactly one Kit identity (the September
- *   Kit import, double opt-in there).
+ * - `kit-only`: only contacts with a Kit identity (the September Kit
+ *   import, double opt-in there).
  * - `purchase`: any contact with an unrevoked buyer fact, recorded with
  *   consent reason `purchase`. Only for a ruling that a purchase is consent.
  *
- * Dry run unless `allowWrite`. A write refuses to start while profile sync
- * is off, and stops at the first sync that is not requested: a state whose
- * sync is lost leaves drovr holding a stale profile no reconcile repairs.
+ * Dry run unless `allowWrite`. A write must name the reviewed plan: the
+ * input file's sha256 and the exact planned count. Before any mutation a
+ * full dry pass must show every input planned (or already initialized by
+ * this ruling, so a rerun resumes) and that count. During the write, any
+ * drift (a new stop, a new state, a concurrent writer) fails the run
+ * without writing or syncing that contact. Sync must be on, and the run
+ * stops at the first sync that is not requested. Every failure carries the
+ * counts and decisions so far, so the operator has a partial receipt.
  */
 export type StateInitConsent = 'kit-only' | 'purchase'
 
@@ -32,7 +37,10 @@ export type StateInitDecision =
 	| { status: 'skipped' | 'refused'; contactId: string; reason: string }
 
 export type StateInitRepository = DrovrPersonalizeRepository & {
-	upsertContactState(state: ContactState): Promise<ContactState> | ContactState
+	/** Atomic on ContactState_contactId_uq: returns the winner's state. */
+	insertContactStateIfAbsent(
+		state: ContactState,
+	): Promise<ContactState> | ContactState
 	newId(kind: string): string
 }
 
@@ -47,6 +55,8 @@ const REFUSING_REASONS = new Set([
 	'support-intent',
 	'team-sales-intent',
 ])
+
+const OWN_EARLIER_WRITE = 'initialized-by-this-ruling'
 
 export function stateInitEventId(ruling: string, consent: StateInitConsent) {
 	return `stale-state-init:${ruling}:${consent}`
@@ -82,14 +92,19 @@ export function buildInitializedState(args: {
 	}
 }
 
-export class StateInitSyncError extends Error {
+type Receipt = {
+	counts: Record<string, number>
+	decisions: StateInitDecision[]
+}
+
+/** The run stopped; `receipt` holds what happened up to the stop. */
+export class StateInitStopped extends Error {
 	constructor(
-		readonly result: string,
-		readonly counts: Record<string, number>,
+		readonly kind: 'guard' | 'drift' | 'sync',
+		message: string,
+		readonly receipt: Receipt,
 	) {
-		super(
-			`profile sync was ${result}; stopped so no state is written without its sync`,
-		)
+		super(message)
 	}
 }
 
@@ -99,6 +114,10 @@ export async function initContactStatesFromIds(args: {
 	consent: StateInitConsent
 	ruling: string
 	allowWrite: boolean
+	/** Required with allowWrite: the reviewed plan. */
+	expect?: { planned: number; inputSha256: string }
+	/** sha256 of the input file bytes. */
+	inputSha256: string
 	now: string
 	syncEnabled: boolean
 	kitIdentityFor: (contactId: string) => Promise<ContactKitIdentity>
@@ -107,72 +126,36 @@ export async function initContactStatesFromIds(args: {
 		request: DrovrContactProfileSyncRequested['data'],
 		options: { eventId: string },
 	) => Promise<'requested' | 'off' | 'failed'>
-}): Promise<{
-	mode: 'dry-run' | 'allow-write'
-	consent: StateInitConsent
-	counts: Record<string, number>
-	decisions: StateInitDecision[]
-}> {
+}): Promise<
+	Receipt & {
+		mode: 'dry-run' | 'allow-write'
+		consent: StateInitConsent
+		inputSha256: string
+	}
+> {
 	if (!/^[A-Za-z0-9_-]{4,64}$/.test(args.ruling))
 		throw new Error('a ruling id (letters, digits, - or _) is required')
-	if (args.allowWrite && !args.syncEnabled)
-		throw new StateInitSyncError('off', {})
 	const lastEventId = stateInitEventId(args.ruling, args.consent)
-	const decisions: StateInitDecision[] = []
-	const counts: Record<string, number> = {}
-	const record = (decision: StateInitDecision) => {
-		decisions.push(decision)
-		const key =
-			'reason' in decision
-				? `${decision.status}:${decision.reason}`
-				: decision.status
-		counts[key] = (counts[key] ?? 0) + 1
-	}
-	const sync = async (contactId: string) => {
-		const result = await args.requestSync(
-			{ contactId, reason: 'state-initialized' },
-			{ eventId: `${lastEventId}:${contactId}` },
-		)
-		if (result !== 'requested') throw new StateInitSyncError(result, counts)
-	}
+	const contactIds = [...new Set(args.contactIds)]
 
-	for (const contactId of [...new Set(args.contactIds)]) {
+	const decide = async (contactId: string): Promise<StateInitDecision> => {
 		const contact = await args.repository.findContactById(contactId)
-		if (!contact) {
-			record({ status: 'refused', contactId, reason: 'contact-missing' })
-			continue
-		}
+		if (!contact) return { status: 'refused', contactId, reason: 'contact-missing' }
 		const existing = await args.repository.findCurrentContactState(contactId)
 		if (existing) {
-			// Our own earlier write: a re-run re-requests its sync (same event
-			// id, deduplicated), so a sync lost mid-run is repaired here.
-			if (existing.lastEventId === lastEventId) {
-				if (args.allowWrite) {
-					await sync(contactId)
-					record({ status: 'resynced', contactId })
-				} else {
-					record({
-						status: 'skipped',
-						contactId,
-						reason: 'initialized-by-this-ruling',
-					})
-				}
-				continue
-			}
-			record({
+			if (existing.lastEventId === lastEventId)
+				return { status: 'skipped', contactId, reason: OWN_EARLIER_WRITE }
+			return {
 				status: 'skipped',
 				contactId,
 				reason:
 					existing.lifecycle === 'human-review'
 						? 'human-review'
 						: 'contact-state-exists',
-			})
-			continue
+			}
 		}
-		if (contact.lifecycle === 'human-review') {
-			record({ status: 'refused', contactId, reason: 'human-review' })
-			continue
-		}
+		if (contact.lifecycle === 'human-review')
+			return { status: 'refused', contactId, reason: 'human-review' }
 		const kit = await args.kitIdentityFor(contactId)
 		const standing = await readContactSendStanding({
 			repository: args.repository,
@@ -182,46 +165,111 @@ export async function initContactStatesFromIds(args: {
 		const refusal = standing?.reasons.find((reason) =>
 			REFUSING_REASONS.has(reason),
 		)
-		if (!standing || refusal) {
-			record({
-				status: 'refused',
-				contactId,
-				reason: refusal ?? 'contact-missing',
-			})
-			continue
-		}
-		if (args.consent === 'kit-only' && !kit.kitSubscriberId) {
-			record({ status: 'refused', contactId, reason: 'no-kit-consent' })
-			continue
-		}
-		if (
-			args.consent === 'purchase' &&
-			!(await args.hasBuyerFact(contactId))
-		) {
-			record({ status: 'refused', contactId, reason: 'no-buyer-fact' })
-			continue
-		}
-		if (!args.allowWrite) {
-			record({ status: 'planned', contactId })
-			continue
-		}
-		await args.repository.upsertContactState(
-			buildInitializedState({
-				id: args.repository.newId('contact_state'),
-				contactId,
-				ruling: args.ruling,
-				consent: args.consent,
-				now: args.now,
-			}),
-		)
-		// The state is not a ContactEvent the reconcile scans: ask for the sync.
-		await sync(contactId)
-		record({ status: 'created', contactId })
+		if (!standing || refusal)
+			return { status: 'refused', contactId, reason: refusal ?? 'contact-missing' }
+		if (args.consent === 'kit-only' && !kit.kitSubscriberId)
+			return { status: 'refused', contactId, reason: 'no-kit-consent' }
+		if (args.consent === 'purchase' && !(await args.hasBuyerFact(contactId)))
+			return { status: 'refused', contactId, reason: 'no-buyer-fact' }
+		return { status: 'planned', contactId }
 	}
-	return {
-		mode: args.allowWrite ? 'allow-write' : 'dry-run',
+
+	const tally = (decisions: StateInitDecision[]) => {
+		const counts: Record<string, number> = {}
+		for (const d of decisions) {
+			const key = 'reason' in d ? `${d.status}:${d.reason}` : d.status
+			counts[key] = (counts[key] ?? 0) + 1
+		}
+		return counts
+	}
+
+	// Pass 1, always: the plan, with no mutation.
+	const plan: StateInitDecision[] = []
+	for (const contactId of contactIds) plan.push(await decide(contactId))
+	const result = (decisions: StateInitDecision[]) => ({
+		mode: (args.allowWrite ? 'allow-write' : 'dry-run') as
+			| 'dry-run'
+			| 'allow-write',
 		consent: args.consent,
-		counts,
+		inputSha256: args.inputSha256,
+		counts: tally(decisions),
 		decisions,
+	})
+	if (!args.allowWrite) return result(plan)
+
+	// Guard, before any mutation.
+	const guard = (message: string) => {
+		throw new StateInitStopped('guard', message, {
+			counts: tally(plan),
+			decisions: plan,
+		})
 	}
+	if (!args.expect)
+		guard('--allow-write needs --expect-planned and --input-sha256')
+	if (!args.syncEnabled) guard('profile sync is off; no state without its sync')
+	if (args.expect!.inputSha256.toLowerCase() !== args.inputSha256.toLowerCase())
+		guard('the input file is not the reviewed file (sha256 differs)')
+	const off = plan.filter(
+		(d) =>
+			d.status !== 'planned' &&
+			!(d.status === 'skipped' && d.reason === OWN_EARLIER_WRITE),
+	)
+	if (off.length)
+		guard(
+			`${off.length} input contact(s) are not planned; remove them and re-review`,
+		)
+	if (plan.length !== args.expect!.planned)
+		guard(
+			`planned ${plan.length}, reviewed ${args.expect!.planned}; re-review the plan`,
+		)
+
+	// Pass 2: write, re-deciding each contact at write time.
+	const done: StateInitDecision[] = []
+	const stop = (kind: 'drift' | 'sync', message: string) => {
+		throw new StateInitStopped(kind, message, {
+			counts: tally(done),
+			decisions: done,
+		})
+	}
+	const sync = async (contactId: string) => {
+		const answer = await args.requestSync(
+			{ contactId, reason: 'state-initialized' },
+			{ eventId: `${lastEventId}:${contactId}` },
+		)
+		if (answer !== 'requested') {
+			// The state is written; the receipt names it so a rerun resyncs it.
+			done.push({ status: 'refused', contactId, reason: `written-sync-${answer}` })
+			stop('sync', `profile sync was ${answer} for a written state; rerun to resync`)
+		}
+	}
+	for (const contactId of contactIds) {
+		const now = await decide(contactId)
+		if (now.status === 'skipped' && now.reason === OWN_EARLIER_WRITE) {
+			// Our own earlier write: re-request its sync (same event id).
+			await sync(contactId)
+			done.push({ status: 'resynced', contactId })
+			continue
+		}
+		if (now.status !== 'planned') {
+			done.push(now)
+			const why = 'reason' in now ? `${now.status}:${now.reason}` : now.status
+			stop('drift', `a planned contact drifted to ${why}`)
+		}
+		const state = buildInitializedState({
+			id: args.repository.newId('contact_state'),
+			contactId,
+			ruling: args.ruling,
+			consent: args.consent,
+			now: args.now,
+		})
+		const winner = await args.repository.insertContactStateIfAbsent(state)
+		if (winner.id !== state.id || winner.lastEventId !== lastEventId) {
+			// Another writer won between the check and the insert: theirs stands.
+			done.push({ status: 'skipped', contactId, reason: 'concurrent-state' })
+			stop('drift', 'a concurrent writer created this contact state first')
+		}
+		await sync(contactId)
+		done.push({ status: 'created', contactId })
+	}
+	return result(done)
 }

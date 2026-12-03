@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { closeDatabasePool, db } from '@/db'
@@ -25,6 +26,7 @@ import { findContactKitIdentity } from '@/lib/subscriber-marketing/contact-kit-i
 import {
 	initContactStatesFromIds,
 	STATE_INIT_CONSENTS,
+	StateInitStopped,
 	type StateInitConsent,
 } from '@/lib/subscriber-marketing/contact-state-init-from-file'
 import { captureFrontQuickQuestionCsv } from '@/lib/subscriber-marketing/capture-front-quick-question-csv'
@@ -837,14 +839,29 @@ if (command === 'lookup') {
 		!STATE_INIT_CONSENTS.includes(consent as StateInitConsent)
 	)
 		printUsageAndExit()
+	// A write names the reviewed plan; the command checks it before any write.
+	const expectPlanned = readFlag(args, '--expect-planned')
+	const inputSha256 = readFlag(args, '--input-sha256')
+	if (
+		allowWrite &&
+		(!expectPlanned ||
+			!/^\d+$/.test(expectPlanned) ||
+			!inputSha256 ||
+			!/^[0-9a-f]{64}$/i.test(inputSha256))
+	)
+		printUsageAndExit()
 	const result = await buildContactStateInitFromFile({
 		idsPath,
 		consent: consent as StateInitConsent,
 		ruling,
 		allowWrite,
+		expect:
+			expectPlanned && inputSha256
+				? { planned: Number(expectPlanned), inputSha256 }
+				: undefined,
 		decisionsOut: readFlag(args, '--decisions-out'),
 	})
-	console.log(JSON.stringify(result, null, 2))
+	if (result) console.log(JSON.stringify(result, null, 2))
 } else if (command === 'value-path-contact-state-init') {
 	const dryRun = args.includes('--dry-run')
 	const allowWrite = args.includes('--allow-write')
@@ -1724,26 +1741,57 @@ async function buildValuePathGateDStatus() {
 	}
 }
 
-/** Counts only on stdout; per-contact decisions go to a 0600 file if asked. */
+/**
+ * Counts only on stdout; per-contact decisions go to a 0600 file if asked,
+ * including the partial receipt when a guard, drift or sync stops the run.
+ */
 async function buildContactStateInitFromFile(args: {
 	idsPath: string
 	consent: StateInitConsent
 	ruling: string
 	allowWrite: boolean
+	expect?: { planned: number; inputSha256: string }
 	decisionsOut?: string
 }) {
 	const { db } = await import('@/db')
 	const repository = await createCaptureRepository()
-	const contactIds = (await readFile(resolve(args.idsPath), 'utf8'))
+	const bytes = await readFile(resolve(args.idsPath))
+	const inputSha256 = createHash('sha256').update(bytes).digest('hex')
+	const contactIds = bytes
+		.toString('utf8')
 		.split('\n')
 		.map((line) => line.split('\t')[0]!.trim())
 		.filter(Boolean)
+	const summary = (
+		receipt: { counts: Record<string, number> },
+		stopped?: StateInitStopped,
+	) => ({
+		mode: args.allowWrite ? 'allow-write' : 'dry-run',
+		consent: args.consent,
+		ruling: args.ruling,
+		inputSha256,
+		input: contactIds.length,
+		...(stopped ? { stopped: { kind: stopped.kind, reason: stopped.message } } : {}),
+		counts: receipt.counts,
+		kitWrites: false,
+		sequenceEnrollments: false,
+	})
+	const saveDecisions = async (decisions: unknown) => {
+		if (!args.decisionsOut) return
+		await writeFile(
+			resolve(args.decisionsOut),
+			JSON.stringify(decisions, null, 2),
+			{ mode: 0o600 },
+		)
+	}
 	const result = await initContactStatesFromIds({
 		repository,
 		contactIds,
 		consent: args.consent,
 		ruling: args.ruling,
 		allowWrite: args.allowWrite,
+		expect: args.expect,
+		inputSha256,
 		now: new Date().toISOString(),
 		syncEnabled: parseDrovrProfileSyncConfig(process.env).enabled,
 		kitIdentityFor: (contactId) => findContactKitIdentity(db, contactId),
@@ -1763,23 +1811,16 @@ async function buildContactStateInitFromFile(args: {
 			),
 		requestSync: (request, options) =>
 			requestContactProfileSync(request, options),
+	}).catch(async (error: unknown) => {
+		if (!(error instanceof StateInitStopped)) throw error
+		await saveDecisions(error.receipt.decisions)
+		console.log(JSON.stringify(summary(error.receipt, error), null, 2))
+		process.exitCode = 1
+		return undefined
 	})
-	if (args.decisionsOut) {
-		await writeFile(
-			resolve(args.decisionsOut),
-			JSON.stringify(result.decisions, null, 2),
-			{ mode: 0o600 },
-		)
-	}
-	return {
-		mode: result.mode,
-		consent: result.consent,
-		ruling: args.ruling,
-		input: contactIds.length,
-		counts: result.counts,
-		kitWrites: false,
-		sequenceEnrollments: false,
-	}
+	if (!result) return undefined
+	await saveDecisions(result.decisions)
+	return summary(result)
 }
 
 async function buildValuePathContactStateInit(args: { allowWrite: boolean }) {
@@ -3268,7 +3309,7 @@ function printUsageAndExit(): never {
   pnpm --filter ai-hero subscriber-marketing:operator lookup --user-id user_123
   pnpm --filter ai-hero subscriber-marketing:operator lookup --provider kit --external-id sub_123
   pnpm --filter ai-hero subscriber-marketing:operator replay-preview --contact-id contact_123 [--event-id event_123]
-  pnpm --filter ai-hero subscriber-marketing:operator contact-state-init-from-file --ids /path/ids.txt --consent kit-only|purchase --ruling <id> [--allow-write] [--decisions-out /path/out.json]
+  pnpm --filter ai-hero subscriber-marketing:operator contact-state-init-from-file --ids /path/ids.txt --consent kit-only|purchase --ruling <id> [--allow-write --expect-planned <n> --input-sha256 <hex>] [--decisions-out /path/out.json]
   pnpm --filter ai-hero subscriber-marketing:operator signup-gap-preview --form-id 9376133 --from 2026-07-14T22:00:00-07:00 --to 2026-07-15T08:00:00-07:00
   pnpm --filter ai-hero subscriber-marketing:operator signup-gap-replay --form-id 9376133 --from 2026-07-14T22:00:00-07:00 --to 2026-07-15T08:00:00-07:00 --allow-write [--source signup-gap-replay]
   pnpm --filter ai-hero subscriber-marketing:operator seen-content-preview --contact-id contact_123 [--limit 100]
