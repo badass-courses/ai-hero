@@ -16,6 +16,7 @@ import {
 import { readLearnerAgentStage } from '@/lib/learner-agent/retirement.server'
 import { learnerSiteUrls } from '@/lib/learner-agent/site'
 import { getServerAuthSession } from '@/server/auth'
+import { deviceAccessTokenStatus } from '@/server/device-access-token'
 import { log } from '@/server/logger'
 import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
@@ -114,16 +115,29 @@ export async function GET() {
 		rows.map((row) => row.token),
 	)
 
+	const now = Date.now()
+	const guide = learnerSiteUrls().instructionsUrl
+	// Only this session-owned inventory gets a reason-specific remedy.
 	return respond({
 		ok: true,
-		tokens: rows.map((row) => ({
-			id: learnerTokenId(row.token),
-			clientName: clientNames.get(row.token) ?? null,
-			scope: row.scope,
-			createdAt: row.createdAt?.toISOString() ?? null,
-			expiresAt: row.expiresAt?.toISOString() ?? null,
-			revokedAt: row.revokedAt?.toISOString() ?? null,
-		})),
+		tokens: rows.map((row) => {
+			const status = deviceAccessTokenStatus(row, now)
+			const recovery =
+				status === 'revoked'
+					? `This token was revoked and cannot be reused. If you still need the connection, check ${guide} for how to set it up again.`
+					: status === 'expired'
+						? `This token expired. Check ${guide} for how to reconnect with a fresh token.`
+						: null
+			return {
+				id: learnerTokenId(row.token),
+				clientName: clientNames.get(row.token) ?? null,
+				scope: row.scope,
+				createdAt: row.createdAt?.toISOString() ?? null,
+				expiresAt: row.expiresAt?.toISOString() ?? null,
+				revokedAt: row.revokedAt?.toISOString() ?? null,
+				...(recovery ? { recovery } : {}),
+			}
+		}),
 	})
 }
 
