@@ -8,6 +8,7 @@
  * `eq`/`and`/`isNull` predicates the workflow builds, so entitlement
  * identity and counts are asserted against real rows, not counters.
  */
+import { DISCORD_LEGEND_ROLE_ID } from '@/lib/discord-legend'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const captureTransferBuyerEntitlement = vi.hoisted(() =>
@@ -54,8 +55,10 @@ type World = {
 
 type Predicate =
 	| { op: 'eq'; col: string; val: unknown }
-	| { op: 'isNull'; col: string }
-	| { op: 'and'; parts: Predicate[] }
+	| { op: 'isNull' | 'gtNow'; col: string }
+	| { op: 'inArray'; col: string; vals: unknown[] }
+	| { op: 'discordRoleId'; val: unknown }
+	| { op: 'and' | 'or'; parts: Predicate[] }
 
 const mocks = vi.hoisted(() => {
 	const state: { world: World } = { world: null as unknown as World }
@@ -72,8 +75,21 @@ const mocks = vi.hoisted(() => {
 				return row[column(where.col)] === where.val
 			case 'isNull':
 				return row[column(where.col)] == null
+			case 'gtNow': {
+				const value = row[column(where.col)]
+				return value instanceof Date && value > new Date()
+			}
+			case 'inArray':
+				return where.vals.includes(row[column(where.col)])
+			case 'discordRoleId':
+				return (
+					(row.metadata as EntitlementRow['metadata'])?.discordRoleId ===
+					where.val
+				)
 			case 'and':
 				return where.parts.every((part) => matches(row, part))
+			case 'or':
+				return where.parts.some((part) => matches(row, part))
 		}
 	}
 
@@ -154,6 +170,7 @@ const mocks = vi.hoisted(() => {
 		),
 		createEntitlement: vi.fn(),
 		removeDiscordRole: vi.fn(),
+		countCohorts: vi.fn<[string], Promise<number>>(),
 		getCreditEntitlementsForSourcePurchase: vi.fn(),
 		ensurePersonalOrganization: vi.fn(),
 	}
@@ -242,7 +259,21 @@ const activeIds = (userId: string) =>
 vi.mock('drizzle-orm', () => ({
 	eq: (col: string, val: unknown) => ({ op: 'eq', col, val }),
 	isNull: (col: string) => ({ op: 'isNull', col }),
+	gt: (col: string) => ({ op: 'gtNow', col }),
+	inArray: (col: string, vals: unknown[]) => ({ op: 'inArray', col, vals }),
 	and: (...parts: Predicate[]) => ({ op: 'and', parts }),
+	or: (...parts: Predicate[]) => ({ op: 'or', parts }),
+	sql: (strings: TemplateStringsArray, ...params: unknown[]) => {
+		if (strings[0] === 'CURRENT_TIMESTAMP') return strings[0]
+		if (strings[0]?.startsWith('JSON_UNQUOTE(JSON_EXTRACT(')) {
+			return { op: 'discordRoleId', val: params[1] }
+		}
+		throw new Error('Unexpected SQL in transfer test')
+	},
+}))
+vi.mock('@/lib/legend-cohort-count', () => ({
+	countActiveDistinctCohortPurchasesForUser: mocks.countCohorts,
+	LEGEND_COHORT_THRESHOLD: 3,
 }))
 
 vi.mock('@coursebuilder/adapter-drizzle/mysql', () => ({
@@ -327,6 +358,8 @@ vi.mock('@/db/schema', () => ({
 		'sourceType',
 		'sourceId',
 		'deletedAt',
+		'expiresAt',
+		'metadata',
 		'organizationId',
 		'organizationMembershipId',
 	]),
@@ -485,6 +518,7 @@ async function runWorkflow(
 beforeEach(() => {
 	mocks.transferIncluded.mockResolvedValue([])
 	vi.clearAllMocks()
+	mocks.countCohorts.mockReset()
 	mocks.state.world = freshWorld()
 	mocks.getCreditEntitlementsForSourcePurchase.mockResolvedValue([])
 	mocks.ensurePersonalOrganization.mockResolvedValue({
@@ -656,6 +690,120 @@ describe('happy path', () => {
 			DISCORD_TYPE,
 		])
 		expect(world.discordRoleRemovals).toBe(1)
+	})
+})
+
+describe('sender Legend on transfer completion', () => {
+	function grantLegend() {
+		const row = {
+			...sourceDiscordRow(),
+			id: 'sender-legend',
+			sourceType: 'MANUAL',
+			sourceId: 'legend-award',
+			metadata: { discordRoleId: DISCORD_LEGEND_ROLE_ID },
+		}
+		mocks.state.world.entitlements.push(row)
+		return row
+	}
+
+	it('revokes the sender’s Legend when a cohort transfer drops the count from 3 to 2', async () => {
+		const legend = grantLegend()
+		mocks.countCohorts.mockImplementationOnce(async () => {
+			expect(mocks.state.world.purchase.userId).toBe('user_b')
+			expect(mocks.state.world.transferState).toBe('COMPLETED')
+			return 2
+		})
+
+		await runWorkflow()
+
+		expect(mocks.countCohorts.mock.calls).toEqual([['user_a']])
+		expect(mocks.removeDiscordRole).toHaveBeenCalledWith(
+			'user_a',
+			DISCORD_LEGEND_ROLE_ID,
+		)
+		expect(legend.deletedAt).toBeInstanceOf(Date)
+	})
+
+	it('keeps the sender’s Legend when a cohort transfer drops the count from 4 to 3', async () => {
+		const legend = grantLegend()
+		mocks.countCohorts.mockResolvedValueOnce(3)
+		await runWorkflow()
+
+		expect(mocks.countCohorts.mock.calls).toEqual([['user_a']])
+		expect(mocks.removeDiscordRole).not.toHaveBeenCalledWith(
+			'user_a',
+			DISCORD_LEGEND_ROLE_ID,
+		)
+		expect(legend.deletedAt).toBeNull()
+	})
+
+	it('does not recheck Legend for a non-cohort transfer even with fewer than three cohorts', async () => {
+		mocks.state.world = freshWorld({ productType: 'live' })
+		const legend = grantLegend()
+		mocks.countCohorts.mockResolvedValue(2)
+		await runWorkflow()
+
+		expect(mocks.state.world.transferState).toBe('COMPLETED')
+		expect(mocks.countCohorts).not.toHaveBeenCalled()
+		expect(mocks.removeDiscordRole).not.toHaveBeenCalledWith(
+			'user_a',
+			DISCORD_LEGEND_ROLE_ID,
+		)
+		expect(legend.deletedAt).toBeNull()
+	})
+
+	it('captures the receiving buyer entitlement even if sender Legend removal fails', async () => {
+		const legend = grantLegend()
+		mocks.countCohorts.mockResolvedValue(2)
+		mocks.removeDiscordRole.mockImplementation(async (_userId, roleId) =>
+			roleId === DISCORD_LEGEND_ROLE_ID
+				? { status: 'error', reason: 'Discord unavailable' }
+				: { status: 'success' },
+		)
+
+		await expect(runWorkflow()).rejects.toThrow('Discord unavailable')
+
+		expect(captureTransferBuyerEntitlement).toHaveBeenCalledWith(
+			event.data.purchaseUserTransferId,
+		)
+		expect(legend.deletedAt).toBeNull()
+	})
+
+	it('resumes Legend cleanup after the completion checkpoint on a retry', async () => {
+		const legend = grantLegend()
+		mocks.countCohorts.mockResolvedValue(2)
+		const first = createStepHarness()
+		first.control.crashAfter = 'mark transfer completed'
+
+		await expect(
+			handleProductTransfer({
+				event,
+				step: first.step,
+				db: createAdapter(),
+				transferSource: 'ui',
+			}),
+		).rejects.toThrow('worker crashed')
+		expect(legend.deletedAt).toBeNull()
+
+		await runWorkflow(first.memo)
+
+		expect(mocks.state.world.completedWrites).toBe(1)
+		expect(mocks.removeDiscordRole).toHaveBeenCalledWith(
+			'user_a',
+			DISCORD_LEGEND_ROLE_ID,
+		)
+		expect(legend.deletedAt).toBeInstanceOf(Date)
+	})
+
+	it('does not recheck Legend on a new delivery for a previously completed transfer', async () => {
+		mocks.state.world = freshWorld({ transferState: 'COMPLETED' })
+		const legend = grantLegend()
+		mocks.countCohorts.mockResolvedValue(2)
+
+		await runWorkflow()
+
+		expect(mocks.countCohorts).not.toHaveBeenCalled()
+		expect(legend.deletedAt).toBeNull()
 	})
 })
 
