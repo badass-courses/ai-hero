@@ -12,6 +12,10 @@ An active launch campaign is in flight. Every agent session in this repo (claude
 
 Remove this block at the August 25 review, see `review-shadow-newsletter-after-campaign.svx` in the same Brain project.
 
+## Release policy
+
+There is no deploy or merge freeze around email sends. Let reviewed PRs merge through Kodiak or the repo's normal merge path when their required checks pass. Deploy and verify each change without waiting for a send or its proof to finish. A failed review, check, or deployment readback blocks the affected change, not unrelated work. Keep separate production write and customer-send approvals in force.
+
 ## Tests
 
 **Vitest inner loop (5.1+).** In `packages/learner-agent`, run `pnpm exec vitest run --changed` for uncommitted changes, `pnpm exec vitest run --changed origin/main` for branch changes, or `pnpm exec vitest run --since-last-run` for tests whose recorded dependencies changed plus last run's failures. Vitest keeps the record under `node_modules/.vite/vitest/`. The app still uses Vitest 1.6.0. Run the full suite before committing or shipping. Never add these flags to CI, hooks or the gate.
