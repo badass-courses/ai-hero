@@ -155,8 +155,6 @@ describe('Crash Course CMS boss letter', () => {
 		expect(html).toContain('December 21, 2026 (PT)')
 		expect(html).toContain('start checkout by 11:59pm PT on December 21')
 		expect(html).toContain('team orders of two or more seats')
-		expect(html).toContain('href="/workshops/ai-coding-crash-course"')
-		expect(html).toContain('Stripe receipt serves as the invoice')
 		expect(html).toMatch(
 			/<input[^>]*id="invoiceSeatCount"[^>]*min="2"[^>]*max="1000"[^>]*required=""/,
 		)
@@ -172,6 +170,20 @@ describe('Crash Course CMS boss letter', () => {
 		expect(html).toContain('Net 30')
 		expect(html).not.toContain('W-9')
 		expect(html).not.toContain('—')
+	})
+
+	it('links one-seat card buyers to the course and their editable invoices', async () => {
+		const html = await render()
+		const oneSeat = html.match(/Buying one seat\?<\/dt>(<dd>.*?<\/dd>)/)?.[1]
+		expect(oneSeat).toMatch(
+			/<a href="\/workshops\/ai-coding-crash-course"[^>]*>Buy it on the course page<\/a>/,
+		)
+		expect(oneSeat).toMatch(
+			/<a href="\/invoices"[^>]*>aihero\.dev\/invoices<\/a>/,
+		)
+		expect(oneSeat?.replace(/<[^>]+>/g, '')).toBe(
+			'Buy it on the course page with a personal or company card. After checkout, download an invoice with your company name and billing address from aihero.dev/invoices for your expense claim.',
+		)
 	})
 
 	it('renders the sale using what the real catalog adapter returns for a decimal SQL row', async () => {

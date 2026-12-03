@@ -66,9 +66,16 @@ export function CrashCourseManager({
 								className="font-medium underline underline-offset-4"
 							>
 								Buy it on the course page
-							</a>
-							. You can use a company card, and the Stripe receipt serves as the
-							invoice for your expense claim.
+							</a>{' '}
+							with a personal or company card. After checkout, download an
+							invoice with your company name and billing address from{' '}
+							<a
+								href="/invoices"
+								className="font-medium underline underline-offset-4"
+							>
+								aihero.dev/invoices
+							</a>{' '}
+							for your expense claim.
 						</dd>
 					</div>
 				</dl>
