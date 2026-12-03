@@ -15,6 +15,7 @@ import {
 	type Purchase,
 } from '@coursebuilder/core/schemas'
 
+import { hasRole } from './has-role'
 import {
 	hasAvailableSeats,
 	hasBulkPurchase,
@@ -140,15 +141,6 @@ export const createAppAbility = createMongoAbility as CreateAbility<AppAbility>
 
 type GetAbilityOptions = {
 	user?: User
-}
-
-const hasRole = ({ user, role }: { user?: User | null; role: string }) => {
-	return Boolean(
-		user?.roles?.some(
-			(assignedRole: NonNullable<User['roles']>[number]) =>
-				assignedRole.name === role,
-		),
-	)
 }
 
 /**

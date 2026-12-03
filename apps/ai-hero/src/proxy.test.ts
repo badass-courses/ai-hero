@@ -267,6 +267,116 @@ describe('static route handler OPTIONS', () => {
 	})
 })
 
+describe('admin entry', () => {
+	const learnerOrg = {
+		name: 'learner',
+		active: true,
+		organizationId: 'org-fixture',
+	}
+	const billingOrg = {
+		name: 'billing_admin',
+		active: true,
+		organizationId: 'org-fixture',
+	}
+
+	function request(
+		path: string,
+		roles: string[] | null,
+		organizationRoles: (typeof learnerOrg)[] = [],
+		currentOrgId?: string,
+	) {
+		const request = new NextRequest(`https://example.test${path}`)
+		if (currentOrgId) request.cookies.set('organizationId', currentOrgId)
+		return Object.assign(request, {
+			auth: roles && {
+				user: { roles: roles.map((name) => ({ name })), organizationRoles },
+			},
+		})
+	}
+
+	it.each([
+		{ roles: ['admin'], path: '/admin/dashboard', orgs: [] },
+		{
+			roles: ['admin', 'analytics_viewer', 'reviewer'],
+			path: '/admin/dashboard',
+			orgs: [],
+		},
+		{
+			roles: ['analytics_viewer'],
+			path: '/admin/analytics',
+			orgs: [learnerOrg],
+		},
+		{
+			roles: ['analytics_viewer', 'reviewer'],
+			path: '/admin/analytics',
+			orgs: [learnerOrg],
+		},
+	])('redirects $roles only to $path', async ({ roles, path, orgs }) => {
+		const response = await runProxy(request('/admin', roles, orgs))
+		expect(response.status).toBe(307)
+		expect(response.headers.get('location')).toBe(`https://example.test${path}`)
+		expect(response.headers.get('cache-control')).toBe('private, no-store')
+		expect(await response.text()).toBe('')
+	})
+
+	it.each([
+		{ roles: null, orgs: [] },
+		{ roles: [], orgs: [learnerOrg] },
+		{ roles: ['reviewer'], orgs: [learnerOrg] },
+		{ roles: ['analytics_viewer'], orgs: [] },
+		{ roles: ['analytics_viewer', 'reviewer'], orgs: [billingOrg] },
+	])('keeps the refusal for $roles with $orgs', async ({ roles, orgs }) => {
+		const response = await runProxy(request('/admin', roles, orgs, 'stale-org'))
+		expect(response.headers.get('x-middleware-rewrite')).toBe(
+			'https://example.test/not-found',
+		)
+		expect(response.headers.get('x-middleware-next')).toBeNull()
+		expect(response.headers.get('cache-control')).toBe('private, no-store')
+		expect(await response.text()).toBe('')
+	})
+
+	it('allows Analytics when the selected org is valid without a default org', async () => {
+		const response = await runProxy(
+			request(
+				'/admin',
+				['analytics_viewer'],
+				[billingOrg],
+				billingOrg.organizationId,
+			),
+		)
+		expect(response.headers.get('location')).toBe(
+			'https://example.test/admin/analytics',
+		)
+	})
+
+	it('keeps the Analytics subtree and org gates unchanged', async () => {
+		const mixedRoles = ['analytics_viewer', 'reviewer']
+		const analytics = await runProxy(
+			request('/admin/analytics/surveys', mixedRoles, [learnerOrg]),
+		)
+		expect(analytics.headers.get('x-middleware-next')).toBe('1')
+		const organizationSelection = await runProxy(
+			request('/admin/analytics', mixedRoles),
+		)
+		expect(organizationSelection.headers.get('location')).toBe(
+			'https://example.test/organization-list',
+		)
+		for (const [path, roles] of [
+			['/admin/pages', mixedRoles],
+			['/admin/analytics-other', mixedRoles],
+			['/admin/analytics', ['reviewer']],
+			['/admin/analytics', null],
+		] as const) {
+			const refused = await runProxy(
+				request(path, roles && [...roles], [learnerOrg]),
+			)
+			expect(refused.headers.get('x-middleware-rewrite')).toBe(
+				'https://example.test/not-found',
+			)
+		}
+	})
+})
+
 describe('homepage coupon rewrite', () => {
 	it.each([
 		['code', 'golden-code'],
