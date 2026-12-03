@@ -33,6 +33,8 @@ export const drovrContactSyncBackfill = inngest.createFunction(
 			{ SKILLS_WORKFLOW_VALUE_PATH },
 			{ stopFactsFor },
 			{ createDrizzleBackfillScan },
+			{ findContactConsent },
+			{ purchaseConsentReceiverProof },
 		] = await Promise.all([
 			import('@/db'),
 			import('@/env.mjs'),
@@ -48,6 +50,8 @@ export const drovrContactSyncBackfill = inngest.createFunction(
 			import('@/lib/subscriber-marketing/skills-newsletter-path-entry'),
 			import('@/lib/subscriber-marketing/contact-sync-reconcile'),
 			import('@/lib/subscriber-marketing/contact-sync-backfill-drizzle'),
+			import('@/lib/subscriber-marketing/contact-consent-drizzle'),
+			import('@/lib/subscriber-marketing/contact-consent'),
 		])
 		const repository = new DrizzleCaptureMarketingRepository(db)
 		const versions = createDrizzleContactProfileVersionStore(db)
@@ -80,6 +84,10 @@ export const drovrContactSyncBackfill = inngest.createFunction(
 						linkAnchors,
 						now,
 						warn: log.warn,
+						readPurchaseConsent: (id) => findContactConsent(db, id),
+						purchaseConsentReceiverProved: Boolean(
+							purchaseConsentReceiverProof(process.env),
+						),
 					})
 				},
 				versionFor: (contactId, contentHash) =>

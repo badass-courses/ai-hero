@@ -35,6 +35,8 @@ export const drovrContactProfileSync = inngest.createFunction(
 			{ SKILLS_WORKFLOW_VALUE_PATH },
 			{ createDirectoryBirth },
 			{ contactSyncSendOrOutbox },
+			{ findContactConsent },
+			{ purchaseConsentReceiverProof },
 		] = await Promise.all([
 			import('@/db'),
 			import('@/env.mjs'),
@@ -51,6 +53,8 @@ export const drovrContactProfileSync = inngest.createFunction(
 			import('@/lib/subscriber-marketing/skills-newsletter-path-entry'),
 			import('@/lib/subscriber-marketing/contact-sync-straggler-retry'),
 			import('@/lib/subscriber-marketing/drovr-outbox-contact-sync'),
+			import('@/lib/subscriber-marketing/contact-consent-drizzle'),
+			import('@/lib/subscriber-marketing/contact-consent'),
 		])
 		// Row 204: the last failed attempt outboxes the events.
 		const outboxing = contactSyncSendOrOutbox({ attempt, maxAttempts })
@@ -74,6 +78,10 @@ export const drovrContactProfileSync = inngest.createFunction(
 					linkAnchors: createDrizzleValuePathLinkAnchorStore(db),
 					now: new Date().toISOString(),
 					warn: log.warn,
+					readPurchaseConsent: (id) => findContactConsent(db, id),
+					purchaseConsentReceiverProved: Boolean(
+						purchaseConsentReceiverProof(process.env),
+					),
 				}),
 			versionFor: (contactId, contentHash) =>
 				createDrizzleContactProfileVersionStore(db).versionFor(

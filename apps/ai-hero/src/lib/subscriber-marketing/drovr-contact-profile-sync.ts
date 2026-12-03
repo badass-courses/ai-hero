@@ -4,6 +4,14 @@ import { createHash } from 'node:crypto'
 
 import { isSyntheticPrincipalId } from '@/lib/synthetic-principal'
 
+import {
+	CONSENT_RECORD_MISSING_HOLD,
+	isPurchaseInitEventId,
+	PURCHASE_CONSENT_UNPROVED_HOLD,
+	toProfileConsent,
+	type ContactPurchaseConsent,
+	type ProfileConsent,
+} from './contact-consent'
 import type { ContactProfileVersion } from './contact-profile-version'
 import type { ContactEventRecord } from './types'
 import {
@@ -112,6 +120,12 @@ export type ContactProfile = {
 	email: string
 	firstName: string | null
 	holds: string[]
+	/**
+	 * The recorded consent basis with its provenance. Present only for a
+	 * purchase-basis state, so every other profile (and its content hash) is
+	 * unchanged.
+	 */
+	consent?: ProfileConsent
 }
 
 export type ContactLinksIssue = {
@@ -309,6 +323,12 @@ export async function readContactProfileSnapshot(args: {
 	linkAnchors: ValuePathLinkAnchorStore
 	now: string
 	warn?: (event: string, fields: Record<string, unknown>) => unknown
+	/** Read only for a purchase-init state. Unwired, such a state stays held. */
+	readPurchaseConsent?: (
+		contactId: string,
+	) => Promise<ContactPurchaseConsent | undefined>
+	/** drovr persists and reads back the purchase basis (a named proof). */
+	purchaseConsentReceiverProved?: boolean
 }): Promise<ContactProfileSnapshot | undefined> {
 	const standing = await readContactSendStanding({
 		repository: args.repository,
@@ -316,6 +336,21 @@ export async function readContactProfileSnapshot(args: {
 		identityConflict: args.kitIdentity.identityConflict,
 	})
 	if (!standing) return undefined
+	const holds = contactProfileHolds(standing.reasons)
+	let consent: ProfileConsent | undefined
+	if (isPurchaseInitEventId(standing.stateEventId)) {
+		const record = await args.readPurchaseConsent?.(standing.contact.id)
+		if (!record || record.stateEventId !== standing.stateEventId) {
+			holds.push(CONSENT_RECORD_MISSING_HOLD)
+			args.warn?.('drovr.profile_sync.consent_record_missing', {
+				contactId: standing.contact.id,
+			})
+		} else {
+			consent = toProfileConsent(record)
+			if (!args.purchaseConsentReceiverProved)
+				holds.push(PURCHASE_CONSENT_UNPROVED_HOLD)
+		}
+	}
 	const links =
 		args.valuePathSlug && standing.reasons.length === 0
 			? await buildValuePathJourneyLinks({
@@ -344,7 +379,8 @@ export async function readContactProfileSnapshot(args: {
 		profile: {
 			email: standing.email,
 			firstName: standing.firstName,
-			holds: contactProfileHolds(standing.reasons),
+			holds,
+			...(consent ? { consent } : {}),
 		},
 		links,
 		offers: offer

@@ -18,10 +18,15 @@ import {
 	valuePathCertificateShare,
 } from '@/db/schema'
 import {
-	hasUnrevokedBuyerFact,
 	parseDrovrProfileSyncConfig,
 	requestContactProfileSync,
 } from '@/lib/subscriber-marketing/drovr-contact-profile-sync'
+import { purchaseConsentReceiverProof } from '@/lib/subscriber-marketing/contact-consent'
+import {
+	findContactConsent,
+	findPurchaseEvidence,
+	insertStateWithPurchaseConsentIfAbsent,
+} from '@/lib/subscriber-marketing/contact-consent-drizzle'
 import { findContactKitIdentity } from '@/lib/subscriber-marketing/contact-kit-identity-drizzle'
 import {
 	initContactStatesFromIds,
@@ -1795,20 +1800,13 @@ async function buildContactStateInitFromFile(args: {
 		now: new Date().toISOString(),
 		syncEnabled: parseDrovrProfileSyncConfig(process.env).enabled,
 		kitIdentityFor: (contactId) => findContactKitIdentity(db, contactId),
-		hasBuyerFact: async (contactId) =>
-			hasUnrevokedBuyerFact(
-				(
-					await Promise.all(
-						[
-							'purchase.recorded',
-							'entitlement.granted',
-							'entitlement.revoked',
-						].map((type) =>
-							repository.findContactEventsByType(contactId, type),
-						),
-					)
-				).flat(),
-			),
+		purchase: {
+			evidenceFor: (contactId) => findPurchaseEvidence(db, contactId),
+			insertStateWithConsentIfAbsent: (state, consent) =>
+				insertStateWithPurchaseConsentIfAbsent(db, state, consent),
+			findConsent: (contactId) => findContactConsent(db, contactId),
+			receiverProved: Boolean(purchaseConsentReceiverProof(process.env)),
+		},
 		requestSync: (request, options) =>
 			requestContactProfileSync(request, options),
 	}).catch(async (error: unknown) => {

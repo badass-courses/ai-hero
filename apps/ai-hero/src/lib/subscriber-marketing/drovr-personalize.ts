@@ -265,6 +265,8 @@ export type ContactSendStanding = {
 	 * classified and gone stale. The buyer-only profile names it honestly.
 	 */
 	noMarketingState?: true
+	/** The ContactState's lastEventId: which writer produced the state. */
+	stateEventId?: string
 }
 
 /**
@@ -316,6 +318,7 @@ export async function readContactSendStanding(args: {
 		...(!state && contact.lifecycle !== 'stale'
 			? { noMarketingState: true as const }
 			: {}),
+		...(state ? { stateEventId: state.lastEventId } : {}),
 	}
 }
 
