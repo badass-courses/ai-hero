@@ -286,6 +286,7 @@ describe('admin entry', () => {
 		currentOrgId?: string,
 	) {
 		const request = new NextRequest(`https://example.test${path}`)
+		if (roles !== null) request.cookies.set('authjs.session-token', 'session-fixture')
 		if (currentOrgId) request.cookies.set('organizationId', currentOrgId)
 		return Object.assign(request, {
 			auth: roles && {
@@ -356,9 +357,12 @@ describe('admin entry', () => {
 				)
 				expect(entry.headers.get('cache-control')).toBe('private, no-store')
 				expect(entry.cookies.get('organizationId')).toBeUndefined()
+				authSpy.mockClear()
 				const picker = await runProxy(
 					request('/organization-list', roles, orgs, cookie),
 				)
+				expect(authSpy).toHaveBeenCalledTimes(1)
+				expect(picker.headers.get('location')).toBeNull()
 				expect(picker.headers.get('x-middleware-next')).toBe('1')
 
 				// After the existing picker sets the selected org, revisit /admin.
