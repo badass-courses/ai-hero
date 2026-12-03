@@ -181,17 +181,27 @@ const authedProxy = auth(async function middleware(req) {
 		}
 		// Analytics is the only admin section open to non-admins. Its subtree
 		// also runs the existing organization gate below.
-		if (
-			user &&
-			canViewAnalytics &&
-			determineOrgAccess(
+		if (user && canViewAnalytics) {
+			const { action } = determineOrgAccess(
 				user.organizationRoles,
 				req.cookies.get('organizationId')?.value,
-			).action !== 'REDIRECT_TO_ORG_LIST'
-		) {
-			return NextResponse.redirect(new URL('/admin/analytics', req.url), {
-				headers,
-			})
+			)
+			if (action !== 'REDIRECT_TO_ORG_LIST') {
+				return NextResponse.redirect(new URL('/admin/analytics', req.url), {
+					headers,
+				})
+			}
+			// A viewer with an active org role can select it even if the gate
+			// could not choose a default. Do not send viewers with no such role.
+			if (
+				user.organizationRoles.some(
+					({ active, organizationId }) => active && organizationId,
+				)
+			) {
+				return NextResponse.redirect(new URL('/organization-list', req.url), {
+					headers,
+				})
+			}
 		}
 		return NextResponse.rewrite(new URL('/not-found', req.url), { headers })
 	}

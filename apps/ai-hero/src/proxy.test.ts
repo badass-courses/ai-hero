@@ -322,9 +322,14 @@ describe('admin entry', () => {
 	it.each([
 		{ roles: null, orgs: [] },
 		{ roles: [], orgs: [learnerOrg] },
+		{ roles: [], orgs: [{ ...billingOrg, name: 'admin' }] },
+		{ roles: ['contributor'], orgs: [learnerOrg] },
 		{ roles: ['reviewer'], orgs: [learnerOrg] },
 		{ roles: ['analytics_viewer'], orgs: [] },
-		{ roles: ['analytics_viewer', 'reviewer'], orgs: [billingOrg] },
+		{
+			roles: ['analytics_viewer', 'reviewer'],
+			orgs: [{ ...billingOrg, active: false }],
+		},
 	])('keeps the refusal for $roles with $orgs', async ({ roles, orgs }) => {
 		const response = await runProxy(request('/admin', roles, orgs, 'stale-org'))
 		expect(response.headers.get('x-middleware-rewrite')).toBe(
@@ -335,19 +340,42 @@ describe('admin entry', () => {
 		expect(await response.text()).toBe('')
 	})
 
-	it('allows Analytics when the selected org is valid without a default org', async () => {
-		const response = await runProxy(
-			request(
-				'/admin',
-				['analytics_viewer'],
-				[billingOrg],
-				billingOrg.organizationId,
-			),
-		)
-		expect(response.headers.get('location')).toBe(
-			'https://example.test/admin/analytics',
-		)
-	})
+	it.each([
+		['missing', undefined],
+		['stale', 'stale-org'],
+	] as const)(
+		'lets a viewer select an org with a %s cookie',
+		async (_, cookie) => {
+			for (const name of ['billing_admin', 'member', 'admin']) {
+				const roles = ['analytics_viewer', 'reviewer']
+				const orgs = [{ ...billingOrg, name }]
+				const entry = await runProxy(request('/admin', roles, orgs, cookie))
+				expect(entry.status).toBe(307)
+				expect(entry.headers.get('location')).toBe(
+					'https://example.test/organization-list',
+				)
+				expect(entry.headers.get('cache-control')).toBe('private, no-store')
+				expect(entry.cookies.get('organizationId')).toBeUndefined()
+				const picker = await runProxy(
+					request('/organization-list', roles, orgs, cookie),
+				)
+				expect(picker.headers.get('x-middleware-next')).toBe('1')
+
+				// After the existing picker sets the selected org, revisit /admin.
+				const selected = orgs[0].organizationId
+				const next = await runProxy(request('/admin', roles, orgs, selected))
+				expect(next.headers.get('location')).toBe(
+					'https://example.test/admin/analytics',
+				)
+				expect(next.headers.get('cache-control')).toBe('private, no-store')
+				const analytics = await runProxy(
+					request('/admin/analytics', roles, orgs, selected),
+				)
+				expect(analytics.headers.get('x-middleware-next')).toBe('1')
+				expect(analytics.headers.get('x-organization-id')).toBe(selected)
+			}
+		},
+	)
 
 	it('keeps the Analytics subtree and org gates unchanged', async () => {
 		const mixedRoles = ['analytics_viewer', 'reviewer']
