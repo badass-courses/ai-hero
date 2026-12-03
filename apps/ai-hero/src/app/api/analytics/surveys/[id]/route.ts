@@ -13,6 +13,8 @@ import { and, asc, count, desc, eq, or, sql } from 'drizzle-orm'
 
 import type { AnalyticsRange } from '@coursebuilder/analytics'
 
+import { ANALYTICS_AUTH_RECOVERY } from '../../auth-recovery'
+
 const corsHeaders = {
 	'Access-Control-Allow-Origin': '*',
 	'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -79,7 +81,7 @@ export const GET = withSkill(
 					ok: false,
 					endpoint: '/api/analytics/surveys/:id',
 					error: { message: 'Unauthorized', code: 'AUTH_REQUIRED' },
-					fix: 'Authenticate with an admin/reviewer session or device token.',
+					fix: ANALYTICS_AUTH_RECOVERY,
 				},
 				{ status: 401, headers: corsHeaders },
 			)

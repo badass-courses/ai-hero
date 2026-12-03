@@ -44,7 +44,14 @@ describe('ads-course analytics API', () => {
 		mocks.getUserAbilityForRequest.mockResolvedValue({ user: null, ability: null })
 		const response = await GET(request())
 		expect(response.status).toBe(401)
-		expect(await response.json()).toMatchObject({ ok: false, error: { code: 'AUTH_REQUIRED' } })
+		const body = await response.json()
+		expect(body).toMatchObject({
+			ok: false,
+			error: { code: 'AUTH_REQUIRED', message: 'Unauthorized' },
+			fix: expect.stringContaining('/admin/analytics, and choose Copy agent prompt'),
+			next_actions: [{ command: 'GET /login' }, { command: 'GET /admin/analytics' }],
+		})
+		expect(JSON.stringify(body)).not.toMatch(/device|as an admin/i)
 		expect(mocks.getAdsCourseMetrics).not.toHaveBeenCalled()
 		expect(mocks.getLearnerFlowReport).not.toHaveBeenCalled()
 		expect(mocks.getLearnerFlowAggregateSummary).not.toHaveBeenCalled()

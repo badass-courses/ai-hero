@@ -1,3 +1,4 @@
+import { MySqlDialect } from 'drizzle-orm/mysql-core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -67,6 +68,9 @@ describe('/api/learner/token', () => {
 				)
 			).status,
 		).toBe(401)
+		expect(mocks.findMany).not.toHaveBeenCalled()
+		expect(mocks.insertValues).not.toHaveBeenCalled()
+		expect(mocks.updateWhere).not.toHaveBeenCalled()
 	})
 
 	it('mints a learner:read token for the caller, shown once, with a 90-day expiry', async () => {
@@ -97,7 +101,7 @@ describe('/api/learner/token', () => {
 				token: 'raw-secret-1',
 				scope: 'learner:read',
 				createdAt: new Date('2026-10-01'),
-				expiresAt: new Date('2027-01-01'),
+				expiresAt: new Date('2099-01-01'),
 				revokedAt: null,
 			},
 		])
@@ -108,11 +112,51 @@ describe('/api/learner/token', () => {
 				clientName: null,
 				scope: 'learner:read',
 				createdAt: '2026-10-01T00:00:00.000Z',
-				expiresAt: '2027-01-01T00:00:00.000Z',
+				expiresAt: '2099-01-01T00:00:00.000Z',
 				revokedAt: null,
 			},
 		])
 		expect(JSON.stringify(body)).not.toContain('raw-secret')
+	})
+
+	it('gives different remedies only in the signed-in owner’s learner-token list', async () => {
+		signedIn('owner-fixture')
+		const expiresAt = new Date(Date.now() - 1000)
+		mocks.findMany.mockResolvedValue([
+			{
+				token: 'expired-fixture',
+				scope: 'learner:read',
+				expiresAt,
+				revokedAt: null,
+			},
+			{
+				token: 'revoked-fixture',
+				scope: 'learner:read',
+				expiresAt,
+				revokedAt: new Date(),
+			},
+		])
+
+		const response = await GET()
+		expect(response.headers.get('cache-control')).toBe('no-store')
+		const { params } = new MySqlDialect().sqlToQuery(
+			mocks.findMany.mock.calls[0]?.[0].where,
+		)
+		expect(params).toEqual(['userId', 'owner-fixture', 'scope', 'learner:read'])
+		const body = await response.json()
+		expect(body.tokens).toMatchObject([
+			{
+				id: learnerTokenId('expired-fixture'),
+				recovery: expect.stringMatching(/expired.*api\/learner.*fresh token/),
+			},
+			{
+				id: learnerTokenId('revoked-fixture'),
+				recovery: expect.stringMatching(
+					/revoked and cannot be reused.*api\/learner/,
+				),
+			},
+		])
+		expect(JSON.stringify(body)).not.toMatch(/(?:expired|revoked)-fixture/)
 	})
 
 	it('names the app that signed in, when the token has a client name', async () => {
