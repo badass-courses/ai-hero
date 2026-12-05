@@ -263,15 +263,28 @@ describe('POST /api/drovr/attempts/lookup', () => {
 		expect(JSON.stringify(body)).not.toContain(held)
 	})
 
-	it('returns blocked with review reasons', async () => {
-		rows.set(sideEffectIntent, [
-			intentRow({ status: 'blocked', reviewReasons: ['fixture-review'] }),
-		])
-		expect((await post()).body).toMatchObject({
-			verdict: 'blocked',
-			reviewReasons: ['fixture-review'],
-		})
-	})
+	it.each([
+		['provider refusal for fixture@example.test', 'blocked-other'],
+		['evergreen-held-for-exit: fixture detail', 'evergreen-held-for-exit'],
+		['synthetic-principal', 'synthetic-principal'],
+		['evergreen-offer-fields-not-in-kit', 'evergreen-offer-fields-not-in-kit'],
+		['shadow-newsletter-owner-missing', 'shadow-newsletter-owner-missing'],
+	])(
+		'maps the last block reason %s to %s without forwarding raw reasons',
+		async (reason, reasonClass) => {
+			rows.set(sideEffectIntent, [
+				intentRow({
+					status: 'blocked',
+					reviewReasons: ['synthetic-principal', reason],
+				}),
+			])
+			const { body } = await post()
+			expect(body).toMatchObject({ verdict: 'blocked', reasonClass })
+			expect(body).not.toHaveProperty('reviewReasons')
+			if (reason !== reasonClass)
+				expect(JSON.stringify(body)).not.toContain(reason)
+		},
+	)
 
 	it('uses the same keys as the writer and the exact existing-row executor completion', async () => {
 		const authorityKey = issueIntentFor(contactId, payload).idempotencyKey
@@ -319,28 +332,71 @@ describe('POST /api/drovr/attempts/lookup', () => {
 		expect(body).not.toHaveProperty('intentKey')
 	})
 
-	it('returns the existing safe failure class and coupon.failed event', async () => {
-		const base = intentRow({
-			status: 'failed',
-			reviewReasons: ['coupon-intent-invalid'],
+	it.each([
+		['coupon-EffectPermanentRefusal', 'coupon-effectpermanentrefusal'],
+		['coupon-offer-payload-invalid', 'coupon-offer-payload-invalid'],
+		['coupon-intent-invalid', 'coupon-intent-invalid'],
+		['coupon-EffectTransientUnavailable', 'coupon-effecttransientunavailable'],
+	])(
+		'returns the safe failure class and coupon.failed event for %s',
+		async (reason, reasonClass) => {
+			const base = intentRow({
+				status: 'failed',
+				reviewReasons: [reason],
+			})
+			const row = {
+				...base,
+				metadata: { ...base.metadata, failedAt: completedAt },
+			}
+			rows.set(sideEffectIntent, [row])
+			const [completion] = mapDrovrShadowFact({
+				kind: 'side-effect-intent-failed',
+				intent: row,
+			})
+			expect(completion?.type).toBe('coupon.failed')
+			expect((await post()).body).toMatchObject({
+				verdict: 'failed',
+				reasonClass,
+				completion,
+			})
+			rows.set(sideEffectIntent, [base])
+			expect((await post()).body).not.toHaveProperty('completion')
+		},
+	)
+
+	it.each([
+		'coupon-EffectAmbiguous',
+		'provider refusal for fixture@example.test',
+		'kit-500',
+	])(
+		'does not offer completion proof for a failed row with reason %s',
+		async (reason) => {
+			const row = intentRow({ status: 'failed', reviewReasons: [reason] })
+			rows.set(sideEffectIntent, [
+				{ ...row, metadata: { ...row.metadata, failedAt: completedAt } },
+			])
+			const { body } = await post()
+			expect(body).toMatchObject({
+				verdict: 'unknown',
+				reason: 'failure-not-terminal',
+			})
+			expect(body).not.toHaveProperty('completion')
+			expect(body).not.toHaveProperty('reviewReasons')
+			expect(JSON.stringify(body)).not.toContain(reason)
+		},
+	)
+
+	it('keeps a failed row with a coupon unknown even for an allowlisted failure', async () => {
+		rows.set(sideEffectIntent, [
+			intentRow({ status: 'failed', reviewReasons: ['coupon-intent-invalid'] }),
+		])
+		rows.set(coupon, [{ id: couponId }])
+		const { body } = await post()
+		expect(body).toMatchObject({
+			verdict: 'unknown',
+			reason: 'failed-with-coupon',
 		})
-		const row = {
-			...base,
-			metadata: { ...base.metadata, failedAt: completedAt },
-		}
-		rows.set(sideEffectIntent, [row])
-		const [completion] = mapDrovrShadowFact({
-			kind: 'side-effect-intent-failed',
-			intent: row,
-		})
-		expect(completion?.type).toBe('coupon.failed')
-		expect((await post()).body).toMatchObject({
-			verdict: 'failed',
-			reasonClass: 'coupon-intent-invalid',
-			completion,
-		})
-		rows.set(sideEffectIntent, [base])
-		expect((await post()).body).not.toHaveProperty('completion')
+		expect(body).not.toHaveProperty('completion')
 	})
 
 	it.each([

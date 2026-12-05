@@ -48,6 +48,27 @@ const intentOwner = CouponAttemptRequest.pick({
 	intentKey: true,
 })
 const reviewReasons = z.array(z.string())
+
+// Other failure classes cannot prove the mint did not commit.
+const TERMINAL_NO_MINT_FAILURE_CLASSES: ReadonlySet<string> = new Set([
+	'coupon-effectpermanentrefusal',
+	'coupon-offer-payload-invalid',
+	'coupon-intent-invalid',
+	'coupon-effecttransientunavailable',
+])
+
+function blockedReasonClass(reason: string | undefined) {
+	if (reason?.startsWith('evergreen-held-for-exit'))
+		return 'evergreen-held-for-exit'
+	switch (reason) {
+		case 'synthetic-principal':
+		case 'evergreen-offer-fields-not-in-kit':
+		case 'shadow-newsletter-owner-missing':
+			return reason
+		default:
+			return 'blocked-other'
+	}
+}
 const sha16 = (value: string) =>
 	createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 16)
 
@@ -85,7 +106,7 @@ type Verdict =
 			heldIntentKeySha16: string
 	  }
 	| { verdict: 'pending' }
-	| { verdict: 'blocked'; reviewReasons: string[] }
+	| { verdict: 'blocked'; reasonClass: ReturnType<typeof blockedReasonClass> }
 	| { verdict: 'completed'; completion: DrovrShadowEvent }
 	| { verdict: 'failed'; reasonClass: string; completion?: DrovrShadowEvent }
 	| { verdict: 'unknown'; reason: string }
@@ -199,9 +220,10 @@ function classify(
 			return { verdict: 'pending' }
 		case 'blocked': {
 			const reasons = reviewReasons.safeParse(row.reviewReasons)
-			if (!reasons.success)
-				return { verdict: 'unknown', reason: 'blocked-evidence-invalid' }
-			return { verdict: 'blocked', reviewReasons: reasons.data }
+			return {
+				verdict: 'blocked',
+				reasonClass: blockedReasonClass(reasons.data?.at(-1)),
+			}
 		}
 		case 'completed': {
 			if (!coupon)
@@ -227,8 +249,11 @@ function classify(
 		}
 		case 'failed': {
 			if (coupon) return { verdict: 'unknown', reason: 'failed-with-coupon' }
-			if (!reviewReasons.safeParse(row.reviewReasons).success) {
-				return { verdict: 'unknown', reason: 'failure-evidence-invalid' }
+			const reasonClass = reviewReasons.safeParse(row.reviewReasons).success
+				? drovrFailureReasonClass(row)
+				: 'executor-failed'
+			if (!TERMINAL_NO_MINT_FAILURE_CLASSES.has(reasonClass)) {
+				return { verdict: 'unknown', reason: 'failure-not-terminal' }
 			}
 			const [completion] = mapDrovrShadowFact({
 				kind: 'side-effect-intent-failed',
@@ -236,7 +261,7 @@ function classify(
 			})
 			return {
 				verdict: 'failed',
-				reasonClass: drovrFailureReasonClass(row),
+				reasonClass,
 				...(completion ? { completion } : {}),
 			}
 		}
