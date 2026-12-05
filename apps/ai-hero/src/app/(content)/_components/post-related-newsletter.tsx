@@ -179,6 +179,9 @@ export function PostNewsletterCell({
 	subscriberCount,
 	trackParams,
 	knownIdentity = false,
+	inlineSurvey = false,
+	onSurveyStarted,
+	onOneClickPendingChange,
 }: {
 	/**
 	 * The live count, rendered on the server (`<SubscriberCount />`) and passed
@@ -191,6 +194,9 @@ export function PostNewsletterCell({
 	/** Server-resolved: this reader's address is already known, so the cell
 	 *  offers one click instead of an email form. */
 	knownIdentity?: boolean
+	inlineSurvey?: boolean
+	onSurveyStarted?: () => void
+	onOneClickPendingChange?: (pending: boolean) => void
 }) {
 	return (
 		<NewsletterCell>
@@ -210,6 +216,9 @@ export function PostNewsletterCell({
 			<PostNewsletterForm
 				trackParams={trackParams}
 				knownIdentity={knownIdentity}
+				inlineSurvey={inlineSurvey}
+				onSurveyStarted={onSurveyStarted}
+				onOneClickPendingChange={onOneClickPendingChange}
 			/>
 		</NewsletterCell>
 	)

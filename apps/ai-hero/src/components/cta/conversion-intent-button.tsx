@@ -20,6 +20,8 @@ export function ConversionIntentButton({
 	className,
 	onSuccess,
 	onNotIdentified,
+	onPendingChange,
+	inlineSurvey = false,
 }: {
 	intent: GenericKnownConversionIntent
 	surface: ConversionSurface
@@ -30,8 +32,11 @@ export function ConversionIntentButton({
 	 *  the button's error UI instead of becoming an unhandled rejection. */
 	onSuccess?: (result: {
 		confirmationRequired: boolean
+		surveyToken?: string
 	}) => void | Promise<void>
 	onNotIdentified?: () => void
+	onPendingChange?: (pending: boolean) => void
+	inlineSurvey?: boolean
 }) {
 	const [isPending, startTransition] = React.useTransition()
 	const [error, setError] = React.useState<string | null>(null)
@@ -44,15 +49,20 @@ export function ConversionIntentButton({
 				className={className}
 				onClick={() => {
 					setError(null)
+					onPendingChange?.(true)
 					startTransition(async () => {
 						try {
 							const result = await completeKnownConversionIntent({
 								intent,
 								surface,
+								...(inlineSurvey && { offerSignupSurvey: true as const }),
 							})
 							if (result.success) {
 								await onSuccess?.({
 									confirmationRequired: result.confirmationRequired,
+									...('surveyToken' in result && result.surveyToken
+										? { surveyToken: result.surveyToken }
+										: {}),
 								})
 								return
 							}
@@ -63,6 +73,8 @@ export function ConversionIntentButton({
 							setError('Something went wrong. Please try again.')
 						} catch {
 							setError('Something went wrong. Please try again.')
+						} finally {
+							onPendingChange?.(false)
 						}
 					})
 				}}

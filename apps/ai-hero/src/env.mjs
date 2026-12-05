@@ -183,6 +183,7 @@ export const env = createEnv({
 		AIH_DROVR_EVERGREEN_ENABLED: z.string().optional(),
 		// Default off: enable saved-survey interest facts after the drovr gate.
 		AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED: z.string().optional(),
+		AIH_DROVR_SIGNUP_SURVEY_GOALS_ENABLED: z.string().optional(),
 		// Default off: surveys stop subscribing answerers and writing Kit fields.
 		// Default on. Off disables optional AI Hero tag/field mirrors, not consent or TT.
 		AIH_KIT_MIRROR_WRITES_ENABLED: z.string().optional(),
@@ -385,6 +386,8 @@ export const env = createEnv({
 		AIH_DROVR_EVERGREEN_ENABLED: process.env.AIH_DROVR_EVERGREEN_ENABLED,
 		AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED:
 			process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED,
+		AIH_DROVR_SIGNUP_SURVEY_GOALS_ENABLED:
+			process.env.AIH_DROVR_SIGNUP_SURVEY_GOALS_ENABLED,
 		AIH_KIT_MIRROR_WRITES_ENABLED: process.env.AIH_KIT_MIRROR_WRITES_ENABLED,
 		AIH_ENROLMENT_OFF_KIT_ENABLED: process.env.AIH_ENROLMENT_OFF_KIT_ENABLED,
 		AIH_GATED_ASKS_OFF_KIT_ENABLED: process.env.AIH_GATED_ASKS_OFF_KIT_ENABLED,

@@ -9,6 +9,7 @@ import { Contributor } from '@/components/contributor'
 import LayoutClient from '@/components/layout-client'
 import { HubLayout } from '@/components/navigation/hub-layout'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/availability.server'
 import { Share } from '@/components/share'
 import {
 	AI_CODING_DICTIONARY_DESCRIPTION,
@@ -109,6 +110,8 @@ export default async function DictionaryEntryPage({ params }: Props) {
 					<DictionaryEntryNav previous={previousEntry} next={nextEntry} />
 
 					<PrimaryNewsletterCta
+						inlineSurvey={signupSurveyAvailableOnServer()}
+						surveyPlacement="dictionary-entry"
 						title="Want more than vocabulary?"
 						byline="Join AI Hero for practical skills, thinking on AI engineering, and resources that keep you ahead of the curve."
 						id="dictionary-entry-newsletter-cta"

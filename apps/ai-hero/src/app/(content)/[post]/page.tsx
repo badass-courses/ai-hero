@@ -1,4 +1,5 @@
 import { Suspense } from 'react'
+import { SignupSurveyAvailability } from '@/components/cta/signup-survey-availability'
 import { type Metadata, type ResolvingMetadata } from 'next'
 import { unstable_cache } from 'next/cache'
 import Link from 'next/link'
@@ -395,12 +396,15 @@ export default async function PostPage(props: {
 									// address, three hundred pixels apart, is how the page
 									// used to read.
 									resolvedCta.kind === 'course' ? null : (
-										<Suspense fallback={<PostNewsletterCellSkeleton />}>
-											<PostClosingNewsletter
-												postSlug={post.fields.slug}
-												subscriberCount={<SubscriberCount />}
-											/>
-										</Suspense>
+										<SignupSurveyAvailability fallback={<PostNewsletterCellSkeleton />}>
+											{(enabled) => (
+												<PostClosingNewsletter
+													inlineSurvey={enabled}
+													postSlug={post.fields.slug}
+													subscriberCount={<SubscriberCount />}
+												/>
+											)}
+										</SignupSurveyAvailability>
 									)
 								}
 							/>

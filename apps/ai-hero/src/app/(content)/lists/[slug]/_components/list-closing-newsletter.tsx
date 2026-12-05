@@ -1,24 +1,12 @@
-import * as React from 'react'
-import { TYPE } from '@/components/landing/type'
 import { isOnEmailList } from '@/lib/cta-gating'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/availability.server'
 import {
 	getSubscriberForGating,
 	hasKnownReaderIdentity,
 } from '@/lib/subscriber-gate'
 
-import { cn } from '@coursebuilder/ui/utils/cn'
-
+import { ListNewsletterCell } from './list-newsletter-cell'
 import { ListNewsletterForm } from './list-newsletter-form'
-
-/** The shell shared by the real cell and its placeholder, so the two cannot
- *  drift apart. */
-function Cell({ children }: { children: React.ReactNode }) {
-	return (
-		<div className="bg-muted flex flex-col gap-4 px-[18px] py-16 sm:px-11 md:py-20">
-			{children}
-		</div>
-	)
-}
 
 /**
  * "Keep learning" — the second cell of the overview's closing two-up.
@@ -27,7 +15,8 @@ function Cell({ children }: { children: React.ReactNode }) {
  * the only part of the page that depends on who is reading, and awaiting that
  * in the page body took the whole route out of static generation.
  *
- * Returns null for a subscriber, and the section's `auto-fit` grid gives the
+ * The client cell renders nothing for a subscriber without an open survey;
+ * the section's `auto-fit` grid then gives the
  * remaining cell the full row. The page used to close by offering someone who
  * subscribed months ago a form to subscribe again.
  */
@@ -43,18 +32,15 @@ export async function ListClosingNewsletter() {
 		subscriber = null
 	}
 
-	if (isOnEmailList(subscriber)) return null
-
+	const subscribed = isOnEmailList(subscriber)
+	// Keep the island in the same position when a cookie write refreshes the
+	// server gate. Its client state decides whether an open survey stays visible.
 	return (
-		<Cell>
-			{/* No eyebrow: "Keep learning" restated the heading below it. */}
-			<h2 className={cn(TYPE.subhead, 'text-balance')}>
-				New lessons the day they land
-			</h2>
-			<ListNewsletterForm
-				knownIdentity={await hasKnownReaderIdentity(subscriber)}
-			/>
-		</Cell>
+		<ListNewsletterForm
+			subscribed={subscribed}
+			inlineSurvey={!subscribed && (await signupSurveyAvailableOnServer())}
+			knownIdentity={!subscribed && (await hasKnownReaderIdentity(subscriber))}
+		/>
 	)
 }
 
@@ -65,7 +51,7 @@ export async function ListClosingNewsletter() {
  */
 export function ListNewsletterCellSkeleton() {
 	return (
-		<Cell>
+		<ListNewsletterCell>
 			<div aria-hidden className="flex animate-pulse flex-col gap-4">
 				<div className="bg-foreground/10 h-3 w-28 rounded-[4px]" />
 				<div className="bg-foreground/10 h-6 w-3/4 max-w-[22ch] rounded-[4px]" />
@@ -78,6 +64,6 @@ export function ListNewsletterCellSkeleton() {
 					<div className="bg-foreground/10 h-3 w-44 rounded-[4px]" />
 				</div>
 			</div>
-		</Cell>
+		</ListNewsletterCell>
 	)
 }

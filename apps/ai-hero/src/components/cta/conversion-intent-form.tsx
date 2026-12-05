@@ -19,7 +19,11 @@ type ConversionIntentFormProps = Omit<
 > & {
 	intent: ConversionIntent
 	surface: ConversionSurface
-	onSuccess?: (subscriber?: Subscriber, email?: string) => void | Promise<void>
+	onSuccess?: (
+		subscriber?: Subscriber,
+		email?: string,
+		inlineSurvey?: true,
+	) => void | Promise<void>
 	successMessage?: string | ReactElement
 	children?: ReactNode
 }
@@ -43,17 +47,23 @@ export function ConversionIntentForm({
 			{...props}
 			formId={contract.formId}
 			fields={contract.fields}
-				onSuccess={async (subscriber, email) => {
-					if (email && contract.tagName) {
-						// Primary fields were already accepted by Kit. Projection failure is
-						// logged server-side and must not tell the reader the signup failed.
-						await finalizeAnonymousConversionIntent({
-							intent,
-							surface,
-							email,
-						}).catch(() => undefined)
+			surveyPlacement={
+				surface === 'post-closing' || surface === 'list-closing'
+					? surface
+					: undefined
+			}
+			onSuccess={async (subscriber, email, inlineSurvey) => {
+				if (email && contract.tagName) {
+					// Primary fields were already accepted by Kit. Projection failure is
+					// logged server-side and must not tell the reader the signup failed.
+					await finalizeAnonymousConversionIntent({
+						intent,
+						surface,
+						email,
+					}).catch(() => undefined)
 				}
-				await onSuccess?.(subscriber, email)
+				if (inlineSurvey) await onSuccess?.(subscriber, email, inlineSurvey)
+				else await onSuccess?.(subscriber, email)
 			}}
 		/>
 	)

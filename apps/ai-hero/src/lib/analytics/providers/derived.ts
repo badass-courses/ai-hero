@@ -1,4 +1,5 @@
 import { db } from '@/db'
+import { excludeInlineSignupSurveyResponses } from '@/lib/signup-survey/answer-visibility.server'
 import {
 	contentResource,
 	contentResourceResource,
@@ -73,20 +74,16 @@ export async function getSurveyRevenueCorrelation(
 	const since = rangeToDate(range)
 
 	// 1. Get all survey respondent userIds in the range
-	const responseConditions = []
-	if (since) responseConditions.push(gte(questionResponse.createdAt, since))
+	const includedResponse = and(
+		excludeInlineSignupSurveyResponses(),
+		sql`${questionResponse.userId} IS NOT NULL`,
+		since ? gte(questionResponse.createdAt, since) : undefined,
+	)
 
 	const respondentRows = await db
 		.selectDistinct({ userId: questionResponse.userId })
 		.from(questionResponse)
-		.where(
-			responseConditions.length > 0
-				? and(
-						...responseConditions,
-						sql`${questionResponse.userId} IS NOT NULL`,
-					)
-				: sql`${questionResponse.userId} IS NOT NULL`,
-		)
+		.where(includedResponse)
 
 	// Same user scope as the baseline denominator below: synthetic test
 	// principals (#36T) are neither respondents nor users of the product.
@@ -194,14 +191,7 @@ export async function getSurveyRevenueCorrelation(
 				earliest: min(questionResponse.createdAt),
 			})
 			.from(questionResponse)
-			.where(
-				responseConditions.length > 0
-					? and(
-							...responseConditions,
-							sql`${questionResponse.userId} IS NOT NULL`,
-						)
-					: sql`${questionResponse.userId} IS NOT NULL`,
-			)
+			.where(includedResponse)
 			.groupBy(questionResponse.userId)
 
 		for (const r of earliestResponseRows) {
@@ -271,14 +261,7 @@ export async function getSurveyRevenueCorrelation(
 			createdAt: questionResponse.createdAt,
 		})
 		.from(questionResponse)
-		.where(
-			responseConditions.length > 0
-				? and(
-						...responseConditions,
-						sql`${questionResponse.userId} IS NOT NULL`,
-					)
-				: sql`${questionResponse.userId} IS NOT NULL`,
-		)
+		.where(includedResponse)
 
 	// Get question metadata (title, type) — filter out free-text questions
 	const questionIds = [...new Set(answerRows.map((r) => r.questionId))]
@@ -474,6 +457,9 @@ export async function getProductSurveyRevenueCorrelation(
 ): Promise<ProductSurveyRevenueCorrelation> {
 	const since = rangeToDate(range)
 	const responseConditions = []
+	// Inline signup responses are outside product analytics, even with verified ownership. Never use them for
+	// respondent, product or revenue attribution, even on an explicit filter.
+	responseConditions.push(excludeInlineSignupSurveyResponses())
 	if (since) responseConditions.push(gte(questionResponse.createdAt, since))
 	if (filters.surveyId)
 		responseConditions.push(eq(questionResponse.surveyId, filters.surveyId))

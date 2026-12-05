@@ -1,6 +1,9 @@
 import React from 'react'
+import { SignupSurvey } from '@/components/cta/signup-survey'
 import Spinner from '@/components/spinner'
 import { useConvertkitForm } from '@/hooks/use-convertkit-form'
+import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
+import { SIGNUP_SURVEY_COPY } from '@/components/cta/signup-survey-copy'
 import { type Subscriber } from '@/schemas/subscriber'
 import { CK_SUBSCRIBER_KEY } from '@skillrecordings/config'
 import queryString from 'query-string'
@@ -18,7 +21,13 @@ export type SubscribeFormProps = {
 		children?: React.ReactNode
 	}>
 	onError?: (error?: any) => void
-	onSuccess?: (subscriber?: Subscriber, email?: string) => void | Promise<void>
+	onSuccess?: (
+		subscriber?: Subscriber,
+		email?: string,
+		inlineSurvey?: true,
+	) => void | Promise<void>
+	inlineSurvey?: boolean
+	surveyPlacement?: import('@/lib/signup-survey/contract').SignupSurveyPlacement
 	formId?: number
 	subscribeApiURL?: string
 	id?: string
@@ -85,18 +94,43 @@ export const SubscribeToConvertkitForm: React.FC<
 	className,
 	validationSchema,
 	validateOnChange,
+	inlineSurvey,
+	surveyPlacement,
 	...rest
 }) => {
-	const { isSubmitting, status, handleChange, handleSubmit, errors, touched } =
-		useConvertkitForm({
-			formId,
-			onSuccess,
-			onError,
-			fields,
-			submitUrl: subscribeApiURL,
-			validationSchema,
-			validateOnChange,
-		})
+	const {
+		isSubmitting,
+		status,
+		handleChange,
+		handleSubmit,
+		errors,
+		touched,
+		surveyToken,
+		surveyConfirmationRequired,
+	} = useConvertkitForm({
+		formId,
+		onSuccess,
+		onError,
+		fields,
+		submitUrl: subscribeApiURL,
+		validationSchema,
+		validateOnChange,
+		requestSurvey: inlineSurvey === true,
+		surveyPlacement,
+	})
+
+	if (status === 'success' && surveyToken)
+		return (
+			<SignupSurvey
+				token={surveyToken}
+				confirmation={
+					surveyConfirmationRequired
+						? NEWSLETTER_CONFIRMATION_COPY
+						: SIGNUP_SURVEY_COPY.joined
+				}
+				confirmationRequired={surveyConfirmationRequired}
+			/>
+		)
 
 	return (
 		<form

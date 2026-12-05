@@ -123,6 +123,25 @@ export const interestFactRecord = inngest.createFunction(
 		const { log } = await import('@/server/logger')
 		if (data.survey) {
 			const survey = data.survey
+			if (survey.signupDoi) {
+				const { recordSignupSurveyGoal } =
+					await import('@/lib/signup-survey/goal.server')
+				const outcome = await recordSignupSurveyGoal({
+					rowId: survey.rowId,
+					questionId: survey.questionId,
+					answer: survey.answer,
+					createdAt: new Date(data.expressedAt),
+					...survey.signupDoi,
+					step,
+				})
+				await step.run('log-signup-survey-goal', () =>
+					log.info('survey.interest_fact.recorded', {
+						rowId: survey.rowId,
+						outcome,
+					}),
+				)
+				return { survey: outcome }
+			}
 			// A drovr failure throws inside the step, so Inngest retries it.
 			const outcome = await step.run('record-survey-goal-fact', async () => {
 				const [
@@ -140,7 +159,7 @@ export const interestFactRecord = inngest.createFunction(
 				})
 				const apiKey = drovrApiKeyForTenant('org-aihero')
 				if (!baseUrl || !apiKey) return 'not-configured' as const
-				return recordGoalInterestFact({
+				return await recordGoalInterestFact({
 					row: {
 						id: survey.rowId,
 						questionId: survey.questionId,
