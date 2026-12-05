@@ -24,6 +24,8 @@ import {
 } from './drovr-evergreen'
 import {
 	CouponIssuePayload,
+	evergreenCouponCompletionFor,
+	evergreenCouponOwnershipKey,
 	ISSUE_EVERGREEN_COUPON_INTENT_TYPE,
 } from './drovr-evergreen-coupon'
 
@@ -956,7 +958,7 @@ async function acceptEvergreenSend(args: {
 	let kitSubscriberId: string | undefined
 	if (sequence.slot.startsWith('P')) {
 		const refused: DrovrExecutorResult = { status: 'blocked', ...(existing ? { intentId: existing.id } : {}), reviewReasons: ['evergreen-offer-fields-not-in-kit'] }
-		const coupon = await args.repository.findSideEffectIntentByIdempotencyKey(`contact:${contact.id}:evergreen:coupon`)
+		const coupon = await args.repository.findSideEffectIntentByIdempotencyKey(evergreenCouponOwnershipKey(contact.id))
 		const couponKitId = stringField(coupon?.metadata.kitSubscriberId)
 		if (
 			coupon?.status !== 'completed' ||
@@ -1313,34 +1315,17 @@ async function acceptEvergreenCoupon(args: {
 	}
 	const contact = await args.repository.findContactById(intent.contactId)
 	if (!contact) return { status: 'contact-missing' }
-	const idempotencyKey = `contact:${contact.id}:evergreen:coupon`
+	const idempotencyKey = evergreenCouponOwnershipKey(contact.id)
 	const completionFor = (row: SideEffectIntent): DrovrExecutorResult => {
-		const couponId = stringField(row.metadata.couponId)
-		const expiresAt = stringField(row.metadata.expiresAt)
-		if (!couponId || !expiresAt) {
-			return {
-				status: 'accepted',
-				intentId: row.id,
-				idempotencyKey,
-				created: false,
-			}
-		}
-		return {
-			status: 'completed',
-			intentId: row.id,
-			completion: {
-				tenantId: args.tenantId,
-				contactId: row.contactId,
-				journeyId: DROVR_EVERGREEN_OFFER_JOURNEY_ID,
-				type: 'coupon.issued',
-				occurredAt:
-					stringField(row.completedAt) ??
-					stringField(row.metadata.completedAt) ??
-					args.now,
-				idempotencyKey: `completion:${intent.idempotencyKey}`,
-				payload: { couponId, expiresAt },
-			},
-		}
+		const completion = evergreenCouponCompletionFor({
+			row,
+			tenantId: args.tenantId,
+			intentKey: intent.idempotencyKey,
+			now: args.now,
+		})
+		return completion
+			? { status: 'completed', intentId: row.id, completion }
+			: { status: 'accepted', intentId: row.id, idempotencyKey, created: false }
 	}
 	const existingResult = (row: SideEffectIntent): DrovrExecutorResult =>
 		row.status === 'completed'
