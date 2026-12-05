@@ -2,12 +2,10 @@
  * Renders a bare-name MDX expression — `{course}`, `{input.courseTitle}` — as
  * the literal text it was typed as.
  *
- * Content MDX is compiled with no `scope`, so a bare name can never resolve:
- * it is always an author's placeholder in prose ("Refund requested -
- * {course}"). It compiles cleanly and then throws `ReferenceError` at RENDER
- * time, past `compileMDX`'s escaped-markdown fallback, which takes the whole
- * page down. Real expressions (`{' '}`, `{/* comment *\/}`, `{2 * 3}`) are
- * left alone.
+ * A bare name outside the caller's compile scope is an author's placeholder
+ * in prose ("Refund requested - {course}"). Left as an expression, it throws
+ * `ReferenceError` at render time, past `compileMDX`'s escaped-markdown fallback.
+ * Scoped names and expressions like `{' '}` are left for the static MDX guard.
  */
 
 type TreeNode = {
@@ -32,12 +30,19 @@ function literal(node: TreeNode): TreeNode {
 		: text
 }
 
-export function remarkLiteralPlaceholders() {
+export function remarkLiteralPlaceholders({
+	allowedIdentifiers = [],
+}: {
+	allowedIdentifiers?: readonly string[]
+} = {}) {
+	const allowed = new Set(allowedIdentifiers)
 	return (tree: unknown) => {
 		const visit = (node: TreeNode): void => {
 			if (!node.children) return
 			node.children = node.children.map((child) =>
-				isBareNameExpression(child) ? literal(child) : child,
+				isBareNameExpression(child) && !allowed.has((child.value ?? '').trim())
+					? literal(child)
+					: child,
 			)
 			for (const child of node.children) visit(child)
 		}

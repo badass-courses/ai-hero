@@ -8,10 +8,14 @@ import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
 import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
 import { Ratelimit } from '@upstash/ratelimit'
+import { formatInTimeZone } from 'date-fns-tz'
 import sanitizeHtml from 'sanitize-html'
 
 import {
+	CRASH_COURSE_TEAM_INVOICE_SOURCE,
+	TEAM_INVOICE_SEATS_ERROR,
 	getTeamInquirySchema,
+	teamInvoiceSeatsSchema,
 	type TeamInquiryContext,
 	type TeamInquiryFormValues,
 } from './team-inquiry-schema'
@@ -24,7 +28,8 @@ export async function sendTeamInquiry({
 	name,
 	email,
 	companyName,
-	teamSize,
+	teamSize: submittedTeamSize,
+	invoiceSeatCount,
 	message,
 	country,
 	trainingType,
@@ -32,6 +37,10 @@ export async function sendTeamInquiry({
 	timestamp,
 	context,
 }: SendTeamInquiryOptions) {
+	const submissionTime = new Date()
+	const isCrashCourseInvoice =
+		context?.source === CRASH_COURSE_TEAM_INVOICE_SOURCE
+	const teamSize = isCrashCourseInvoice ? undefined : submittedTeamSize
 	try {
 		const headersList = await headers()
 		const ip = headersList.get('x-forwarded-for') || 'unknown'
@@ -44,13 +53,12 @@ export async function sendTeamInquiry({
 				userAgent,
 				email,
 				companyName,
-				teamSize,
+				...(teamSize === undefined ? {} : { teamSize }),
 			})
 			return { success: true }
 		}
 
 		// Validate submission timing
-		const submissionTime = new Date()
 		const startTime = new Date(timestamp)
 		const timeDiff = submissionTime.getTime() - startTime.getTime()
 
@@ -95,6 +103,15 @@ export async function sendTeamInquiry({
 			return { success: true }
 		}
 
+		let invoiceSeats: number | undefined
+		if (isCrashCourseInvoice) {
+			const seats = teamInvoiceSeatsSchema.safeParse(invoiceSeatCount)
+			if (!seats.success) return { error: TEAM_INVOICE_SEATS_ERROR }
+			invoiceSeats = seats.data
+		} else if (!teamSize) {
+			return { error: 'Choose a team size' }
+		}
+
 		let partnerDetails = ''
 		if (context?.source === 'training-partners') {
 			const validation = getTeamInquirySchema(context.source).safeParse({
@@ -118,15 +135,20 @@ export async function sendTeamInquiry({
 		}
 
 		// Only send email if we pass all spam checks
+		const requestDetails =
+			invoiceSeats === undefined
+				? `Team Size: ${teamSize}`
+				: `Crash Course seats requested: ${invoiceSeats}
+      Received (Pacific): ${formatInTimeZone(submissionTime, 'America/Los_Angeles', 'yyyy-MM-dd h:mm:ss a zzz')}`
 		const body = `
       Name: ${name}
       Company: ${companyName}
-      Team Size: ${teamSize}
+      ${requestDetails}
       Email: ${email}
       ${partnerDetails}
       Message: ${message ? sanitizeHtml(message) : 'No message provided'}
       
-      Source: ${context?.source || 'Direct'}
+      Source (from form): ${context?.source || 'Direct'}
       URL: ${context?.url || 'N/A'}
       Submission Time: ${submissionTime.toISOString()}
       Form Load Time: ${timestamp}
@@ -143,7 +165,9 @@ export async function sendTeamInquiry({
 			Subject:
 				context?.source === 'training-partners'
 					? `Training partners inquiry from ${companyName} (${teamSize} employees)`
-					: `Team Inquiry from ${companyName} (${teamSize} employees)`,
+					: invoiceSeats !== undefined
+						? `Crash Course team invoice request from ${companyName} (${invoiceSeats} seats)`
+						: `Team Inquiry from ${companyName} (${teamSize} employees)`,
 			To: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 			ReplyTo: email,
 			type: 'transactional',
@@ -159,7 +183,9 @@ export async function sendTeamInquiry({
 			userAgent,
 			email,
 			companyName,
-			teamSize,
+			...(invoiceSeats === undefined
+				? { teamSize }
+				: { invoiceSeatCount: invoiceSeats }),
 			country,
 			trainingType,
 			source: context?.source || 'Direct',

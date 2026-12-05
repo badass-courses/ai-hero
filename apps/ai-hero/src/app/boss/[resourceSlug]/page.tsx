@@ -1,18 +1,28 @@
 import type { Metadata, ResolvingMetadata } from 'next'
 import { metaDescription } from '@/lib/meta-description'
-import { notFound } from 'next/navigation'
+import { notFound, unstable_rethrow } from 'next/navigation'
+import { connection } from 'next/server'
 import LayoutClient from '@/components/layout-client'
 import { DiscountCountdown } from '@/components/mdx/mdx-components'
 import { DiscountDeadline } from '@/components/pricing/discount-deadline'
+import { courseBuilderAdapter } from '@/db'
 import { getCachedDefaultCoupon } from '@/lib/default-coupon'
 import { env } from '@/env.mjs'
 import { getCachedCohort } from '@/lib/cohorts-query'
 import { getPage } from '@/lib/pages-query'
 import { getCachedWorkshopProduct } from '@/lib/workshops-query'
+import { log } from '@/server/logger'
 import { compileMDX } from '@/utils/compile-mdx'
 import { formatDiscount } from '@/utils/discount-formatter'
+import { formatInTimeZone } from 'date-fns-tz'
 
 import BossLetterArticle from './components/boss-letter-article'
+import { CrashCourseManager } from './components/crash-course-manager'
+import {
+	CRASH_COURSE_PRODUCT_ID,
+	CRASH_COURSE_SLUG,
+	getCrashCourseOfferCopy,
+} from './components/crash-course-offer'
 
 const GENERIC_SLUG = 'boss-letter'
 
@@ -34,6 +44,45 @@ async function getDiscountData(resourceSlug: string) {
 
 	const couponResult = await getCachedDefaultCoupon([productId])
 	return couponResult?.defaultCoupon ?? null
+}
+
+async function getCrashCoursePricing() {
+	// Bypass the shared coupon cache so activation is visible on the next request.
+	try {
+		const [result, product] = await Promise.all([
+			courseBuilderAdapter.getDefaultCoupon([CRASH_COURSE_PRODUCT_ID]),
+			courseBuilderAdapter.getProduct(CRASH_COURSE_PRODUCT_ID, false),
+		])
+		// A missing or unparseable product leaves the price unverified.
+		if (!product) return [null, null] as const
+
+		const coupon = result?.defaultCoupon
+		// The adapter query includes equality at expiry. Checkout's close is exclusive.
+		const activeCoupon =
+			coupon?.status === 1 &&
+			(!coupon.expires || new Date(coupon.expires).getTime() > Date.now())
+				? coupon
+				: null
+		return [activeCoupon, product] as const
+	} catch (error) {
+		unstable_rethrow(error)
+		try {
+			await log.warn('boss.crash_course.pricing_read_failed')
+		} catch {
+			// Logging must not put the letter back on the failure path.
+		}
+		return [null, null] as const
+	}
+}
+
+function bossDisplayDeadline(expires: Date | string | null | undefined) {
+	if (!expires) return null
+	const date = new Date(expires)
+	// A Pacific midnight is the first instant after the advertised last day.
+	return formatInTimeZone(date, 'America/Los_Angeles', 'HH:mm:ss.SSS') ===
+		'00:00:00.000'
+		? new Date(date.getTime() - 1)
+		: date
 }
 
 export async function generateMetadata(
@@ -72,7 +121,21 @@ export default async function BossPage(props: {
 		return notFound()
 	}
 
-	const defaultCoupon = await getDiscountData(params.resourceSlug)
+	const isCrashCourse = params.resourceSlug === CRASH_COURSE_SLUG
+	// Only the Crash Course needs the dynamic, uncached pricing read.
+	if (isCrashCourse) await connection()
+	const [defaultCoupon, product] = isCrashCourse
+		? await getCrashCoursePricing()
+		: [await getDiscountData(params.resourceSlug), null]
+	const offer = isCrashCourse
+		? getCrashCourseOfferCopy({
+				coupon: defaultCoupon,
+				listPriceUsd: product?.price?.unitAmount,
+			})
+		: null
+	const displayDeadline = bossDisplayDeadline(defaultCoupon?.expires)
+
+	const discountFormatted = defaultCoupon ? formatDiscount(defaultCoupon) : null
 
 	const { content } = await compileMDX(
 		page.fields.body || '',
@@ -90,16 +153,14 @@ export default async function BossPage(props: {
 					<>{fallback}</>
 				) : null
 			},
+			DiscountAmount: () => <>{discountFormatted}</>,
 			DiscountCountdown: () => {
 				return defaultCoupon?.expires ? (
 					<DiscountCountdown date={new Date(defaultCoupon.expires)} />
 				) : null
 			},
 			DiscountDeadline: ({ format }: { format?: 'short' | 'long' }) => (
-				<DiscountDeadline
-					format={format}
-					expires={defaultCoupon?.expires ?? null}
-				/>
+				<DiscountDeadline format={format} expires={displayDeadline} />
 			),
 		},
 		{
@@ -108,13 +169,20 @@ export default async function BossPage(props: {
 						percentOff: parseFloat(
 							(Number(defaultCoupon.percentageDiscount) * 100).toFixed(1),
 						),
-						discountFormatted: formatDiscount(defaultCoupon),
+						discountFormatted,
 					}
 				: {
 						percentOff: null,
 						discountFormatted: null,
 					},
 		},
+		defaultCoupon
+			? {
+					scopedProseIdentifiers: discountFormatted
+						? ['percentOff', 'discountFormatted']
+						: ['percentOff'],
+				}
+			: undefined,
 	)
 
 	return (
@@ -129,6 +197,7 @@ export default async function BossPage(props: {
 					</h2>
 				</div>
 				<BossLetterArticle>{content}</BossLetterArticle>
+				{offer && <CrashCourseManager offer={offer} />}
 			</main>
 		</LayoutClient>
 	)

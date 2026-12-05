@@ -243,6 +243,8 @@ async function MdxEmbeddedVideo({
 
 type CompileMDXContext = {
 	lessonId?: string
+	/** Explicit opt-in for bare prose expressions, separate from data props. */
+	scopedProseIdentifiers?: readonly string[]
 	/**
 	 * Included only when the current request can read the workshop. The data
 	 * resolver repeats that check and requires an active cohort relation.
@@ -767,7 +769,14 @@ async function compileMDXInternal(
 					mdxOptions: {
 						remarkPlugins: [
 							// First: a later plugin must never see an unresolvable `{name}`.
-							remarkLiteralPlaceholders,
+							[
+								remarkLiteralPlaceholders,
+								{
+									allowedIdentifiers: context?.scopedProseIdentifiers?.filter(
+										(name) => Object.hasOwn(options?.scope ?? {}, name),
+									),
+								},
+							],
 							[
 								remarkStaticMdxExpressions,
 								{
