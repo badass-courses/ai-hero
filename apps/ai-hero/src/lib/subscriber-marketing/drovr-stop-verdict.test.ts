@@ -18,6 +18,7 @@ import {
 } from './drovr-shadow-delivery'
 import {
 	deliverDrovrShadowEvent,
+	DROVR_SHADOW_TENANT_ID,
 	type DrovrShadowEvent,
 } from './drovr-shadow-emitter'
 import {
@@ -69,6 +70,10 @@ const ownerPurchase = stop(
 	'value-path-skills-course',
 	'owner:aihero:ai-hero:purchase.recorded:1',
 )
+const evergreenOwnerPurchase: DrovrShadowEvent = {
+	...ownerPurchase,
+	journeyId: 'crash-course-evergreen-offer',
+}
 const purchase = stop(
 	'purchase.recorded',
 	'value-path-skills-course',
@@ -93,6 +98,8 @@ const problem = (slug: string, status: number) => ({
 const NEVER_BORN = problem('contact-never-born', 409)
 const COLD_START = problem('cold-start-unhandled', 409)
 const NOT_LIVE = problem('event-not-live', 409)
+const ENTRY_OFF = problem('journey-entry-off', 409)
+const entryOffAnswer = { status: 409, problem: ENTRY_OFF, error: 'x' }
 // drovr #635 (row 209): the key already holds another event type.
 const KEY_CONFLICT = problem(DROVR_IDEMPOTENCY_KEY_CONFLICT, 409)
 // drovr #635's conflict text echoes the key.
@@ -101,6 +108,46 @@ const echoedKey = (token: string) =>
 
 const CASES: [string, DrovrShadowEvent, Answer, DrovrStopVerdict][] = [
 	['202', ownerPurchase, { status: 202 }, 'landed'],
+	[
+		'409 journey-entry-off',
+		evergreenOwnerPurchase,
+		entryOffAnswer,
+		'released',
+	],
+	[
+		'409 actor-rejected',
+		evergreenOwnerPurchase,
+		{
+			status: 409,
+			problem: problem('actor-rejected', 409),
+			error: 'journey-entry-off',
+		},
+		'held',
+	],
+	[
+		'409 journey-entry-off without an owner key',
+		{ ...evergreenOwnerPurchase, idempotencyKey: purchase.idempotencyKey },
+		entryOffAnswer,
+		'held',
+	],
+	[
+		'409 journey-entry-off on another journey',
+		ownerPurchase,
+		entryOffAnswer,
+		'held',
+	],
+	[
+		'409 journey-entry-off on the directory',
+		{ ...evergreenOwnerPurchase, journeyId: 'contact-directory' },
+		entryOffAnswer,
+		'held',
+	],
+	[
+		'409 journey-entry-off on an unsubscribe',
+		ownerUnsubscribe,
+		entryOffAnswer,
+		'held',
+	],
 	['500', ownerPurchase, { status: 500 }, 'pending'],
 	['503', directoryUnsubscribe, { status: 503 }, 'pending'],
 	['a timeout', ownerUnsubscribe, { status: 'timeout' }, 'pending'],
@@ -468,6 +515,37 @@ describe('row 204c: one stop rule on every path', () => {
 				replay: expected,
 				straggler: expected,
 			})
+		},
+	)
+
+	it.each([
+		{ httpStatus: 409, problem: ENTRY_OFF },
+		{ httpStatus: 400, problem: '{"code":"journey-entry-off","error":"x"}' },
+	])('releases an evergreen owner purchase refused for entry-off: %j', (answer) => {
+		expect(drovrStopVerdict(evergreenOwnerPurchase, answer)).toBe('released')
+		expect(
+			isHeldStopRefusal({ event: evergreenOwnerPurchase, ...answer }),
+		).toBe(false)
+	})
+
+	it('holds a journey-entry-off purchase stop outside the authority tenant', () => {
+		expect(
+			drovrStopVerdict(
+				{ ...evergreenOwnerPurchase, tenantId: DROVR_SHADOW_TENANT_ID },
+				{ httpStatus: 409, problem: ENTRY_OFF },
+			),
+		).toBe('held')
+	})
+
+	it.each([KEY_CONFLICT, COLD_START])(
+		'preserves the held verdict when entry-off also appears with %j',
+		(problem) => {
+			expect(
+				drovrStopVerdict(evergreenOwnerPurchase, {
+					httpStatus: 409,
+					problem: { ...problem, code: 'journey-entry-off' },
+				}),
+			).toBe('held')
 		},
 	)
 
