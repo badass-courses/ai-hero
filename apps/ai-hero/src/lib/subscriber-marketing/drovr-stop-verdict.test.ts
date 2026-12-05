@@ -528,6 +528,36 @@ describe('row 204c: one stop rule on every path', () => {
 		).toBe(false)
 	})
 
+	it.each([408, 429, 503])(
+		'keeps a journey-entry-off purchase stop pending on HTTP %i',
+		(httpStatus) => {
+			expect(
+				drovrStopVerdict(evergreenOwnerPurchase, {
+					httpStatus,
+					problem: ENTRY_OFF,
+				}),
+			).toBe('pending')
+		},
+	)
+
+	it('keeps event-not-live pending even when journey-entry-off is also present', () => {
+		expect(
+			drovrStopVerdict(evergreenOwnerPurchase, {
+				httpStatus: 409,
+				problem: { ...NOT_LIVE, code: 'journey-entry-off' },
+			}),
+		).toBe('pending')
+	})
+
+	it('holds a journey-entry-off purchase stop on HTTP 422', () => {
+		expect(
+			drovrStopVerdict(evergreenOwnerPurchase, {
+				httpStatus: 422,
+				problem: problem('journey-entry-off', 422),
+			}),
+		).toBe('held')
+	})
+
 	it('holds a journey-entry-off purchase stop outside the authority tenant', () => {
 		expect(
 			drovrStopVerdict(
