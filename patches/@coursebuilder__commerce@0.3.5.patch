@@ -1,0 +1,77 @@
+diff --git a/dist/chunk-OY4QVEQX.js b/dist/chunk-OY4QVEQX.js
+index 602e0e890ad8d41b1d2f3097ace38e2d28640900..583f6dfa45f1e313089b416d3a7eaa94d87e06e1 100644
+--- a/dist/chunk-OY4QVEQX.js
++++ b/dist/chunk-OY4QVEQX.js
+@@ -84,11 +84,15 @@ var determineCouponToApply = async (params) => {
+     pppApplied: pppDetails.pppApplied,
+     unitPrice
+   });
++  const fixedOffPerSeat = defaultCouponToApply?.amountDiscount ?? 0;
++  const activeDefault = bulkCouponToBeApplied && fixedOffPerSeat > 0 && fixedOffPerSeat < Math.round(unitPrice * 100) ? await prismaCtx.getDefaultCoupon([productId]) : null;
++  const compareFixedSale = activeDefault !== null && activeDefault.defaultMerchantCoupon.id === defaultCouponToApply?.id && (!usedCouponId || activeDefault.defaultCoupon.id === usedCouponId);
+   let couponToApply = null;
+   if (pppDetails.status === VALID_PPP) {
+     couponToApply = pppDetails.pppCouponToBeApplied;
+   } else if (bulkCouponToBeApplied) {
+-    couponToApply = bulkCouponToBeApplied;
++    const bulkDiscountCents = Math.round(Math.round(unitPrice * quantity * 100) * (bulkCouponToBeApplied.percentageDiscount ?? 0));
++    couponToApply = compareFixedSale && fixedOffPerSeat * quantity >= bulkDiscountCents ? defaultCouponToApply : bulkCouponToBeApplied;
+   } else {
+     couponToApply = specialMerchantCouponToApply || defaultCouponToApply;
+     if (couponToApply?.type === PPP_TYPE && quantity > 1) {
+@@ -254,7 +258,7 @@ var determineCouponToApply = async (params) => {
+         );
+       }
+     }
+-    if (defaultCouponToApply && shouldEnableStacking && !exclusiveSwapHappened) {
++    if (defaultCouponToApply && !compareFixedSale && shouldEnableStacking && !exclusiveSwapHappened) {
+       const couponRecord = usedCouponId ? await getCoupon(usedCouponId) : null;
+       const determineIsStackableForDefault = () => {
+         if (couponRecord?.default === true) {
+diff --git a/src/determine-coupon-to-apply.ts b/src/determine-coupon-to-apply.ts
+index b4e75b7a04221173017595e8d6c30e51214bb12a..5db5b4f61ed2ed933e8674ed1a98d16498be5ff6 100644
+--- a/src/determine-coupon-to-apply.ts
++++ b/src/determine-coupon-to-apply.ts
+@@ -133,11 +133,32 @@ export const determineCouponToApply = async (
+ 		unitPrice,
+ 	})
+ 
++	// Only a currently active site default competes here, not a buyer's link
++	// or credit. Some display callers supply only the merchant coupon ID.
++	const fixedOffPerSeat = defaultCouponToApply?.amountDiscount ?? 0
++	const activeDefault =
++		bulkCouponToBeApplied &&
++		fixedOffPerSeat > 0 &&
++		fixedOffPerSeat < Math.round(unitPrice * 100)
++			? await prismaCtx.getDefaultCoupon([productId])
++			: null
++	const compareFixedSale =
++		activeDefault !== null &&
++		activeDefault.defaultMerchantCoupon.id === defaultCouponToApply?.id &&
++		(!usedCouponId || activeDefault.defaultCoupon.id === usedCouponId)
++
+ 	let couponToApply: MinimalMerchantCoupon | null = null
+ 	if (pppDetails.status === VALID_PPP) {
+ 		couponToApply = pppDetails.pppCouponToBeApplied
+ 	} else if (bulkCouponToBeApplied) {
+-		couponToApply = bulkCouponToBeApplied
++		const bulkDiscountCents = Math.round(
++			Math.round(unitPrice * quantity * 100) *
++				(bulkCouponToBeApplied.percentageDiscount ?? 0),
++		)
++		couponToApply =
++			compareFixedSale && fixedOffPerSeat * quantity >= bulkDiscountCents
++				? defaultCouponToApply
++				: bulkCouponToBeApplied
+ 	} else {
+ 		couponToApply = specialMerchantCouponToApply || defaultCouponToApply
+ 		if (couponToApply?.type === PPP_TYPE && quantity > 1) {
+@@ -419,6 +440,8 @@ export const determineCouponToApply = async (
+ 
+ 		if (
+ 			defaultCouponToApply &&
++			// For a team order just priced above, keep the single winning discount.
++			!compareFixedSale &&
+ 			shouldEnableStacking &&
+ 			!exclusiveSwapHappened
+ 		) {
