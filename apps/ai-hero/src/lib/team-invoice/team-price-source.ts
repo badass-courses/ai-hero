@@ -312,10 +312,9 @@ type AppCandidate = {
  * The app's rules: checkout's own pricing for this quantity and buyer, with
  * the default sale coupon checkout applies and no PPP or upgrade credit.
  *
- * Checkout keeps the bulk ladder whenever it gives any discount, even when a
- * bigger sale is running. A team invoice takes the better of the two instead,
- * so it never costs more than checkout or the team card. Exactly one
- * discount applies; they never stack. Prices are in dollars on the way in.
+ * Checkout compares the active fixed sale with the bulk ladder. Invoices
+ * also consider the sale alone so they never cost more than the team card.
+ * Exactly one discount applies; they never stack. App prices arrive in dollars.
  */
 export function appBulkPriceSource(deps: {
 	formatPrice: (
