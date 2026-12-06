@@ -358,6 +358,12 @@ function UtilityRow() {
 			prefetch: false,
 		},
 		{ href: '/faq', label: 'FAQ', type: 'legal' },
+		{
+			href: 'https://aiheroreviews.com/',
+			label: 'Reviews',
+			type: 'company',
+			prefetch: false,
+		},
 		// No About link: /about has never had a page, so the link 404'd on every
 		// page footer. Add it back when an About page ships.
 		{
