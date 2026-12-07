@@ -464,6 +464,7 @@ async function compileMDXInternal(
 		]) ?? [],
 	)
 
+	const allowedIdentifiers = Object.keys(options?.scope ?? {})
 	const outcome = await measureIfSlow({
 		event: 'perf.mdx.compile.slow',
 		spanName: 'mdx.compile',
@@ -766,15 +767,12 @@ async function compileMDXInternal(
 					blockDangerousJS: true,
 					mdxOptions: {
 						remarkPlugins: [
-							// First: a later plugin must never see an unresolvable `{name}`.
-							remarkLiteralPlaceholders,
+							// Only unbound `{name}` placeholders become literal text.
+							[remarkLiteralPlaceholders, { allowedIdentifiers }],
 							[
 								remarkStaticMdxExpressions,
 								{
-									allowedIdentifiers: Object.keys(
-										(options as { scope?: Record<string, unknown> })?.scope ??
-											{},
-									),
+									allowedIdentifiers,
 									onRemoved: (where: string) =>
 										void log.warn('mdx.expression.removed', {
 											where,
