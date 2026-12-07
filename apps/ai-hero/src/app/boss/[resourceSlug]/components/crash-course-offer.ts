@@ -57,21 +57,23 @@ export function getCrashCourseOfferCopy({
 
 	const format = (at: Date, pattern: string) =>
 		formatInTimeZone(at, offer.timeZone, pattern)
-	const prices = new Intl.NumberFormat('en-US', {
-		style: 'currency',
-		currency: 'USD',
-		trailingZeroDisplay: 'stripIfInteger',
-	})
+	const formatPrice = (usd: number) =>
+		new Intl.NumberFormat('en-US', {
+			style: 'currency',
+			currency: 'USD',
+			minimumFractionDigits: Number.isInteger(usd) ? 0 : 2,
+			maximumFractionDigits: 2,
+		}).format(usd)
 
 	return {
 		// If any other coupon is shown in the letter, leave its price to the letter.
 		standardPrice:
 			!coupon && listPriceCents !== null
-				? prices.format(listPriceCents / 100)
+				? formatPrice(listPriceCents / 100)
 				: null,
 		sale: active
 			? {
-					price: prices.format(offer.teamPriceUsd),
+					price: formatPrice(offer.teamPriceUsd),
 					checkoutBy: `${format(lastCheckoutInstant, 'h:mmaaa')} PT on ${format(lastCheckoutInstant, 'MMMM d')}`,
 				}
 			: null,

@@ -7,6 +7,8 @@ import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
 import { withSkill } from '@/server/with-skill'
 
+import { ANALYTICS_AUTH_RECOVERY } from '../auth-recovery'
+
 const VALID_RANGES = new Set<AdsMetricsRange>(['today', 'yesterday', '7d', '30d'])
 const corsHeaders = {
 	'Access-Control-Allow-Origin': '*',
@@ -60,10 +62,10 @@ export const GET = withSkill(async (request: NextRequest) => {
 				ok: false,
 				endpoint: '/api/analytics/ads-course',
 				error: { message: 'Unauthorized', code: 'AUTH_REQUIRED' },
-				fix: 'Authenticate with an admin device token or an admin session cookie.',
+				fix: ANALYTICS_AUTH_RECOVERY,
 				next_actions: [
-					{ command: 'GET /api/coursebuilder/devices', description: 'Start device verification flow to obtain a Bearer token' },
-					{ command: 'GET /login', description: 'Log in as an admin to use session-based auth' },
+					{ command: 'GET /login', description: 'Sign in with an account that has analytics access' },
+					{ command: 'GET /admin/analytics', description: 'Choose Copy agent prompt, then retry with the fresh token' },
 				],
 			},
 			{ status: 401, headers: corsHeaders },

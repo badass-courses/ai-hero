@@ -261,32 +261,32 @@ const fanOut = async (
 			capture: context.capture,
 			outboxed: (outboxed) => ({ outboxed }),
 		})
-	const ownedContactIds = await step.run('resolve-drovr-owners', () =>
-		readOwners(() => resolveOwnedContactIds(batch)),
-	)
-	if (isOutboxed(ownedContactIds)) return ownedContactIds
-	const newsletterEvents = batch.filter(isShadowNewsletterBirth)
-	const newsletterOwnedContactIds = newsletterEvents.length
-		? await step.run('resolve-newsletter-owners', () =>
-				readOwners(() =>
+	const owners = await step.run('resolve-owners', async () => {
+		const ownedContactIds = await readOwners(() => resolveOwnedContactIds(batch))
+		if (isOutboxed(ownedContactIds)) return ownedContactIds
+
+		const newsletterEvents = batch.filter(isShadowNewsletterBirth)
+		const newsletterOwnedContactIds = newsletterEvents.length > 0
+			? await readOwners(() =>
 					resolveOwnedContactIds(newsletterEvents, {
 						journeyId: DROVR_SHADOW_NEWSLETTER_JOURNEY_ID,
 					}),
-				),
-			)
-		: []
-	if (isOutboxed(newsletterOwnedContactIds)) return newsletterOwnedContactIds
-	// Never throws: a failed read leaves DOI answers where they went before.
-	const doiAnswerForwardContactIds = batch.some(isDoiAnswerForwardCandidate)
-		? await step.run('resolve-doi-answer-forwards', () =>
-				resolveDoiAnswerForwardContactIds(batch),
-			)
-		: []
+				)
+			: []
+		if (isOutboxed(newsletterOwnedContactIds)) return newsletterOwnedContactIds
+
+		// A failed DOI read must not retry or outbox the other reads.
+		const doiAnswerForwardContactIds = batch.some(isDoiAnswerForwardCandidate)
+			? await resolveDoiAnswerForwardContactIds(batch).catch((): string[] => [])
+			: []
+		return { ownedContactIds, newsletterOwnedContactIds, doiAnswerForwardContactIds }
+	})
+	if (isOutboxed(owners)) return owners
 	return fanOutOwnedEvents(
 		batch,
-		new Set(ownedContactIds),
-		new Set(newsletterOwnedContactIds),
-		new Set(doiAnswerForwardContactIds),
+		new Set(owners.ownedContactIds),
+		new Set(owners.newsletterOwnedContactIds),
+		new Set(owners.doiAnswerForwardContactIds),
 	)
 }
 

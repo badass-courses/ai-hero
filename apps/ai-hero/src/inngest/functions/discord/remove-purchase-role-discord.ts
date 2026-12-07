@@ -1,13 +1,17 @@
 import { db } from '@/db'
 import { entitlements, entitlementTypes } from '@/db/schema'
-import { env } from '@/env.mjs'
 import { inngest } from '@/inngest/inngest.server'
 import { EARLY_ACCESS_REVOKE_EVENT } from '@/inngest/events/early-access'
-import { getDiscordAccount } from '@/lib/discord-query'
+import { DISCORD_LEGEND_ROLE_ID } from '@/lib/discord-legend'
+import {
+	findLiveDiscordRoleEntitlements,
+	getDiscordRoleEntitlementTypeIds,
+} from '@/lib/discord-role-entitlement-queries'
 import { removeDiscordRole } from '@/lib/discord-utils'
-import { EntitlementSourceType } from '@/lib/entitlements'
+import { EntitlementSourceType } from '@/lib/entitlement-source-type'
+import { revokeLegendIfBelowThreshold } from '@/lib/revoke-legend-discord-role'
 import { log } from '@/server/logger'
-import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 
 import { PURCHASE_STATUS_UPDATED_EVENT } from '@coursebuilder/core/events/commerce'
 
@@ -90,6 +94,11 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 			}
 		}
 
+		const statusChargeId =
+			event.name === PURCHASE_STATUS_UPDATED_EVENT
+				? event.data.stripeChargeId
+				: undefined
+
 		// Find all Discord role entitlements for this purchase
 		const discordRoleEntitlements = await step.run(
 			'get discord role entitlements for purchase',
@@ -115,27 +124,147 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 					return []
 				}
 
-				// Find entitlements for this purchase that are Discord role entitlements
+				// Include soft-deleted rows: entitlement cleanup can run first,
+				// but these rows still identify the Discord roles to remove.
 				const userDiscordEntitlements = await db.query.entitlements.findMany({
 					where: and(
 						eq(entitlements.userId, user.id),
 						eq(entitlements.sourceType, EntitlementSourceType.PURCHASE),
 						eq(entitlements.sourceId, purchase.id),
-						// Refund cleanup may have already soft-deleted these rows.
-						event.name === EARLY_ACCESS_REVOKE_EVENT
-							? undefined
-							: isNull(entitlements.deletedAt),
 					),
 				})
 
-				// Filter for Discord role entitlements only
-				return userDiscordEntitlements.filter((entitlement) =>
-					discordEntitlementTypeIds.includes(entitlement.entitlementType),
+				return userDiscordEntitlements.filter(
+					(entitlement) =>
+						discordEntitlementTypeIds.includes(entitlement.entitlementType) &&
+						// On status events, the cohort count decides Legend eligibility.
+						!(
+							event.name === PURCHASE_STATUS_UPDATED_EVENT &&
+							entitlement.entitlementType === cohortDiscordRoleType?.id &&
+							entitlement.metadata?.discordRoleId === DISCORD_LEGEND_ROLE_ID
+						),
 				)
 			},
 		)
 
-		if (discordRoleEntitlements.length === 0) {
+		const purchaseRoleResults = await step.run(
+			'remove purchase Discord roles and retire grants',
+			async () => {
+				if (discordRoleEntitlements.length === 0) return []
+
+				// Re-read live grants on every attempt: a new grant can arrive
+				// between a Discord failure and its retry.
+				const roleTypeIds = await getDiscordRoleEntitlementTypeIds()
+				const liveEntitlements = await findLiveDiscordRoleEntitlements({
+					userId: user.id,
+					roleTypeIds,
+				})
+				const { remove, keep } = partitionDiscordRoleRemovals({
+					refundedPurchaseId: purchase.id,
+					refundedEntitlements: discordRoleEntitlements.map((e) => ({
+						id: e.id,
+						sourceType: e.sourceType,
+						sourceId: e.sourceId,
+						metadata: e.metadata as { discordRoleId?: unknown } | null,
+					})),
+					liveEntitlements,
+				})
+
+				for (const kept of keep) {
+					log.info(
+						'Skipped Discord role removal: still granted by another entitlement',
+						{
+							purchaseId: purchase.id,
+							discordRoleId: kept.discordRoleId,
+							reason: 'role_granted_by_other_live_entitlement',
+						},
+					)
+				}
+
+				// One step attempts the whole batch before retrying. Putting each
+				// failure in its own step would block later removals until it settles.
+				const attemptedRoleIds = new Set<string>()
+				const failures = new Map<string, unknown>()
+				const results = []
+				for (const { entitlementId, discordRoleId } of remove) {
+					if (attemptedRoleIds.has(discordRoleId)) continue
+					attemptedRoleIds.add(discordRoleId)
+					try {
+						const result = await removeDiscordRole(user.id, discordRoleId)
+						if (result.status === 'error') throw new Error(result.reason)
+						results.push({ entitlementId, discordRoleId, result })
+					} catch (error) {
+						failures.set(discordRoleId, error)
+						log.warn('Purchase Discord role removal failed', {
+							purchaseId: purchase.id,
+							userId: user.id,
+							discordRoleId,
+							error: error instanceof Error ? error.message : String(error),
+						})
+					}
+				}
+
+				for (const entitlement of discordRoleEntitlements) {
+					const discordRoleId = entitlement.metadata?.discordRoleId
+					if (!discordRoleId) {
+						log.warn('Discord role entitlement missing role ID', {
+							entitlementId: entitlement.id,
+							purchaseId: purchase.id,
+							userId: user.id,
+						})
+						continue
+					}
+					if (failures.has(discordRoleId)) continue
+
+					await db
+						.update(entitlements)
+						.set({ deletedAt: new Date() })
+						.where(
+							and(
+								eq(entitlements.id, entitlement.id),
+								isNull(entitlements.deletedAt),
+							),
+						)
+					log.info('Discord role entitlement retired', {
+						entitlementId: entitlement.id,
+						purchaseId: purchase.id,
+						userId: user.id,
+						discordRoleId,
+					})
+				}
+
+				if (failures.size > 0) {
+					throw new AggregateError(
+						[...failures.values()],
+						`Purchase Discord cleanup had ${failures.size} failed role removals`,
+					)
+				}
+
+				return results
+			},
+		)
+
+		const removalResults = [...purchaseRoleResults]
+		if (statusChargeId && product.type === 'cohort') {
+			const legendRemoval = await step.run(
+				'revoke Legend if below cohort threshold',
+				async () => {
+					// Status events can arrive before the purchase write. Read inside
+					// the step so a retry doesn't reuse the original purchase snapshot.
+					const current =
+						await adapter.getPurchaseForStripeCharge(statusChargeId)
+					if (current?.status !== 'Refunded' && current?.status !== 'Banned') {
+						throw new Error(
+							'Refunded or banned purchase status is not yet persisted',
+						)
+					}
+					return revokeLegendIfBelowThreshold(user.id)
+				},
+			)
+			if (legendRemoval) removalResults.push(legendRemoval)
+		}
+
+		if (discordRoleEntitlements.length === 0 && removalResults.length === 0) {
 			log.info('No Discord role entitlements found for purchase', {
 				purchaseId: purchase.id,
 				userId: user.id,
@@ -147,131 +276,6 @@ export const removePurchaseRoleDiscord = inngest.createFunction(
 				userId: user.id,
 				purchaseId: purchase.id,
 			}
-		}
-
-		// Another live entitlement (a different purchase or source) may still
-		// grant the same role, e.g. a bundle that includes the refunded product.
-		// The refunded purchase's own rows are excluded by the helper, so this
-		// doesn't depend on refund-entitlements having already soft-deleted them.
-		const liveEntitlements = await step.run(
-			'get live discord role entitlements for user',
-			async () => {
-				// Every Discord role type, not just the refunded entitlement's own:
-				// the same role can be granted under either type. The role id
-				// decides, and any source type counts.
-				const roleTypes = await db.query.entitlementTypes.findMany({
-					where: inArray(entitlementTypes.name, [
-						'cohort_discord_role',
-						'workshop_discord_role',
-					]),
-				})
-				const roleTypeIds = roleTypes.map((t) => t.id)
-				if (roleTypeIds.length === 0) return []
-				const rows = await db.query.entitlements.findMany({
-					where: and(
-						eq(entitlements.userId, user.id),
-						inArray(entitlements.entitlementType, roleTypeIds),
-						isNull(entitlements.deletedAt),
-						or(
-							isNull(entitlements.expiresAt),
-							gt(entitlements.expiresAt, sql`CURRENT_TIMESTAMP`),
-						),
-					),
-				})
-				return rows.map((row) => ({
-					id: row.id,
-					sourceType: row.sourceType,
-					sourceId: row.sourceId,
-					metadata: row.metadata as { discordRoleId?: unknown } | null,
-				}))
-			},
-		)
-
-		const { remove, keep } = partitionDiscordRoleRemovals({
-			refundedPurchaseId: purchase.id,
-			refundedEntitlements: discordRoleEntitlements.map((e) => ({
-				id: e.id,
-				sourceType: e.sourceType,
-				sourceId: e.sourceId,
-				metadata: e.metadata as { discordRoleId?: unknown } | null,
-			})),
-			liveEntitlements,
-		})
-
-		for (const kept of keep) {
-			log.info(
-				'Skipped Discord role removal: still granted by another entitlement',
-				{
-					purchaseId: purchase.id,
-					discordRoleId: kept.discordRoleId,
-					reason: 'role_granted_by_other_live_entitlement',
-				},
-			)
-		}
-
-		const removeByEntitlement = new Map(
-			remove.map((r) => [r.entitlementId, r.discordRoleId]),
-		)
-
-		// Remove each Discord role that was granted by this purchase
-		const removalResults = []
-
-		for (const entitlement of discordRoleEntitlements) {
-			const discordRoleId = entitlement.metadata?.discordRoleId
-
-			if (!discordRoleId) {
-				log.warn('Discord role entitlement missing role ID', {
-					entitlementId: entitlement.id,
-					purchaseId: purchase.id,
-					userId: user.id,
-				})
-				continue
-			}
-
-			if (!removeByEntitlement.has(entitlement.id)) {
-				// Role kept; still retire the refunded purchase's own row.
-				await step.run(
-					`soft delete discord role entitlement ${entitlement.id}`,
-					async () => {
-						await db
-							.update(entitlements)
-							.set({ deletedAt: new Date() })
-							.where(eq(entitlements.id, entitlement.id))
-					},
-				)
-				continue
-			}
-
-			const result = await step.run(
-				`remove discord role ${discordRoleId}`,
-				async () => {
-					return await removeDiscordRole(user.id, discordRoleId)
-				},
-			)
-
-			removalResults.push({
-				entitlementId: entitlement.id,
-				discordRoleId,
-				result,
-			})
-
-			// Soft delete the Discord role entitlement
-			await step.run(
-				`soft delete discord role entitlement ${entitlement.id}`,
-				async () => {
-					await db
-						.update(entitlements)
-						.set({ deletedAt: new Date() })
-						.where(eq(entitlements.id, entitlement.id))
-
-					log.info('Soft deleted Discord role entitlement', {
-						entitlementId: entitlement.id,
-						purchaseId: purchase.id,
-						userId: user.id,
-						discordRoleId,
-					})
-				},
-			)
 		}
 
 		log.info('Removed Discord roles for refunded purchase', {

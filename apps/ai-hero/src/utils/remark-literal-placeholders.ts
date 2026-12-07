@@ -1,11 +1,8 @@
 /**
- * Renders a bare-name MDX expression — `{course}`, `{input.courseTitle}` — as
- * the literal text it was typed as.
- *
- * A bare name outside the caller's compile scope is an author's placeholder
- * in prose ("Refund requested - {course}"). Left as an expression, it throws
- * `ReferenceError` at render time, past `compileMDX`'s escaped-markdown fallback.
- * Scoped names and expressions like `{' '}` are left for the static MDX guard.
+ * Renders unbound names and member paths (e.g. `{course}` and
+ * `{input.courseTitle}`) as literal text. An unbound name would otherwise
+ * throw at render time, past the compiler's escaped-markdown fallback.
+ * Bare names supplied in scope stay expressions for the static guard to check.
  */
 
 type TreeNode = {
@@ -16,13 +13,6 @@ type TreeNode = {
 
 const BARE_NAME = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/
 
-function isBareNameExpression(node: TreeNode): boolean {
-	return (
-		(node.type === 'mdxTextExpression' || node.type === 'mdxFlowExpression') &&
-		BARE_NAME.test((node.value ?? '').trim())
-	)
-}
-
 function literal(node: TreeNode): TreeNode {
 	const text: TreeNode = { type: 'text', value: `{${node.value}}` }
 	return node.type === 'mdxFlowExpression'
@@ -30,19 +20,25 @@ function literal(node: TreeNode): TreeNode {
 		: text
 }
 
-export function remarkLiteralPlaceholders({
-	allowedIdentifiers = [],
-}: {
-	allowedIdentifiers?: readonly string[]
-} = {}) {
-	const allowed = new Set(allowedIdentifiers)
+export function remarkLiteralPlaceholders(
+	options: { allowedIdentifiers?: readonly string[] } = {},
+) {
+	const allowed = new Set(options.allowedIdentifiers ?? [])
+	const isPlaceholder = (node: TreeNode): boolean => {
+		if (
+			node.type !== 'mdxTextExpression' &&
+			node.type !== 'mdxFlowExpression'
+		) {
+			return false
+		}
+		const name = (node.value ?? '').trim()
+		return BARE_NAME.test(name) && (name.includes('.') || !allowed.has(name))
+	}
 	return (tree: unknown) => {
 		const visit = (node: TreeNode): void => {
 			if (!node.children) return
 			node.children = node.children.map((child) =>
-				isBareNameExpression(child) && !allowed.has((child.value ?? '').trim())
-					? literal(child)
-					: child,
+				isPlaceholder(child) ? literal(child) : child,
 			)
 			for (const child of node.children) visit(child)
 		}

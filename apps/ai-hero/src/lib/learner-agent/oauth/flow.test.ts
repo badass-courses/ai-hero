@@ -584,8 +584,15 @@ describe('learner OAuth: authorization code with PKCE', () => {
 		{ scope: 'learner:read', expiresAt: new Date(0) },
 		{ scope: 'learner:read', revokedAt: new Date() },
 	])(
-		'returns the exact reconnect instruction for invalid MCP credentials: %j',
+		'returns the same MCP denial as an unknown token: %j',
 		async (overrides) => {
+			const body = {
+				jsonrpc: '2.0',
+				id: 1,
+				method: 'tools/call',
+				params: { name: 'my_courses', arguments: {} },
+			}
+			const unknown = await mcpCall('unknown-token-fixture', body)
 			state.table.rows.push({
 				token: 'legacy-token',
 				userId: 'u1',
@@ -594,16 +601,20 @@ describe('learner OAuth: authorization code with PKCE', () => {
 				revokedAt: null,
 				...overrides,
 			})
-			const response = await mcpCall('legacy-token', {
+			const response = await mcpCall('legacy-token', body)
+			expect(unknown.status).toBe(401)
+			expect(response.status).toBe(unknown.status)
+			expect([...response.headers]).toEqual([...unknown.headers])
+			const denial = await response.text()
+			expect(denial).toBe(await unknown.text())
+			expect(JSON.parse(denial)).toEqual({
 				jsonrpc: '2.0',
-				id: 1,
-				method: 'tools/call',
-				params: { name: 'my_courses', arguments: {} },
+				id: null,
+				error: {
+					code: -32001,
+					message: `AI Hero could not authenticate this request. Check ${BASE}/api/learner for how to reconnect your MCP client or replace a learner token.`,
+				},
 			})
-			expect(response.status).toBe(401)
-			expect((await response.json()).error.message).toBe(
-				'Your AI Hero login expired. Run `aihero-cli auth login` (or reconnect the MCP) to sign in again.',
-			)
 		},
 	)
 

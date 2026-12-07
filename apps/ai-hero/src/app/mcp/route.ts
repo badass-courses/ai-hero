@@ -7,7 +7,6 @@ import {
 } from '@/lib/learner-agent/retirement'
 import { readLearnerAgentStage } from '@/lib/learner-agent/retirement.server'
 import { learnerSiteUrls } from '@/lib/learner-agent/site'
-import { DEVICE_LOGIN_EXPIRED_MESSAGE } from '@/server/device-access-token'
 
 import { makeLearnerAgent } from '@ai-hero/learner-agent'
 
@@ -95,13 +94,14 @@ async function withNotice(response: Response) {
 async function livePost(request: Request) {
 	const caller = await resolveBearer(request)
 	if (caller.kind === 'invalid') {
+		const message = `AI Hero could not authenticate this request. Check ${learnerSiteUrls().instructionsUrl} for how to reconnect your MCP client or replace a learner token.`
 		return Response.json(
 			{
 				jsonrpc: '2.0',
 				id: null,
 				error: {
 					code: -32001,
-					message: DEVICE_LOGIN_EXPIRED_MESSAGE,
+					message,
 				},
 			},
 			{
@@ -110,7 +110,7 @@ async function livePost(request: Request) {
 					'Cache-Control': 'private, no-store',
 					'WWW-Authenticate': learnerSignInChallenge({
 						error: 'invalid_token',
-						description: DEVICE_LOGIN_EXPIRED_MESSAGE,
+						description: message,
 					}),
 				},
 			},

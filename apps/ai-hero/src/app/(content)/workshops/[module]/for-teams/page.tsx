@@ -12,6 +12,7 @@ import { CohortTeamCta } from '@/components/for-teams/cohort-team-cta'
 import { teamInvoiceBand } from '@/components/for-teams/team-invoice-band'
 import { TYPE } from '@/components/landing/type'
 import { env } from '@/env.mjs'
+import { AI_CODING_CRASH_COURSE_PRODUCT_ID } from '@/lib/crash-course-purchaser-tag'
 import {
 	getCachedMinimalWorkshop,
 	getCachedWorkshopProduct,
@@ -93,6 +94,12 @@ export default async function WorkshopForTeamsPage(props: Props) {
 
 	const product = await getCachedWorkshopProduct(params.module)
 	const sellsSeats = product?.type === 'self-paced'
+	const invoice = sellsSeats ? teamInvoiceBand(product) : null
+	const quoteHref =
+		invoice?.mode === 'invoice' &&
+		invoice.productId === AI_CODING_CRASH_COURSE_PRODUCT_ID
+			? '/team-quote'
+			: undefined
 	const workshopHref = `/workshops/${params.module}`
 	const location = `${workshopHref}/for-teams`
 
@@ -166,7 +173,8 @@ export default async function WorkshopForTeamsPage(props: Props) {
 					</React.Suspense>
 				) : null
 			}
-			invoice={sellsSeats && product ? teamInvoiceBand(product) : null}
+			invoice={invoice}
+			quoteHref={quoteHref}
 			location={location}
 			source={params.module}
 		/>

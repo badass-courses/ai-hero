@@ -5,22 +5,25 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 /** Active distinct cohort purchases a learner needs for the Legend role. */
 export const LEGEND_COHORT_THRESHOLD = 3
 
+const activeCohortPurchasesForUser = (userId: string) =>
+	and(
+		eq(purchases.userId, userId),
+		inArray(purchases.status, ['Valid', 'Restricted']),
+		eq(products.type, 'cohort'),
+	)
+
+const distinctCohortCount = sql<number>`count(distinct ${purchases.productId})`
+
 export const countActiveDistinctCohortPurchasesForUser = async (
 	userId: string,
 ) => {
 	const [result] = await db
 		.select({
-			count: sql<number>`count(distinct ${purchases.productId})`,
+			count: distinctCohortCount,
 		})
 		.from(purchases)
 		.innerJoin(products, eq(products.id, purchases.productId))
-		.where(
-			and(
-				eq(purchases.userId, userId),
-				inArray(purchases.status, ['Valid', 'Restricted']),
-				eq(products.type, 'cohort'),
-			),
-		)
+		.where(activeCohortPurchasesForUser(userId))
 
 	return Number(result?.count ?? 0)
 }

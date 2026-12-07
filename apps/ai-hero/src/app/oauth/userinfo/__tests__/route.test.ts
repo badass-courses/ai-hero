@@ -54,29 +54,43 @@ describe('oauth userinfo device-token policy', () => {
 			email: 'user@example.test',
 		})
 	})
-	it.each([
-		['null scope', { scope: null }],
-		['empty scope', { scope: '' }],
-		['whitespace scope', { scope: ' ' }],
-		['expired', { expiresAt: new Date(Date.now() - 1000) }],
-		['revoked', { revokedAt: new Date() }],
-		['analytics', { scope: 'analytics:read' }],
-		['unknown', { scope: 'unknown' }],
-	])(
-		'rejects %s with 401 before loading the user',
-		async (_label, overrides) => {
-			mocks.findFirst.mockResolvedValue({ ...row(), ...overrides })
-			const response = await GET(request())
-			expect(response.status).toBe(401)
-			expect((await response.json()).error_description).toBe(
-				'Your AI Hero login expired. Run `aihero-cli auth login` (or reconnect the MCP) to sign in again.',
-			)
-			expect(mocks.getUser).not.toHaveBeenCalled()
-		},
-	)
-	it('requires Bearer', async () => {
-		expect((await GET(request('Basic device-token'))).status).toBe(401)
+	it('returns the same 401 contract for every refused credential', async () => {
+		const missing = await GET(new Request('https://example.test/oauth/userinfo'))
+		const body = await missing.text()
+		expect(missing.status).toBe(401)
+		expect(missing.headers.get('cache-control')).toBe('no-store')
+		expect(JSON.parse(body)).toEqual({
+			error: 'access_denied',
+			error_description:
+				'AI Hero could not authenticate this request. Reconnect the app you authorized, or run `aihero-cli auth login` if you use the AI Hero CLI.',
+		})
+
+		async function expectSameDenial(response: Response) {
+			expect(response.status).toBe(missing.status)
+			expect([...response.headers]).toEqual([...missing.headers])
+			expect(await response.text()).toBe(body)
+		}
+
+		await expectSameDenial(await GET(request('Basic device-token')))
+		await expectSameDenial(await GET(request('Bearer')))
 		expect(mocks.findFirst).not.toHaveBeenCalled()
+
+		for (const token of [
+			undefined,
+			{ ...row(), scope: null },
+			{ ...row(), scope: '' },
+			{ ...row(), scope: ' ' },
+			{ ...row(), expiresAt: new Date(Date.now() - 1000) },
+			{ ...row(), revokedAt: new Date() },
+			{ ...row(), scope: 'analytics:read' },
+			{ ...row(), scope: 'unknown' },
+		]) {
+			mocks.findFirst.mockResolvedValueOnce(token)
+			await expectSameDenial(await GET(request()))
+		}
+		expect(mocks.names).not.toHaveBeenCalled()
+		expect(mocks.ownerAbility).not.toHaveBeenCalled()
+		expect(mocks.getUser).not.toHaveBeenCalled()
 	})
 	it('accepts a CLI admin and rechecks the role on every use', async () => {
 		mocks.findFirst.mockResolvedValue({ ...row(), scope: 'admin:all' })

@@ -172,6 +172,21 @@ describe('Crash Course CMS boss letter', () => {
 		expect(html).not.toContain('—')
 	})
 
+	it('puts the primary self-serve CTA directly above the assisted form, outside the copied letter', async () => {
+		const container = document.createElement('div')
+		container.innerHTML = await render()
+		const manager = container.querySelector('section[aria-labelledby="manager-heading"]')
+		const cta = manager?.querySelector<HTMLAnchorElement>(
+			'a[href="/workshops/ai-coding-crash-course/for-teams"]',
+		)
+		expect(cta?.textContent).toBe('Get an instant team quote or invoice')
+		expect(cta?.classList.contains('bg-accent-fill')).toBe(true)
+		expect(cta?.nextElementSibling?.tagName).toBe('FORM')
+		expect(container.querySelector('article')?.textContent).not.toContain(
+			'Get an instant team quote or invoice',
+		)
+	})
+
 	it('links one-seat card buyers to the course and their editable invoices', async () => {
 		const html = await render()
 		const oneSeat = html.match(/Buying one seat\?<\/dt>(<dd>.*?<\/dd>)/)?.[1]

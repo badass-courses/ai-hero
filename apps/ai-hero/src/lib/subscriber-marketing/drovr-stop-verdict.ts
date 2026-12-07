@@ -131,6 +131,19 @@ export function isNeverBornOwnerStopProblem(
 	)
 }
 
+function isJourneyEntryOffOwnerPurchaseProblem(
+	event: DrovrShadowEvent,
+	problem: unknown,
+): boolean {
+	return (
+		event.tenantId === 'org-aihero' &&
+		event.idempotencyKey.startsWith('owner:') &&
+		event.journeyId === 'crash-course-evergreen-offer' &&
+		event.type === 'purchase.recorded' &&
+		drovrProblemCodes(problem).includes('journey-entry-off')
+	)
+}
+
 /** A stop is an unsubscribe, bounce, complaint or purchase (the outbox's gates). */
 export const isStopEvent = (event: DrovrShadowEvent) =>
 	isOutboxStop({ eventType: event.type })
@@ -144,6 +157,9 @@ export const isStopEvent = (event: DrovrShadowEvent) =>
  * - `landed`: a 2xx, or a directory stop's cold-start-unhandled (drovr
  *   wrote the suppression row first).
  * - `released`: a never-born owner copy, of any stop kind. Nothing is owed.
+ * - `released`: an evergreen owner purchase stop refused as journey-entry-off
+ *   (409 on the single route, 400 for a batch item without its own status).
+ *   The buyer already purchased, and retrying only repeats the refusal.
  * - `pending`: not a verdict on the stop. A 5xx, no answer (a timeout or a
  *   network error), 408, 429 or 409 event-not-live, and nothing else. It
  *   stays owed and is retried, and it gates.
@@ -172,6 +188,11 @@ export function drovrStopVerdict(
 		isEventNotLiveProblem(problem)
 	)
 		return 'pending'
+	if (
+		(httpStatus === 409 || httpStatus === 400) &&
+		isJourneyEntryOffOwnerPurchaseProblem(event, problem)
+	)
+		return 'released'
 	return 'held'
 }
 
@@ -191,8 +212,7 @@ export function refusalsByAnswer(
 }
 
 /**
- * A refused stop that must be held for a human: drovr's answer was a final
- * 4xx and not a never-born owner copy (row 204c). Facts are never held.
+ * A refused stop whose verdict requires human review. Facts are never held.
  */
 export function isHeldStopRefusal(refusal: RefusedDrovrEvent): boolean {
 	return (

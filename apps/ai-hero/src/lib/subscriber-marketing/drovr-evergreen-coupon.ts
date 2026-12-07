@@ -24,6 +24,11 @@ import {
 import type { DeadlineTimeZoneEvidence } from './course-sequence-exhaustion'
 import { dispatchDrovrShadowFactSafely } from './drovr-shadow-dispatch'
 import {
+	DROVR_EVERGREEN_OFFER_JOURNEY_ID,
+	type DrovrShadowEvent,
+	type DrovrTenantId,
+} from './drovr-shadow-emitter'
+import {
 	evergreenDeadlineFormat,
 	formatOfferDeadline,
 	offerDeadlineFromEvidence,
@@ -245,6 +250,32 @@ const numberField = (value: unknown): number =>
 	typeof value === 'number' && Number.isFinite(value) ? value : 0
 const stringField = (value: unknown): string | undefined =>
 	typeof value === 'string' && value.length > 0 ? value : undefined
+
+export const evergreenCouponOwnershipKey = (contactId: string) =>
+	`contact:${contactId}:evergreen:coupon`
+
+/** The receipt the executor returns when it redrives a completed coupon row. */
+export function evergreenCouponCompletionFor(input: {
+	row: SideEffectIntent
+	tenantId: DrovrTenantId
+	intentKey: string
+	now: string
+}): DrovrShadowEvent | undefined {
+	const { row, tenantId, intentKey, now } = input
+	const couponId = stringField(row.metadata.couponId)
+	const expiresAt = stringField(row.metadata.expiresAt)
+	if (!couponId || !expiresAt) return undefined
+	return {
+		tenantId,
+		contactId: row.contactId,
+		journeyId: DROVR_EVERGREEN_OFFER_JOURNEY_ID,
+		type: 'coupon.issued',
+		occurredAt:
+			stringField(row.completedAt) ?? stringField(row.metadata.completedAt) ?? now,
+		idempotencyKey: `completion:${intentKey}`,
+		payload: { couponId, expiresAt },
+	}
+}
 
 /**
  * Drain pending coupon rows: issue through the authority (idempotent on the

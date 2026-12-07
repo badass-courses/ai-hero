@@ -121,9 +121,14 @@ describe('/mcp', () => {
 		expect(response.headers.get('www-authenticate')).toContain(
 			'error="invalid_token"',
 		)
-		expect((await response.json()).error.message).toBe(
-			'Your AI Hero login expired. Run `aihero-cli auth login` (or reconnect the MCP) to sign in again.',
-		)
+		const message = 'AI Hero could not authenticate this request. Check http://localhost:3000/api/learner for how to reconnect your MCP client or replace a learner token.'
+		expect(response.headers.get('cache-control')).toBe('private, no-store')
+		expect(response.headers.get('www-authenticate')).toContain(`error_description="${message}"`)
+		expect(await response.json()).toEqual({
+			jsonrpc: '2.0',
+			id: null,
+			error: { code: -32001, message },
+		})
 		expect(mocks.portsFor).not.toHaveBeenCalled()
 	})
 

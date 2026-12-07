@@ -12,12 +12,14 @@ import Stripe from 'stripe'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { DrizzleAdapter } from '@coursebuilder/adapter-drizzle'
-import { formatPricesForProduct } from '@coursebuilder/commerce'
+import { appTeamPriceSource } from './app-team-price-source'
 import { StripePaymentAdapter } from '@coursebuilder/commerce/stripe-provider'
 import { courseBuilderCoreFunctions } from '@coursebuilder/server'
 
+import { teamInvoiceTestStorage } from './accepted-team-invoice.test-fixture'
 import {
 	confirmTeamInvoice,
+	recoverTeamInvoice,
 	startTeamInvoice,
 	type TeamInvoiceDeps,
 } from './create-team-invoice'
@@ -25,7 +27,6 @@ import { loadTeamInvoiceProduct } from './load-product'
 import type { TeamInvoiceResult } from './schema'
 import { createAndSendTeamInvoice } from './stripe-team-invoice'
 import {
-	appBulkPriceSource,
 	enginePriceSource,
 	teamPriceSourceFor,
 } from './team-price-source'
@@ -88,7 +89,10 @@ const isTestKey = /^(sk|rk)_test_/.test(KEY)
 const RUN = `team-form-${randomUUID()}`
 const RIG = { rig: 'aihero-commerce', rig_run: RUN }
 const ENGINE_MODE = process.env.AIH_TEAM_INVOICE_ENGINE === '1'
-const APP_PRODUCT_ID = ENGINE_MODE ? C5_PRODUCT_ID : 'product-form-shape'
+const LOCKED_MODE = !ENGINE_MODE && process.env.AIH_TEAM_INVOICE_LOCKED === '1'
+const APP_PRODUCT_ID = ENGINE_MODE ? C5_PRODUCT_ID : LOCKED_MODE ? 'product-ma254' : 'product-form-shape'
+const SALE_COUPON_ID = 'form-live-sale'
+const SALE_OFF = 15_000
 const SEATS = 5
 const LIST_CENTS = 19_900
 
@@ -146,7 +150,7 @@ async function paymentSucceededEvent(invoiceId: string) {
 	throw new Error(`No invoice.payment_succeeded event for ${invoiceId}`)
 }
 
-describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as const)(
+describe.skipIf(!isTestKey || !SERVER_URL).each(LOCKED_MODE ? (['self-paced'] as const) : (['self-paced', 'cohort'] as const))(
 	'team invoice form flow, sandbox Stripe + real adapter (%s)',
 	(productType) => {
 		let server: Pool
@@ -155,7 +159,11 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 		let adapter: ReturnType<typeof DrizzleAdapter>
 		let database: MySqlDatabase<any, any, typeof schema>
 		const stripeIds = {} as { product: string; price: string; coupon: string }
-		let listCents = LIST_CENTS
+		const close = new Date(Date.now() + 2 * 60 * 60 * 1000)
+		let at = close.getTime() - 1
+		const now = () => LOCKED_MODE ? new Date(at) : new Date()
+		let listCents = LOCKED_MODE ? 29_900 : LIST_CENTS
+		const ownedCoupons = new Set<string>()
 		let standardPercent = 15
 		let policyDocument: {
 			version: string
@@ -177,53 +185,18 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 			token: string
 		}[] = []
 		const logs: { event: string; data: Record<string, unknown> }[] = []
-		const pending = new Map<string, any>()
+		const storage = teamInvoiceTestStorage(now)
 		const results = new Map<string, TeamInvoiceResult>()
 		const locks = new Set<string>()
 		const created: string[] = []
 
-		const bulk = () =>
-			appBulkPriceSource({
-				formatPrice: (request, sale) =>
-					formatPricesForProduct({
-						productId: request.productId,
-						quantity: request.quantity,
-						userId: request.userId,
-						...(sale
-							? {
-									merchantCouponId: sale.merchantCouponId,
-									usedCouponId: sale.couponId,
-								}
-							: {}),
-						autoApplyPPP: false,
-						ctx: adapter as any,
-					}),
-				stripeCouponIdFor: async (id) =>
-					(await adapter.getMerchantCoupon(id))?.identifier ?? null,
-				defaultSaleCoupon: async (productId) => {
-					const result = await adapter.getDefaultCoupon([productId])
-					const merchantCoupon = result?.defaultMerchantCoupon
-					if (!result || !merchantCoupon?.identifier) return null
-					return {
-						merchantCouponId: merchantCoupon.id,
-						couponId: result.defaultCoupon.id,
-						stripeCouponId: merchantCoupon.identifier,
-						percentageDiscount: merchantCoupon.percentageDiscount
-							? Number(merchantCoupon.percentageDiscount)
-							: null,
-						amountDiscount: merchantCoupon.amountDiscount ?? null,
-					}
-				},
-			})
+		const bulk = () => appTeamPriceSource(adapter as Parameters<typeof appTeamPriceSource>[0])
 
 		const deps = (): TeamInvoiceDeps => ({
-			now: () => new Date(),
+			now,
 			rateLimit: async () => true,
 			dailyCeiling: async () => true,
-			pending: {
-				put: async (token, order) => void pending.set(token, order),
-				get: async (token) => pending.get(token) ?? null,
-			},
+			...storage,
 			newToken: () => randomBytes(32).toString('base64url'),
 			sendConfirmation: async (mail) => void outbox.push(mail),
 			idempotency: {
@@ -232,7 +205,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 				unlock: async (key) => void locks.delete(key),
 				set: async (key, result) => void results.set(key, result),
 			},
-			loadProduct: (productId) =>
+			loadProduct: (productId, locked) =>
 				loadTeamInvoiceProduct(
 					{
 						adapter: adapter as any,
@@ -247,6 +220,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 						openInvoices: async () => [],
 					},
 					productId,
+					locked,
 				),
 			buyer: async () => ({ existingSeats: 0 }),
 			priceSource: () =>
@@ -290,7 +264,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 			address: { line1: '1 Sandbox Way', city: 'Berlin', country: 'DE' },
 			poNumber: 'PO-FORM-1',
 			terms: 'net_30' as const,
-			timestamp: new Date(Date.now() - 10_000).toISOString(),
+			timestamp: new Date(now().getTime() - 10_000).toISOString(),
 		})
 
 		beforeAll(async () => {
@@ -375,6 +349,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 				product: product.id,
 				unit_amount: listCents,
 				currency: 'usd',
+				...(LOCKED_MODE ? { tax_behavior: 'exclusive' as const } : {}),
 				metadata: RIG,
 			})
 			const coupon = await stripe.coupons.create({
@@ -424,16 +399,28 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 				"INSERT INTO AI_MerchantCoupon (id, identifier, status, merchantAccountId, percentageDiscount, type) VALUES ('mcoupon_bulk_15', ?, 1, 'ma_form', 0.15, 'bulk')",
 				[coupon.id],
 			)
+			if (LOCKED_MODE) {
+				ownedCoupons.add(coupon.id)
+				const sale = await stripe.coupons.create({ amount_off: SALE_OFF, currency: 'usd', duration: 'once', metadata: RIG })
+				ownedCoupons.add(sale.id)
+				await pool.query("INSERT INTO AI_MerchantCoupon (id, identifier, status, merchantAccountId, amountDiscount, type) VALUES ('mcoupon_fixed_sale', ?, 1, 'ma_form', ?, 'fixed')", [sale.id, SALE_OFF])
+				await pool.query('INSERT INTO AI_Coupon (id, expires, `default`, status, merchantCouponId, restrictedToProductId, amountDiscount) VALUES (?, ?, 1, 1, \'mcoupon_fixed_sale\', ?, ?)', [SALE_COUPON_ID, close, APP_PRODUCT_ID, SALE_OFF])
+			}
 		}, 90_000)
 
 		afterAll(async () => {
 			await pool?.end()
 			if (server && name) await server.query(`DROP DATABASE \`${name}\``)
 			await server?.end()
-		})
+			if (LOCKED_MODE) {
+				for (const couponId of ownedCoupons) await stripe.coupons.del(couponId)
+				if (stripeIds.price) await stripe.prices.update(stripeIds.price, { active: false })
+				if (stripeIds.product) await stripe.products.update(stripeIds.product, { active: false })
+			}
+		}, 60_000)
 
 		it(
-			'sends the form, confirms once, bills the ladder, and fulfils five seats',
+			LOCKED_MODE ? 'pays a recovered price lock and runs the real Stripe webhook handler into MySQL' : 'sends the form, confirms once, bills the ladder, and fulfils five seats',
 			async () => {
 				const email = `team-${productType}-${RUN}@example.test`
 
@@ -461,25 +448,41 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 				})
 				expect(created).toHaveLength(0)
 
-				const { token } = outbox[0]!
+				let { token } = outbox[0]!
+				if (LOCKED_MODE) {
+					at = close.getTime() + 60 * 60 * 1000
+					expect((await confirmTeamInvoice(token, deps())).kind).toBe('expired')
+					await stripe.prices.update(stripeIds.price, { active: false })
+					await recoverTeamInvoice(token, { ip: '203.0.113.9' }, deps())
+					const renewed = outbox[1]!
+					expect(renewed.to).toBe(email)
+					expect(renewed.token).not.toBe(token)
+					token = renewed.token
+				}
 				const first = await confirmTeamInvoice(token, deps())
 				expect(first).toEqual({ kind: 'sent', email })
 				expect(created).toHaveLength(1)
 				const second = await confirmTeamInvoice(token, deps())
-				expect(second).toEqual(first)
+				expect(second).toEqual(LOCKED_MODE ? { kind: 'expired' } : first)
 				expect(created).toHaveLength(1)
 
 				const invoiceId = created[0]!
 				const invoice = await stripe.invoices.retrieve(invoiceId, {
 					expand: ['lines.data.price', 'discounts'],
 				})
-				const expectedTotal = Math.round(
+				const expectedTotal = LOCKED_MODE ? (listCents - SALE_OFF) * SEATS : Math.round(
 					listCents * SEATS * (1 - standardPercent / 100),
 				)
 				expect(invoice.lines.data).toHaveLength(1)
 				const line = invoice.lines.data[0]!
 				expect(line.quantity).toBe(SEATS)
-				expect(line.price?.id).toBe(stripeIds.price)
+				if (LOCKED_MODE) {
+					expect(line.price?.id).not.toBe(stripeIds.price)
+					expect(line.price?.product).toBe(stripeIds.product)
+					expect(line.price?.tax_behavior).toBe('exclusive')
+				} else {
+					expect(line.price?.id).toBe(stripeIds.price)
+				}
 				expect(line.price?.unit_amount).toBe(listCents)
 				expect(invoice.total).toBe(expectedTotal)
 				// A closed cohort still honours the selected Net 30 terms.
@@ -500,6 +503,12 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 					expect(invoice.metadata?.priceSource).toBe('engine')
 				}
 				const discount = invoice.discounts?.[0] as Stripe.Discount | undefined
+				if (LOCKED_MODE) {
+					expect(invoice.livemode).toBe(false)
+					expect(invoice.metadata).toMatchObject({ policy: 'app-sale:fixed', lockedAt: new Date(close.getTime() - 1).toISOString(), saleCouponId: SALE_COUPON_ID })
+					expect(discount?.coupon).toMatchObject({ amount_off: SALE_OFF * SEATS, currency: 'usd', metadata: RIG })
+					if (discount?.coupon.id) ownedCoupons.add(discount.coupon.id)
+				}
 
 				const method = await stripe.paymentMethods.attach('pm_card_visa', {
 					customer: invoice.customer as string,
@@ -571,6 +580,17 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 				expect(Number(row!.total)).toBe(expectedTotal / 100)
 
 				let seatProof: Record<string, unknown> | null = null
+				if (LOCKED_MODE) {
+					const buyer = await adapter.getUserByEmail!(email)
+					const [purchase] = await database.select().from(schema.purchases).where(eq(schema.purchases.userId, buyer!.id))
+					const [bulk] = await database.select().from(schema.coupon).where(eq(schema.coupon.id, purchase!.bulkCouponId!))
+					expect(bulk).toMatchObject({ maxUses: SEATS, usedCount: 0, status: 1, percentageDiscount: '1.00', restrictedToProductId: APP_PRODUCT_ID })
+					const redemption = await adapter.redeemFullPriceCoupon({ email: `learner-${RUN}@example.test`, couponId: bulk!.id, productIds: [APP_PRODUCT_ID], redeemingProductId: APP_PRODUCT_ID, currentUserId: buyer!.id })
+					expect(redemption?.purchase).toMatchObject({ status: 'Valid', redeemedBulkCouponId: bulk!.id })
+					const [after] = await database.select().from(schema.coupon).where(eq(schema.coupon.id, bulk!.id))
+					expect(after?.usedCount).toBe(1)
+					seatProof = { maxUses: bulk!.maxUses, usedCount: after?.usedCount, percentageDiscount: bulk!.percentageDiscount, restrictedToProductId: bulk!.restrictedToProductId }
+				}
 				if (productType === 'cohort') {
 					const buyer = await adapter.getUserByEmail!(email)
 					const [purchase] = await database
@@ -650,7 +670,9 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 					}
 				}
 
-				expect(logs.map((entry) => entry.event)).toEqual([
+				expect(logs.map((entry) => entry.event)).toEqual(LOCKED_MODE ? [
+					'team_invoice.price_accepted', 'team_invoice.confirm_sent', 'team_invoice.confirm_sent', 'team_invoice.sent',
+				] : [
 					'team_invoice.confirm_sent',
 					'team_invoice.sent',
 				])
@@ -661,7 +683,7 @@ describe.skipIf(!isTestKey || !SERVER_URL).each(['self-paced', 'cohort'] as cons
 						seatProof,
 						run: RUN,
 						listUnitCents: listCents,
-						pricePath: ENGINE_MODE ? 'front-desk-engine' : 'app-bulk',
+						pricePath: LOCKED_MODE ? 'accepted-amount-off' : ENGINE_MODE ? 'front-desk-engine' : 'app-bulk',
 						policyVersion: policyDocument?.version,
 						standardPercent,
 						engineDecisions,

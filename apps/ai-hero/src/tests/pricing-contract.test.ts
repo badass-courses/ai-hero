@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createCheckoutLoginHandoff } from '@/lib/checkout-login-handoff'
 import type { CheckoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { resolveLoggedInCheckoutPricing } from '@/lib/logged-in-checkout-pricing'
+import { appTeamPriceSource } from '@/lib/team-invoice/app-team-price-source'
 
 import { formatPricesForProduct } from '@coursebuilder/commerce/format-prices-for-product'
 import type { CommerceAdapter } from '@coursebuilder/commerce'
@@ -344,6 +345,7 @@ async function checkout({
 	user = true,
 	couponId,
 	appAdapter,
+	quantity = 1,
 }: {
 	country: string
 	credit?: Credit
@@ -351,6 +353,7 @@ async function checkout({
 	user?: boolean
 	couponId?: string
 	appAdapter?: CommerceAdapter
+	quantity?: number
 }) {
 	const payments = createPaymentsAdapter()
 	const result = await stripeCheckout({
@@ -358,8 +361,8 @@ async function checkout({
 			productId: PRODUCT_ID,
 			...(user && { userId: USER_ID }),
 			country,
-			quantity: 1,
-			bulk: false,
+			quantity,
+			bulk: quantity > 1,
 			cancelUrl: 'https://www.aihero.dev/cancel',
 			...(couponId && { couponId }),
 		},
@@ -371,7 +374,189 @@ async function checkout({
 	return { payments, payload, result }
 }
 
-describe('@coursebuilder/core 2.0.4 AI Hero pricing contract', () => {
+const yearEndTiers = [0.15, 0.25, 0.35].map((percentageDiscount) => ({
+	...defaultMerchantCoupon,
+	id: `merchant_bulk_${percentageDiscount}`,
+	identifier: `stripe_bulk_${percentageDiscount}`,
+	type: 'bulk',
+	amountDiscount: 0,
+	percentageDiscount,
+}))
+
+const saleExpires = new Date('2026-12-18T08:00:00Z')
+const duringSale = new Date(saleExpires.getTime() - 1)
+const afterSale = new Date(saleExpires.getTime() + 1)
+
+function yearEndAdapter(at: Date, amountDiscount = 15000): CommerceAdapter {
+	const adapter = createAppAdapter({
+		credit: { kind: 'exclusive', amount: 20000 },
+	})
+	const merchant = { ...defaultMerchantCoupon, type: 'fixed', amountDiscount }
+	const site = {
+		...defaultSiteCoupon,
+		status: 1,
+		amountDiscount,
+		expires: saleExpires,
+	}
+	return {
+		...adapter,
+		getDefaultCoupon: async ([productId] = []) =>
+			productId === PRODUCT_ID && at < saleExpires
+				? { defaultCoupon: site, defaultMerchantCoupon: merchant }
+				: null,
+		getCoupon: async (id) =>
+			id === site.id ? site : adapter.getCoupon(id),
+		getMerchantCoupon: async (id) =>
+			id === merchant.id
+				? merchant
+				: (yearEndTiers.find((tier) => tier.id === id) ??
+					adapter.getMerchantCoupon(id)),
+		getMerchantCouponsForTypeAndPercent: async (query) =>
+			query.type === 'bulk'
+				? yearEndTiers.filter(
+						(tier) => tier.percentageDiscount === query.percentageDiscount,
+					)
+				: adapter.getMerchantCouponsForTypeAndPercent(query),
+	}
+}
+
+async function yearEndQuote(
+	adapter: CommerceAdapter,
+	quantity: number,
+	userId?: string,
+) {
+	const sale = await adapter.getDefaultCoupon([PRODUCT_ID])
+	return formatPricesForProduct({
+		productId: PRODUCT_ID,
+		quantity,
+		userId,
+		merchantCouponId: sale?.defaultMerchantCoupon.id,
+		usedCouponId: sale?.defaultCoupon.id,
+		ctx: adapter,
+	})
+}
+
+describe('Year-end team pricing contract', () => {
+	it.each([
+		[1, 299],
+		[4, 1196],
+		[5, 1270.75],
+		[10, 2242.5],
+		[30, 5830.5],
+		[100, 19435],
+	])(
+		'quotes and charges the right price for %i seats before and after expiry',
+		async (quantity, expiredTotal) => {
+			for (const [at, expected, type, candidate] of [
+				[duringSale, 149 * quantity, 'fixed', 'sale'],
+				[afterSale, expiredTotal, quantity < 5 ? 'none' : 'bulk', quantity < 5 ? 'base' : 'bulk'],
+			] as const) {
+				const appAdapter = yearEndAdapter(at)
+				const quote = await yearEndQuote(appAdapter, quantity)
+				expect(quote).toMatchObject({
+					calculatedPrice: expected,
+					appliedDiscountType: type,
+					bulk: quantity > 1,
+				})
+				const { payments, payload } = await checkout({
+					country: 'US',
+					quantity,
+					appAdapter,
+					user: false,
+				})
+				expect(payload?.metadata).toMatchObject({
+					expectedTotalCents: String(Math.round(expected * 100)),
+					pricingCandidate: candidate,
+				})
+				if (type === 'fixed' && quantity > 1) {
+					expect(payments.createCoupon).toHaveBeenCalledTimes(1)
+					expect(payments.createCoupon).toHaveBeenCalledWith(
+						expect.objectContaining({ amount_off: 15000 * quantity }),
+					)
+					expect(payload?.discounts).toEqual([{ coupon: 'stripe_stacked_contract' }])
+				}
+			}
+		},
+	)
+
+	it('keeps the better bulk tier even for a signed-in buyer with a credit', async () => {
+		const appAdapter = yearEndAdapter(duringSale, 3000)
+		const quote = await yearEndQuote(appAdapter, 5, USER_ID)
+		expect(quote).toMatchObject({ calculatedPrice: 1270.75, appliedDiscountType: 'bulk' })
+		const { payload } = await checkout({ country: 'US', quantity: 5, appAdapter })
+		expect(payload?.metadata).toMatchObject({
+			expectedTotalCents: '127075',
+			pricingCandidate: 'bulk',
+		})
+	})
+
+	it('keeps the invoice, signed-in quote and checkout at $745 without stacking a credit', async () => {
+		const appAdapter = yearEndAdapter(duringSale)
+		const quote = await yearEndQuote(appAdapter, 5, USER_ID)
+		expect(quote).toMatchObject({
+			calculatedPrice: 745,
+			appliedDiscountType: 'fixed',
+			appliedCreditCouponIds: [],
+		})
+		const invoice = await appTeamPriceSource(appAdapter).price({
+			productId: PRODUCT_ID,
+			quantity: 5,
+			existingSeats: 0,
+			listUnitAmount: 29900,
+			at: duringSale,
+		})
+		expect(invoice).toMatchObject({ kind: 'priced', amount: 74500, policy: 'app-sale:fixed' })
+		const { payload } = await checkout({ country: 'US', quantity: 5, appAdapter })
+		expect(payload?.metadata).toMatchObject({ expectedTotalCents: '74500', pricingCandidate: 'sale' })
+	})
+
+	it('recognizes a selected default merchant ID without changing other site links', async () => {
+		const adapter = yearEndAdapter(duringSale)
+		const options = {
+			productId: PRODUCT_ID,
+			quantity: 5,
+			merchantCouponId: DEFAULT_MERCHANT_COUPON_ID,
+			ctx: adapter,
+		}
+		await expect(formatPricesForProduct(options)).resolves.toMatchObject({
+			calculatedPrice: 745,
+			appliedDiscountType: 'fixed',
+		})
+		const otherCouponId = 'coupon_non_default_same_merchant'
+		const activeSale = await adapter.getDefaultCoupon([PRODUCT_ID])
+		if (!activeSale) throw new Error('Missing sale fixture')
+		await expect(formatPricesForProduct({
+			...options,
+			usedCouponId: otherCouponId,
+			ctx: {
+				...adapter,
+				getCoupon: async (id) => id === otherCouponId
+					? { ...activeSale.defaultCoupon, id, default: false }
+					: adapter.getCoupon(id),
+			},
+		})).resolves.toMatchObject({ calculatedPrice: 1270.75, appliedDiscountType: 'bulk' })
+	})
+
+	it('keeps opt-in PPP at $104.65 for an individual order', async () => {
+		const { payload } = await checkout({
+			country: 'TH',
+			user: false,
+			couponId: pppCoupons.get(0.65)?.id,
+			appAdapter: yearEndAdapter(duringSale),
+		})
+		expect(payload?.metadata).toMatchObject({ expectedTotalCents: '10465', pricingCandidate: 'ppp' })
+	})
+
+	it('keeps the $99 alumni credit for an individual order', async () => {
+		const { payload } = await checkout({
+			country: 'US',
+			appAdapter: yearEndAdapter(duringSale),
+		})
+		expect(payload?.metadata).toMatchObject({ expectedTotalCents: '9900', pricingCandidate: 'credit' })
+	})
+})
+
+describe('AI Hero single-seat pricing contract', () => {
 	it('keeps the public intro checkout at $199', async () => {
 		const { payments, payload, result } = await checkout({
 			country: 'US',

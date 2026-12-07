@@ -141,12 +141,13 @@ export type TeamInvoiceRequest = z.output<typeof teamInvoiceSchema>
 export type TeamInvoiceResult =
 	/** Nothing is invoiced until the billing email's owner clicks the link. */
 	| { kind: 'confirm-sent'; email: string }
-	| { kind: 'sent'; email: string }
+	| { kind: 'sent'; email?: string }
 	/** The confirm link is unknown, used up or past its time. */
 	| { kind: 'expired' }
 	/** Forwarded to support: when seats open, or within a working day. */
 	| { kind: 'requested'; email: string; when: 'seats-open' | 'working-day' }
 	| { kind: 'price-unavailable' }
+	| { kind: 'reconcile-required' }
 	| { kind: 'not-on-sale' }
 	| { kind: 'contact-us' }
 	| { kind: 'rate-limited' }

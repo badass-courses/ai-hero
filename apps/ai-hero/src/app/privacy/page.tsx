@@ -236,6 +236,10 @@ You can also opt-out of Google Analytics here: www.tools.google.com/dlpage/gaopt
 
 Finally, we may also share your Personal Information to comply with applicable laws and regulations, to respond to a subpoena, search warrant or other lawful request for information we receive, or to otherwise protect our rights.
 
+## Discord
+
+If you post in the AI Hero Discord server, our Discord app may read posts in the server's course and help channels. We use them to answer and route support requests, to ask your permission before quoting your feedback, to understand in aggregate what learners ask about so we can improve our courses and support, and to reply to your questions in those channels. Our support team, including AI support agents, may read these posts. We store them encrypted with our hosting providers, never use them to train models, and never sell them. We keep them only as long as these uses need them. To have your Discord posts deleted from our systems, email team@aihero.dev.
+
 ## Behavioral Advertising
 
 As described above, we use your Personal Information to provide you with targeted advertisements or marketing communications we believe may be of interest to you. For more information about how targeted advertising works, you can visit the Network Advertising Initiative’s (“NAI”) educational page at:

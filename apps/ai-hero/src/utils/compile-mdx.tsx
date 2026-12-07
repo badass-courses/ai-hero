@@ -243,8 +243,6 @@ async function MdxEmbeddedVideo({
 
 type CompileMDXContext = {
 	lessonId?: string
-	/** Explicit opt-in for bare prose expressions, separate from data props. */
-	scopedProseIdentifiers?: readonly string[]
 	/**
 	 * Included only when the current request can read the workshop. The data
 	 * resolver repeats that check and requires an active cohort relation.
@@ -466,6 +464,7 @@ async function compileMDXInternal(
 		]) ?? [],
 	)
 
+	const allowedIdentifiers = Object.keys(options?.scope ?? {})
 	const outcome = await measureIfSlow({
 		event: 'perf.mdx.compile.slow',
 		spanName: 'mdx.compile',
@@ -768,22 +767,12 @@ async function compileMDXInternal(
 					blockDangerousJS: true,
 					mdxOptions: {
 						remarkPlugins: [
-							// First: a later plugin must never see an unresolvable `{name}`.
-							[
-								remarkLiteralPlaceholders,
-								{
-									allowedIdentifiers: context?.scopedProseIdentifiers?.filter(
-										(name) => Object.hasOwn(options?.scope ?? {}, name),
-									),
-								},
-							],
+							// Only unbound `{name}` placeholders become literal text.
+							[remarkLiteralPlaceholders, { allowedIdentifiers }],
 							[
 								remarkStaticMdxExpressions,
 								{
-									allowedIdentifiers: Object.keys(
-										(options as { scope?: Record<string, unknown> })?.scope ??
-											{},
-									),
+									allowedIdentifiers,
 									onRemoved: (where: string) =>
 										void log.warn('mdx.expression.removed', {
 											where,

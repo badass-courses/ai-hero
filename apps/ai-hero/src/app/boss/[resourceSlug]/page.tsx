@@ -176,13 +176,6 @@ export default async function BossPage(props: {
 						discountFormatted: null,
 					},
 		},
-		defaultCoupon
-			? {
-					scopedProseIdentifiers: discountFormatted
-						? ['percentOff', 'discountFormatted']
-						: ['percentOff'],
-				}
-			: undefined,
 	)
 
 	return (

@@ -1,3 +1,4 @@
+import { WORKSHOP_CTA_BUTTON } from '@/app/(content)/workshops/_components/workshop-cta-button'
 import { TYPE } from '@/components/landing/type'
 import { TeamInquiryForm } from '@/components/team-inquiry/team-inquiry-form'
 import { CRASH_COURSE_TEAM_INVOICE_SOURCE } from '@/components/team-inquiry/team-inquiry-schema'
@@ -17,8 +18,11 @@ export function CrashCourseManager({
 	const { sale, standardPrice } = offer
 
 	return (
-		<div className="mx-auto max-w-3xl space-y-10 px-[18px] pt-12 sm:px-8 md:pt-[52px]">
-			<section aria-labelledby="manager-heading" className="space-y-5">
+		<section
+			aria-labelledby="manager-heading"
+			className="mx-auto max-w-3xl space-y-10 px-[18px] pt-12 sm:px-8 md:pt-[52px]"
+		>
+			<div className="space-y-5">
 				<h2 id="manager-heading" className={TYPE.heading}>
 					For managers
 				</h2>
@@ -79,7 +83,7 @@ export function CrashCourseManager({
 						</dd>
 					</div>
 				</dl>
-			</section>
+			</div>
 
 			<section
 				aria-labelledby="invoice-heading"
@@ -92,11 +96,20 @@ export function CrashCourseManager({
 					For two or more seats. In the message, include your billing contact
 					and any payment deadline or paperwork you need.
 				</p>
+				<a
+					href={`/workshops/${CRASH_COURSE_SLUG}/for-teams`}
+					className={cn(
+						WORKSHOP_CTA_BUTTON,
+						'focus-visible:ring-ring inline-flex h-auto min-h-[46px] items-center py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2',
+					)}
+				>
+					Get an instant team quote or invoice
+				</a>
 				<TeamInquiryForm
 					location={`/boss/${CRASH_COURSE_SLUG}`}
 					source={CRASH_COURSE_TEAM_INVOICE_SOURCE}
 				/>
 			</section>
-		</div>
+		</section>
 	)
 }

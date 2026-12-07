@@ -22,6 +22,7 @@ import path from 'node:path'
 
 import { FEATURED_PROMO } from '@/components/navigation/promo-config'
 import proxy, { config, hasSessionCookie, SESSION_COOKIE_PREFIXES } from './proxy'
+import type { OrganizationRole } from './utils/determine-org-access'
 
 const doesProxyMatch = (url: string) =>
 	unstable_doesMiddlewareMatch({ config, url })
@@ -264,6 +265,149 @@ describe('static route handler OPTIONS', () => {
 
 		expect(response.headers.get('allow')).toBeNull()
 		expect(response.headers.get('x-middleware-rewrite')).toContain('/not-found')
+	})
+})
+
+describe('admin entry', () => {
+	const learnerOrg = {
+		name: 'learner',
+		active: true,
+		organizationId: 'org-fixture',
+	}
+	const billingOrg = {
+		name: 'billing_admin',
+		active: true,
+		organizationId: 'org-fixture',
+	}
+
+	function request(
+		path: string,
+		roles: string[] | null,
+		organizationRoles: OrganizationRole[] = [],
+		currentOrgId?: string,
+	) {
+		const request = new NextRequest(`https://example.test${path}`)
+		if (roles !== null) request.cookies.set('authjs.session-token', 'session-fixture')
+		if (currentOrgId) request.cookies.set('organizationId', currentOrgId)
+		return Object.assign(request, {
+			auth: roles && {
+				user: { roles: roles.map((name) => ({ name })), organizationRoles },
+			},
+		})
+	}
+
+	it.each([
+		{ roles: ['admin'], path: '/admin/dashboard', orgs: [] },
+		{
+			roles: ['admin', 'analytics_viewer', 'reviewer'],
+			path: '/admin/dashboard',
+			orgs: [],
+		},
+		{
+			roles: ['analytics_viewer'],
+			path: '/admin/analytics',
+			orgs: [learnerOrg],
+		},
+		{
+			roles: ['analytics_viewer', 'reviewer'],
+			path: '/admin/analytics',
+			orgs: [learnerOrg],
+		},
+	])('redirects $roles only to $path', async ({ roles, path, orgs }) => {
+		const response = await runProxy(request('/admin', roles, orgs))
+		expect(response.status).toBe(307)
+		expect(response.headers.get('location')).toBe(`https://example.test${path}`)
+		expect(response.headers.get('cache-control')).toBe('private, no-store')
+		expect(await response.text()).toBe('')
+	})
+
+	it.each([
+		{ roles: null, orgs: [] },
+		{ roles: [], orgs: [learnerOrg] },
+		{ roles: [], orgs: [{ ...billingOrg, name: 'admin' }] },
+		{ roles: ['contributor'], orgs: [learnerOrg] },
+		{ roles: ['reviewer'], orgs: [learnerOrg] },
+		{ roles: ['analytics_viewer'], orgs: [] },
+		{
+			roles: ['analytics_viewer', 'reviewer'],
+			orgs: [{ ...billingOrg, active: false }],
+		},
+	])('keeps the refusal for $roles with $orgs', async ({ roles, orgs }) => {
+		const response = await runProxy(request('/admin', roles, orgs, 'stale-org'))
+		expect(response.headers.get('x-middleware-rewrite')).toBe(
+			'https://example.test/not-found',
+		)
+		expect(response.headers.get('x-middleware-next')).toBeNull()
+		expect(response.headers.get('cache-control')).toBe('private, no-store')
+		expect(await response.text()).toBe('')
+	})
+
+	it.each([
+		['missing', undefined],
+		['stale', 'stale-org'],
+	] as const)(
+		'lets a viewer select an org with a %s cookie',
+		async (_, cookie) => {
+			for (const name of ['billing_admin', 'member', 'admin']) {
+				const roles = ['analytics_viewer', 'reviewer']
+				const org: OrganizationRole = { ...billingOrg, name }
+				const orgs = [org]
+				const entry = await runProxy(request('/admin', roles, orgs, cookie))
+				expect(entry.status).toBe(307)
+				expect(entry.headers.get('location')).toBe(
+					'https://example.test/organization-list',
+				)
+				expect(entry.headers.get('cache-control')).toBe('private, no-store')
+				expect(entry.cookies.get('organizationId')).toBeUndefined()
+				authSpy.mockClear()
+				const picker = await runProxy(
+					request('/organization-list', roles, orgs, cookie),
+				)
+				expect(authSpy).toHaveBeenCalledTimes(1)
+				expect(picker.headers.get('location')).toBeNull()
+				expect(picker.headers.get('x-middleware-next')).toBe('1')
+
+				// After the existing picker sets the selected org, revisit /admin.
+				const selected = org.organizationId
+				const next = await runProxy(request('/admin', roles, orgs, selected))
+				expect(next.headers.get('location')).toBe(
+					'https://example.test/admin/analytics',
+				)
+				expect(next.headers.get('cache-control')).toBe('private, no-store')
+				const analytics = await runProxy(
+					request('/admin/analytics', roles, orgs, selected),
+				)
+				expect(analytics.headers.get('x-middleware-next')).toBe('1')
+				expect(analytics.headers.get('x-organization-id')).toBe(selected)
+			}
+		},
+	)
+
+	it('keeps the Analytics subtree and org gates unchanged', async () => {
+		const mixedRoles = ['analytics_viewer', 'reviewer']
+		const analytics = await runProxy(
+			request('/admin/analytics/surveys', mixedRoles, [learnerOrg]),
+		)
+		expect(analytics.headers.get('x-middleware-next')).toBe('1')
+		const organizationSelection = await runProxy(
+			request('/admin/analytics', mixedRoles),
+		)
+		expect(organizationSelection.headers.get('location')).toBe(
+			'https://example.test/organization-list',
+		)
+		for (const [path, roles] of [
+			['/admin/pages', mixedRoles],
+			['/admin/analytics-other', mixedRoles],
+			['/admin/analytics', ['reviewer']],
+			['/admin/analytics', null],
+		] as const) {
+			const refused = await runProxy(
+				request(path, roles && [...roles], [learnerOrg]),
+			)
+			expect(refused.headers.get('x-middleware-rewrite')).toBe(
+				'https://example.test/not-found',
+			)
+		}
 	})
 })
 

@@ -3,6 +3,7 @@ import {
 	type NextFetchEvent,
 	type NextRequest,
 } from 'next/server'
+import { hasRole } from './ability/has-role'
 import { invoiceLinkResponse } from './lib/invoice-link-http'
 import { compDeliveryRedirect, protectCompPageResponse } from './lib/coupon-batches/browser-claim'
 import {
@@ -167,23 +168,55 @@ const authedProxy = auth(async function middleware(req) {
 	const user = req.auth?.user as ReqUser | undefined
 	const pathname = req.nextUrl.pathname
 
-	const isAdmin = user?.roles?.some((role) => role.name === 'admin')
-	const canViewAnalytics = user?.roles?.some(
-		(role) => role.name === 'analytics_viewer',
-	)
-	if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+	const isAdmin = hasRole({ user, role: 'admin' })
+	const canViewAnalytics =
+		isAdmin || hasRole({ user, role: 'analytics_viewer' })
+
+	if (pathname === '/admin') {
+		const headers = { 'Cache-Control': 'private, no-store' }
+		if (isAdmin) {
+			return NextResponse.redirect(new URL('/admin/dashboard', req.url), {
+				headers,
+			})
+		}
+		// Analytics is the only admin section open to non-admins. Its subtree
+		// also runs the existing organization gate below.
+		if (user && canViewAnalytics) {
+			const { action } = determineOrgAccess(
+				user.organizationRoles,
+				req.cookies.get('organizationId')?.value,
+			)
+			if (action !== 'REDIRECT_TO_ORG_LIST') {
+				return NextResponse.redirect(new URL('/admin/analytics', req.url), {
+					headers,
+				})
+			}
+			// A viewer with an active org role can select it even if the gate
+			// could not choose a default. Do not send viewers with no such role.
+			if (
+				user.organizationRoles.some(
+					({ active, organizationId }) => active && organizationId,
+				)
+			) {
+				return NextResponse.redirect(new URL('/organization-list', req.url), {
+					headers,
+				})
+			}
+		}
+		return NextResponse.rewrite(new URL('/not-found', req.url), { headers })
+	}
+
+	if (pathname.startsWith('/admin/')) {
 		// Analytics routes: allow admin OR analytics_viewer
 		if (
 			pathname === '/admin/analytics' ||
 			pathname.startsWith('/admin/analytics/')
 		) {
-			if (!user || (!isAdmin && !canViewAnalytics)) {
+			if (!canViewAnalytics) {
 				return NextResponse.rewrite(new URL('/not-found', req.url))
 			}
-		} else if (!user || !isAdmin) {
+		} else if (!isAdmin) {
 			return NextResponse.rewrite(new URL('/not-found', req.url))
-		} else if (pathname === '/admin') {
-			return NextResponse.redirect(new URL('/admin/dashboard', req.url))
 		}
 	}
 	// Exchange bearer links before HTML/analytics, and leave invoice billing

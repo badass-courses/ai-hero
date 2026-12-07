@@ -15,16 +15,26 @@ export type DeviceAccessTokenActivity = {
  * Shared credential policy for device-access-token consumers.
  * Rows without an explicit expiry retain the legacy createdAt fallback.
  */
+export function deviceAccessTokenStatus(
+	token: DeviceAccessTokenActivity,
+	now = Date.now(),
+): 'active' | 'expired' | 'revoked' {
+	if (token.revokedAt) return 'revoked'
+	if (token.expiresAt) {
+		return new Date(token.expiresAt).getTime() > now ? 'active' : 'expired'
+	}
+	if (token.createdAt) {
+		return now - new Date(token.createdAt).getTime() <= DEVICE_TOKEN_TTL_MS
+			? 'active'
+			: 'expired'
+	}
+	return 'active'
+}
+
+/** Bearer auth must not expose the lifecycle status from a token lookup. */
 export function isDeviceAccessTokenActive(
 	token: DeviceAccessTokenActivity,
 	now = Date.now(),
 ) {
-	if (token.revokedAt) return false
-	if (token.expiresAt) {
-		return new Date(token.expiresAt).getTime() > now
-	}
-	if (token.createdAt) {
-		return now - new Date(token.createdAt).getTime() <= DEVICE_TOKEN_TTL_MS
-	}
-	return true
+	return deviceAccessTokenStatus(token, now) === 'active'
 }

@@ -4,7 +4,7 @@ vi.mock('@/lib/github-markdown', () => ({
 	fetchGithubMarkdownFile: vi.fn(),
 }))
 
-import { parseSandcastleGuide } from './sandcastle-docs'
+import { parseSandcastleGuide, sandcastleRedirect } from './sandcastle-docs'
 
 describe('parseSandcastleGuide', () => {
 	const docs = parseSandcastleGuide({
@@ -48,6 +48,15 @@ Prompts are files. They take arguments.
 Pass a Record<string, string>. See [ADR 0019](../adr/0019-timeout.md), [quick start](./getting-started.md#quick-start), [this section](#dynamic-context) and [the license](../../README.md#license).
 
 Timeouts follow the [timeout ADR][adr].
+
+<details>
+<summary>Why a Record?</summary>
+
+Keys are names.
+
+</details>
+
+<div>raw</div>
 
 [adr]: ../adr/0019-timeout.md
 `,
@@ -135,6 +144,15 @@ Timeouts follow the [timeout ADR][adr].
 		expect(page('prompts').body).toContain('Record\\<string, string>')
 		expect(page('prompts').markdown).toContain('Record<string, string>')
 	})
+
+	it('keeps an aside as a closed <details> block, and escapes other HTML', () => {
+		const { body } = page('prompts')
+		expect(body).toContain(
+			'<details>\n<summary>Why a Record?</summary>\n\nKeys are names.\n\n</details>',
+		)
+		expect(body).not.toContain('<details open')
+		expect(body).toContain('\\<div>raw\\</div>')
+	})
 })
 
 describe('parseSandcastleGuide folds', () => {
@@ -212,5 +230,94 @@ describe('parseSandcastleGuide folds', () => {
 				'   await run({ sandbox })',
 			].join('\n'),
 		)
+	})
+})
+
+describe('urls.json moves', () => {
+	const docs = parseSandcastleGuide({
+		toc: { start: 'start', groups: [{ title: 'Learn', pages: ['hooks', 'run'] }] },
+		files: {
+			start: '# Start\n\nHi.\n',
+			hooks: '# Hooks\n\n## Options\n\n## On the host\n\n## Options\n',
+			run: '# Run\n\n## Sandbox hooks\n',
+		},
+		readme: '# Sandcastle\n',
+		moves: {
+			redirects: { 'lifecycle-hooks': 'hooks' },
+			aliases: {
+				'hooks#host-hooks': 'hooks#on-the-host',
+				'lifecycle-hooks#old-options': 'hooks#options-1',
+				'hooks#sandbox-hooks': 'run#sandbox-hooks',
+				'lifecycle-hooks#gone': 'hooks',
+				'hooks#x" onClick={alert}': 'hooks#options',
+			},
+		},
+	})
+	const page = (slug: string) => docs.pages.find((p) => p.slug === slug)!
+
+	it('gives the heading an alias stays on an extra id, in the MDX only', () => {
+		const { body, markdown } = page('hooks')
+		expect(body).toContain(
+			'<span id="host-hooks" aria-hidden="true" className="block scroll-mt-[72px]" />\n\n## On the host',
+		)
+		expect(body).toContain(
+			'<span id="old-options" aria-hidden="true" className="block scroll-mt-[72px]" />\n\n## Options',
+		)
+		expect(body.indexOf('old-options')).toBeGreaterThan(body.indexOf('On the host'))
+		expect(markdown).not.toContain('<span')
+	})
+
+	it('skips an alias whose old anchor is not a heading slug', () => {
+		expect(page('hooks').body).not.toContain('onClick')
+	})
+
+	it('hands the page the aliases that moved elsewhere, to follow', () => {
+		expect(page('hooks').aliases).toEqual({
+			'sandbox-hooks': '/sandcastle/run#sandbox-hooks',
+		})
+		expect(page('run').aliases).toEqual({})
+	})
+
+	it('redirects a slug that left, and never a page', () => {
+		expect(sandcastleRedirect(docs, 'lifecycle-hooks')).toBe('/sandcastle/hooks')
+		expect(sandcastleRedirect(docs, 'hooks')).toBeNull()
+		expect(sandcastleRedirect(docs, 'nope')).toBeNull()
+	})
+})
+
+describe('parseSandcastleGuide off-menu pages', () => {
+	const docs = parseSandcastleGuide({
+		toc: {
+			start: 'start',
+			groups: [{ title: 'Guides', pages: ['guide-codex'] }],
+			offMenu: ['guide-codex-e2b'],
+		},
+		files: {
+			start: '# Start\n\nHi.\n',
+			'guide-codex':
+				'# Run Sandcastle with Codex\n\n- [E2B](./guide-codex-e2b.md)\n',
+			'guide-codex-e2b':
+				'# Run Codex on E2B\n\nSee [the Guide](./guide-codex.md).\n',
+		},
+		readme: '# Sandcastle\n',
+	})
+
+	it('keeps them out of the sidebar groups and the reading order', () => {
+		expect(docs.pages.map((page) => page.slug)).toEqual([
+			'start',
+			'guide-codex',
+		])
+		expect(docs.groups.flatMap((group) => group.pages.map((p) => p.slug))).toEqual(
+			['guide-codex'],
+		)
+	})
+
+	it('renders them as pages, with site links both ways', () => {
+		const [page] = docs.offMenu
+		expect(page?.slug).toBe('guide-codex-e2b')
+		expect(page?.title).toBe('Run Codex on E2B')
+		expect(page?.group).toBe('Guides')
+		expect(page?.body).toContain('[the Guide](/sandcastle/guide-codex)')
+		expect(docs.pages[1]?.body).toContain('[E2B](/sandcastle/guide-codex-e2b)')
 	})
 })

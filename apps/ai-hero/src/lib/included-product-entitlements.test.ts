@@ -1,3 +1,4 @@
+import { DISCORD_LEGEND_ROLE_ID } from '@/lib/discord-legend'
 import { createHash } from 'node:crypto'
 import { getTableName, type SQL } from 'drizzle-orm'
 import { MySqlDialect } from 'drizzle-orm/mysql-core'
@@ -22,7 +23,18 @@ const fake = vi.hoisted(() => ({
 	duplicateRow: undefined as Record<string, unknown> | undefined,
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	send: vi.fn(async () => ({ ids: [] })),
-	removeDiscordRole: vi.fn(async () => ({ success: true })),
+	getDiscordAccount: vi.fn(
+		async (
+			_userId: string,
+		): Promise<{ providerAccountId: string } | undefined> => ({
+			providerAccountId: 'discord-user-test',
+		}),
+	),
+	removeDiscordRole: vi.fn(async (_userId?: string, _roleId?: string) => ({
+		success: true,
+		status: 'success',
+	})),
+	countActiveCohorts: vi.fn(),
 	// The ContactEvent log behind DrizzleCaptureMarketingRepository.
 	marketing: undefined as unknown,
 	marketingFailure: undefined as unknown,
@@ -31,12 +43,21 @@ const dialect = new MySqlDialect()
 function matches(row: Record<string, unknown>, predicate?: SQL) {
 	if (!predicate) return true
 	const { sql, params } = dialect.sqlToQuery(predicate)
+	if (
+		sql.includes("'$.discordRoleId'") &&
+		(row.metadata as { discordRoleId?: unknown } | undefined)?.discordRoleId !==
+			params.at(-1)
+	)
+		return false
 	let parameter = 0
 	return [
-		...sql.matchAll(/`[^`]+`\.`([^`]+)` (= \?|is null|in \([?, ]+\))/g),
+		...sql.matchAll(
+			/`[^`]+`\.`([^`]+)` (= \?|is not null|is null|in \([?, ]+\))/g,
+		),
 	].every((match) => {
 		const key = match[1]!
 		if (match[2] === 'is null') return row[key] == null
+		if (match[2] === 'is not null') return row[key] != null
 		if (match[2]!.startsWith('in ')) {
 			const size = [...match[2]!.matchAll(/\?/g)].length
 			const values = params.slice(parameter, parameter + size)
@@ -116,8 +137,14 @@ function executor(inTransaction = false) {
 }
 vi.mock('@/db', () => ({
 	db: {
-		get select() {
-			return executor().select
+		select: (fields?: { count: SQL }) => {
+			if (!fields) return executor().select()
+			expect(dialect.sqlToQuery(fields.count).sql).toContain('count(distinct ')
+			return {
+				from: () => ({
+					innerJoin: () => ({ where: fake.countActiveCohorts }),
+				}),
+			}
 		},
 		get insert() {
 			return executor().insert
@@ -139,7 +166,16 @@ vi.mock('@/db', () => ({
 				findFirst: async ({ where }: { where: SQL }) =>
 					rows(organizationMemberships).find((row) => matches(row, where)),
 			},
-			entitlementTypes: { findFirst: async () => undefined },
+			products: {
+				findFirst: async ({ where }: { where: SQL }) =>
+					rows(products).find((row) => matches(row, where)),
+			},
+			entitlementTypes: {
+				findFirst: async ({ where }: { where: SQL }) =>
+					rows(entitlementTypes).find((row) => matches(row, where)),
+				findMany: async ({ where }: { where: SQL }) =>
+					rows(entitlementTypes).filter((row) => matches(row, where)),
+			},
 			users: {
 				findMany: async ({ where }: { where: SQL }) =>
 					rows(users).filter((row) => matches(row, where)),
@@ -179,6 +215,9 @@ vi.mock('@/db', () => ({
 vi.mock('@/server/logger', () => ({ log: fake.log }))
 vi.mock('@/inngest/inngest.server', () => ({
 	inngest: { createFunction: fake.createFunction, send: fake.send },
+}))
+vi.mock('@/lib/discord-query', () => ({
+	getDiscordAccount: fake.getDiscordAccount,
 }))
 vi.mock('@/lib/discord-utils', () => ({
 	removeDiscordRole: fake.removeDiscordRole,
@@ -608,6 +647,170 @@ describe('included product fulfillment policy', () => {
 		await expect(grantIncludedProductEntitlements(context)).rejects.toThrow(
 			'seat origin',
 		)
+	})
+})
+
+describe('bulk refund Discord for redeemed seats', () => {
+	const cohortTypeId = 'type-for-cohort-roles'
+	const workshopTypeId = 'type-for-workshop-roles'
+
+	function teamRefund() {
+		seat()
+		seed(
+			entitlementTypes,
+			{ id: cohortTypeId, name: 'cohort_discord_role' },
+			{ id: workshopTypeId, name: 'workshop_discord_role' },
+		)
+		seed(
+			entitlements,
+			{
+				id: 'seat-cohort-role',
+				userId: context.userId,
+				sourceId: context.purchaseId,
+				sourceType: 'PURCHASE',
+				entitlementType: cohortTypeId,
+				metadata: { discordRoleId: 'cohort-role-test' },
+			},
+			{
+				id: 'seat-workshop-role',
+				userId: context.userId,
+				sourceId: context.purchaseId,
+				sourceType: 'PURCHASE',
+				entitlementType: workshopTypeId,
+				metadata: { discordRoleId: 'workshop-role-test' },
+			},
+		)
+		const parent = rows(purchases).find((row) => row.id === 'parent')!
+		parent.status = 'Refunded'
+		return refundBulkPurchaseEntitlements(parent)
+	}
+
+	it('removes both Discord role types for a redeemed seat even when cleanup already retired its row', async () => {
+		seed(entitlements, {
+			id: 'retired-role',
+			userId: context.userId,
+			sourceId: context.purchaseId,
+			sourceType: 'PURCHASE',
+			entitlementType: workshopTypeId,
+			metadata: { discordRoleId: 'workshop-role-test' },
+			deletedAt: new Date(),
+		})
+
+		expect(await teamRefund()).toMatchObject({
+			success: true,
+			totalPurchasesRefunded: 2,
+		})
+		expect(fake.removeDiscordRole.mock.calls).toEqual([
+			[context.userId, 'workshop-role-test'],
+			[context.userId, 'cohort-role-test'],
+		])
+		expect(active()).toEqual([])
+	})
+
+	it('preserves a live grant from another purchase even under a different Discord role type', async () => {
+		seed(entitlements, {
+			id: 'other-entitlement',
+			userId: context.userId,
+			sourceId: 'other-purchase',
+			sourceType: 'PURCHASE',
+			entitlementType: workshopTypeId,
+			metadata: { discordRoleId: 'cohort-role-test' },
+		})
+
+		expect(await teamRefund()).toMatchObject({ success: true })
+		expect(fake.removeDiscordRole.mock.calls).toEqual([
+			[context.userId, 'workshop-role-test'],
+		])
+		expect(active().map((row) => row.id)).toEqual(['other-entitlement'])
+	})
+
+	it('rechecks a cohort seat holder’s Legend even if the seat granted no Legend row', async () => {
+		seed(products, { id: context.productId, type: 'cohort' })
+		seed(entitlements, {
+			id: 'seat-holder-legend',
+			userId: context.userId,
+			sourceId: 'manual-legend',
+			sourceType: 'MANUAL',
+			entitlementType: cohortTypeId,
+			metadata: { discordRoleId: DISCORD_LEGEND_ROLE_ID },
+		})
+		fake.countActiveCohorts.mockImplementationOnce(async (where: SQL) => {
+			expect(dialect.sqlToQuery(where).params).toEqual([
+				context.userId,
+				'Valid',
+				'Restricted',
+				'cohort',
+			])
+			expect(purchase().status).toBe('Refunded')
+			return [{ count: 2 }]
+		})
+
+		expect(await teamRefund()).toMatchObject({ success: true })
+		expect(fake.countActiveCohorts).toHaveBeenCalledTimes(1)
+		expect(fake.removeDiscordRole).toHaveBeenCalledWith(
+			context.userId,
+			DISCORD_LEGEND_ROLE_ID,
+		)
+		expect(active()).toEqual([])
+	})
+
+	it('finishes all roles, seats and bookkeeping before surfacing Discord failures', async () => {
+		seed(purchases, {
+			id: 'second-seat',
+			userId: 'second-user',
+			productId: context.productId,
+			organizationId: context.organizationId,
+			redeemedBulkCouponId: 'seat-coupon',
+			status: 'Valid',
+		})
+		seed(entitlements, {
+			id: 'second-seat-role',
+			userId: 'second-user',
+			sourceId: 'second-seat',
+			sourceType: 'PURCHASE',
+			entitlementType: cohortTypeId,
+			metadata: { discordRoleId: 'second-role' },
+		})
+		fake.removeDiscordRole.mockRejectedValueOnce(
+			new Error('Discord unavailable'),
+		)
+		fake.removeDiscordRole.mockRejectedValueOnce(
+			new Error('Discord rate limited'),
+		)
+
+		await expect(teamRefund()).rejects.toMatchObject({
+			message: expect.stringContaining('2 Discord cleanup failures'),
+			errors: [
+				expect.objectContaining({ message: 'Discord unavailable' }),
+				expect.objectContaining({ message: 'Discord rate limited' }),
+			],
+		})
+		expect(fake.removeDiscordRole).toHaveBeenCalledWith(
+			context.userId,
+			'workshop-role-test',
+		)
+		expect(fake.removeDiscordRole).toHaveBeenCalledWith(
+			'second-user',
+			'second-role',
+		)
+		expect(fake.log.info).toHaveBeenCalledWith(
+			'bulk_refund.completed',
+			expect.objectContaining({
+				totalPurchasesRefunded: 3,
+				totalEntitlementsRemoved: 3,
+				couponRevoked: true,
+			}),
+		)
+		expect(rows(coupon)[0]?.status).toBe(0)
+	})
+
+	it('checks Discord linkage and makes no Discord role call for an unlinked seat holder', async () => {
+		fake.getDiscordAccount.mockResolvedValueOnce(undefined)
+
+		expect(await teamRefund()).toMatchObject({ success: true })
+		expect(fake.getDiscordAccount).toHaveBeenCalledWith(context.userId)
+		expect(fake.removeDiscordRole).not.toHaveBeenCalled()
+		expect(active()).toEqual([])
 	})
 })
 
