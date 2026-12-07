@@ -300,7 +300,8 @@ async function buildIndex(mode: IndexMode): Promise<SitemapEntry[]> {
 			changeFrequency: 'weekly',
 			priority: 0.7,
 		})
-		sandcastle.pages.forEach((page) => {
+		// Off-menu pages too: search is how a reader finds them.
+		;[...sandcastle.pages, ...sandcastle.offMenu].forEach((page) => {
 			sitemapEntries.push({
 				url: `${process.env.COURSEBUILDER_URL}${page.href}`,
 				title: `${page.title} | Sandcastle docs`,

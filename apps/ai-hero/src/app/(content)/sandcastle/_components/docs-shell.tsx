@@ -31,8 +31,11 @@ export function SandcastleShell({
 	current: string | null
 	children: React.ReactNode
 }) {
+	// An off-menu page has no sidebar row, but the phone disclosure still
+	// names it.
 	const currentTitle =
-		docs.pages.find((page) => page.slug === current)?.title ?? 'All pages'
+		[...docs.pages, ...docs.offMenu].find((page) => page.slug === current)
+			?.title ?? 'All pages'
 
 	return (
 		<LayoutClient withContainer withFooter={false}>

@@ -2,6 +2,7 @@ import { env } from '@/env.mjs'
 import {
 	getSandcastleDocs,
 	getSandcastleDocsPage,
+	getSandcastleRedirect,
 	sandcastlePageMarkdown,
 } from '@/lib/sandcastle-docs'
 
@@ -16,11 +17,17 @@ export const dynamic = 'force-static'
 
 /** `/sandcastle/<page>.md`: one docs page, as "Copy page" copies it. */
 export async function GET(
-	_request: Request,
+	request: Request,
 	{ params }: { params: Promise<{ slug: string }> },
 ) {
-	const found = await getSandcastleDocsPage((await params).slug)
-	if (!found) return markdownNotFoundResponse()
+	const { slug } = await params
+	const found = await getSandcastleDocsPage(slug)
+	if (!found) {
+		const to = await getSandcastleRedirect(slug)
+		return to
+			? Response.redirect(new URL(`${to}.md`, request.url), 308)
+			: markdownNotFoundResponse()
+	}
 	return createMarkdownResponse(
 		sandcastlePageMarkdown(found.page, env.COURSEBUILDER_URL),
 	)
@@ -30,5 +37,7 @@ export async function GET(
 // render on first request instead.
 export async function generateStaticParams() {
 	const docs = await getSandcastleDocs().catch(() => null)
-	return (docs?.pages ?? []).map((page) => ({ slug: page.slug }))
+	return [...(docs?.pages ?? []), ...(docs?.offMenu ?? [])].map((page) => ({
+		slug: page.slug,
+	}))
 }

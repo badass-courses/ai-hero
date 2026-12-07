@@ -12,6 +12,7 @@ import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { cn } from '@coursebuilder/ui/utils/cn'
 
 import { CopyPageButton } from '../../_components/copy-page-button'
+import { AnchorAliases } from './anchor-aliases'
 import { getTocModel } from '../../posts/_components/post-toc-model'
 import {
 	PostToCDisclosure,
@@ -36,6 +37,7 @@ export async function DocsArticle({
 
 	return (
 		<ActiveHeadingProvider>
+			<AnchorAliases aliases={page.aliases} />
 			<article className="[&>*+*]:border-border flex flex-1 flex-col [&>*+*]:-mt-px [&>*+*]:border-t">
 				<header className="flex flex-col px-[18px] pb-10 pt-12 sm:px-11">
 					<p className={TYPE.eyebrow}>{page.group}</p>
@@ -84,6 +86,7 @@ async function DocsBody({ body }: { body: string }) {
 				className={cn(
 					'prose prose-hr:border-border dark:prose-invert prose-a:text-primary sm:prose-lg',
 					PROSE_MEASURE,
+					DOCS_DETAILS,
 				)}
 			>
 				<MdxErrorBoundary>{content}</MdxErrorBoundary>
@@ -91,6 +94,17 @@ async function DocsBody({ body }: { body: string }) {
 		</div>
 	)
 }
+
+/**
+ * A `<details>` aside, depth a first-time reader can skip: framed like
+ * `DocsAside`, closed on its summary line. Top-level only, so a Code Hike
+ * fold (a `<details>` inside `<pre>`) keeps its own look. Its paragraph
+ * spacing lives in globals.css, where `.ah-prose-p` is.
+ */
+const DOCS_DETAILS = cn(
+	'[&>details]:border-border [&>details]:my-8 [&>details]:rounded-[9px] [&>details]:border [&>details]:px-6 [&>details]:py-4',
+	'[&>details>summary]:text-foreground [&>details>summary]:cursor-pointer [&>details>summary]:font-semibold [&>details>summary]:marker:text-muted-foreground',
+)
 
 /**
  * The README calls a passage out by opening a blockquote on a bold label
