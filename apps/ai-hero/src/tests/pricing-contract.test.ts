@@ -1,6 +1,7 @@
 import type Stripe from 'stripe'
 import { describe, expect, it, vi } from 'vitest'
 
+import { resolveServerComputedCheckoutCoupon } from '@/coursebuilder/server-computed-checkout-coupon'
 import { createCheckoutLoginHandoff } from '@/lib/checkout-login-handoff'
 import type { CheckoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { resolveLoggedInCheckoutPricing } from '@/lib/logged-in-checkout-pricing'
@@ -15,7 +16,7 @@ import type {
 	PaymentsProviderConsumerConfig,
 } from '@coursebuilder/core/types'
 
-const PRODUCT_ID = 'product_ai_coding_crash_course'
+const PRODUCT_ID = 'product-ma254'
 const USER_ID = 'user_contract'
 const DEFAULT_SITE_COUPON_ID = 'coupon_intro_100'
 const DEFAULT_MERCHANT_COUPON_ID = 'merchant_intro_100'
@@ -346,6 +347,7 @@ async function checkout({
 	couponId,
 	appAdapter,
 	quantity = 1,
+	autoApplyPPP = true,
 }: {
 	country: string
 	credit?: Credit
@@ -354,6 +356,7 @@ async function checkout({
 	couponId?: string
 	appAdapter?: CommerceAdapter
 	quantity?: number
+	autoApplyPPP?: boolean
 }) {
 	const payments = createPaymentsAdapter()
 	const result = await stripeCheckout({
@@ -366,7 +369,7 @@ async function checkout({
 			cancelUrl: 'https://www.aihero.dev/cancel',
 			...(couponId && { couponId }),
 		},
-		config: checkoutConfig(payments.adapter),
+		config: { ...checkoutConfig(payments.adapter), autoApplyPPP },
 		adapter: appAdapter ?? createAppAdapter({ credit, purchaseStatus }),
 	})
 	const payload = payments.createCheckoutSession.mock.calls[0]?.[0]
@@ -387,10 +390,14 @@ const saleExpires = new Date('2026-12-18T08:00:00Z')
 const duringSale = new Date(saleExpires.getTime() - 1)
 const afterSale = new Date(saleExpires.getTime() + 1)
 
-function yearEndAdapter(at: Date, amountDiscount = 15000): CommerceAdapter {
-	const adapter = createAppAdapter({
+function yearEndAdapter(
+	at: Date,
+	amountDiscount = 15000,
+	buyer: Parameters<typeof createAppAdapter>[0] = {
 		credit: { kind: 'exclusive', amount: 20000 },
-	})
+	},
+): CommerceAdapter {
+	const adapter = createAppAdapter(buyer)
 	const merchant = { ...defaultMerchantCoupon, type: 'fixed', amountDiscount }
 	const site = {
 		...defaultSiteCoupon,
@@ -435,6 +442,111 @@ async function yearEndQuote(
 		ctx: adapter,
 	})
 }
+
+describe('Year-end single-seat pricing contract', () => {
+	it.each([
+		{ country: 'VN', percentage: 0.65, total: 104.65 },
+		{ country: 'PH', percentage: 0.65, total: 104.65 },
+		{ country: 'IN', percentage: 0.75, total: 74.75 },
+		{ country: 'BH', percentage: 0.5, total: 149 },
+	])('quotes and checks out the lower eligible price in $country', async ({ country, percentage, total }) => {
+		const ctx = yearEndAdapter(duringSale, 15000, {})
+		const selectedPPP = pppCoupons.get(percentage)!
+		for (const [couponId, autoApplyPPP] of [
+			[undefined, true],
+			[undefined, false],
+			[selectedPPP.id, false],
+			[selectedPPP.id, true],
+		] as const) {
+			const pppWins = total < 149 && (autoApplyPPP || Boolean(couponId))
+			const expected = pppWins ? total : 149
+			const quote = await formatPricesForProduct({
+				ctx, productId: PRODUCT_ID, quantity: 1, userId: USER_ID, country, autoApplyPPP,
+				merchantCouponId: couponId ?? DEFAULT_MERCHANT_COUPON_ID,
+				usedCouponId: couponId ?? DEFAULT_SITE_COUPON_ID,
+			})
+			const { payments, payload } = await checkout({ country, appAdapter: ctx, couponId, autoApplyPPP })
+			expect.soft(quote).toMatchObject({ calculatedPrice: expected, appliedDiscountType: pppWins ? 'ppp' : 'fixed' })
+			expect.soft(quote.availableCoupons.map((coupon) => coupon?.id)).toEqual(total < 149 ? [selectedPPP.id] : [])
+			expect.soft(payload?.metadata).toMatchObject({
+				expectedTotalCents: String(Math.round(expected * 100)),
+				pricingCandidate: pppWins ? 'ppp' : 'sale',
+				provenanceIds: pppWins ? selectedPPP.id : DEFAULT_MERCHANT_COUPON_ID,
+			})
+			expect.soft(payload?.discounts).toHaveLength(1)
+			expect.soft(payments.createPromotionCode).toHaveBeenCalledWith(
+				expect.objectContaining({ coupon: pppWins ? selectedPPP.identifier : defaultMerchantCoupon.identifier }),
+			)
+		}
+	})
+
+	it.each([
+		{ country: 'VN', total: 99, candidate: 'credit', discount: 'fixed' },
+		{ country: 'IN', total: 74.75, candidate: 'ppp', discount: 'ppp' },
+	])('chooses one discount for eligible alumni in $country', async ({ country, total, candidate, discount }) => {
+		const ctx = yearEndAdapter(duringSale)
+		const quote = await formatPricesForProduct({
+			ctx, productId: PRODUCT_ID, quantity: 1, userId: USER_ID, country,
+			merchantCouponId: DEFAULT_MERCHANT_COUPON_ID, usedCouponId: DEFAULT_SITE_COUPON_ID,
+		})
+		const { payments, payload } = await checkout({ country, appAdapter: ctx })
+		expect.soft(quote).toMatchObject({ calculatedPrice: total, appliedDiscountType: discount })
+		expect.soft(quote.stackableDiscounts).toBeUndefined()
+		expect.soft(payload?.metadata).toMatchObject({ expectedTotalCents: String(Math.round(total * 100)), pricingCandidate: candidate })
+		expect.soft(payload?.discounts).toHaveLength(1)
+		expect.soft(payments.createCoupon).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		{ country: 'VN', percentage: 0.65 },
+		{ country: 'IN', percentage: 0.75 },
+	])('recomputes the selected $country regional coupon at the app checkout boundary', async ({ country, percentage }) => {
+		const adapter = yearEndAdapter(duringSale, 15000, {})
+		await expect(resolveServerComputedCheckoutCoupon({
+			adapter, productId: PRODUCT_ID, quantity: 1, verifiedUserId: USER_ID, country,
+		})).resolves.toEqual({ id: pppCoupons.get(percentage)!.id, type: 'ppp' })
+	})
+
+	it('does not start a PPP-restricted checkout after login without opting in', async () => {
+		const appAdapter = yearEndAdapter(duringSale, 15000, {})
+		const pricing = await resolveLoggedInCheckoutPricing({
+			adapter: appAdapter,
+			handoffStore: {
+				issue: vi.fn(), claim: vi.fn(), complete: vi.fn(),
+				failRetryable: vi.fn(), failTerminal: vi.fn(),
+			},
+			verifiedUserId: USER_ID,
+			checkoutParams: { productId: PRODUCT_ID, quantity: 1 },
+			trustedCountry: 'VN',
+		})
+		if (pricing.kind !== 'ready') throw new Error('expected ready pricing')
+		const { payload } = await checkout({ country: pricing.country, appAdapter, couponId: pricing.couponId })
+		expect(payload?.metadata).toMatchObject({ expectedTotalCents: '14900', pricingCandidate: 'sale' })
+	})
+
+	it.each([
+		{ amount: 2000, total: 149, candidate: 'sale' },
+		{ amount: 20000, total: 99, candidate: 'credit' },
+	] as const)('treats a $amount-cent stackable credit as a standalone choice during sale', async ({ amount, total, candidate }) => {
+		const appAdapter = yearEndAdapter(duringSale, 15000, { credit: { kind: 'ordinary', amount } })
+		const { payments, payload } = await checkout({ country: 'BH', appAdapter })
+		expect(payload?.metadata).toMatchObject({ expectedTotalCents: String(total * 100), pricingCandidate: candidate })
+		expect(payments.createCoupon).not.toHaveBeenCalled()
+	})
+
+	it('still gives a buyer with an unrelated Valid purchase the sale, not automatic PPP', async () => {
+		const ctx = yearEndAdapter(duringSale, 15000, { purchaseStatus: 'Valid' })
+		const quote = await formatPricesForProduct({
+			ctx, productId: PRODUCT_ID, quantity: 1, userId: USER_ID, country: 'IN',
+			merchantCouponId: DEFAULT_MERCHANT_COUPON_ID, usedCouponId: DEFAULT_SITE_COUPON_ID,
+		})
+		expect(quote).toMatchObject({ calculatedPrice: 149, availableCoupons: [] })
+		for (const couponId of [undefined, pppCoupons.get(0.75)!.id]) {
+			const { payload } = await checkout({ country: 'IN', appAdapter: ctx, couponId })
+			expect(payload?.metadata).toMatchObject({ expectedTotalCents: '14900', pricingCandidate: 'sale' })
+		}
+	})
+})
 
 describe('Year-end team pricing contract', () => {
 	it.each([
