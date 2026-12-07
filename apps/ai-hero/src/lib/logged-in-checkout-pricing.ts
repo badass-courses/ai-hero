@@ -1,4 +1,5 @@
 import { resolveServerComputedCheckoutCoupon } from '@/coursebuilder/server-computed-checkout-coupon'
+import { CC_PRODUCT } from '@/lib/cc-credit/domain'
 import { hashCheckoutLoginBrowserSession } from '@/lib/checkout-login-browser-session'
 import {
 	hashCheckoutLoginHandoffNonce,
@@ -55,6 +56,7 @@ export async function resolveLoggedInCheckoutPricing({
 		country?: string
 		couponId?: string
 		usedCouponId?: string
+		upgradeFromPurchaseId?: string
 	}
 	checkoutHandoffToken?: string
 	browserSession?: string
@@ -151,9 +153,19 @@ export async function resolveLoggedInCheckoutPricing({
 		checkoutHandoff.valid &&
 		checkoutHandoff.payload.pppSelected &&
 		Boolean(claim)
-	const country = validPppHandoff
+	let country = validPppHandoff
 		? checkoutHandoff.payload.country
 		: trustedCountry
+	// Like the initial checkout route, don't start a regional purchase just
+	// because a Crash Course buyer signs in from a PPP country.
+	if (checkoutParams.productId === CC_PRODUCT && !couponAuthorization.requestedPPP) {
+		const upgrade = checkoutParams.upgradeFromPurchaseId
+			? await adapter.getPurchase(checkoutParams.upgradeFromPurchaseId)
+			: null
+		if (!(upgrade?.userId === verifiedUserId && upgrade.status === 'Restricted')) {
+			country = 'US'
+		}
+	}
 	const serverComputedCoupon =
 		!couponAuthorization.authorized &&
 		(!couponAuthorization.paidCouponUsedUp ||
