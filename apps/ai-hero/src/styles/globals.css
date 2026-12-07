@@ -1112,6 +1112,16 @@ body {
 	margin-bottom: 0;
 }
 
+/* A `<details>` aside: its copy sits 12px under the summary line and ends
+   flush with the frame's padding instead of adding 20px of its own. */
+details > summary + .ah-prose-p {
+	margin-top: 12px;
+}
+
+details > .ah-prose-p:last-child {
+	margin-bottom: 0;
+}
+
 /** A callout's copy is vertically centred against its icon rail, so the 20px
     that `.ah-prose-p` leaves under the last line has to go — it counts toward
     the centred box and pushes a one-line callout's text above the glyph it is

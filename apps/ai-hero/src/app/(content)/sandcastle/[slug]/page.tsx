@@ -1,6 +1,10 @@
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
-import { getSandcastleDocs, getSandcastleDocsPage } from '@/lib/sandcastle-docs'
+import { notFound, permanentRedirect } from 'next/navigation'
+import {
+	getSandcastleDocs,
+	getSandcastleDocsPage,
+	getSandcastleRedirect,
+} from '@/lib/sandcastle-docs'
 
 import { DocsArticle } from '../_components/docs-article'
 import { SandcastleShell } from '../_components/docs-shell'
@@ -15,7 +19,9 @@ type Props = {
 // render on first request instead.
 export async function generateStaticParams() {
 	const docs = await getSandcastleDocs().catch(() => null)
-	return (docs?.pages ?? []).map((page) => ({ slug: page.slug }))
+	return [...(docs?.pages ?? []), ...(docs?.offMenu ?? [])].map((page) => ({
+		slug: page.slug,
+	}))
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -39,8 +45,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function SandcastleDocsPage({ params }: Props) {
-	const found = await getSandcastleDocsPage((await params).slug)
-	if (!found) notFound()
+	const { slug } = await params
+	const found = await getSandcastleDocsPage(slug)
+	if (!found) {
+		// A page that left docs/guide: urls.json names its new home. The
+		// browser keeps the reader's #anchor across the redirect.
+		const to = await getSandcastleRedirect(slug)
+		if (to) permanentRedirect(to)
+		notFound()
+	}
 	const { docs, page, previous, next } = found
 
 	return (

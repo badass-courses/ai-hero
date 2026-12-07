@@ -23,6 +23,11 @@ const SANDCASTLE_REF = 'main'
 const SANDCASTLE_README = 'README.md'
 export const SANDCASTLE_GUIDE_DIR = 'docs/guide'
 const SANDCASTLE_TOC = `${SANDCASTLE_GUIDE_DIR}/toc.json`
+/**
+ * Every published URL, with a redirect for each page that left and an alias
+ * for each anchor that left.
+ */
+const SANDCASTLE_URLS = `${SANDCASTLE_GUIDE_DIR}/urls.json`
 
 export const SANDCASTLE_DOCS_REVALIDATE_SECONDS = 3600
 export const SANDCASTLE_DOCS_CACHE_TAG = 'sandcastle-docs'
@@ -37,6 +42,13 @@ export const SANDCASTLE_PACKAGE = '@ai-hero/sandcastle'
 
 /** The sidebar group the start page sits in, above toc.json's groups. */
 const START_GROUP = 'Start here'
+/**
+ * The eyebrow of a page in toc.json's `offMenu`: the generated agent ×
+ * sandbox pages, which are Guides.
+ */
+const OFF_MENU_GROUP = 'Guides'
+/** An anchor `urls.json` may alias: what a heading slug is made of. */
+const ALIAS_ANCHOR = /^[\p{L}\p{N}_-]+$/u
 /** The README section the landing page closes on. */
 const LICENSE_SECTION = 'license'
 
@@ -53,15 +65,34 @@ export type SandcastleDocsPage = {
 	markdown: string
 	/** The file on GitHub the page is written in, for "Edit this page". */
 	sourceUrl: string
+	/**
+	 * Old anchors that land on this page but moved to another one: anchor ->
+	 * site href. The browser never sends the anchor, so the page follows them.
+	 */
+	aliases: Record<string, string>
 }
 
 /**
  * `docs/guide/toc.json`: the page a new reader opens first, then the sidebar's
- * groups, each a title and its pages by slug (`docs/guide/<slug>.md`).
+ * groups, each a title and its pages by slug (`docs/guide/<slug>.md`), then
+ * `offMenu`: pages that render, reached by search and links, but stay out of
+ * the sidebar and the pager.
  */
 export type SandcastleToc = {
 	start: string
 	groups: { title: string; pages: string[] }[]
+	offMenu?: string[]
+}
+
+/**
+ * `docs/guide/urls.json`'s moves. `redirects`: a page that left -> the page
+ * that took it over. `aliases`: an anchor that left (`page#anchor`) -> its new
+ * home (`page#anchor`, or `page` when it has none). The repo's check keeps
+ * every target published.
+ */
+export type SandcastleUrlMoves = {
+	redirects: Record<string, string>
+	aliases: Record<string, string>
 }
 
 export type SandcastleProvider = {
@@ -73,6 +104,8 @@ export type SandcastleProvider = {
 export type SandcastleDocs = {
 	/** Pages in sidebar order: the start page, then toc.json's groups. */
 	pages: SandcastleDocsPage[]
+	/** toc.json's `offMenu` pages: rendered, but in no sidebar group or pager. */
+	offMenu: SandcastleDocsPage[]
 	/** toc.json's start page, which the sidebar puts first. */
 	start: SandcastleDocsPage | null
 	groups: { title: string; pages: SandcastleDocsPage[] }[]
@@ -85,6 +118,8 @@ export type SandcastleDocs = {
 	example: string | null
 	/** The README's License section, as text. */
 	license: string | null
+	/** urls.json's page redirects: old slug -> new slug. */
+	redirects: Record<string, string>
 }
 
 type MdNode = {
@@ -154,6 +189,7 @@ function isRepoRelative(url: string) {
  */
 function mdxEscapes(source: string, node: MdNode): Edit[] {
 	if (node.type !== 'text' && node.type !== 'html') return []
+	if (node.type === 'html' && isAsideTag(node.value ?? '')) return []
 	const { start, end } = offsets(node)
 	const edits: Edit[] = []
 	for (let at = start; at < end; at++) {
@@ -241,6 +277,19 @@ function foldEdits(source: string, node: MdNode): Edit[] {
 				}
 			: { start: lineStart, end: lineEnd, text, mdx: true }
 	})
+}
+
+/**
+ * The docs write an aside, depth a first-time reader can skip, as
+ * `<details>` with a `<summary>` line: closed until the reader opens it.
+ * Those tags (and only those, with a plain-text summary) pass through to MDX
+ * as JSX; any other HTML stays escaped text.
+ */
+const ASIDE_TAGS =
+	/^(?:\s*(?:<details>|<\/details>|<summary>[^<>{}]*<\/summary>))+\s*$/
+
+function isAsideTag(html: string) {
+	return ASIDE_TAGS.test(html)
 }
 
 /** Point a link node at `target`, editing only its URL. */
@@ -367,11 +416,13 @@ export function parseSandcastleGuide({
 	toc,
 	files,
 	readme,
+	moves = { redirects: {}, aliases: {} },
 }: {
 	toc: SandcastleToc
 	/** Each listed page's markdown, by slug. */
 	files: Record<string, string>
 	readme: string
+	moves?: SandcastleUrlMoves
 }): SandcastleDocs {
 	const groupOf = new Map(
 		toc.groups.flatMap((group) =>
@@ -379,7 +430,14 @@ export function parseSandcastleGuide({
 		),
 	)
 	groupOf.delete(toc.start)
-	const parsed = [toc.start, ...groupOf.keys()].map((slug) => {
+	const menu = [toc.start, ...groupOf.keys()]
+	const offMenu = new Set(
+		(toc.offMenu ?? []).filter((slug) => !menu.includes(slug)),
+	)
+	for (const slug of offMenu) groupOf.set(slug, OFF_MENU_GROUP)
+	// Off-menu pages are parsed with the rest, so links to and from them
+	// become site links.
+	const parsed = [...menu, ...offMenu].map((slug) => {
 		const source = files[slug] ?? ''
 		const root = parser.parse(source) as MdNode
 		const [first, ...rest] = root.children ?? []
@@ -416,6 +474,28 @@ export function parseSandcastleGuide({
 			})
 		}
 	}
+	// Each alias, from where its reader lands: the old page, or the page it
+	// redirects to (a redirect keeps the anchor). An alias to a heading on that
+	// same page is an extra id on it; one to another page is a hop.
+	const slugs = new Set(parsed.map((page) => page.slug))
+	const extraIds = new Map<string, string[]>()
+	const hops = new Map<string, Record<string, string>>()
+	for (const [from, to] of Object.entries(moves.aliases)) {
+		const [fromPage = '', fromAnchor = ''] = from.split('#')
+		const landing = slugs.has(fromPage) ? fromPage : moves.redirects[fromPage]
+		// The old anchor becomes an `id` in the MDX, so only slug characters.
+		if (!landing || !ALIAS_ANCHOR.test(fromAnchor)) continue
+		const [toPage = '', toAnchor] = to.split('#')
+		if (toPage !== landing) {
+			hops.set(landing, {
+				...hops.get(landing),
+				[fromAnchor]: `${SANDCASTLE_DOCS_PATH}/${to}`,
+			})
+		} else if (toAnchor) {
+			extraIds.set(to, [...(extraIds.get(to) ?? []), fromAnchor])
+		}
+	}
+
 	const resolveLink = (url: string, fromFile: string) => {
 		if (!url.startsWith('#') && !isRepoRelative(url)) return null
 		const [path = '', hash] = url.split('#')
@@ -441,6 +521,29 @@ export function parseSandcastleGuide({
 				if (edit) edits.push(edit)
 			}
 		})
+		// The id the Heading component gives each heading (repeats numbered from
+		// `-1`), and before each top-level one, an empty target per old anchor
+		// aliased to it. MDX only: the markdown twin has no ids.
+		const siteCounts = new Map<string, number>()
+		for (const block of page.blocks) {
+			walk(block, (node) => {
+				if (node.type !== 'heading') return
+				const base = slugifyHeading(plainText(node))
+				const count = siteCounts.get(base) ?? 0
+				siteCounts.set(base, count + 1)
+				const anchor = count === 0 ? base : `${base}-${count}`
+				if (node !== block) return
+				const { start } = offsets(node)
+				for (const id of extraIds.get(`${page.slug}#${anchor}`) ?? []) {
+					edits.push({
+						start,
+						end: start,
+						text: `<span id="${id}" aria-hidden="true" className="block scroll-mt-[72px]" />\n\n`,
+						mdx: true,
+					})
+				}
+			})
+		}
 		const sourceOf = sourceSlicer(page.source, edits)
 		return {
 			...page,
@@ -455,21 +558,26 @@ export function parseSandcastleGuide({
 				body: sourceOf(page.blocks),
 				markdown: sourceOf(page.blocks, { mdx: false }),
 				sourceUrl: `${SANDCASTLE_REPO_URL}/blob/${SANDCASTLE_REF}/${page.file}`,
+				aliases: hops.get(page.slug) ?? {},
 			} satisfies SandcastleDocsPage,
 		}
 	})
 
-	const [start] = pages
+	const onMenu = pages.filter(({ slug }) => !offMenu.has(slug))
+	const [start] = onMenu
 	const steps = start?.blocks.find(
 		(block) => block.type === 'list' && block.ordered,
 	)
 	return {
-		pages: pages.map(({ page }) => page),
+		pages: onMenu.map(({ page }) => page),
+		offMenu: pages
+			.filter(({ slug }) => offMenu.has(slug))
+			.map(({ page }) => page),
 		start: start?.page ?? null,
 		groups: toc.groups
 			.map((group) => ({
 				title: group.title,
-				pages: pages
+				pages: onMenu
 					.filter(
 						({ slug }) => slug !== toc.start && group.pages.includes(slug),
 					)
@@ -480,10 +588,19 @@ export function parseSandcastleGuide({
 		steps: (steps?.children ?? []).map(
 			(item) => start?.sourceOf(item.children ?? []) ?? '',
 		),
-		providers: findProviders(pages.flatMap(({ blocks }) => blocks)),
+		providers: findProviders(onMenu.flatMap(({ blocks }) => blocks)),
 		example: firstTypeScript(start?.blocks ?? []),
 		license: readmeLicense(readme),
+		redirects: moves.redirects,
 	}
+}
+
+/** Where a slug that is no longer a page redirects, or null. */
+export function sandcastleRedirect(docs: SandcastleDocs, slug: string) {
+	const pages = [...docs.pages, ...docs.offMenu]
+	if (pages.some((page) => page.slug === slug)) return null
+	const to = Object.hasOwn(docs.redirects, slug) ? docs.redirects[slug] : null
+	return to ? `${SANDCASTLE_DOCS_PATH}/${to}` : null
 }
 
 function fetchRepoFile(path: string) {
@@ -499,14 +616,29 @@ function fetchRepoFile(path: string) {
 }
 
 export const getSandcastleDocs = cache(async () => {
-	const [readme, toc] = await Promise.all([
+	const [readme, toc, moves] = await Promise.all([
 		fetchRepoFile(SANDCASTLE_README),
 		fetchRepoFile(SANDCASTLE_TOC).then(
 			(json) => JSON.parse(json) as SandcastleToc,
 		),
+		// Optional: a missing or broken list must not take the docs down.
+		fetchRepoFile(SANDCASTLE_URLS)
+			.then((json) => {
+				const { redirects = {}, aliases = {} } = JSON.parse(
+					json,
+				) as Partial<SandcastleUrlMoves>
+				return { redirects, aliases }
+			})
+			.catch(() => ({ redirects: {}, aliases: {} })),
 	])
 
-	const slugs = [toc.start, ...toc.groups.flatMap((group) => group.pages)]
+	const slugs = [
+		...new Set([
+			toc.start,
+			...toc.groups.flatMap((group) => group.pages),
+			...(toc.offMenu ?? []),
+		]),
+	]
 	const pages = await Promise.all(
 		slugs.map((slug) => fetchRepoFile(`${SANDCASTLE_GUIDE_DIR}/${slug}.md`)),
 	)
@@ -516,14 +648,24 @@ export const getSandcastleDocs = cache(async () => {
 			slugs.map((slug, index) => [slug, pages[index]!]),
 		),
 		readme,
+		moves,
 	})
 })
+
+/** `/sandcastle/<slug>`'s redirect, when urls.json says the page moved. */
+export async function getSandcastleRedirect(slug: string) {
+	return sandcastleRedirect(await getSandcastleDocs(), slug)
+}
 
 export async function getSandcastleDocsPage(slug: string) {
 	const docs = await getSandcastleDocs()
 	const { pages } = docs
 	const index = pages.findIndex((page) => page.slug === slug)
-	if (index < 0) return null
+	if (index < 0) {
+		// An off-menu page has no place in the reading order, so no pager.
+		const page = docs.offMenu.find((page) => page.slug === slug)
+		return page ? { docs, page, previous: null, next: null } : null
+	}
 	return {
 		docs,
 		page: pages[index]!,
