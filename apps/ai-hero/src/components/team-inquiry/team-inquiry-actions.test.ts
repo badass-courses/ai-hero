@@ -5,6 +5,12 @@ const mocks = vi.hoisted(() => ({
 	info: vi.fn(),
 	error: vi.fn(),
 	scheduleProductEvents: vi.fn(),
+	limit: vi.fn(async () => ({
+		success: true,
+		limit: 3,
+		remaining: 2,
+		reset: 0,
+	})),
 }))
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
 vi.mock('@/lib/subscriber-marketing/product-events-live', () => ({
@@ -26,13 +32,12 @@ vi.mock('@upstash/ratelimit', () => ({
 		static slidingWindow() {
 			return {}
 		}
-		async limit() {
-			return { success: true, limit: 3, remaining: 2, reset: 0 }
-		}
+		limit = mocks.limit
 	},
 }))
 
 import { sendTeamInquiry } from './team-inquiry-actions'
+import { CRASH_COURSE_TEAM_INVOICE_SOURCE } from './team-inquiry-schema'
 
 const values = () => ({
 	name: 'Test Person',
@@ -132,6 +137,65 @@ describe('team inquiry submission timing', () => {
 })
 
 describe('team inquiry email', () => {
+	const bossInvoiceContext = {
+		source: CRASH_COURSE_TEAM_INVOICE_SOURCE,
+		url: '/boss/ai-coding-crash-course',
+	}
+
+	it.each([undefined, 1, 2.5, 1001])(
+		'rejects an invalid seat count: %s',
+		async (invoiceSeatCount) => {
+			expect(
+				await sendTeamInquiry({
+					...values(),
+					invoiceSeatCount,
+					context: bossInvoiceContext,
+				}),
+			).toEqual({ error: 'Enter a whole number of seats from 2 to 1,000.' })
+			expect(mocks.sendAnEmail).not.toHaveBeenCalled()
+			expect(mocks.scheduleProductEvents).not.toHaveBeenCalled()
+		},
+	)
+
+	it('rate-limits invalid invoice requests before validating seats', async () => {
+		mocks.limit.mockResolvedValueOnce({
+			success: false,
+			limit: 3,
+			remaining: 0,
+			reset: 0,
+		})
+		await expect(
+			sendTeamInquiry({
+				...values(),
+				invoiceSeatCount: 1,
+				context: bossInvoiceContext,
+			}),
+		).resolves.toEqual({ success: true })
+		expect(mocks.limit).toHaveBeenCalledOnce()
+		expect(mocks.sendAnEmail).not.toHaveBeenCalled()
+	})
+
+	it('sends a two-seat request to the existing support inbox', async () => {
+		expect(
+			await sendTeamInquiry({
+				...values(),
+				invoiceSeatCount: 2,
+				context: bossInvoiceContext,
+			}),
+		).toEqual({ success: true })
+		expect(mocks.sendAnEmail).toHaveBeenCalledWith(
+			expect.objectContaining({
+				Subject:
+					'Crash Course team invoice request from Test Company (2 seats)',
+				To: 'support@example.test',
+				ReplyTo: 'team@example.test',
+				componentProps: expect.objectContaining({
+					body: expect.stringContaining('Crash Course seats requested: 2'),
+				}),
+			}),
+		)
+	})
+
 	it.each(['live', 'self-paced'] as const)(
 		'includes partner subject and %s routing fields',
 		async (trainingType) => {

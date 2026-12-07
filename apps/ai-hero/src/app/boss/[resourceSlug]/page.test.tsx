@@ -1,0 +1,444 @@
+// @vitest-environment happy-dom
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { mysqlTable } from '@/db/mysql-table'
+import { prices, products } from '@/db/schema'
+import { DrizzleAdapter } from '@coursebuilder/adapter-drizzle'
+import { couponSchema } from '@coursebuilder/core/schemas'
+import { getTableColumns } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/mysql-proxy'
+
+const mocks = vi.hoisted(() => ({
+	connection: vi.fn(async () => undefined),
+	getPage: vi.fn(),
+	getCachedDefaultCoupon: vi.fn(),
+	getCachedWorkshopProduct: vi.fn(),
+	getDefaultCoupon: vi.fn(),
+	getProduct: vi.fn(),
+	sendAnEmail: vi.fn(),
+	scheduleProductEvents: vi.fn(),
+}))
+
+vi.mock('@/components/layout-client', () => ({
+	default: ({ children }: React.PropsWithChildren) => <>{children}</>,
+}))
+vi.mock('@/db', () => ({
+	courseBuilderAdapter: {
+		getDefaultCoupon: mocks.getDefaultCoupon,
+		getProduct: mocks.getProduct,
+	},
+}))
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
+vi.mock('next/server', async (importOriginal) => ({
+	...(await importOriginal<typeof import('next/server')>()),
+	connection: mocks.connection,
+}))
+vi.mock('@/lib/subscriber-marketing/product-events-live', () => ({
+	scheduleProductEvents: mocks.scheduleProductEvents,
+}))
+vi.mock('@/emails/basic-email', () => ({ default: () => null }))
+vi.mock('@/server/logger', () => ({
+	log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+}))
+vi.mock('@/server/redis-client', () => ({ redis: {} }))
+vi.mock('@coursebuilder/utils/send-an-email', () => ({
+	sendAnEmail: mocks.sendAnEmail,
+}))
+vi.mock('@upstash/ratelimit', () => ({
+	Ratelimit: class {
+		static slidingWindow() {
+			return {}
+		}
+		async limit() {
+			return { success: true, limit: 3, remaining: 2, reset: 0 }
+		}
+	},
+}))
+vi.mock('@/lib/pages-query', () => ({ getPage: mocks.getPage }))
+vi.mock('@/lib/default-coupon', () => ({
+	getCachedDefaultCoupon: mocks.getCachedDefaultCoupon,
+}))
+vi.mock('@/lib/cohorts-query', () => ({ getCachedCohort: async () => null }))
+vi.mock('@/lib/workshops-query', () => ({
+	getCachedWorkshopProduct: mocks.getCachedWorkshopProduct,
+}))
+vi.mock('@/components/mdx/mdx-components', () => ({
+	DiscountCountdown: ({ date }: { date: Date }) => (
+		<time dateTime={date.toISOString()}>Countdown</time>
+	),
+}))
+vi.mock('@/utils/compile-mdx', () => ({
+	compileMDX: async (
+		body: string,
+		{
+			HasDiscount,
+			DiscountAmount,
+			DiscountCountdown,
+			DiscountDeadline,
+		}: {
+			HasDiscount: React.ComponentType<React.PropsWithChildren>
+			DiscountAmount: React.ComponentType
+			DiscountCountdown: React.ComponentType
+			DiscountDeadline: React.ComponentType
+		},
+	) => ({
+		content: (
+			<>
+				<p>{body}</p>
+				<HasDiscount>
+					<span data-discount-label="">Save</span>
+				</HasDiscount>
+				<span data-discount-amount="">
+					<DiscountAmount />
+				</span>
+				<DiscountCountdown />
+				<DiscountDeadline />
+			</>
+		),
+	}),
+}))
+
+import BossPage from './page'
+
+const slug = 'ai-coding-crash-course'
+const starts = '2026-12-07T08:00:00Z'
+const expires = '2026-12-22T08:00:00.000Z'
+const couponRow = {
+	id: 'coupon-test',
+	createdAt: null,
+	restrictedToProductId: 'product-ma254',
+	default: true,
+	status: 1,
+	maxUses: -1,
+	amountDiscount: 15000,
+	percentageDiscount: null,
+	expires: new Date(expires),
+}
+const parsedCoupon = couponSchema.parse(couponRow)
+const renderPage = (resourceSlug = slug) =>
+	BossPage({ params: Promise.resolve({ resourceSlug }) })
+const render = async (resourceSlug?: string) =>
+	renderToStaticMarkup(await renderPage(resourceSlug))
+
+beforeEach(() => {
+	mocks.getPage.mockImplementation(async (pageSlug: string) => ({
+		fields: { title: 'Ask your boss', body: `CMS letter: ${pageSlug}` },
+	}))
+	mocks.getCachedWorkshopProduct.mockResolvedValue({ id: 'other-product' })
+	mocks.getCachedDefaultCoupon.mockResolvedValue(null)
+	mocks.getDefaultCoupon.mockResolvedValue({ defaultCoupon: parsedCoupon })
+	mocks.getProduct.mockResolvedValue({ price: { unitAmount: '299.00' } })
+	vi.useFakeTimers({ toFake: ['Date'] })
+	vi.setSystemTime(new Date(starts))
+})
+
+afterEach(() => {
+	vi.clearAllMocks()
+	vi.useRealTimers()
+	vi.unstubAllGlobals()
+})
+
+describe('Crash Course CMS boss letter', () => {
+	it('uses the parsed production coupon shape and keeps manager copy outside the copied letter', async () => {
+		expect(parsedCoupon.percentageDiscount).toBe(0)
+		const html = await render()
+		expect(mocks.getPage).toHaveBeenCalledWith(`boss-${slug}`)
+		expect(mocks.getDefaultCoupon).toHaveBeenCalledWith(['product-ma254'])
+		expect(mocks.getProduct).toHaveBeenCalledWith('product-ma254', false)
+		expect(html).toContain(`CMS letter: boss-${slug}`)
+		expect(html).toContain('<span data-discount-amount="">$150</span>')
+		expect(html).toContain(expires)
+		expect(html).toContain('December 21, 2026 (PT)')
+		expect(html).toContain('start checkout by 11:59pm PT on December 21')
+		expect(html).toContain('team orders of two or more seats')
+		expect(html).toMatch(
+			/<input[^>]*id="invoiceSeatCount"[^>]*min="2"[^>]*max="1000"[^>]*required=""/,
+		)
+		expect(html).not.toContain('id="teamSize"')
+		expect(html).toContain('Request team invoice')
+		expect(html.match(/\$149 USD/g)).toHaveLength(2)
+		expect(html).toContain(
+			'Send your team invoice request by 11:59pm PT on December 21 to get the $149 price.',
+		)
+		expect(html.indexOf('</article>')).toBeLessThan(
+			html.indexOf('For managers'),
+		)
+		expect(html).toContain('Net 30')
+		expect(html).not.toContain('W-9')
+		expect(html).not.toContain('—')
+	})
+
+	it('puts the primary self-serve CTA directly above the assisted form, outside the copied letter', async () => {
+		const container = document.createElement('div')
+		container.innerHTML = await render()
+		const manager = container.querySelector('section[aria-labelledby="manager-heading"]')
+		const cta = manager?.querySelector<HTMLAnchorElement>(
+			'a[href="/workshops/ai-coding-crash-course/for-teams"]',
+		)
+		expect(cta?.textContent).toBe('Get an instant team quote or invoice')
+		expect(cta?.classList.contains('bg-accent-fill')).toBe(true)
+		expect(cta?.nextElementSibling?.tagName).toBe('FORM')
+		expect(container.querySelector('article')?.textContent).not.toContain(
+			'Get an instant team quote or invoice',
+		)
+	})
+
+	it('links one-seat card buyers to the course and their editable invoices', async () => {
+		const html = await render()
+		const oneSeat = html.match(/Buying one seat\?<\/dt>(<dd>.*?<\/dd>)/)?.[1]
+		expect(oneSeat).toMatch(
+			/<a href="\/workshops\/ai-coding-crash-course"[^>]*>Buy it on the course page<\/a>/,
+		)
+		expect(oneSeat).toMatch(
+			/<a href="\/invoices"[^>]*>aihero\.dev\/invoices<\/a>/,
+		)
+		expect(oneSeat?.replace(/<[^>]+>/g, '')).toBe(
+			'Buy it on the course page with a personal or company card. After checkout, download an invoice with your company name and billing address from aihero.dev/invoices for your expense claim.',
+		)
+	})
+
+	it('renders the sale using what the real catalog adapter returns for a decimal SQL row', async () => {
+		const productRow = {
+			id: 'product-ma254',
+			name: 'AI Coding Crash Course',
+			fields: { slug },
+			createdAt: null,
+			status: 1,
+		}
+		const priceRow = {
+			id: 'price-fixture',
+			productId: productRow.id,
+			unitAmount: '299.00',
+			status: 1,
+			createdAt: null,
+			fields: {},
+		}
+		function values(
+			table: typeof products | typeof prices,
+			row: Record<string, unknown>,
+		) {
+			return Object.keys(getTableColumns(table)).map((key) => row[key] ?? null)
+		}
+		const sqlRead = vi.fn(async (sql: string) => {
+			if (sql.includes('from `AI_Price`'))
+				return { rows: [values(prices, priceRow)] }
+			if (sql.includes('from `AI_Product`'))
+				return { rows: [values(products, productRow)] }
+			throw new Error(`Unexpected query: ${sql}`)
+		})
+		const db = drizzle(sqlRead, { schema: { products } })
+		vi.spyOn(db.query.products, 'findFirst').mockResolvedValue(
+			Object.assign({} as typeof products.$inferSelect, productRow),
+		)
+		// The proxy provides the same MySQL query surface without a live connection.
+		const adapter = DrizzleAdapter(
+			db as unknown as typeof import('@/db').db,
+			mysqlTable,
+		)
+		mocks.getProduct.mockImplementationOnce(async (id, withResources) => {
+			const product = await adapter.getProduct(id, withResources)
+			expect(product?.price?.unitAmount).toBe(299)
+			return product
+		})
+		expect(await render()).toContain('$149 USD')
+		expect(
+			sqlRead.mock.calls.some(([sql]) => sql.includes('from `AI_Price`')),
+		).toBe(true)
+	})
+
+	it.each([expires, '2026-12-22T08:00:00Z'])(
+		'matches the raw fixed-amount coupon with expiry %s',
+		async (serializedExpiry) => {
+			mocks.getDefaultCoupon.mockResolvedValueOnce({
+				defaultCoupon: { ...couponRow, expires: serializedExpiry },
+			})
+			expect(await render()).toContain('$149 USD')
+		},
+	)
+
+	it('leaves DiscountAmount empty when another slug has no coupon', async () => {
+		const html = await render('other-workshop')
+		expect(mocks.getCachedDefaultCoupon).toHaveBeenCalledWith(['other-product'])
+		expect(mocks.getDefaultCoupon).not.toHaveBeenCalled()
+		expect(mocks.connection).not.toHaveBeenCalled()
+		expect(html).toContain('CMS letter: boss-other-workshop')
+		expect(html).toContain('<span data-discount-amount=""></span>')
+		expect(html).not.toContain('Countdown')
+		expect(html).not.toContain('Request a team invoice')
+	})
+
+	it('reads fresh data across both sale boundaries without using the shared coupon cache', async () => {
+		vi.setSystemTime(new Date('2026-12-07T07:59:59.999Z'))
+		mocks.getDefaultCoupon.mockResolvedValueOnce(null)
+		const before = await render()
+		expect(before).toContain('$299 USD')
+		expect(before).not.toContain('$149 USD')
+
+		vi.setSystemTime(new Date(starts))
+		expect(await render()).toContain('$149 USD')
+		vi.setSystemTime(new Date('2026-12-22T07:59:59.999Z'))
+		expect(await render()).toContain('$149 USD')
+
+		vi.setSystemTime(new Date(expires))
+		// The adapter's inclusive query can still return the coupon at this instant.
+		mocks.getProduct.mockResolvedValueOnce({ price: { unitAmount: 319.5 } })
+		const after = await render()
+		expect(after).toContain('$319.50 USD')
+		expect(after).toContain('Volume pricing starts at five seats')
+		expect(after).not.toContain('Countdown')
+		expect(after).not.toContain('$149 USD')
+		expect(mocks.connection).toHaveBeenCalledTimes(4)
+		expect(mocks.getDefaultCoupon).toHaveBeenCalledTimes(4)
+		expect(mocks.getCachedDefaultCoupon).not.toHaveBeenCalled()
+	})
+
+	it.each(['getDefaultCoupon', 'getProduct'] as const)(
+		'renders the letter and manager form without pricing if %s throws',
+		async (query) => {
+			mocks[query].mockRejectedValueOnce(new Error('db unavailable'))
+			const html = await render()
+			expect(html).toContain(`CMS letter: boss-${slug}`)
+			expect(html).toContain('For managers')
+			expect(html).toContain('Request team invoice')
+			expect(html).not.toContain('Price and timing')
+			expect(html).not.toContain('data-discount-label')
+			expect(html).not.toContain('Countdown')
+		},
+	)
+
+	it.each([
+		['2026-08-25T07:00:00.000Z', 'August 24, 2026 (PT)'],
+		['2026-08-25T19:00:00.000Z', 'August 25, 2026 (PT)'],
+	])(
+		'formats a non-campaign boss deadline in Pacific: %s',
+		async (expiry, label) => {
+			mocks.getCachedDefaultCoupon.mockResolvedValueOnce({
+				defaultCoupon: { ...parsedCoupon, expires: new Date(expiry) },
+			})
+			const html = await render('other-workshop')
+			expect(html).toContain(label)
+			expect(html).toContain(expiry)
+		},
+	)
+
+	it('shows the sale when the matching coupon is active before the planned launch', async () => {
+		vi.setSystemTime(new Date('2026-12-05T12:00:00Z'))
+		const html = await render()
+		expect(html).toContain('$149 USD')
+		expect(html).not.toContain('December 7')
+	})
+
+	it('shows standard terms and no letter discount for an inactive coupon', async () => {
+		mocks.getDefaultCoupon.mockResolvedValueOnce({
+			defaultCoupon: { ...parsedCoupon, status: 0 },
+		})
+		const html = await render()
+		expect(html).toContain('$299 USD')
+		expect(html).toContain('<span data-discount-amount=""></span>')
+		expect(html).not.toContain('data-discount-label')
+		expect(html).not.toContain('Countdown')
+		expect(html).not.toContain('December 21, 2026')
+		expect(html).not.toContain('$149 USD')
+	})
+
+	it.each([
+		{ restrictedToProductId: null },
+		{ amountDiscount: 10000 },
+		{ expires: new Date('2026-12-22T07:59:59Z') },
+	])(
+		'omits manager pricing when the letter shows a different coupon: %j',
+		async (change) => {
+			mocks.getDefaultCoupon.mockResolvedValueOnce({
+				defaultCoupon: { ...parsedCoupon, ...change },
+			})
+			const html = await render()
+			expect(html).toContain('data-discount-label=""')
+			expect(html).toContain('Countdown')
+			expect(html).not.toContain('Price and timing')
+			expect(html).not.toContain('$299 USD')
+			expect(html).not.toContain('$149 USD')
+		},
+	)
+
+	it('omits the $149 price if the catalog price has changed even with the campaign coupon', async () => {
+		mocks.getProduct.mockResolvedValueOnce({ price: { unitAmount: 319 } })
+		const html = await render()
+		expect(html).toContain('data-discount-label=""')
+		expect(html).not.toContain('Price and timing')
+	})
+
+	it('sends a form-built request through the real timed action to the support mail boundary', async () => {
+		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+		const container = document.createElement('div')
+		document.body.append(container)
+		const root = createRoot(container)
+		try {
+			vi.setSystemTime(new Date('2026-12-22T07:59:51Z'))
+			const page = await renderPage()
+			await act(async () => root.render(page))
+			const fields = {
+				name: 'Test Buyer',
+				email: 'buyer@example.test',
+				companyName: 'Example Company',
+				invoiceSeatCount: '50',
+				message: 'Please invoice us for Crash Course seats.',
+			}
+			await act(async () => {
+				for (const [id, value] of Object.entries(fields)) {
+					const field = container.querySelector<
+						HTMLInputElement | HTMLTextAreaElement
+					>(`#${id}`)!
+					Object.getOwnPropertyDescriptor(
+						Object.getPrototypeOf(field),
+						'value',
+					)?.set?.call(field, value)
+					field.dispatchEvent(new Event('input', { bubbles: true }))
+					field.dispatchEvent(new Event('change', { bubbles: true }))
+				}
+			})
+			vi.setSystemTime(new Date('2026-12-22T07:59:55Z'))
+			await act(async () => {
+				container
+					.querySelector('form')!
+					.dispatchEvent(
+						new Event('submit', { bubbles: true, cancelable: true }),
+					)
+			})
+			expect(mocks.sendAnEmail).toHaveBeenCalledTimes(1)
+			expect(mocks.sendAnEmail).toHaveBeenCalledWith(
+				expect.objectContaining({
+					Subject:
+						'Crash Course team invoice request from Example Company (50 seats)',
+					To: 'test@example.com',
+					ReplyTo: 'buyer@example.test',
+				}),
+			)
+			const body = mocks.sendAnEmail.mock.calls[0]![0].componentProps.body
+			expect(body).toContain('Crash Course seats requested: 50')
+			expect(body).toContain('Received (Pacific): 2026-12-21 11:59:55 PM PST')
+			expect(body).toContain('Form Load Time: 2026-12-22T07:59:51.000Z')
+			expect(body).toContain(
+				'Source (from form): ai-coding-crash-course-team-invoice',
+			)
+			expect(body).toContain('URL: /boss/ai-coding-crash-course')
+			expect(body).not.toContain('Team Size:')
+			expect(mocks.scheduleProductEvents).toHaveBeenCalledWith(
+				expect.any(Function),
+				[
+					expect.objectContaining({
+						_tag: 'TeamIntent',
+						intent: 'seats',
+						sourceId: 'team-inquiry',
+					}),
+				],
+			)
+		} finally {
+			await act(async () => root.unmount())
+			container.remove()
+		}
+	})
+})

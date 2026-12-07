@@ -23,6 +23,9 @@ import { cn } from '@coursebuilder/ui/utils/cn'
 
 import { sendTeamInquiry } from './team-inquiry-actions'
 import {
+	CRASH_COURSE_TEAM_INVOICE_SOURCE,
+	MAX_TEAM_INVOICE_SEATS,
+	MIN_TEAM_INVOICE_SEATS,
 	getTeamInquirySchema,
 	type TeamInquiryFormValues,
 } from './team-inquiry-schema'
@@ -55,6 +58,7 @@ export const TeamInquiryForm: React.FC<{
 	 */
 	source?: string
 }> = ({ location, source }) => {
+	const isCrashCourseTeamInvoice = source === CRASH_COURSE_TEAM_INVOICE_SOURCE
 	const [isSubmitted, setIsSubmitted] = React.useState(false)
 	const [error, setError] = React.useState<string>()
 
@@ -64,7 +68,7 @@ export const TeamInquiryForm: React.FC<{
 			name: '',
 			email: '',
 			companyName: '',
-			teamSize: '1-10',
+			...(!isCrashCourseTeamInvoice ? { teamSize: '1-10' } : {}),
 			message: '',
 			...(source === 'training-partners' ? { country: '' } : {}),
 			website: '',
@@ -134,28 +138,30 @@ export const TeamInquiryForm: React.FC<{
 						<Label htmlFor="companyName">Company Name</Label>
 						<Input {...form.register('companyName')} id="companyName" />
 					</div>
-					<div className="space-y-2">
-						<Label htmlFor="teamSize">Team Size</Label>
-						<Select
-							onValueChange={(value) =>
-								form.setValue(
-									'teamSize',
-									value as TeamInquiryFormValues['teamSize'],
-								)
-							}
-							value={form.watch('teamSize')}
-						>
-							<SelectTrigger id="teamSize">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="1-10">1-10 employees</SelectItem>
-								<SelectItem value="11-50">11-50 employees</SelectItem>
-								<SelectItem value="51-200">51-200 employees</SelectItem>
-								<SelectItem value="201+">201+ employees</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
+					{!isCrashCourseTeamInvoice && (
+						<div className="space-y-2">
+							<Label htmlFor="teamSize">Team Size</Label>
+							<Select
+								onValueChange={(value) =>
+									form.setValue(
+										'teamSize',
+										value as TeamInquiryFormValues['teamSize'],
+									)
+								}
+								value={form.watch('teamSize')}
+							>
+								<SelectTrigger id="teamSize">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="1-10">1-10 employees</SelectItem>
+									<SelectItem value="11-50">11-50 employees</SelectItem>
+									<SelectItem value="51-200">51-200 employees</SelectItem>
+									<SelectItem value="201+">201+ employees</SelectItem>
+								</SelectContent>
+							</Select>
+						</div>
+					)}
 				</div>
 
 				{source === 'training-partners' && (
@@ -215,6 +221,39 @@ export const TeamInquiryForm: React.FC<{
 					</>
 				)}
 
+				{isCrashCourseTeamInvoice && (
+					<div className="space-y-2">
+						<Label htmlFor="invoiceSeatCount">Seats (at least 2)</Label>
+						<Input
+							{...form.register('invoiceSeatCount', {
+								setValueAs: (value) =>
+									value === '' ? undefined : Number(value),
+							})}
+							id="invoiceSeatCount"
+							type="number"
+							min={MIN_TEAM_INVOICE_SEATS}
+							max={MAX_TEAM_INVOICE_SEATS}
+							step={1}
+							required
+							aria-invalid={!!form.formState.errors.invoiceSeatCount}
+							aria-describedby={
+								form.formState.errors.invoiceSeatCount
+									? 'invoice-seat-count-error'
+									: undefined
+							}
+						/>
+						{form.formState.errors.invoiceSeatCount && (
+							<p
+								id="invoice-seat-count-error"
+								role="alert"
+								className="text-destructive"
+							>
+								{form.formState.errors.invoiceSeatCount.message}
+							</p>
+						)}
+					</div>
+				)}
+
 				<div className="space-y-2">
 					<Label htmlFor="message">Message (Optional)</Label>
 					<Textarea
@@ -236,6 +275,8 @@ export const TeamInquiryForm: React.FC<{
 						<>
 							<Spinner className="w-4" aria-hidden="true" /> Sending...
 						</>
+					) : isCrashCourseTeamInvoice ? (
+						'Request team invoice'
 					) : source === 'training-partners' ? (
 						'Send inquiry'
 					) : (
