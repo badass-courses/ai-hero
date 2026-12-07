@@ -1,8 +1,33 @@
 diff --git a/dist/chunk-OY4QVEQX.js b/dist/chunk-OY4QVEQX.js
-index 602e0e890ad8d41b1d2f3097ace38e2d28640900..583f6dfa45f1e313089b416d3a7eaa94d87e06e1 100644
+index 602e0e890ad8d41b1d2f3097ace38e2d28640900..097e1d682762cd1e53ccdf98bff86670c7fe44c4 100644
 --- a/dist/chunk-OY4QVEQX.js
 +++ b/dist/chunk-OY4QVEQX.js
-@@ -84,11 +84,15 @@ var determineCouponToApply = async (params) => {
+@@ -63,15 +63,21 @@ var determineCouponToApply = async (params) => {
+   const candidateMerchantCoupon = !couponRestrictedToDifferentProduct && merchantCouponIdToUse ? await getMerchantCoupon(merchantCouponIdToUse) : null;
+   const specialMerchantCouponToApply = candidateMerchantCoupon?.type === SPECIAL_TYPE ? candidateMerchantCoupon : null;
+   let defaultCouponToApply = candidateMerchantCoupon && candidateMerchantCoupon.type !== SPECIAL_TYPE && candidateMerchantCoupon.type !== PPP_TYPE && ((candidateMerchantCoupon.percentageDiscount ?? 0) > 0 || (candidateMerchantCoupon.amountDiscount ?? 0) > 0) ? candidateMerchantCoupon : null;
++  const explicitlySelectedPPP = candidateMerchantCoupon?.type === PPP_TYPE;
++  const activeSingleSeatDefault = quantity === 1 && !purchaseToBeUpgraded && (explicitlySelectedPPP || (candidateMerchantCoupon?.amountDiscount ?? 0) > 0) ? await prismaCtx.getDefaultCoupon([productId]) : null;
++  const activeMerchantDefault = activeSingleSeatDefault?.defaultMerchantCoupon;
++  const fixedSaleAmount = activeMerchantDefault?.amountDiscount ?? 0;
++  const singleSeatFixedSale = activeMerchantDefault && activeSingleSeatDefault?.defaultCoupon.status === 1 && fixedSaleAmount > 0 && fixedSaleAmount < Math.round(unitPrice * 100) && !(activeMerchantDefault.percentageDiscount ?? 0) && (explicitlySelectedPPP || (activeMerchantDefault.id === candidateMerchantCoupon?.id && (!usedCouponId || usedCouponId === activeSingleSeatDefault.defaultCoupon.id))) ? activeMerchantDefault : null;
++  if (singleSeatFixedSale) defaultCouponToApply = singleSeatFixedSale;
+   const userPurchases = await getPurchasesForUser(userId);
+   const pppDetails = await getPPPDetails({
+-    specialMerchantCoupon: specialMerchantCouponToApply,
+-    appliedMerchantCoupon: candidateMerchantCoupon,
++    specialMerchantCoupon: singleSeatFixedSale ?? specialMerchantCouponToApply,
++    appliedMerchantCoupon: singleSeatFixedSale ?? candidateMerchantCoupon,
+     country,
+     quantity,
+     purchaseToBeUpgraded,
+     userPurchases,
+-    autoApplyPPP,
++    autoApplyPPP: autoApplyPPP || Boolean(singleSeatFixedSale && explicitlySelectedPPP),
+     prismaCtx,
+     unitPrice
+   });
+@@ -84,11 +90,15 @@ var determineCouponToApply = async (params) => {
      pppApplied: pppDetails.pppApplied,
      unitPrice
    });
@@ -19,20 +44,102 @@ index 602e0e890ad8d41b1d2f3097ace38e2d28640900..583f6dfa45f1e313089b416d3a7eaa94
    } else {
      couponToApply = specialMerchantCouponToApply || defaultCouponToApply;
      if (couponToApply?.type === PPP_TYPE && quantity > 1) {
-@@ -254,7 +258,7 @@ var determineCouponToApply = async (params) => {
+@@ -194,7 +204,7 @@ var determineCouponToApply = async (params) => {
+         continue;
+       }
+       hasApplicableCreditCoupon = true;
+-      if (isExclusive) {
++      if (isExclusive || singleSeatFixedSale) {
+         const creditCandidate = {
+           id: merchantCoupon.id,
+           type: merchantCoupon.type,
+@@ -236,7 +246,7 @@ var determineCouponToApply = async (params) => {
+         }
+       }
+     }
+-    if (specialMerchantCouponToApply && usedCouponId && !exclusiveSwapHappened) {
++    if (specialMerchantCouponToApply && !singleSeatFixedSale && usedCouponId && !exclusiveSwapHappened) {
+       const usedCouponRecord = await getCoupon(usedCouponId);
+       if (!appliedCouponLabel) {
+         const labelFromFields = typeof usedCouponRecord?.fields?.label === "string" ? usedCouponRecord.fields.label.trim() : "";
+@@ -254,7 +264,7 @@ var determineCouponToApply = async (params) => {
          );
        }
      }
 -    if (defaultCouponToApply && shouldEnableStacking && !exclusiveSwapHappened) {
-+    if (defaultCouponToApply && !compareFixedSale && shouldEnableStacking && !exclusiveSwapHappened) {
++    if (defaultCouponToApply && !compareFixedSale && !singleSeatFixedSale && shouldEnableStacking && !exclusiveSwapHappened) {
        const couponRecord = usedCouponId ? await getCoupon(usedCouponId) : null;
        const determineIsStackableForDefault = () => {
          if (couponRecord?.default === true) {
+@@ -278,7 +288,7 @@ var determineCouponToApply = async (params) => {
+     }
+   }
+   let stackingPath = "none";
+-  const hasCreditCoupons = hasApplicableCreditCoupon;
++  const hasCreditCoupons = hasApplicableCreditCoupon && (!singleSeatFixedSale || exclusiveSwapHappened);
+   const hasCreditCouponsInStackable = stackableDiscounts.some(
+     (discount) => discount.source === "entitlement"
+   );
+@@ -421,7 +431,7 @@ var determineCouponToApply = async (params) => {
+         );
+       }
+     } else if (hasPPP) {
+-      if (shouldEnableStacking && couponEntitlements.length > 0) {
++      if (!singleSeatFixedSale && shouldEnableStacking && couponEntitlements.length > 0) {
+         stackingPath = "stack";
+       } else {
+         stackingPath = "ppp";
 diff --git a/src/determine-coupon-to-apply.ts b/src/determine-coupon-to-apply.ts
-index b4e75b7a04221173017595e8d6c30e51214bb12a..5db5b4f61ed2ed933e8674ed1a98d16498be5ff6 100644
+index b4e75b7a04221173017595e8d6c30e51214bb12a..f9aa90fa49d538f9f2080ce76cb826c304c8002a 100644
 --- a/src/determine-coupon-to-apply.ts
 +++ b/src/determine-coupon-to-apply.ts
-@@ -133,11 +133,32 @@ export const determineCouponToApply = async (
+@@ -109,16 +109,42 @@ export const determineCouponToApply = async (
+ 			? candidateMerchantCoupon
+ 			: null
+ 
++	const explicitlySelectedPPP = candidateMerchantCoupon?.type === PPP_TYPE
++	const activeSingleSeatDefault =
++		quantity === 1 &&
++		!purchaseToBeUpgraded &&
++		(explicitlySelectedPPP || (candidateMerchantCoupon?.amountDiscount ?? 0) > 0)
++			? await prismaCtx.getDefaultCoupon([productId])
++			: null
++	const activeMerchantDefault = activeSingleSeatDefault?.defaultMerchantCoupon
++	const fixedSaleAmount = activeMerchantDefault?.amountDiscount ?? 0
++	const singleSeatFixedSale =
++		activeMerchantDefault &&
++		activeSingleSeatDefault?.defaultCoupon.status === 1 &&
++		fixedSaleAmount > 0 &&
++		fixedSaleAmount < Math.round(unitPrice * 100) &&
++		!(activeMerchantDefault.percentageDiscount ?? 0) &&
++		(explicitlySelectedPPP ||
++			(activeMerchantDefault.id === candidateMerchantCoupon?.id &&
++				(!usedCouponId ||
++					usedCouponId === activeSingleSeatDefault.defaultCoupon.id)))
++			? activeMerchantDefault
++			: null
++	if (singleSeatFixedSale) defaultCouponToApply = singleSeatFixedSale
++
+ 	const userPurchases = await getPurchasesForUser(userId)
+ 
+ 	const pppDetails = await getPPPDetails({
+-		specialMerchantCoupon: specialMerchantCouponToApply,
+-		appliedMerchantCoupon: candidateMerchantCoupon,
++		// During a fixed sale an explicit PPP id is consent, not a price. Reuse
++		// the country and purchase-history checks from the automatic PPP path.
++		specialMerchantCoupon: singleSeatFixedSale ?? specialMerchantCouponToApply,
++		appliedMerchantCoupon: singleSeatFixedSale ?? candidateMerchantCoupon,
+ 		country,
+ 		quantity,
+ 		purchaseToBeUpgraded,
+ 		userPurchases,
+-		autoApplyPPP,
++		autoApplyPPP:
++			autoApplyPPP || Boolean(singleSeatFixedSale && explicitlySelectedPPP),
+ 		prismaCtx,
+ 		unitPrice,
+ 	})
+@@ -133,11 +159,32 @@ export const determineCouponToApply = async (
  		unitPrice,
  	})
  
@@ -66,12 +173,56 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..5db5b4f61ed2ed933e8674ed1a98d164
  	} else {
  		couponToApply = specialMerchantCouponToApply || defaultCouponToApply
  		if (couponToApply?.type === PPP_TYPE && quantity > 1) {
-@@ -419,6 +440,8 @@ export const determineCouponToApply = async (
+@@ -322,8 +369,9 @@ export const determineCouponToApply = async (
+ 
+ 			hasApplicableCreditCoupon = true
+ 
+-			if (isExclusive) {
+-				// Exclusive credits never stack. Instead they swap up the default
++			if (isExclusive || singleSeatFixedSale) {
++				// Credits compete on their own during a fixed sale. Exclusive
++				// credits always follow this rule. The winner swaps up the default.
+ 				const creditCandidate: MinimalMerchantCoupon = {
+ 					id: merchantCoupon.id,
+ 					type: merchantCoupon.type,
+@@ -383,6 +431,7 @@ export const determineCouponToApply = async (
+ 
+ 		if (
+ 			specialMerchantCouponToApply &&
++			!singleSeatFixedSale &&
+ 			usedCouponId &&
+ 			!exclusiveSwapHappened
+ 		) {
+@@ -419,6 +468,9 @@ export const determineCouponToApply = async (
  
  		if (
  			defaultCouponToApply &&
 +			// For a team order just priced above, keep the single winning discount.
 +			!compareFixedSale &&
++			!singleSeatFixedSale &&
  			shouldEnableStacking &&
  			!exclusiveSwapHappened
  		) {
+@@ -466,7 +518,8 @@ export const determineCouponToApply = async (
+ 
+ 	// Check if user has credit entitlements (more reliable than checking stackableDiscounts)
+ 	// since credits might not have been added yet if shouldEnableStacking was false
+-	const hasCreditCoupons = hasApplicableCreditCoupon
++	const hasCreditCoupons =
++		hasApplicableCreditCoupon && (!singleSeatFixedSale || exclusiveSwapHappened)
+ 	const hasCreditCouponsInStackable = stackableDiscounts.some(
+ 		(discount) => discount.source === 'entitlement',
+ 	)
+@@ -650,7 +703,11 @@ export const determineCouponToApply = async (
+ 		} else if (hasPPP) {
+ 			// Only PPP available - but if shouldEnableStacking is true, we might have credits
+ 			// that weren't detected. Check if credits exist but weren't in stackableDiscounts
+-			if (shouldEnableStacking && couponEntitlements.length > 0) {
++			if (
++				!singleSeatFixedSale &&
++				shouldEnableStacking &&
++				couponEntitlements.length > 0
++			) {
+ 				// We have credits but they weren't added - this shouldn't happen, but handle it
+ 				// by using stack path to preserve any credits that might exist
+ 				stackingPath = 'stack'
