@@ -1,6 +1,7 @@
 import { posix } from 'node:path'
 import { cache } from 'react'
 import { fetchGithubMarkdownFile } from '@/lib/github-markdown'
+import { mapWithConcurrency } from '@/lib/github-source-resilience'
 import { metaDescription } from '@/lib/meta-description'
 import { slugifyHeading } from '@/utils/extract-markdown-headings'
 import remarkGfm from 'remark-gfm'
@@ -615,22 +616,48 @@ function fetchRepoFile(path: string) {
 	})
 }
 
-export const getSandcastleDocs = cache(async () => {
-	const [readme, toc, moves] = await Promise.all([
+const MAX_CONCURRENT_DOC_FETCHES = 8
+
+async function fetchGuideFiles(slugs: string[]) {
+	const files = new Map<string, string>()
+	let failure: { error: unknown } | undefined
+	await mapWithConcurrency(slugs, MAX_CONCURRENT_DOC_FETCHES, async (slug) => {
+		if (failure) return
+		try {
+			const markdown = await fetchRepoFile(`${SANDCASTLE_GUIDE_DIR}/${slug}.md`)
+			files.set(slug, markdown)
+		} catch (error) {
+			// Stop taking new pages. Drain active fetches before a retry can start.
+			failure ??= { error }
+		}
+	})
+	if (failure) throw failure.error
+	return Object.fromEntries(files)
+}
+
+async function loadSandcastleDocs(): Promise<SandcastleDocs> {
+	// Drain the metadata requests on failure too, so flights never overlap.
+	const [readmeResult, tocResult, movesResult] = await Promise.allSettled([
 		fetchRepoFile(SANDCASTLE_README),
 		fetchRepoFile(SANDCASTLE_TOC).then(
 			(json) => JSON.parse(json) as SandcastleToc,
 		),
 		// Optional: a missing or broken list must not take the docs down.
-		fetchRepoFile(SANDCASTLE_URLS)
-			.then((json) => {
-				const { redirects = {}, aliases = {} } = JSON.parse(
-					json,
-				) as Partial<SandcastleUrlMoves>
-				return { redirects, aliases }
-			})
-			.catch(() => ({ redirects: {}, aliases: {} })),
+		fetchRepoFile(SANDCASTLE_URLS).then((json) => {
+			const { redirects = {}, aliases = {} } = JSON.parse(
+				json,
+			) as Partial<SandcastleUrlMoves>
+			return { redirects, aliases }
+		}),
 	])
+	if (readmeResult.status === 'rejected') throw readmeResult.reason
+	if (tocResult.status === 'rejected') throw tocResult.reason
+	const readme = readmeResult.value
+	const toc = tocResult.value
+	const moves =
+		movesResult.status === 'fulfilled'
+			? movesResult.value
+			: { redirects: {}, aliases: {} }
 
 	const slugs = [
 		...new Set([
@@ -639,17 +666,17 @@ export const getSandcastleDocs = cache(async () => {
 			...(toc.offMenu ?? []),
 		]),
 	]
-	const pages = await Promise.all(
-		slugs.map((slug) => fetchRepoFile(`${SANDCASTLE_GUIDE_DIR}/${slug}.md`)),
-	)
-	return parseSandcastleGuide({
-		toc,
-		files: Object.fromEntries(
-			slugs.map((slug, index) => [slug, pages[index]!]),
-		),
-		readme,
-		moves,
-	})
+	const files = await fetchGuideFiles(slugs)
+	return parseSandcastleGuide({ toc, files, readme, moves })
+}
+
+// React caches per render. Share this bounded load across renders in the process.
+let docsInFlight: Promise<SandcastleDocs> | undefined
+
+export const getSandcastleDocs = cache(() => {
+	return (docsInFlight ??= loadSandcastleDocs().finally(() => {
+		docsInFlight = undefined
+	}))
 })
 
 /** `/sandcastle/<slug>`'s redirect, when urls.json says the page moved. */
