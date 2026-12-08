@@ -1,10 +1,113 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/github-markdown', () => ({
-	fetchGithubMarkdownFile: vi.fn(),
-}))
+import {
+	getSandcastleDocs,
+	parseSandcastleGuide,
+	sandcastleRedirect,
+} from './sandcastle-docs'
 
-import { parseSandcastleGuide, sandcastleRedirect } from './sandcastle-docs'
+describe('getSandcastleDocs', () => {
+	const guides = Array.from({ length: 20 }, (_, i) => `guide-${i}`)
+	const toc = {
+		start: 'start',
+		groups: [{ title: 'Guides', pages: guides }],
+		offMenu: ['extra'],
+	}
+	const expectedPaths = [
+		'README.md',
+		'docs/guide/toc.json',
+		'docs/guide/urls.json',
+		...[toc.start, ...guides, ...toc.offMenu].map(
+			(slug) => `docs/guide/${slug}.md`,
+		),
+	]
+	const failedPage = 'docs/guide/extra.md'
+
+	function mockFetch(shouldFail = (_path: string) => false) {
+		const paths: string[] = []
+		let inFlight = 0
+		let peak = 0
+		vi.stubGlobal('fetch', async (url: string) => {
+			const path = new URL(url).pathname.slice(
+				'/mattpocock/sandcastle/main/'.length,
+			)
+			paths.push(path)
+			inFlight++
+			peak = Math.max(peak, inFlight)
+			try {
+				await new Promise<void>((resolve) => setImmediate(resolve))
+				if (shouldFail(path)) return new Response(null, { status: 503 })
+				if (path === 'docs/guide/toc.json') return Response.json(toc)
+				if (path === 'docs/guide/urls.json') return Response.json({})
+				return new Response(`# ${path}\n\nPage body.`)
+			} finally {
+				inFlight--
+			}
+		})
+		return { paths, peak: () => peak, active: () => inFlight }
+	}
+
+	afterEach(() => {
+		vi.unstubAllGlobals()
+	})
+
+	it('fetches at most eight files at a time without dropping any pages', async () => {
+		const fetches = mockFetch()
+		const docs = await getSandcastleDocs()
+
+		expect(fetches.peak()).toBeLessThanOrEqual(8)
+		expect(fetches.paths.toSorted()).toEqual(expectedPaths.toSorted())
+		expect(docs.pages.map(({ slug }) => slug)).toEqual([toc.start, ...guides])
+		expect(docs.offMenu.map(({ slug }) => slug)).toEqual(toc.offMenu)
+	})
+
+	it('shares one fetch per file across concurrent calls but not after success', async () => {
+		const fetches = mockFetch()
+		const [first, second] = await Promise.all([
+			getSandcastleDocs(),
+			getSandcastleDocs(),
+		])
+
+		expect(second).toBe(first)
+		expect(fetches.paths.toSorted()).toEqual(expectedPaths.toSorted())
+		await getSandcastleDocs()
+		expect(fetches.paths.filter((path) => path === 'README.md')).toHaveLength(2)
+	})
+
+	it('rejects when a listed page fails instead of returning partial docs', async () => {
+		mockFetch((path) => path === failedPage)
+
+		await expect(getSandcastleDocs()).rejects.toThrow(
+			`${failedPage} fallback: 503`,
+		)
+	})
+
+	it('still loads docs when the optional URL moves file fails', async () => {
+		mockFetch((path) => path === 'docs/guide/urls.json')
+
+		const docs = await getSandcastleDocs()
+
+		expect(docs.start?.slug).toBe(toc.start)
+		expect(docs.redirects).toEqual({})
+	})
+
+	it('drains a failed flight before letting the next call retry', async () => {
+		let fail = true
+		const fetches = mockFetch((path) => fail && path === 'docs/guide/start.md')
+		await expect(getSandcastleDocs()).rejects.toThrow(
+			'docs/guide/start.md fallback: 503',
+		)
+		expect(fetches.active()).toBe(0)
+		expect(fetches.paths).toHaveLength(3 + 8)
+		fail = false
+
+		const docs = await getSandcastleDocs()
+
+		expect(docs.start?.slug).toBe(toc.start)
+		expect(fetches.paths.filter((path) => path === 'README.md')).toHaveLength(2)
+		expect(fetches.peak()).toBeLessThanOrEqual(8)
+	})
+})
 
 describe('parseSandcastleGuide', () => {
 	const docs = parseSandcastleGuide({
