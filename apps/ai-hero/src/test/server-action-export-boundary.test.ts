@@ -1,10 +1,14 @@
 import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { revalidatePath } from 'next/cache'
+import * as eventActions from '@/app/(content)/events/[slug]/edit/actions'
+import { RESOURCE_UPDATED_EVENT } from '@/inngest/events/resource-management'
+import { inngest } from '@/inngest/inngest.server'
 import ts from 'typescript'
-import { expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { existingReadActions } from './server-action-export-allowlist'
+import { existingReadActions, guardedEventActions } from './server-action-export-allowlist'
 
 const readName = /^(get|list|find|load)/
 
@@ -112,4 +116,98 @@ it('adds no read-shaped exports to use-server modules', () => {
 		[...allowed].filter((entry) => !found.has(entry)).sort(),
 		'Remove stale entries from the server action allowlist.',
 	).toEqual([])
+})
+
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+const { findFirst, getServerAuthSession } = vi.hoisted(() => ({
+	findFirst: vi.fn(),
+	getServerAuthSession: vi.fn(),
+}))
+vi.mock('@/db', () => ({ db: { query: { contentResource: { findFirst } } } }))
+vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: vi.fn() } }))
+vi.mock('@/server/auth', () => ({ getServerAuthSession }))
+
+const can = vi.fn()
+const event = {
+	id: 'event-test',
+	type: 'event',
+	deletedAt: null,
+	fields: { slug: 'editor-workshop' },
+}
+
+beforeEach(() => {
+	vi.resetAllMocks()
+})
+
+function setSession(user: { id: string } | null, mayUpdate: boolean) {
+	can.mockReturnValue(mayUpdate)
+	getServerAuthSession.mockResolvedValue({
+		session: user && { user },
+		ability: { can },
+	})
+}
+
+it('requires each event editor action to be allowlisted and tested', () => {
+	expect(Object.keys(eventActions).sort()).toEqual([...guardedEventActions].sort())
+})
+
+it('does not invalidate a stored slug that spans multiple path segments', async () => {
+	setSession({ id: 'editor-test' }, true)
+	findFirst.mockResolvedValue({ ...event, fields: { slug: 'workshop/part-two' } })
+
+	await expect(eventActions.onEventSave(event.id)).rejects.toThrow('Invalid event slug')
+	expect(inngest.send).not.toHaveBeenCalled()
+	expect(revalidatePath).not.toHaveBeenCalled()
+})
+
+describe.each(guardedEventActions)('%s', (actionName) => {
+	const action = eventActions[actionName]
+
+	it.each([
+		{ user: null, mayUpdate: true },
+		{ user: { id: 'viewer-test' }, mayUpdate: false },
+	])('refuses calls without an editor session ($user)', async ({ user, mayUpdate }) => {
+		setSession(user, mayUpdate)
+
+		await expect(action(event.id)).rejects.toThrow('Unauthorized')
+
+		expect(findFirst).not.toHaveBeenCalled()
+		expect(inngest.send).not.toHaveBeenCalled()
+		expect(revalidatePath).not.toHaveBeenCalled()
+	})
+
+	it('does not enqueue for a non-event resource', async () => {
+		setSession({ id: 'editor-test' }, true)
+		findFirst.mockResolvedValue({
+			...event,
+			type: 'post',
+		})
+
+		await expect(action(event.id)).rejects.toThrow('Event not found')
+		expect(inngest.send).not.toHaveBeenCalled()
+		expect(revalidatePath).not.toHaveBeenCalled()
+	})
+
+	it('enqueues calendar sync for an editor', async () => {
+		setSession({ id: 'editor-test' }, true)
+		findFirst.mockResolvedValue(event)
+
+		const result = await action(event.id)
+
+		expect(can).toHaveBeenCalledWith('update', 'Content')
+		expect(findFirst).toHaveBeenCalledTimes(1)
+		expect(inngest.send).toHaveBeenCalledTimes(1)
+		expect(inngest.send).toHaveBeenCalledWith({
+			name: RESOURCE_UPDATED_EVENT,
+			data: { id: event.id, type: 'event' },
+		})
+
+		if (actionName === 'onEventSave') {
+			expect(revalidatePath).toHaveBeenCalledTimes(1)
+			expect(revalidatePath).toHaveBeenCalledWith('/events/editor-workshop')
+		} else {
+			expect(result).toEqual({ success: true, eventId: event.id })
+			expect(revalidatePath).not.toHaveBeenCalled()
+		}
+	})
 })

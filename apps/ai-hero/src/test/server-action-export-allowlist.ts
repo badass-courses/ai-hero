@@ -1,3 +1,6 @@
+// The event editor boundary test checks every allowlisted action's authorization.
+export const guardedEventActions = ['onEventSave', 'triggerCalendarSync'] as const
+
 // Baseline only. These existing actions are outside the lesson-read move.
 // Key by source path and export name so a new export never inherits an exception.
 export const existingReadActions = {
