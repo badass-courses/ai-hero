@@ -38,7 +38,7 @@ import {
  * - `update` → `updateEvent` (NEW wrapper in `cms/event-actions.ts` — the
  *   legacy form passed the generic `updateResource` directly; the wrapper
  *   keeps all its side-effects and stamps `fields.publishedAt` on publish).
- * - `onSave` → the legacy `onEventSave` server action UNCHANGED (Inngest
+ * - `onSave` → the guarded `onEventSave` server action (Inngest
  *   RESOURCE_UPDATED_EVENT → Google Calendar sync, + revalidatePath), then
  *   the slug-change redirect.
  * - `getParents` → `getResourceParents` — the "Part of" strip surfaces the
@@ -111,9 +111,7 @@ export function createEventBindings({
 			return updated
 		},
 		onSave: async (resource, hasNewSlug) => {
-			// The legacy save hook, unchanged: fires the Inngest calendar-sync
-			// event (fields.calendarId flow) and revalidates the event page.
-			await onEventSave(resource)
+			await onEventSave(resource.id)
 			const slug = resource?.fields?.slug
 			if (hasNewSlug && slug) {
 				onSlugChange?.(slug)
