@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { LoaderTree } from 'next/dist/server/lib/app-dir-module'
-import type { WorkStore } from 'next/dist/server/app-render/work-async-storage.external'
 import type { RequestStore } from 'next/dist/server/app-render/work-unit-async-storage.external'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -20,6 +19,10 @@ const { resolveMetadata } = await vi.importActual<
 const { workAsyncStorage } = await vi.importActual<
 	typeof import('next/dist/server/app-render/work-async-storage.external')
 >('next/dist/esm/server/app-render/work-async-storage.external')
+
+const { createWorkStore } = await vi.importActual<
+	typeof import('next/dist/server/async-storage/work-store')
+>('next/dist/esm/server/async-storage/work-store')
 
 const { workUnitAsyncStorage } = await vi.importActual<
 	typeof import('next/dist/server/app-render/work-unit-async-storage.external')
@@ -53,7 +56,27 @@ describe('homepage metadata', () => {
 			const request = new Request(url)
 			const parsed = new URL(request.url)
 			const resolved = await workAsyncStorage.run(
-				{ route: '/', isStaticGeneration: false } as WorkStore,
+				createWorkStore({
+					page: '/page',
+					buildId: 'test',
+					deploymentId: '',
+					previouslyRevalidatedTags: [],
+					renderOpts: {
+						assetPrefix: '',
+						cacheComponents: false,
+						cacheLifeProfiles: { default: { stale: 300, revalidate: 900, expire: 3600 } },
+						staticPageGenerationTimeout: 60,
+						validationLevel: 'warning',
+						waitUntil: undefined,
+						onClose: () => {},
+						onAfterTaskError: undefined,
+						experimental: {
+							authInterrupts: false,
+							useCacheTimeout: 50,
+							durableUseCacheEntries: false,
+						},
+					},
+				}),
 				() =>
 					workUnitAsyncStorage.run(
 						{ type: 'request', phase: 'render' } as RequestStore,
