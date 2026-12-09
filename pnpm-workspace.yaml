@@ -18,6 +18,10 @@ allowBuilds:
   workerd: true
 
 overrides:
+  # Course Builder also pins these packages. Keep all its consumers on the
+  # same patched Auth.js versions as the app.
+  '@auth/core': '0.41.3'
+  next-auth: '5.0.0-beta.32'
   # Use the same Course Builder runtime for the app and older transitive consumers.
   '@coursebuilder/core': '3.3.1'
   '@coursebuilder/commerce': '0.3.5'

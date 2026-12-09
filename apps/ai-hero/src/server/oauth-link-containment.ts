@@ -288,7 +288,7 @@ export function createOAuthContainmentSignInCallback({
 	return async ({
 		account,
 	}: {
-		account: SignInAccount
+		account?: SignInAccount
 	}): Promise<boolean | string> => {
 		if (!account?.provider || !isConnectableOAuthProvider(account.provider)) {
 			return true
