@@ -120,6 +120,11 @@ jobs:
           src/lib/cta/interest-facts-kit-unreachable.test.ts
           src/trpc/api/routers/convertkit.survey-off-kit.test.ts
 
+      - name: Transactional email delivery to the Postmark test double
+        run: >-
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts
+          src/coursebuilder/transactional-email.delivery.test.ts
+
       - name: Purchase fulfilment and drovr facts with Kit mirrors off
         env:
           AIH_KIT_MIRROR_WRITES_ENABLED: 'false'
