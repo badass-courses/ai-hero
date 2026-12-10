@@ -124,6 +124,29 @@ export const promoCases: PromoCase[] = [
 		facts: {},
 		kind: 'unclassified',
 	},
+	...(
+		[
+			['decision', { decisionRestriction: 'region' }, {}],
+			['backfill', {}, { restrictionAtPurchase: 'region' }],
+		] as const
+	).flatMap(([source, regionFacts, regionPurchase]): PromoCase[] =>
+		(
+			[
+				['pending', { status: 'Pending' }],
+				['banned', { status: 'Banned' }],
+				['unknown status', { status: 'FutureStatus' }],
+				['null amount', { totalAmount: null }],
+				['negative amount', { totalAmount: -2 }],
+			] as const
+		).map(
+			([invalid, override]): PromoCase => ({
+				name: `${source} region loses to ${invalid}`,
+				purchase: { ...paid, ...override, ...regionPurchase },
+				facts: { ...regionFacts },
+				kind: 'unclassified',
+			}),
+		),
+	),
 	...['Valid', 'Restricted', 'Refunded'].flatMap((status): PromoCase[] => [
 		...[{}, null, false, ''].map(
 			(evergreenOffer): PromoCase => ({
@@ -150,6 +173,64 @@ export const promoCases: PromoCase[] = [
 			purchase: { ...paid, ...coupon, status },
 			facts: { merchantCouponFound: true, merchantCouponType: 'ppp' },
 			kind: 'regional',
+		},
+		{
+			name: `${status} checkout decision region`,
+			purchase: { ...paid, status },
+			facts: { decisionRestriction: 'region' },
+			kind: 'regional',
+		},
+		{
+			name: `${status} backfilled restriction region`,
+			purchase: { ...paid, status, restrictionAtPurchase: 'region' },
+			facts: {},
+			kind: 'regional',
+		},
+		{
+			name: `${status} backfilled restriction other value`,
+			purchase: { ...paid, status, restrictionAtPurchase: 'none' },
+			facts: {},
+			kind: status === 'Restricted' ? 'regional' : 'full-price',
+		},
+		...(
+			[
+				['decision', { decisionRestriction: 'region' }, {}],
+				['backfill', {}, { restrictionAtPurchase: 'region' }],
+			] as const
+		).flatMap(([source, regionFacts, regionPurchase]): PromoCase[] => [
+			{
+				name: `${status} ${source} region loses to evergreen`,
+				purchase: { ...paid, ...coupon, status, ...regionPurchase },
+				facts: {
+					siteCouponFound: true,
+					fields: { evergreenOffer: {} },
+					...regionFacts,
+				},
+				kind: 'evergreen',
+			},
+			{
+				name: `${status} ${source} region loses to zero`,
+				purchase: { ...paid, status, totalAmount: '0.00', ...regionPurchase },
+				facts: { ...regionFacts },
+				kind: 'seat-or-zero',
+			},
+			{
+				name: `${status} ${source} region loses to redeemed seat`,
+				purchase: {
+					...paid,
+					status,
+					redeemedBulkCouponId: 'synthetic-team',
+					...regionPurchase,
+				},
+				facts: { ...regionFacts },
+				kind: 'seat-or-zero',
+			},
+		]),
+		{
+			name: `${status} checkout decision none`,
+			purchase: { ...paid, status },
+			facts: { decisionRestriction: 'none' },
+			kind: status === 'Restricted' ? 'regional' : 'full-price',
 		},
 		{
 			name: `${status} zero`,

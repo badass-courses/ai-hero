@@ -50,6 +50,12 @@ describe.skipIf(!url)('promo SQL parity (synthetic MySQL)', () => {
 			await connection.query('DELETE FROM AI_Purchase')
 			await connection.query('DELETE FROM AI_Coupon')
 			await connection.query('DELETE FROM AI_MerchantCoupon')
+			await connection.query('DELETE FROM AI_PurchaseDecision')
+			if (facts.decisionRestriction)
+				await connection.query(
+					'INSERT INTO AI_PurchaseDecision VALUES (?, ?)',
+					['synthetic-row', facts.decisionRestriction],
+				)
 			const merchantId = facts.merchantCouponFound
 				? (purchase.couponId ?? 'synthetic-merchant')
 				: null
@@ -71,7 +77,7 @@ describe.skipIf(!url)('promo SQL parity (synthetic MySQL)', () => {
 					merchantId,
 				])
 			await connection.query(
-				'INSERT INTO AI_Purchase VALUES (?, ?, FROM_UNIXTIME(?), ?, ?, ?, ?, ?)',
+				'INSERT INTO AI_Purchase VALUES (?, ?, FROM_UNIXTIME(?), ?, ?, ?, ?, ?, ?)',
 				[
 					'synthetic-row',
 					options.productId,
@@ -81,6 +87,11 @@ describe.skipIf(!url)('promo SQL parity (synthetic MySQL)', () => {
 					purchase.couponId ?? null,
 					purchase.redeemedBulkCouponId ?? null,
 					merchantId && !purchase.couponId ? 'synthetic-bulk' : null,
+					purchase.restrictionAtPurchase === undefined
+						? null
+						: JSON.stringify({
+								restrictionAtPurchase: purchase.restrictionAtPurchase,
+							}),
 				],
 			)
 			const query = dialect.sqlToQuery(promoRevenueSql(options, window))
@@ -122,7 +133,7 @@ describe.skipIf(!url)('promo SQL parity (synthetic MySQL)', () => {
 			['zero', 'Valid', '0', null],
 		] as const) {
 			await connection.query(
-				'INSERT INTO AI_Purchase VALUES (?, ?, FROM_UNIXTIME(?), ?, ?, ?, ?, NULL)',
+				'INSERT INTO AI_Purchase VALUES (?, ?, FROM_UNIXTIME(?), ?, ?, ?, ?, NULL, NULL)',
 				[
 					id,
 					options.productId,
@@ -173,7 +184,7 @@ describe.skipIf(!url)('promo SQL parity (synthetic MySQL)', () => {
 			['other-product', options.from, 'synthetic-other'],
 		])
 			await connection.query(
-				'INSERT INTO AI_Purchase VALUES (?, ?, FROM_UNIXTIME(?), ?, ?, NULL, NULL, NULL)',
+				'INSERT INTO AI_Purchase VALUES (?, ?, FROM_UNIXTIME(?), ?, ?, NULL, NULL, NULL, NULL)',
 				[id, product, Date.parse(instant!) / 1000, 'Valid', '10.25'],
 			)
 		const query = dialect.sqlToQuery(promoRevenueSql(options, window))
