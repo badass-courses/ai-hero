@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { requireLiveEffect } from '@/lib/preview-effects'
 import {
 	inviteBillingAdmin,
 	removeBillingAdmin,
@@ -24,7 +25,8 @@ const organizationInput = z.object({
 	organizationId: z.string().min(1),
 })
 
-async function requireUserId(): Promise<string> {
+async function requireTeamActor(): Promise<string> {
+	requireLiveEffect('team invitations')
 	const { session } = await getServerAuthSession()
 	if (!session?.user?.id) throw new TeamManagerError('forbidden', 'Sign in first.')
 	return session.user.id
@@ -45,7 +47,7 @@ export async function inviteBillingAdminAction(
 	formData: FormData,
 ): Promise<TeamManagerActionState> {
 	try {
-		const actorUserId = await requireUserId()
+		const actorUserId = await requireTeamActor()
 		const input = organizationInput
 			.extend({ email: z.string().min(1) })
 			.parse(Object.fromEntries(formData))
@@ -76,7 +78,7 @@ export async function addTeamSeatsByEmailAction(
 	formData: FormData,
 ): Promise<AddTeamSeatsActionState> {
 	try {
-		const actorUserId = await requireUserId()
+		const actorUserId = await requireTeamActor()
 		const input = z
 			.object({ purchaseId: z.string().min(1), emails: z.string() })
 			.parse(Object.fromEntries(formData))
@@ -121,7 +123,7 @@ export async function removeBillingAdminAction(
 	formData: FormData,
 ): Promise<TeamManagerActionState> {
 	try {
-		const actorUserId = await requireUserId()
+		const actorUserId = await requireTeamActor()
 		const input = organizationInput
 			.extend({ targetMembershipId: z.string().min(1) })
 			.parse(Object.fromEntries(formData))
@@ -145,7 +147,7 @@ export async function revokeBillingAdminInvitationAction(
 	formData: FormData,
 ): Promise<TeamManagerActionState> {
 	try {
-		const actorUserId = await requireUserId()
+		const actorUserId = await requireTeamActor()
 		const input = organizationInput
 			.extend({ invitationId: z.string().min(1) })
 			.parse(Object.fromEntries(formData))

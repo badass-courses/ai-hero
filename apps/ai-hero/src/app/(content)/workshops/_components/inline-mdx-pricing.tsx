@@ -9,6 +9,8 @@ import { WorkshopUsedCouponNotice } from '@/components/commerce/used-coupon-noti
 import { TYPE } from '@/components/landing/type'
 import Spinner from '@/components/spinner'
 import { env } from '@/env.mjs'
+import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import type { Cohort } from '@/lib/cohort'
 import type { Event } from '@/lib/events'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
@@ -204,6 +206,7 @@ export const withEventPricing = (
 		regionalPricingNoteTargetId?: string
 	}) {
 		const { coupon } = React.useContext(CouponContext)
+		const preview = React.useContext(PreviewDeploymentContext)
 
 		if (!pricingProps) {
 			return null
@@ -236,7 +239,7 @@ export const withEventPricing = (
 						? 100
 						: product.quantityAvailable,
 			isPPPEnabled: true,
-			cancelUrl: `${env.NEXT_PUBLIC_URL}/${getResourcePath(resourceType, resource?.fields?.slug, 'view')}`,
+			cancelUrl: checkoutCancelUrl(env.NEXT_PUBLIC_URL, `/${getResourcePath(resourceType, resource?.fields?.slug, 'view')}`, preview),
 			...pricingOptions,
 		}
 		const { openEnrollment, closeEnrollment } = product?.fields || {}

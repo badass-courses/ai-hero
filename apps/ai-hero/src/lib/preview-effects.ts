@@ -12,6 +12,8 @@ type PreviewEffect =
 	| 'AWS bucket writes'
 	| 'Inngest functions'
 	| 'email'
+	| 'team invitations'
+	| 'purchase transfers'
 
 /** Pass only a fixed operation label, never request data or credentials. */
 export function skipPreviewEffect(effect: PreviewEffect): boolean {

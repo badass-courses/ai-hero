@@ -18,7 +18,7 @@ import { withSkill } from '@/server/with-skill'
  * before the token is read. Answers 303 to /confirm with the outcome.
  */
 export const POST = withSkill(async (request: NextRequest) => {
-	if (!isSameOriginPost(request)) {
+	if (!isSameOriginPost(request, env.NEXT_PUBLIC_URL)) {
 		await log.warn('confirm-page.cross_site_refused', {
 			origin: request.headers.get('origin') ?? undefined,
 			secFetchSite: request.headers.get('sec-fetch-site') ?? undefined,

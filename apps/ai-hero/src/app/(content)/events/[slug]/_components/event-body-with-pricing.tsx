@@ -6,6 +6,8 @@ import { DiscountDeadline } from '@/components/pricing/discount-deadline'
 import { HasPurchased } from '@/components/pricing/has-purchased'
 import { PricingInline } from '@/components/pricing/pricing-inline'
 import { db } from '@/db'
+import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { products } from '@/db/schema'
 import { compileMDX } from '@/utils/compile-mdx'
 import { eq } from 'drizzle-orm'
@@ -134,7 +136,7 @@ export async function EventBodyWithPricing({
 						options={{
 							withTitle: false,
 							withImage: false,
-							cancelUrl: `${process.env.NEXT_PUBLIC_URL}/events/${event.fields?.slug || event.id}`,
+							cancelUrl: checkoutCancelUrl(`${process.env.NEXT_PUBLIC_URL}`, `/events/${event.fields?.slug || event.id}`, isPreviewDeployment()),
 						}}
 						userId={userId}
 						pricingDataLoader={pricingDataLoader}

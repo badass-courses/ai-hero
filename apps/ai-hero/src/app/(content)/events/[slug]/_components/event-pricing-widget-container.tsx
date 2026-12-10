@@ -7,6 +7,8 @@ import { CldImage } from '@/components/cld-image'
 import type { ProductPricingFeature } from '@/components/commerce/product-pricing-features'
 import { SubscribeToConvertkitForm } from '@/convertkit'
 import { env } from '@/env.mjs'
+import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import { track } from '@/utils/analytics'
 import { formatInTimeZone } from 'date-fns-tz'
 import { toSnakeCase } from 'drizzle-orm/casing'
@@ -139,6 +141,7 @@ export const EventPricingWidgetContainer: React.FC<
 	// Read off the same field the line above writes. This widget is a client
 	// component reached from several event surfaces, so the check lives here
 	// rather than being threaded in as a prop from each of them.
+	const preview = React.useContext(PreviewDeploymentContext)
 	const { subscriber } = useCtaGate()
 	const alreadyOnWaitlist = isOnCohortWaitlist(subscriber, product?.name)
 
@@ -274,7 +277,7 @@ export const EventPricingWidgetContainer: React.FC<
 					: quantityAvailable,
 		isPPPEnabled: false,
 		allowTeamPurchase: true,
-		cancelUrl: `${env.NEXT_PUBLIC_URL}/events/${event.fields?.slug || event.id}`,
+		cancelUrl: checkoutCancelUrl(env.NEXT_PUBLIC_URL, `/events/${event.fields?.slug || event.id}`, preview),
 		...pricingWidgetOptions,
 		...pricingWidgetOptionsOverride,
 	}

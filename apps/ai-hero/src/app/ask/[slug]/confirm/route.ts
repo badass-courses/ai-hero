@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 
 import { emailListProvider } from '@/coursebuilder/email-list-provider'
 import { db } from '@/db'
+import { env } from '@/env.mjs'
 import { VALUE_PATH_ANSWER_SELECTED_EVENT } from '@/inngest/events/value-path'
 import { inngest } from '@/inngest/inngest.server'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
@@ -42,7 +43,7 @@ export const POST = withSkill(
 		const { slug } = await context.params
 		// Only our own Confirm button may record: a cross-site page or a
 		// scanner posting from elsewhere is refused before anything is read.
-		if (!isSameOriginPost(request)) {
+		if (!isSameOriginPost(request, env.NEXT_PUBLIC_URL)) {
 			await log.warn('value-path.ask.confirm_cross_site_refused', {
 				slug,
 				origin: request.headers.get('origin') ?? undefined,

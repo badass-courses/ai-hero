@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,7 +11,9 @@ vi.mock('@/env.mjs', () => ({
 }))
 vi.mock('@/utils/analytics', () => ({ track: vi.fn() }))
 vi.mock('@/app/(content)/workshops/_components/pricing-widget', () => ({
-	PricingWidget: () => <button>Individual checkout</button>,
+	PricingWidget: ({ pricingWidgetOptions }: { pricingWidgetOptions: { cancelUrl: string } }) => (
+		<form data-cancel-url={pricingWidgetOptions.cancelUrl}><button>Individual checkout</button></form>
+	),
 }))
 vi.mock('@/components/cta/conversion-intent-form', () => ({
 	ConversionIntentForm: () => <form>Join Waitlist</form>,
@@ -37,8 +40,9 @@ vi.mock('./cohort-team-link', () => ({
 
 import { CohortPricingWidgetContainer } from './cohort-pricing-widget-container'
 
-const render = (closeEnrollment: string, allowPurchase?: string) =>
+const render = (closeEnrollment: string, allowPurchase?: string, preview = false) =>
 	renderToStaticMarkup(
+		<PreviewDeploymentContext.Provider value={preview}>
 		<CohortPricingWidgetContainer
 			{...({
 				cohort: { fields: { title: 'Test Cohort', slug: 'test-cohort' } },
@@ -61,7 +65,8 @@ const render = (closeEnrollment: string, allowPurchase?: string) =>
 				teamOptionsHref: '/cohorts/test-cohort/for-teams',
 				searchParams: { allowPurchase },
 			} as any)}
-		/>,
+		/>
+		</PreviewDeploymentContext.Provider>,
 	)
 
 describe('cohort rail purchase controls', () => {
@@ -84,7 +89,15 @@ describe('cohort rail purchase controls', () => {
 		},
 	)
 
-	it('keeps individual checkout during open enrollment', () => {
-		expect(render('2026-11-20T00:00:00Z')).toContain('Individual checkout')
+	it('keeps the local and production checkout URL during open enrollment', () => {
+		const html = render('2026-11-20T00:00:00Z')
+		expect(html).toContain('Individual checkout')
+		expect(html).toContain('data-cancel-url="https://example.test/cohorts/test-cohort"')
+	})
+
+	it('passes only the relative cancel URL into the preview pricing form', () => {
+		const html = render('2026-11-20T00:00:00Z', undefined, true)
+		expect(html).toContain('data-cancel-url="/cohorts/test-cohort"')
+		expect(html).not.toContain('https://example.test')
 	})
 })

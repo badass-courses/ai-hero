@@ -185,6 +185,19 @@ describe('guarded support purchase completion', () => {
 		mocks.publishOutbox.mockResolvedValue({ published: true })
 	})
 
+	it('blocks preview before transfer reads or writes', async () => {
+		vi.stubEnv('VERCEL_ENV', 'preview')
+		try {
+			await expect(completeSupportPurchaseTransfer(input)).rejects.toThrow(
+				'Unavailable on preview',
+			)
+			expect(mocks.getTransfer).not.toHaveBeenCalled()
+			expect(mocks.transaction).not.toHaveBeenCalled()
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+
 	it('moves access ownership, preserves payer billing ownership, and dispatches the verified workflow', async () => {
 		await expect(completeSupportPurchaseTransfer(input)).resolves.toEqual({
 			state: 'completion_requested',

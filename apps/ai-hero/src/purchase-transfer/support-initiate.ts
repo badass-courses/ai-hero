@@ -2,6 +2,7 @@ import { emailProvider } from '@/coursebuilder/email-provider'
 import { courseBuilderAdapter, db } from '@/db'
 import { purchaseUserTransfer as transferTable } from '@/db/schema'
 import { env } from '@/env.mjs'
+import { requireLiveEffect } from '@/lib/preview-effects'
 import { findOrCreateUserWithPersonalOrg } from '@/lib/find-or-create-user'
 import {
 	IN_FLIGHT_TRANSFER_STATES,
@@ -100,6 +101,7 @@ export async function inspectSupportPurchaseTransfer(
 export async function initiateSupportPurchaseTransfer(
 	input: SupportTransferRequest,
 ): Promise<SupportTransferInitiation> {
+	requireLiveEffect('purchase transfers')
 	const preflight = await inspectSupportPurchaseTransfer(input)
 	if (preflight.state !== 'ready') return preflight
 	const { targetEmail } = preflight

@@ -96,9 +96,10 @@ function confirm(
 	slug = 'skills-workflow-email-3-correct',
 	body: Record<string, string> = { pt: 'signed-token', answer: 'correct' },
 	headers: Record<string, string> = { origin: 'https://www.aihero.dev' },
+	requestOrigin = 'https://www.aihero.dev',
 ) {
 	return POST(
-		new NextRequest(`https://www.aihero.dev/ask/${slug}/confirm`, {
+		new NextRequest(`${requestOrigin}/ask/${slug}/confirm`, {
 			method: 'POST',
 			headers: {
 				'content-type': 'application/x-www-form-urlencoded',
@@ -290,6 +291,24 @@ describe('POST /ask/{slug}/confirm records the answer', () => {
 			mocks.checkSkillsWorkflowValuePathCertificateEligibility,
 		).not.toHaveBeenCalled()
 		expect(mocks.ensureSkillsWorkflowCertificateShare).not.toHaveBeenCalled()
+	})
+
+	it.each(['preview', 'production', undefined])('restricts confirmation origins on %s', async (deployment) => {
+		vi.stubEnv('VERCEL_ENV', deployment ?? '')
+		if (deployment === undefined) delete process.env.VERCEL_ENV
+		vi.stubEnv('VERCEL_URL', 'deployment.example.test')
+		const canonicalOrigin = 'https://www.aihero.dev'
+		const previewOrigin = 'https://deployment.example.test'
+		const preview = deployment === 'preview'
+		try {
+			for (const origin of [canonicalOrigin, 'https://aihero.dev', previewOrigin]) {
+				const response = await confirm(undefined, undefined, { origin }, preview ? previewOrigin : canonicalOrigin)
+				expect(response.status).toBe((preview ? origin === previewOrigin : origin !== previewOrigin) ? 303 : 403)
+			}
+			expect(mocks.recordValuePathAnswerProgression).toHaveBeenCalledTimes(preview ? 1 : 2)
+		} finally {
+			vi.unstubAllEnvs()
+		}
 	})
 
 	it.each([

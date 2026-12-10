@@ -93,6 +93,33 @@ describe('proxy matcher', () => {
 	})
 })
 
+describe('learner OAuth preview boundary', () => {
+	const routes = [
+		['GET', '/oauth/.well-known/openid-configuration'], ['HEAD', '/oauth/.well-known/openid-configuration'],
+		['GET', '/oauth/authorize'], ['GET', '/oauth/authorize/consent'],
+		['POST', '/oauth/authorize/decision'], ['POST', '/oauth/device/code'],
+		['POST', '/oauth/token'], ['OPTIONS', '/oauth/token'],
+		['POST', '/oauth/register'], ['OPTIONS', '/oauth/register'],
+		['POST', '/oauth/revoke'], ['OPTIONS', '/oauth/revoke'], ['GET', '/oauth/userinfo'],
+	] as const
+	it.each(['preview', 'production', undefined])('handles all OAuth routes on %s', async (deployment) => {
+		vi.stubEnv('VERCEL_ENV', deployment ?? '')
+		if (deployment === undefined) delete process.env.VERCEL_ENV
+		authSpy.mockClear()
+		try {
+			for (const [method, path] of routes) {
+				expect(doesProxyMatch(path)).toBe(true)
+				const response = await runProxy(new NextRequest(`https://deployment.example.test${path}`, { method }))
+				expect(response.status).toBe(deployment === 'preview' ? 404 : 200)
+				expect(response.headers.get('x-middleware-next')).toBe(deployment === 'preview' ? null : '1')
+			}
+			expect(authSpy).not.toHaveBeenCalled()
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+})
+
 describe('private cohort entry', () => {
 	it('exchanges only the C5 shortlink after the featured promo changes', async () => {
 		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
