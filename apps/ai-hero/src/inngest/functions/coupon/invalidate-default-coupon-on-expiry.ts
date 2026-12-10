@@ -15,7 +15,9 @@ export const DEFAULT_COUPON_EXPIRY_SWEEP_CRON = '*/15 * * * *'
 export const INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG = {
 	id: 'invalidate-default-coupon-on-expiry',
 	name: 'Invalidate Default Coupon On Expiry',
-	idempotency: 'event.data.couponId + ":" + (event.data.expiresAt ?? "none")',
+	// Inngest evaluates this as CEL: field paths, string literals and `+` only.
+	// `??` is not CEL and makes the whole app sync fail with HTTP 400.
+	idempotency: 'event.data.couponId + ":" + event.data.expiresAt',
 	retries: 3,
 } as const
 
