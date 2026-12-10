@@ -12,6 +12,7 @@ export const PROMO_FIXTURE_TABLES = {
 		couponId: 'varchar(191)',
 		redeemedBulkCouponId: 'varchar(191)',
 		bulkCouponId: 'varchar(191)',
+		fields: 'json',
 	},
 	AI_Coupon: {
 		id: 'varchar(191)',

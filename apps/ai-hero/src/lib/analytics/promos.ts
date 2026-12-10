@@ -15,6 +15,12 @@ export type PromoPurchase = {
 	totalAmount: number | string | null
 	couponId?: string | null
 	redeemedBulkCouponId?: string | null
+	/**
+	 * `Purchase.fields.restrictionAtPurchase`: a one-off backfill for refunded
+	 * purchases made before PurchaseDecision existed (2026-10-10), sourced from
+	 * the Stripe charge's `appliedPPPStripeCouponId` metadata.
+	 */
+	restrictionAtPurchase?: string | null
 }
 export type CouponFacts = {
 	/** The purchase coupon resolved to a site coupon. Status/expiry do not rewrite history. */
@@ -58,7 +64,8 @@ export function promoKindOf(
 	if (
 		purchase.status === 'Restricted' ||
 		facts.merchantCouponType === 'ppp' ||
-		facts.decisionRestriction === 'region'
+		facts.decisionRestriction === 'region' ||
+		purchase.restrictionAtPurchase === 'region'
 	)
 		return 'regional'
 	if (hasCoupon && !facts.siteCouponFound && !facts.merchantCouponFound)

@@ -10,7 +10,7 @@ export function promoRevenueSql(
 		WHEN p.totalAmount = 0 OR p.redeemedBulkCouponId IS NOT NULL THEN 'seat-or-zero'
 		WHEN p.totalAmount IS NULL OR p.totalAmount < 0 OR p.status IS NULL OR BINARY p.status NOT IN ('Valid', 'Restricted', 'Refunded') THEN 'unclassified'
 		WHEN c.id IS NOT NULL AND JSON_CONTAINS_PATH(c.fields, 'one', '$.evergreenOffer') = 1 THEN 'evergreen'
-		WHEN BINARY p.status = 'Restricted' OR BINARY m.type = 'ppp' OR BINARY bm.type = 'ppp' OR BINARY d.restriction = 'region' THEN 'regional'
+		WHEN BINARY p.status = 'Restricted' OR BINARY m.type = 'ppp' OR BINARY bm.type = 'ppp' OR BINARY d.restriction = 'region' OR BINARY JSON_UNQUOTE(JSON_EXTRACT(p.fields, '$.restrictionAtPurchase')) = 'region' THEN 'regional'
 		WHEN p.couponId IS NOT NULL AND c.id IS NULL AND m.id IS NULL THEN 'unclassified'
 		WHEN p.couponId IS NOT NULL OR bm.id IS NOT NULL THEN 'other-coupon'
 		ELSE 'full-price' END`

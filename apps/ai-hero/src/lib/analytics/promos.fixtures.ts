@@ -158,6 +158,18 @@ export const promoCases: PromoCase[] = [
 			kind: 'regional',
 		},
 		{
+			name: `${status} backfilled restriction region`,
+			purchase: { ...paid, status, restrictionAtPurchase: 'region' },
+			facts: {},
+			kind: 'regional',
+		},
+		{
+			name: `${status} backfilled restriction other value`,
+			purchase: { ...paid, status, restrictionAtPurchase: 'none' },
+			facts: {},
+			kind: status === 'Restricted' ? 'regional' : 'full-price',
+		},
+		{
 			name: `${status} checkout decision none`,
 			purchase: { ...paid, status },
 			facts: { decisionRestriction: 'none' },
