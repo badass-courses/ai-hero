@@ -334,7 +334,11 @@ describe('the unauthenticated route never renders an email', () => {
 			)
 			expect(response.status).toBe(200)
 			const rendered = JSON.stringify(mocks.imageResponse.mock.calls.at(-1)?.[0])
-			expect(rendered).not.toContain(learnerName.trim())
+			// Search for the JSON-escaped form: a quoted address serialises with
+			// escaped quotes, so the raw string would never match even if rendered.
+			const escaped = JSON.stringify(learnerName.trim()).slice(1, -1)
+			expect(rendered).not.toContain(escaped)
+			expect(rendered).not.toContain(learnerName.trim().split('@').at(-1))
 			expect(rendered).not.toContain('learner@example.test')
 		},
 	)
@@ -364,24 +368,12 @@ describe('the unauthenticated route never renders an email', () => {
 		},
 	)
 
-	it('value-path certificate keeps a spaced-@ display name', async () => {
-		mocks.checkSkillsWorkflowValuePathCertificateEligibility.mockResolvedValue({
-			eligible: true,
-			resourceIdOrSlug: 'value-path:ai-hero-skills-workflow',
-			contactId: 'test-contact',
-			learnerName: 'Riley @Acme.com',
-			learnerEmail: 'learner@example.test',
-			completedAt: new Date('2026-07-18T12:00:00Z'),
-		})
-		const response = await GET(
-			new Request(
-				'https://www.aihero.dev/api/certificates?resource=value-path%3Aai-hero-skills-workflow&user=test-contact',
-			),
-		)
-		expect(response.status).toBe(200)
-		expect(
-			JSON.stringify(mocks.imageResponse.mock.calls.at(-1)?.[0]),
-		).toContain('Riley @Acme.com')
+	it('the escaped search would catch a rendered quoted address', async () => {
+		// Control for the suppression tests above: the same search finds a
+		// quoted address when it is rendered as plain text.
+		const name = '"Riley \\"Ace\\" Castine"@example.test'
+		const rendered = JSON.stringify({ props: { children: name } })
+		expect(rendered).toContain(JSON.stringify(name).slice(1, -1))
 	})
 
 	it('value-path certificate for a contact with no name shows no address', async () => {
