@@ -39,7 +39,10 @@ import { checkCohortCertificateEligibilityFromWorkshops } from './certificates'
 import { CohortAccess, CohortSchema } from './cohort'
 import type { Cohort } from './cohort'
 import { getAllUserEntitlements } from './entitlements-query'
-import { resolvePricingLoaderCoupon } from './pricing-decisions'
+import {
+	resolvePricingLoaderCoupon,
+	type ResolvedPricingLoaderCoupon,
+} from './pricing-decisions'
 import { getPricingData } from './pricing-query'
 import { getModuleProgressForUser } from './progress'
 import { getSaleBannerData } from './sale-banner'
@@ -200,6 +203,7 @@ export type CohortPageData = {
 				{ defaultCoupon: unknown }
 		  >['defaultCoupon']
 		| null
+	resolvedLoaderCoupon: ResolvedPricingLoaderCoupon
 	saleData: Awaited<ReturnType<typeof getSaleBannerData>> | null
 	workshops: Workshop[]
 	workshopProgressMap: Map<string, Promise<any>>
@@ -524,6 +528,11 @@ export async function loadCohortPageData(
 	let hasPurchasedCurrentProduct = false
 	let existingPurchase: CohortPageData['existingPurchase'] = null
 	let defaultCoupon: CohortPageData['defaultCoupon'] = null
+	let resolvedLoaderCoupon: ResolvedPricingLoaderCoupon = {
+		merchantCouponId: undefined,
+		usedCouponId: undefined,
+		source: 'none',
+	}
 	let saleData: CohortPageData['saleData'] = null
 
 	if (parsedProduct) {
@@ -569,14 +578,14 @@ export async function loadCohortPageData(
 		}
 
 		// Determine the active merchant coupon for pricing data (explicit comp/code before default)
-		const { merchantCouponId, usedCouponId } =
-			await resolvePricingLoaderCoupon({
-				couponIdFromCoupon: commerceProps.couponIdFromCoupon,
-				couponFromCode: commerceProps.couponFromCode,
-				defaultCoupon: defaultCouponFromAdapter,
-				lookupCouponById: (couponId) =>
-					courseBuilderAdapter.couponForIdOrCode({ couponId }),
-			})
+		resolvedLoaderCoupon = await resolvePricingLoaderCoupon({
+			couponIdFromCoupon: commerceProps.couponIdFromCoupon,
+			couponFromCode: commerceProps.couponFromCode,
+			defaultCoupon: defaultCouponFromAdapter,
+			lookupCouponById: (couponId) =>
+				courseBuilderAdapter.couponForIdOrCode({ couponId }),
+		})
+		const { merchantCouponId, usedCouponId } = resolvedLoaderCoupon
 
 		// Create pricing data loader with coupon information
 		pricingDataLoader = getPricingData({
@@ -664,6 +673,7 @@ export async function loadCohortPageData(
 		hasAccessToCohort,
 		existingPurchase,
 		defaultCoupon,
+		resolvedLoaderCoupon,
 		saleData,
 		workshops,
 		workshopProgressMap,

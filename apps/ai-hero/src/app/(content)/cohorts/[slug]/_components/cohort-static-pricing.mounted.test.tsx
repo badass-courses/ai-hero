@@ -56,7 +56,10 @@ vi.mock('@coursebuilder/commerce-next/coupons/use-coupon', () => ({
 }))
 
 import { PricingInline } from '@/components/pricing/pricing-inline'
-import { resolvePricingLoaderCoupon } from '@/lib/pricing-decisions'
+import {
+	resolveCohortViewCouponGate,
+	resolvePricingLoaderCoupon,
+} from '@/lib/pricing-decisions'
 import { api } from '@/trpc/react'
 import { formatPricesForProduct } from '@coursebuilder/commerce'
 
@@ -67,6 +70,7 @@ import {
 	CohortStaticDiscountDeadline,
 	CohortStaticEnroll,
 	CohortStaticHasDiscount,
+	CohortStaticPricingInline,
 	CohortStaticPricingRail,
 	resetLiveCohortPriceCacheForTests,
 } from './cohort-static-client'
@@ -966,5 +970,285 @@ describe('real rail and real inline Enroll integration across coupon expiry', ()
 		expect(discountCountdown.textContent).toBe('')
 		expect(hasDiscount.textContent).toContain('Regular price')
 		expect(hasDiscount.textContent).not.toContain('Save 50% today')
+	})
+
+	it('flips buy box, inline Enroll, and PricingInline from $149 to $299 across the deadline when couponIdFromCoupon is rejected (expired) and a timed default sale is active', async () => {
+		const defaultCouponExpiresIso = '2026-12-22T07:59:59.000Z'
+		const expiresMs = Date.parse(defaultCouponExpiresIso)
+		vi.setSystemTime(expiresMs - 5_000)
+
+		const rejectedCouponId = 'coupon-expired-comp'
+		const defaultCoupon = {
+			id: 'coupon-sale-149',
+			merchantCouponId: 'mc-sale-149',
+			expires: new Date(defaultCouponExpiresIso),
+		}
+
+		const requestBodies: Array<Record<string, unknown>> = []
+		fetchMock.mockImplementation(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (String(input).includes('/api/coursebuilder/prices-formatted')) {
+					const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+						string,
+						unknown
+					>
+					requestBodies.push(body)
+					return {
+						ok: true,
+						json: async () =>
+							Date.now() >= expiresMs
+								? makeQuote(299)
+								: makeQuote(149, defaultCouponExpiresIso),
+					}
+				}
+				return { ok: true, json: async () => ({}) }
+			},
+		)
+
+		// Production server loader + view gate path: expired couponIdFromCoupon is
+		// rejected -> resolves source 'default' -> arms expiry islands and clears
+		// explicit coupon props so clients never send the rejected coupon id.
+		const merchantCoupons: Record<string, any> = {
+			'mc-expired-comp': {
+				id: 'mc-expired-comp',
+				identifier: 'stripe-expired-comp',
+				status: 1,
+				merchantAccountId: 'acct-1',
+				type: 'special',
+				amountDiscount: 29900,
+				percentageDiscount: 0,
+			},
+			'mc-sale-149': {
+				id: 'mc-sale-149',
+				identifier: 'stripe-sale-149',
+				status: 1,
+				merchantAccountId: 'acct-1',
+				type: 'special',
+				amountDiscount: 15000,
+				percentageDiscount: 0,
+			},
+		}
+		const couponsById: Record<string, any> = {
+			[rejectedCouponId]: {
+				id: rejectedCouponId,
+				merchantCouponId: 'mc-expired-comp',
+				merchantCoupon: merchantCoupons['mc-expired-comp'],
+				restrictedToProductId: PRODUCT.id,
+				maxUses: -1,
+				usedCount: 0,
+				expires: new Date('2026-12-01T00:00:00.000Z'),
+			},
+			'coupon-sale-149': {
+				id: 'coupon-sale-149',
+				merchantCouponId: 'mc-sale-149',
+				merchantCoupon: merchantCoupons['mc-sale-149'],
+				restrictedToProductId: PRODUCT.id,
+				maxUses: -1,
+				usedCount: 0,
+				expires: new Date(defaultCouponExpiresIso),
+			},
+		}
+		const resolvedLoaderCoupon = await resolvePricingLoaderCoupon({
+			couponIdFromCoupon: rejectedCouponId,
+			defaultCoupon,
+			lookupCouponById: async (id) => couponsById[id] ?? null,
+		})
+		expect(resolvedLoaderCoupon).toEqual({
+			merchantCouponId: 'mc-sale-149',
+			usedCouponId: 'coupon-sale-149',
+			source: 'default',
+		})
+
+		const {
+			activeDefaultCouponExpiresIso,
+			clientCouponId,
+			clearExplicitCouponProps,
+		} = resolveCohortViewCouponGate({
+			resolvedLoaderCoupon,
+			defaultCouponExpiresIso,
+		})
+		expect(activeDefaultCouponExpiresIso).toBe(defaultCouponExpiresIso)
+		expect(clientCouponId).toBeUndefined()
+		expect(clearExplicitCouponProps).toBe(true)
+
+		const adapterStub = {
+			getProduct: async () => PRODUCT,
+			getPriceForProduct: async () => ({
+				id: 'price-1',
+				productId: PRODUCT.id,
+				unitAmount: 299,
+				status: 1,
+			}),
+			getCoupon: async (id: string) => couponsById[id] ?? null,
+			getMerchantCoupon: async (id: string) => merchantCoupons[id] ?? null,
+			getDefaultCoupon: async () => ({
+				defaultCoupon: couponsById['coupon-sale-149'],
+				defaultMerchantCoupon: merchantCoupons['mc-sale-149'],
+			}),
+			getPurchasesForUser: async () => [],
+			getMerchantCouponsForTypeAndPercent: async () => [],
+			getEntitlementTypeByName: async () => null,
+			getEntitlementsForUser: async () => [],
+			availableUpgradesForProduct: async () => [],
+		} as any
+		const pricingDataLoader = formatPricesForProduct({
+			productId: PRODUCT.id,
+			merchantCouponId: resolvedLoaderCoupon.merchantCouponId,
+			usedCouponId: resolvedLoaderCoupon.usedCouponId,
+			autoApplyPPP: false,
+			ctx: adapterStub,
+		}).then((formattedPrice) => ({
+			formattedPrice,
+			purchaseToUpgrade: null,
+			quantityAvailable: -1,
+		}))
+
+		const rawClientProps = {
+			cohort: COHORT,
+			product: PRODUCT,
+			products: [PRODUCT],
+			pricingDataLoader,
+			quantityAvailable: -1,
+			totalQuantity: -1,
+			purchaseCount: 0,
+			availableBonuses: [],
+			country: 'US',
+			allowPurchase: true,
+			couponIdFromCoupon: rejectedCouponId,
+			hasPurchasedCurrentProduct: false,
+			existingPurchase: null,
+			userId: undefined,
+			organizationId: null,
+		}
+		const pricingClientProps = clearExplicitCouponProps
+			? {
+					...rawClientProps,
+					couponIdFromCoupon: undefined,
+					couponFromCode: undefined,
+				}
+			: {
+					...rawClientProps,
+					couponIdFromCoupon:
+						clientCouponId ?? rawClientProps.couponIdFromCoupon,
+				}
+
+		await act(async () => {
+			root!.render(
+				<React.Suspense fallback={null}>
+					{makeProviders({
+						children: (
+							<div>
+								<div data-test-has-discount="">
+									<CohortStaticHasDiscount
+										hasDiscount
+										expiresIso={defaultCouponExpiresIso}
+										fallback={<span>Regular price</span>}
+									>
+										<span>Save 50% today</span>
+									</CohortStaticHasDiscount>
+								</div>
+								<div data-test-discount-deadline="">
+									<CohortStaticDiscountDeadline
+										format="short"
+										expiresIso={defaultCouponExpiresIso}
+									/>
+								</div>
+								<div data-test-discount-countdown="">
+									<CohortStaticDiscountCountdown
+										expiresIso={defaultCouponExpiresIso}
+									/>
+								</div>
+								<div data-test-pricing-inline="">
+									{activeDefaultCouponExpiresIso ? (
+										<CohortStaticPricingInline
+											type="discounted"
+											productId={PRODUCT.id}
+											pricingDataLoader={pricingDataLoader}
+											defaultCouponExpiresIso={activeDefaultCouponExpiresIso}
+										/>
+									) : (
+										<PricingInline
+											type="discounted"
+											pricingDataLoader={pricingDataLoader}
+										/>
+									)}
+								</div>
+								<section data-test-live-rail="">
+									<CohortLivePricingRail
+										{...pricingClientProps}
+										workshops={[]}
+										lessonCount={0}
+										isOnWaitlist={false}
+										knownIdentity={false}
+										enrollmentOpenDateString={null}
+										defaultCouponExpiresIso={activeDefaultCouponExpiresIso}
+									/>
+								</section>
+								<section data-test-personalized-enroll="">
+									<CohortEnrollPricingButton
+										defaultCouponExpiresIso={activeDefaultCouponExpiresIso}
+										pricingProps={{
+											...pricingClientProps,
+											label: 'Reserve Your Spot',
+										}}
+									/>
+								</section>
+							</div>
+						),
+					})}
+				</React.Suspense>,
+			)
+			await flushMicrotasks()
+		})
+
+		const liveRail = container.querySelector('[data-test-live-rail]')!
+		const inlineEnroll = container.querySelector(
+			'[data-test-personalized-enroll]',
+		)!
+		const pricingInline = container.querySelector('[data-test-pricing-inline]')!
+		const hasDiscount = container.querySelector('[data-test-has-discount]')!
+		const discountDeadline = container.querySelector(
+			'[data-test-discount-deadline]',
+		)!
+		const discountCountdown = container.querySelector(
+			'[data-test-discount-countdown]',
+		)!
+
+		// Before deadline: $149 on all three surfaces, countdown and deadline visible,
+		// and no request carries the rejected coupon id.
+		expect(liveRail.textContent).toContain('$149')
+		expect(liveRail.textContent).toContain('Save 50%')
+		expect(inlineEnroll.querySelector('.tabular-nums')?.textContent).toBe('$149')
+		expect(pricingInline.textContent).toBe('$149')
+		expect(hasDiscount.textContent).toContain('Save 50% today')
+		expect(discountDeadline.textContent?.trim()).not.toBe('')
+		expect(discountCountdown.textContent?.trim()).not.toBe('')
+		expect(requestBodies.length).toBeGreaterThanOrEqual(2)
+		for (const body of requestBodies) {
+			expect(body.couponId ?? null).toBeNull()
+			expect(body.couponId).not.toBe(rejectedCouponId)
+		}
+
+		// Cross the default coupon deadline: all three surfaces flip to $299,
+		// countdown/deadline hide, and still no request carries the rejected coupon id.
+		await act(async () => {
+			vi.advanceTimersByTime(5_100)
+			await flushMicrotasks()
+		})
+
+		expect(liveRail.textContent).toContain('$299')
+		expect(liveRail.textContent).not.toContain('$149')
+		expect(liveRail.textContent).not.toContain('Save 50%')
+		expect(inlineEnroll.querySelector('.tabular-nums')?.textContent).toBe('$299')
+		expect(inlineEnroll.textContent).not.toContain('$149')
+		expect(pricingInline.textContent).toBe('$299')
+		expect(discountDeadline.textContent).toBe('')
+		expect(discountCountdown.textContent).toBe('')
+		expect(hasDiscount.textContent).toContain('Regular price')
+		expect(hasDiscount.textContent).not.toContain('Save 50% today')
+		for (const body of requestBodies) {
+			expect(body.couponId ?? null).toBeNull()
+			expect(body.couponId).not.toBe(rejectedCouponId)
+		}
 	})
 })

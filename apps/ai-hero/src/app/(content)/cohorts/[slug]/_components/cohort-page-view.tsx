@@ -28,7 +28,7 @@ import {
 } from '@/lib/cohort-stats'
 import { getCachedCohort, loadCohortPageData } from '@/lib/cohorts-query'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
-import { resolveCouponIdForPricing } from '@/lib/pricing-decisions'
+import { resolveCohortViewCouponGate } from '@/lib/pricing-decisions'
 import { getActiveProductSlugMap } from '@/lib/product-slug-map'
 import { startEarly } from '@/lib/start-early'
 import { getSubscriberForGating } from '@/lib/subscriber-gate'
@@ -175,6 +175,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 		hasAccessToCohort,
 		existingPurchase,
 		defaultCoupon,
+		resolvedLoaderCoupon,
 		saleData,
 		workshops,
 		workshopProgressMap,
@@ -274,12 +275,14 @@ export async function CohortPageView(props: CohortPageViewProps) {
 	const defaultCouponExpiresIso = defaultCoupon?.expires
 		? new Date(defaultCoupon.expires).toISOString()
 		: (saleData?.expires ?? null)
-	const hasExplicitCodeCoupon = Boolean(
-		resolveCouponIdForPricing(commerceProps),
-	)
-	const activeDefaultCouponExpiresIso = hasExplicitCodeCoupon
-		? null
-		: defaultCouponExpiresIso
+	const {
+		activeDefaultCouponExpiresIso,
+		clientCouponId,
+		clearExplicitCouponProps,
+	} = resolveCohortViewCouponGate({
+		resolvedLoaderCoupon,
+		defaultCouponExpiresIso,
+	})
 
 	const [alumniCount, productMap] = await Promise.all([
 		alumniCountRead,
@@ -333,6 +336,17 @@ export async function CohortPageView(props: CohortPageViewProps) {
 			}
 
 	const clientCohortProps = toClientCohortPageProps(cohortProps)
+	const pricingClientCohortProps = clearExplicitCouponProps
+		? {
+				...clientCohortProps,
+				couponIdFromCoupon: undefined,
+				couponFromCode: undefined,
+			}
+		: {
+				...clientCohortProps,
+				couponIdFromCoupon:
+					clientCouponId ?? clientCohortProps.couponIdFromCoupon,
+			}
 	const clientCohort = clientCohortProps.cohort
 
 	const showsInlineContentList =
@@ -405,11 +419,11 @@ export async function CohortPageView(props: CohortPageViewProps) {
 					<CohortEnrollPricingButton
 						defaultCouponExpiresIso={activeDefaultCouponExpiresIso}
 						pricingProps={{
-							...clientCohortProps,
-							product: clientCohortProps.product,
+							...pricingClientCohortProps,
+							product: pricingClientCohortProps.product!,
 							country: cohortProps.country,
-							userId: clientCohortProps.userId,
-							pricingDataLoader: clientCohortProps.pricingDataLoader,
+							userId: pricingClientCohortProps.userId,
+							pricingDataLoader: pricingClientCohortProps.pricingDataLoader,
 							label: children,
 						}}
 					/>
@@ -707,7 +721,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 							/>
 						) : ALLOW_PURCHASE ? (
 							<CohortLivePricingRail
-								{...clientCohortProps}
+								{...pricingClientCohortProps}
 								cohort={clientCohort}
 								giftEnrollmentOpen={giftEnrollmentOpen}
 								searchParams={searchParams}

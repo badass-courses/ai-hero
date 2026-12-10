@@ -381,10 +381,7 @@ export function CohortEnrollPricingButton({
 	defaultCouponExpiresIso?: string | null
 }) {
 	const { label = 'Enroll Now', pricingDataLoader, ...rootProps } = pricingProps
-	const hasValidCodeCoupon = Boolean(rootProps.couponFromCode?.isValid)
-	const couponExpired = useCouponExpired(
-		hasValidCodeCoupon ? null : defaultCouponExpiresIso,
-	)
+	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
 	const [retryEpoch, setRetryEpoch] = React.useState(0)
 	const handleRetry = React.useCallback(
 		() => setRetryEpoch((epoch) => epoch + 1),
@@ -458,9 +455,7 @@ export function CohortLivePricingRail({
 }: React.ComponentProps<typeof CohortPricingWidgetContainer> & {
 	defaultCouponExpiresIso?: string | null
 }) {
-	const couponExpired = useCouponExpired(
-		props.couponFromCode?.isValid ? null : defaultCouponExpiresIso,
-	)
+	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
 	const [retryEpoch, setRetryEpoch] = React.useState(0)
 	const handleRetry = React.useCallback(
 		() => setRetryEpoch((epoch) => epoch + 1),

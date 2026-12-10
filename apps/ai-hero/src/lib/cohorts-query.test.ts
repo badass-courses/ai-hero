@@ -251,10 +251,51 @@ describe('loadCohortPageData pricing loader coupon precedence and comp-cookie co
 
 		expect(data.commerceProps.couponIdFromCoupon).toBe('coupon-code-199')
 		expect(data.defaultCoupon?.id).toBe('coupon-sale-149')
+		expect(data.resolvedLoaderCoupon).toEqual({
+			merchantCouponId: 'mc-code-199',
+			usedCouponId: 'coupon-code-199',
+			source: 'code',
+		})
 		expect(mocks.getPricingData).toHaveBeenCalledWith({
 			productId: COMP_PRODUCT,
 			merchantCouponId: 'mc-code-199',
 			usedCouponId: 'coupon-code-199',
+		})
+	})
+
+	it('returns source "default" when a supplied ?coupon id is expired and falls back to the active default sale', async () => {
+		mocks.findFirst.mockResolvedValueOnce(makeCohortRow())
+		mocks.getCachedDefaultCoupon.mockResolvedValueOnce({
+			defaultCoupon: {
+				id: 'coupon-sale-149',
+				merchantCouponId: 'mc-sale-149',
+				expires: new Date('2026-12-22T07:59:59.000Z'),
+			},
+		})
+		mocks.getCoupon.mockResolvedValueOnce(null)
+		mocks.couponForIdOrCode.mockResolvedValueOnce({
+			id: 'coupon-expired-comp',
+			maxUses: -1,
+			usedCount: 0,
+			expires: new Date('2026-01-01T00:00:00.000Z'),
+			merchantCoupon: { id: 'mc-expired-comp' },
+		})
+
+		const data = await loadCohortPageData(
+			'software-factories-for-real-engineers-xdy1m',
+			{ coupon: 'coupon-expired-comp' },
+		)
+
+		expect(data.commerceProps.couponIdFromCoupon).toBe('coupon-expired-comp')
+		expect(data.resolvedLoaderCoupon).toEqual({
+			merchantCouponId: 'mc-sale-149',
+			usedCouponId: 'coupon-sale-149',
+			source: 'default',
+		})
+		expect(mocks.getPricingData).toHaveBeenCalledWith({
+			productId: COMP_PRODUCT,
+			merchantCouponId: 'mc-sale-149',
+			usedCouponId: 'coupon-sale-149',
 		})
 	})
 
@@ -280,6 +321,11 @@ describe('loadCohortPageData pricing loader coupon precedence and comp-cookie co
 		const beforeExpiry = await loadCohortPageData(slug, {})
 		expect(beforeExpiry.privateCompAvailable).toBe(true)
 		expect(beforeExpiry.defaultCoupon?.id).toBe('coupon-sale-149')
+		expect(beforeExpiry.resolvedLoaderCoupon).toEqual({
+			merchantCouponId: 'mc-sale-149',
+			usedCouponId: 'coupon-sale-149',
+			source: 'default',
+		})
 		expect(mocks.getPricingData).toHaveBeenLastCalledWith({
 			productId: COMP_PRODUCT,
 			merchantCouponId: 'mc-sale-149',
@@ -292,6 +338,11 @@ describe('loadCohortPageData pricing loader coupon precedence and comp-cookie co
 		const afterExpiry = await loadCohortPageData(slug, {})
 		expect(afterExpiry.privateCompAvailable).toBe(true)
 		expect(afterExpiry.defaultCoupon).toBeNull()
+		expect(afterExpiry.resolvedLoaderCoupon).toEqual({
+			merchantCouponId: undefined,
+			usedCouponId: undefined,
+			source: 'none',
+		})
 		expect(mocks.getPricingData).toHaveBeenLastCalledWith({
 			productId: COMP_PRODUCT,
 			merchantCouponId: undefined,

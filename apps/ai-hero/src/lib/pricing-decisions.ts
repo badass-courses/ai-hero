@@ -116,9 +116,12 @@ export type PricingLoaderCouponInput = {
 	now?: Date
 }
 
+export type PricingLoaderCouponSource = 'comp' | 'code' | 'default' | 'none'
+
 export type ResolvedPricingLoaderCoupon = {
 	merchantCouponId: string | undefined
 	usedCouponId: string | undefined
+	source: PricingLoaderCouponSource
 }
 
 function isLookupCouponValid(
@@ -173,9 +176,13 @@ export async function resolvePricingLoaderCoupon(
 			if (!rejectedByProps) {
 				const coupon = await input.lookupCouponById(input.couponIdFromCoupon)
 				if (coupon?.merchantCoupon?.id && isLookupCouponValid(coupon, now)) {
+					const fromValidatedCode =
+						Boolean(input.couponFromCode?.isValid) &&
+						input.couponFromCode?.id === input.couponIdFromCoupon
 					return {
 						merchantCouponId: coupon.merchantCoupon.id,
 						usedCouponId: coupon.id,
+						source: fromValidatedCode ? 'code' : 'comp',
 					}
 				}
 			}
@@ -186,6 +193,7 @@ export async function resolvePricingLoaderCoupon(
 			return {
 				merchantCouponId: input.couponFromCode.merchantCoupon.id,
 				usedCouponId: explicitCouponId,
+				source: 'code',
 			}
 		}
 	}
@@ -194,12 +202,52 @@ export async function resolvePricingLoaderCoupon(
 		return {
 			merchantCouponId: input.defaultCoupon.merchantCouponId,
 			usedCouponId: input.defaultCoupon.id,
+			source: 'default',
 		}
 	}
 
 	return {
 		merchantCouponId: undefined,
 		usedCouponId: undefined,
+		source: 'none',
+	}
+}
+
+/**
+ * Single view-layer gate driven by `loadCohortPageData`'s resolved loader coupon.
+ *
+ * - `'comp'` or `'code'`: disarms default-coupon expiry islands and forwards the
+ *   resolved explicit coupon id so client surfaces request the same coupon.
+ * - `'default'`: arms default-coupon expiry islands and clears any rejected
+ *   explicit coupon props so clients never send a rejected coupon id or suppress
+ *   the expiry flip.
+ * - `'none'`: disarms default-coupon expiry islands and clears any rejected
+ *   explicit coupon props.
+ */
+export function resolveCohortViewCouponGate(input: {
+	resolvedLoaderCoupon?: Pick<
+		ResolvedPricingLoaderCoupon,
+		'usedCouponId' | 'source'
+	> | null
+	defaultCouponExpiresIso: string | null
+}): {
+	activeDefaultCouponExpiresIso: string | null
+	clientCouponId: string | undefined
+	clearExplicitCouponProps: boolean
+} {
+	const source = input.resolvedLoaderCoupon?.source ?? 'none'
+	if (source === 'comp' || source === 'code') {
+		return {
+			activeDefaultCouponExpiresIso: null,
+			clientCouponId: input.resolvedLoaderCoupon?.usedCouponId,
+			clearExplicitCouponProps: false,
+		}
+	}
+	return {
+		activeDefaultCouponExpiresIso:
+			source === 'default' ? input.defaultCouponExpiresIso : null,
+		clientCouponId: undefined,
+		clearExplicitCouponProps: true,
 	}
 }
 

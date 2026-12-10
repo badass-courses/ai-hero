@@ -8,6 +8,7 @@ import { showEvergreenEndedNotice } from './subscriber-marketing/evergreen-offer
 import {
 	clearRegionalSelection,
 	inlineBuyLabel,
+	resolveCohortViewCouponGate,
 	resolveCouponIdForPricing,
 	resolvePricingLoaderCoupon,
 	showRegionalReason,
@@ -368,6 +369,7 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-code-199',
 				usedCouponId: 'coupon-code-199',
+				source: 'code',
 			},
 		},
 		{
@@ -376,6 +378,7 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-comp-0',
 				usedCouponId: 'coupon-comp-0',
+				source: 'comp',
 			},
 		},
 		{
@@ -384,6 +387,7 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-sale-149',
 				usedCouponId: 'coupon-sale-149',
+				source: 'default',
 			},
 		},
 		{
@@ -396,6 +400,7 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-code-199',
 				usedCouponId: 'coupon-code-199',
+				source: 'code',
 			},
 		},
 		{
@@ -404,6 +409,7 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-code-199',
 				usedCouponId: 'coupon-code-199',
+				source: 'code',
 			},
 		},
 		{
@@ -412,6 +418,7 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-comp-0',
 				usedCouponId: 'coupon-comp-0',
+				source: 'comp',
 			},
 		},
 		{
@@ -424,6 +431,7 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-comp-0',
 				usedCouponId: 'coupon-comp-0',
+				source: 'comp',
 			},
 		},
 		{
@@ -432,6 +440,7 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-sale-149',
 				usedCouponId: 'coupon-sale-149',
+				source: 'default',
 			},
 		},
 		{
@@ -440,12 +449,17 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-sale-149',
 				usedCouponId: 'coupon-sale-149',
+				source: 'default',
 			},
 		},
 		{
 			name: 'comp/code with no merchantCoupon and no default (falls back to no coupon)',
 			input: { couponIdFromCoupon: 'coupon-no-merchant' },
-			expected: { merchantCouponId: undefined, usedCouponId: undefined },
+			expected: {
+				merchantCouponId: undefined,
+				usedCouponId: undefined,
+				source: 'none',
+			},
 		},
 		{
 			name: 'expired lookup coupon + default (falls back to default)',
@@ -453,6 +467,7 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-sale-149',
 				usedCouponId: 'coupon-sale-149',
+				source: 'default',
 			},
 		},
 		{
@@ -461,12 +476,17 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 			expected: {
 				merchantCouponId: 'mc-sale-149',
 				usedCouponId: 'coupon-sale-149',
+				source: 'default',
 			},
 		},
 		{
 			name: 'none (no code, no comp, no default)',
 			input: {},
-			expected: { merchantCouponId: undefined, usedCouponId: undefined },
+			expected: {
+				merchantCouponId: undefined,
+				usedCouponId: undefined,
+				source: 'none',
+			},
 		},
 	]
 
@@ -477,5 +497,116 @@ describe('resolvePricingLoaderCoupon precedence', () => {
 		await expect(
 			resolvePricingLoaderCoupon({ ...input, lookupCouponById, now }),
 		).resolves.toEqual(expected)
+	})
+})
+
+describe('resolveCohortViewCouponGate', () => {
+	const now = new Date('2026-12-21T12:00:00.000Z')
+	const defaultCouponExpiresIso = '2026-12-22T07:59:59.000Z'
+	const defaultCoupon = {
+		id: 'coupon-sale-149',
+		merchantCouponId: 'mc-sale-149',
+	}
+	const lookupCouponById = async (id: string) => {
+		if (id === 'coupon-comp-0') {
+			return { id, merchantCoupon: { id: 'mc-comp-0' } }
+		}
+		if (id === 'coupon-code-199') {
+			return { id, merchantCoupon: { id: 'mc-code-199' } }
+		}
+		if (id === 'coupon-expired') {
+			return {
+				id,
+				merchantCoupon: { id: 'mc-expired' },
+				expires: new Date('2026-12-20T00:00:00.000Z'),
+			}
+		}
+		return null
+	}
+
+	const gateCases = [
+		{
+			name: 'comp -> disarmed, keeps comp coupon id',
+			loaderInput: { couponIdFromCoupon: 'coupon-comp-0', defaultCoupon },
+			expected: {
+				activeDefaultCouponExpiresIso: null,
+				clientCouponId: 'coupon-comp-0',
+				clearExplicitCouponProps: false,
+			},
+		},
+		{
+			name: 'code -> disarmed, keeps code coupon id',
+			loaderInput: {
+				couponIdFromCoupon: 'coupon-code-199',
+				couponFromCode: {
+					id: 'coupon-code-199',
+					isValid: true,
+					merchantCoupon: { id: 'mc-code-199' },
+				},
+				defaultCoupon,
+			},
+			expected: {
+				activeDefaultCouponExpiresIso: null,
+				clientCouponId: 'coupon-code-199',
+				clearExplicitCouponProps: false,
+			},
+		},
+		{
+			name: 'default -> armed, clears explicit coupon props',
+			loaderInput: { defaultCoupon },
+			expected: {
+				activeDefaultCouponExpiresIso: defaultCouponExpiresIso,
+				clientCouponId: undefined,
+				clearExplicitCouponProps: true,
+			},
+		},
+		{
+			name: 'rejected comp (expired lookup) + default -> armed, clears rejected comp',
+			loaderInput: { couponIdFromCoupon: 'coupon-expired', defaultCoupon },
+			expected: {
+				activeDefaultCouponExpiresIso: defaultCouponExpiresIso,
+				clientCouponId: undefined,
+				clearExplicitCouponProps: true,
+			},
+		},
+		{
+			name: 'rejected code (invalid) + default -> armed, clears rejected code',
+			loaderInput: {
+				couponFromCode: {
+					id: 'coupon-code-invalid',
+					isValid: false,
+					merchantCoupon: { id: 'mc-code-invalid' },
+				},
+				defaultCoupon,
+			},
+			expected: {
+				activeDefaultCouponExpiresIso: defaultCouponExpiresIso,
+				clientCouponId: undefined,
+				clearExplicitCouponProps: true,
+			},
+		},
+		{
+			name: 'none -> disarmed, clears explicit coupon props',
+			loaderInput: {},
+			expected: {
+				activeDefaultCouponExpiresIso: null,
+				clientCouponId: undefined,
+				clearExplicitCouponProps: true,
+			},
+		},
+	]
+
+	it.each(gateCases)('$name', async ({ loaderInput, expected }) => {
+		const resolvedLoaderCoupon = await resolvePricingLoaderCoupon({
+			...loaderInput,
+			lookupCouponById,
+			now,
+		})
+		expect(
+			resolveCohortViewCouponGate({
+				resolvedLoaderCoupon,
+				defaultCouponExpiresIso,
+			}),
+		).toEqual(expected)
 	})
 })
