@@ -124,6 +124,29 @@ export const promoCases: PromoCase[] = [
 		facts: {},
 		kind: 'unclassified',
 	},
+	...(
+		[
+			['decision', { decisionRestriction: 'region' }, {}],
+			['backfill', {}, { restrictionAtPurchase: 'region' }],
+		] as const
+	).flatMap(([source, regionFacts, regionPurchase]): PromoCase[] =>
+		(
+			[
+				['pending', { status: 'Pending' }],
+				['banned', { status: 'Banned' }],
+				['unknown status', { status: 'FutureStatus' }],
+				['null amount', { totalAmount: null }],
+				['negative amount', { totalAmount: -2 }],
+			] as const
+		).map(
+			([invalid, override]): PromoCase => ({
+				name: `${source} region loses to ${invalid}`,
+				purchase: { ...paid, ...override, ...regionPurchase },
+				facts: { ...regionFacts },
+				kind: 'unclassified',
+			}),
+		),
+	),
 	...['Valid', 'Restricted', 'Refunded'].flatMap((status): PromoCase[] => [
 		...[{}, null, false, ''].map(
 			(evergreenOffer): PromoCase => ({

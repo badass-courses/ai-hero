@@ -30,8 +30,8 @@ export type CouponFacts = {
 	merchantCouponType?: string | null
 	/**
 	 * Checkout's insert-only PurchaseDecision.restriction. A refund rewrites
-	 * Purchase.status, so this is the only regional marker that survives one.
-	 * Recorded since 2026-10-10; older refunded PPP purchases have no marker.
+	 * Purchase.status, so this survives one. Recorded since 2026-10-10; older
+	 * refunded PPP purchases carry Purchase.fields.restrictionAtPurchase instead.
 	 */
 	decisionRestriction?: string | null
 }
