@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-nocheck — standalone ops script run by node directly; the app typecheck includes scripts/*.mjs.
 // Weekly SEO/AEO measurement for aihero.dev (and optionally a second site).
 //
 // Read-only. Crawls the public sitemap, records page health, diffs against the
