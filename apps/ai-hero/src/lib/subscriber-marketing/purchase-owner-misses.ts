@@ -46,18 +46,32 @@ export async function findPurchasesMissingOwnerFact(
 				inArray(purchases.status, [...REPLAY_PURCHASE_STATUSES]),
 				gt(purchases.createdAt, oldest),
 				lt(purchases.createdAt, newest),
+				// Two branches, not one OR: the disjunction stopped every index and
+				// read ~6.9M events per run (30 s on the replica); this is 67 ms.
+				// FORCE INDEX / STRAIGHT_JOIN: Contact_userId_idx has stale
+				// cardinality stats and the planner skips it otherwise.
 				sql`NOT EXISTS (
-					SELECT 1 FROM ${contactEvent}
-					INNER JOIN ${contact} ON ${contact.id} = ${contactEvent.contactId}
-					WHERE ${contactEvent.eventType} = 'purchase.recorded'
-					AND (
-						${contactEvent.semanticIdempotencyKey} = ${base}
-						OR ${contactEvent.semanticIdempotencyKey} LIKE CONCAT(${base}, ':%')
-					)
-					AND (
-						${contact.userId} = ${purchases.userId}
-						OR (${contact.userId} IS NULL AND LOWER(TRIM(${contact.email})) = LOWER(TRIM(${users.email})))
-					)
+					SELECT 1 FROM ${contact} FORCE INDEX (Contact_userId_idx)
+					STRAIGHT_JOIN ${contactEvent}
+						ON ${contactEvent.contactId} = ${contact.id}
+						AND ${contactEvent.eventType} = 'purchase.recorded'
+					WHERE ${contact.userId} = ${purchases.userId}
+					AND (${contactEvent.semanticIdempotencyKey} = ${base}
+						OR ${contactEvent.semanticIdempotencyKey} LIKE CONCAT(${base}, ':%'))
+				)`,
+				// Email fallback for a contact with no user id. Raw equality first so
+				// Contact_email_idx drives it, then the normalised compare. Not
+				// emailKey: this query does not assume its normalisation.
+				sql`NOT EXISTS (
+					SELECT 1 FROM ${contact}
+					INNER JOIN ${contactEvent}
+						ON ${contactEvent.contactId} = ${contact.id}
+						AND ${contactEvent.eventType} = 'purchase.recorded'
+					WHERE ${contact.userId} IS NULL
+					AND ${contact.email} = ${users.email}
+					AND LOWER(TRIM(${contact.email})) = LOWER(TRIM(${users.email}))
+					AND (${contactEvent.semanticIdempotencyKey} = ${base}
+						OR ${contactEvent.semanticIdempotencyKey} LIKE CONCAT(${base}, ':%'))
 				)`,
 			),
 		)
