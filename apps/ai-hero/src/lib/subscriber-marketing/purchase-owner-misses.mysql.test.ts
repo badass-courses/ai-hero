@@ -221,15 +221,29 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		expect(found).toContain(otherEmail)
 	})
 
-	it('normalizes both emails: a padded mixed-case contact email covers a lowercase owner email, and the reverse', async () => {
-		const storedPadded = await seedEmailOnly('eo-padded', { factEmail: '  EO-Padded@Example.TEST ' })
-		const ownerPadded = await seedEmailOnly('eo-ownerpad', { ownerEmail: '  EO-OwnerPad@Example.TEST ', factEmail: 'eo-ownerpad@example.test' })
+	it.each([
+		['the base key', false],
+		['the :buyer key', true],
+	])(
+		'normalizes both emails on %s: a padded mixed-case contact email covers a lowercase owner email, and the reverse',
+		async (name, buyerKey) => {
+			const tag = buyerKey ? 'buyer' : 'base'
+			const storedPadded = await seedEmailOnly(`eo-padded-${tag}`, {
+				buyerKey,
+				factEmail: `  EO-Padded-${tag}@Example.TEST `,
+			})
+			const ownerPadded = await seedEmailOnly(`eo-ownerpad-${tag}`, {
+				buyerKey,
+				ownerEmail: `  EO-OwnerPad-${tag}@Example.TEST `,
+				factEmail: `eo-ownerpad-${tag}@example.test`,
+			})
 
-		const found = await missing()
+			const found = await missing()
 
-		expect(found).not.toContain(storedPadded)
-		expect(found).not.toContain(ownerPadded)
-	})
+			expect(found, name).not.toContain(storedPadded)
+			expect(found, name).not.toContain(ownerPadded)
+		},
+	)
 
 	it('does not treat a longer purchase id as a record of a shorter one', async () => {
 		const shortId = await seed('p1', { createdAt: daysAgo(2), match: 'userId' })
