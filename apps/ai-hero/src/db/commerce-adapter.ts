@@ -8,6 +8,7 @@ import { ROW_PREFIX } from '@/lib/coupon-batches/namespace'
 import { withDefaultCouponInvalidation } from '@/lib/default-coupon-invalidation'
 import { guardLegendGiftCouponPaths } from '@/lib/legend-gift-coupon-guard'
 import { withPurchaseCountInvalidation } from '@/lib/purchase-count-invalidation'
+import { withPurchaseOwnerChangeAnnouncement } from '@/lib/purchase-owner-change-announcement'
 import { log } from '@/server/logger'
 import { withSessionAccessBusts } from '@/server/session-access-busts'
 import { DrizzleAdapter } from '@coursebuilder/adapter-drizzle'
@@ -16,7 +17,12 @@ import type { MySqlDatabase } from 'drizzle-orm/mysql-core'
 import { drizzle } from 'drizzle-orm/mysql2'
 
 import type { db, DbExecutor } from './client'
-import { coupon, organizationMemberships } from './schema'
+import {
+	coupon,
+	merchantCharge,
+	organizationMemberships,
+	purchases,
+} from './schema'
 
 export function createAppCommerceAdapter(
 	database: typeof db,
@@ -92,7 +98,37 @@ export function createAppCommerceAdapter(
 		}),
 	)
 	return sessionWrites(
-		withDefaultCouponInvalidation(withPurchaseCountInvalidation(selectors)),
+		withDefaultCouponInvalidation(
+			withPurchaseOwnerChangeAnnouncement(
+				withPurchaseCountInvalidation(selectors),
+				{
+					purchaseIdsForMerchantCustomer: async (merchantCustomerId) =>
+						(
+							await database
+								.select({ id: purchases.id })
+								.from(purchases)
+								.innerJoin(
+									merchantCharge,
+									eq(purchases.merchantChargeId, merchantCharge.id),
+								)
+								.where(eq(merchantCharge.merchantCustomerId, merchantCustomerId))
+						).map((row) => row.id),
+					announce: async (purchaseId, via) => {
+						// Loaded late: the Inngest client imports this adapter's world.
+						const [{ inngest }, { PURCHASE_OWNER_CHANGED_EVENT }] =
+							await Promise.all([
+								import('@/inngest/inngest.server'),
+								import('@/inngest/events/purchase-owner'),
+							])
+						await inngest.send({
+							name: PURCHASE_OWNER_CHANGED_EVENT,
+							data: { purchaseId, via },
+						})
+					},
+					warn: log.warn,
+				},
+			),
+		),
 		database,
 		bustUser,
 	)

@@ -1,0 +1,245 @@
+import { describe, expect, it } from 'vitest'
+
+import { InMemorySubscriberMarketingRepository } from './dry-run'
+import { DROVR_CONTACT_DIRECTORY_JOURNEY_ID, mapDrovrShadowFact } from './drovr-shadow-emitter'
+import {
+	ensureBuyerContact,
+	purchaseRecordedOwnerSemanticKey,
+	purchaseRecordedSemanticKey,
+	writePurchaseRecordedContactEvents,
+	type PurchaseRecordedSource,
+} from './lifecycle-contact-events'
+import { rehomePurchaseRecordedToOwner } from './purchase-owner-rehome'
+
+const NOW = '2026-12-10T10:00:00.000Z'
+
+const checkout: PurchaseRecordedSource = {
+	purchaseId: 'purchase-synthetic-1',
+	userId: 'user-payer',
+	email: 'payer@example.test',
+	name: 'Payer',
+	productId: 'product-synthetic',
+	status: 'Valid',
+	totalAmount: '199',
+	purchasedAt: '2026-12-08T12:00:00.000Z',
+}
+
+/** The purchase as it is after moving to someone else. */
+const movedTo = (
+	userId: string,
+	email: string,
+	overrides: Partial<PurchaseRecordedSource> = {},
+): PurchaseRecordedSource => ({ ...checkout, userId, email, name: null, ...overrides })
+
+function seedContact(
+	repository: InMemorySubscriberMarketingRepository,
+	args: { email: string; userId?: string },
+) {
+	return repository.createContact({
+		userId: args.userId ?? null,
+		email: args.email,
+		name: null,
+		lifecycle: 'classified',
+		isProvisional: false,
+		createdAt: NOW,
+		updatedAt: NOW,
+	})
+}
+
+/** The state Whistler traced: the fact sits on the checkout contact. */
+async function checkoutRecorded() {
+	const repository = new InMemorySubscriberMarketingRepository()
+	await ensureBuyerContact({ repository, buyer: checkout, now: NOW })
+	const result = await writePurchaseRecordedContactEvents({
+		repository,
+		rows: [checkout],
+		now: NOW,
+	})
+	const payerContactId = result.written[0]!.contactId
+	return { repository, payerContactId }
+}
+
+const factsOn = (
+	repository: InMemorySubscriberMarketingRepository,
+	contactId: string,
+) => repository.findContactEventsByType(contactId, 'purchase.recorded')
+
+describe('re-home purchase.recorded on owner change', () => {
+	it('the checkout-time writer never reaches the new owner (the bug)', async () => {
+		const { repository } = await checkoutRecorded()
+		const owner = seedContact(repository, { email: 'owner@example.test' })
+
+		const result = await writePurchaseRecordedContactEvents({
+			repository,
+			rows: [movedTo('user-owner', 'owner@example.test')],
+			now: NOW,
+		})
+
+		expect(result.counts.written).toBe(0)
+		expect(factsOn(repository, owner.id)).toHaveLength(0)
+	})
+
+	it('writes the fact on the owner contact matched by user id', async () => {
+		const { repository, payerContactId } = await checkoutRecorded()
+		const owner = seedContact(repository, {
+			email: 'unrelated@example.test',
+			userId: 'user-owner',
+		})
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test'),
+			now: NOW,
+		})
+
+		expect(outcome).toMatchObject({ status: 'written', contactIds: [owner.id] })
+		const [fact] = factsOn(repository, owner.id)
+		expect(fact?.semanticIdempotencyKey).toBe(
+			purchaseRecordedOwnerSemanticKey('purchase-synthetic-1', 'user-owner'),
+		)
+		expect(fact?.occurredAt).toBe(checkout.purchasedAt)
+		// The checkout-time record is kept, not retracted.
+		expect(factsOn(repository, payerContactId)).toHaveLength(1)
+	})
+
+	it('writes the fact on the owner contact matched by email when userId is NULL', async () => {
+		const { repository } = await checkoutRecorded()
+		const owner = seedContact(repository, { email: 'owner@example.test' })
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test'),
+			now: NOW,
+		})
+
+		expect(outcome).toMatchObject({ status: 'written', contactIds: [owner.id] })
+		expect(factsOn(repository, owner.id)).toHaveLength(1)
+	})
+
+	it('ensures a contact for an owner who has none', async () => {
+		const { repository } = await checkoutRecorded()
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test'),
+			now: NOW,
+		})
+
+		expect(outcome.status).toBe('written')
+		const created = repository.findContactByUserId('user-owner')
+		expect(created).toBeDefined()
+		expect(factsOn(repository, created!.id)).toHaveLength(1)
+	})
+
+	it('writes nothing the second time', async () => {
+		const { repository } = await checkoutRecorded()
+		const owner = seedContact(repository, { email: 'owner@example.test' })
+		const source = movedTo('user-owner', 'owner@example.test')
+
+		await rehomePurchaseRecordedToOwner({ repository, source, now: NOW })
+		const again = await rehomePurchaseRecordedToOwner({ repository, source, now: NOW })
+
+		expect(again).toMatchObject({ status: 'skipped', reason: 'already-recorded' })
+		expect(factsOn(repository, owner.id)).toHaveLength(1)
+	})
+
+	it('writes nothing when the owner already holds the checkout-time record', async () => {
+		const { repository, payerContactId } = await checkoutRecorded()
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			// "Moved" to a user who resolves to the same contact.
+			source: { ...checkout },
+			now: NOW,
+		})
+
+		expect(outcome).toMatchObject({ status: 'skipped', reason: 'already-recorded' })
+		expect(factsOn(repository, payerContactId)).toHaveLength(1)
+	})
+
+	it('gives a third owner their own record', async () => {
+		const { repository } = await checkoutRecorded()
+		const second = seedContact(repository, { email: 'second@example.test' })
+		const third = seedContact(repository, { email: 'third@example.test' })
+
+		await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-second', 'second@example.test'),
+			now: NOW,
+		})
+		await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-third', 'third@example.test'),
+			now: NOW,
+		})
+
+		expect(factsOn(repository, second.id)).toHaveLength(1)
+		expect(factsOn(repository, third.id)).toHaveLength(1)
+	})
+
+	it('dry run reports the contact and writes and creates nothing', async () => {
+		const { repository } = await checkoutRecorded()
+		const owner = seedContact(repository, { email: 'owner@example.test' })
+		const contactsBefore = repository.contacts.size
+
+		const found = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test'),
+			dryRun: true,
+		})
+		const none = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-nobody', 'nobody@example.test'),
+			dryRun: true,
+		})
+
+		expect(found).toEqual({ status: 'would-write', contactIds: [owner.id] })
+		expect(none).toMatchObject({ status: 'skipped', reason: 'no-contact' })
+		expect(factsOn(repository, owner.id)).toHaveLength(0)
+		expect(repository.contacts.size).toBe(contactsBefore)
+	})
+
+	it('skips a purchase that is gone, ownerless, or no longer valid', async () => {
+		const { repository } = await checkoutRecorded()
+		const skipped = async (source: PurchaseRecordedSource | null) =>
+			(await rehomePurchaseRecordedToOwner({ repository, source, now: NOW })) as {
+				reason?: string
+			}
+
+		expect((await skipped(null)).reason).toBe('purchase-not-found')
+		expect((await skipped(movedTo('', 'x@example.test', { userId: null }))).reason).toBe('no-owner')
+		expect(
+			(await skipped(movedTo('user-owner', 'owner@example.test', { status: 'Refunded' })))
+				.reason,
+		).toBe('status-not-replayable')
+	})
+
+	it('maps to a directory purchase fact for the owner, with no amount', async () => {
+		const { repository } = await checkoutRecorded()
+		const owner = seedContact(repository, { email: 'owner@example.test' })
+		await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test'),
+			now: NOW,
+		})
+
+		const [fact] = factsOn(repository, owner.id)
+		const events = mapDrovrShadowFact({ kind: 'contact-event', event: fact! })
+		const directory = events.find(
+			(e) => e.journeyId === DROVR_CONTACT_DIRECTORY_JOURNEY_ID,
+		)
+
+		expect(directory?.type).toBe('purchase.recorded')
+		expect(directory?.contactId).toBe(owner.id)
+		expect(JSON.stringify(directory?.payload)).not.toMatch(/199|amount/i)
+	})
+
+	it('keeps the key shape the checkout writer uses for its own record', () => {
+		expect(purchaseRecordedSemanticKey('P1')).toBe(
+			'ai-hero:purchase.recorded:purchase:p1',
+		)
+		expect(purchaseRecordedOwnerSemanticKey('P1', 'U2')).toBe(
+			'ai-hero:purchase.recorded:purchase:p1:owner:u2',
+		)
+	})
+})

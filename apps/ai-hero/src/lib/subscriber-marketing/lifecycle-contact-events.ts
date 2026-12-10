@@ -161,6 +161,20 @@ export function purchaseRecordedBuyerSemanticKey(purchaseId: string) {
 	return `${purchaseRecordedSemanticKey(purchaseId)}:buyer`
 }
 
+/**
+ * The record of a purchase on its current owner's contact after the purchase
+ * changed hands. One per (purchase, owner), so a second run for the same owner
+ * writes nothing and a later move to a third owner gets its own record. The
+ * checkout-time record is never retracted: ContactEvents are append-only, and
+ * the person who paid did buy.
+ */
+export function purchaseRecordedOwnerSemanticKey(
+	purchaseId: string,
+	ownerUserId: string,
+) {
+	return `${purchaseRecordedSemanticKey(purchaseId)}:owner:${ownerUserId}`.toLowerCase()
+}
+
 export function entitlementRecordedSemanticKey(
 	change: EntitlementRecordedSource['change'],
 	entitlementId: string,
@@ -201,9 +215,15 @@ export function buildPurchaseRecordedEvent(
 		/** Set only on the offer contact's record, never on the buyer copy. */
 		evergreenOffer?: PurchaseRecordedEvergreenOfferPayload
 		buyerCopy?: boolean
+		/** The record for the owner a purchase moved to; wins over buyerCopy. */
+		ownerUserId?: string
 	} = {},
 ): NormalizedContactEvent {
-	const suffix = options.buyerCopy ? ':buyer' : ''
+	const suffix = options.ownerUserId
+		? `:owner:${options.ownerUserId}`
+		: options.buyerCopy
+			? ':buyer'
+			: ''
 	const domainPayload = {
 		...(source.deadlineTimeZone
 			? { deadlineTimeZone: source.deadlineTimeZone }
@@ -216,9 +236,11 @@ export function buildPurchaseRecordedEvent(
 		providerReference: `ai-hero:purchase:${source.purchaseId}`,
 		eventType: 'purchase.recorded',
 		occurredAt: source.purchasedAt,
-		semanticIdempotencyKey: options.buyerCopy
-			? purchaseRecordedBuyerSemanticKey(source.purchaseId)
-			: purchaseRecordedSemanticKey(source.purchaseId),
+		semanticIdempotencyKey: options.ownerUserId
+			? purchaseRecordedOwnerSemanticKey(source.purchaseId, options.ownerUserId)
+			: options.buyerCopy
+				? purchaseRecordedBuyerSemanticKey(source.purchaseId)
+				: purchaseRecordedSemanticKey(source.purchaseId),
 		privacyLevel: 'internal',
 		identityEvidence: evidence,
 		payloadSummary: {
@@ -685,6 +707,72 @@ async function previewPurchaseRecordedDecisions(
 	return decisions
 }
 
+/**
+ * A purchase that changed owner is recorded on the new owner's contact. The
+ * contact may already hold the purchase (the owner is the checkout contact, or
+ * an earlier record of either kind landed there), in which case nothing is
+ * written. The owner is `row.userId`, the purchase's current owner.
+ */
+async function previewPurchaseOwnerRehomeDecisions(
+	repository: ContactEventPreviewRepository,
+	row: PurchaseRecordedSource,
+): Promise<LifecycleContactEventDecision[]> {
+	const ownerUserId = row.userId
+	if (!ownerUserId) {
+		return [
+			{
+				status: 'skipped',
+				source: 'purchase-recorded',
+				sourceId: `${row.purchaseId}:owner`,
+				reason: 'no-identity-evidence',
+				detail: `Purchase ${row.purchaseId} has no owner to record it on.`,
+			},
+		]
+	}
+	const resolved = await resolveLifecycleIdentity(repository, {
+		userId: ownerUserId,
+		email: row.email,
+		name: row.name,
+	})
+	if (resolved.status === 'resolved') {
+		for (const key of [
+			purchaseRecordedSemanticKey(row.purchaseId),
+			purchaseRecordedBuyerSemanticKey(row.purchaseId),
+		]) {
+			const prior = await repository.findContactEventBySemanticKey(key)
+			if (prior && prior.contactId === resolved.contact.id) {
+				return [
+					{
+						status: 'skipped',
+						source: 'purchase-recorded',
+						sourceId: `${row.purchaseId}:owner`,
+						reason: 'duplicate-semantic-key',
+						detail: `The owner's contact already holds the record for ${row.purchaseId}.`,
+					},
+				]
+			}
+		}
+	}
+	return [
+		await decideLifecycleContactEvent({
+			repository,
+			source: 'purchase-recorded',
+			sourceId: `${row.purchaseId}:owner`,
+			resolved,
+			build: async (evidence, contactId) => {
+				const deadlineTimeZone =
+					row.deadlineTimeZone ??
+					(await findContactDeadlineTimeZone(repository, contactId))
+				return buildPurchaseRecordedEvent(
+					deadlineTimeZone ? { ...row, deadlineTimeZone } : row,
+					evidence,
+					{ ownerUserId },
+				)
+			},
+		}),
+	]
+}
+
 async function previewContactUnsubscribedDecision(
 	repository: ContactEventPreviewRepository,
 	row: ContactUnsubscribedSource,
@@ -877,6 +965,39 @@ export async function writePurchaseRecordedContactEvents(args: {
 		await redispatchDuplicatePurchases(args.repository, decisions)
 	}
 	return summarize('write', decisions, written, createdProviderIdentities)
+}
+
+/**
+ * Record purchases that changed owner on each current owner's existing
+ * contact (see purchaseRecordedOwnerSemanticKey). Ensure the contact first
+ * with ensureBuyerContact; this writer never creates one.
+ */
+export async function writePurchaseOwnerRehomeContactEvents(args: {
+	repository: ContactEventWriteRepository
+	rows: PurchaseRecordedSource[]
+	now?: string
+}): Promise<LifecycleContactEventSummary> {
+	const now = args.now ?? new Date().toISOString()
+	const decisions = await previewPurchaseOwnerRehomeContactEvents(args)
+	const { written, createdProviderIdentities } = await writeLifecycleDecisions({
+		repository: args.repository,
+		decisions,
+		now,
+	})
+	return summarize('write', decisions, written, createdProviderIdentities)
+}
+
+export async function previewPurchaseOwnerRehomeContactEvents(args: {
+	repository: ContactEventPreviewRepository
+	rows: PurchaseRecordedSource[]
+}): Promise<LifecycleContactEventDecision[]> {
+	const decisions: LifecycleContactEventDecision[] = []
+	for (const row of args.rows) {
+		decisions.push(
+			...(await previewPurchaseOwnerRehomeDecisions(args.repository, row)),
+		)
+	}
+	return decisions
 }
 
 /**

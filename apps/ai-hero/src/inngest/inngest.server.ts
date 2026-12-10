@@ -184,6 +184,10 @@ import {
 } from '@coursebuilder/core/events/commerce'
 import { createInngestMiddleware } from '@coursebuilder/server/create-inngest-middleware'
 import type {
+	PURCHASE_OWNER_CHANGED_EVENT,
+	PurchaseOwnerChanged,
+} from '@/inngest/events/purchase-owner'
+import type {
 	PURCHASE_TRANSFERRED_API_EVENT,
 	PURCHASE_TRANSFERRED_EVENT,
 	PurchaseTransferred,
@@ -304,6 +308,7 @@ export type Events = {
 	[VIDEO_DETACHED_EVENT]: VideoDetached
 	[PURCHASE_TRANSFERRED_EVENT]: PurchaseTransferred
 	[PURCHASE_TRANSFERRED_API_EVENT]: PurchaseTransferredApi
+	[PURCHASE_OWNER_CHANGED_EVENT]: PurchaseOwnerChanged
 	[ENSURE_PERSONAL_ORGANIZATION_EVENT]: EnsurePersonalOrganization
 	[USER_ADDED_TO_COHORT_EVENT]: UserAddedToCohort
 	[USER_ADDED_TO_WORKSHOP_EVENT]: UserAddedToWorkshop
