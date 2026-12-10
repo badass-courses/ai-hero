@@ -100,6 +100,8 @@ const COHORT_LIVE_QUERY_KEYS = [
 	'coupon',
 	'claim',
 ] as const
+const INTERNAL_COHORT_LIVE_HEADER = 'x-cohort-live-internal'
+const INTERNAL_COHORT_LIVE_TOKEN = crypto.randomUUID()
 
 export function cohortPageSlug(pathname: string): string | null {
 	const match = COHORT_PAGE_PATH.exec(pathname)
@@ -171,12 +173,13 @@ function rewriteToLiveCohort(
 	slug: string,
 	organizationId?: string,
 ): NextResponse {
-	const rewriteUrl = buildRewriteUrl(req, `/_cohort-live/${slug}`)
-	if (!organizationId) {
-		return NextResponse.rewrite(rewriteUrl)
-	}
+	const rewriteUrl = req.nextUrl.clone()
+	rewriteUrl.pathname = `/_cohort-live/${slug}`
 	const requestHeaders = new Headers(req.headers)
-	requestHeaders.set('x-organization-id', organizationId)
+	requestHeaders.set(INTERNAL_COHORT_LIVE_HEADER, INTERNAL_COHORT_LIVE_TOKEN)
+	if (organizationId) {
+		requestHeaders.set('x-organization-id', organizationId)
+	}
 	return NextResponse.rewrite(rewriteUrl, {
 		request: { headers: requestHeaders },
 	})
@@ -192,15 +195,38 @@ function respondWithoutSession(req: NextRequest): NextResponse | undefined {
 	const pathname = req.nextUrl.pathname
 
 	// `/_cohort-live/<slug>` is an internal rewrite target for dynamic cohort
-	// views. Any request arriving at proxy with that pathname is external,
-	// because Next executes rewrites after proxy. Permanently redirect it to
-	// the canonical `/cohorts/<slug>` URL so it can never be indexed or used
-	// directly as a duplicate route.
+	// views. External requests arriving at proxy with that pathname are
+	// permanently redirected to the canonical `/cohorts/<slug>` URL so it can
+	// never be indexed or used directly as a duplicate route.
+	//
+	// Under `next start --hostname 127.0.0.1`, Next's NextURL normalizes
+	// `127.0.0.1` to `localhost` while `initUrl` keeps `127.0.0.1`, causing
+	// Next's router-server to treat even a same-server rewrite as external and
+	// proxy it back through loopback into proxy a second time. Allow only a
+	// loopback pass carrying this process's unguessable internal token, strip
+	// the header, and preserve comp privacy headers.
 	const directCohortLiveMatch = pathname.match(/^\/_cohort-live(?:\/(.+?))?\/?$/)
 	if (directCohortLiveMatch) {
-		const targetPath = directCohortLiveMatch[1]
-			? `/cohorts/${directCohortLiveMatch[1]}`
-			: '/cohorts'
+		const slug = directCohortLiveMatch[1]
+		if (
+			slug &&
+			!slug.includes('/') &&
+			req.headers.get(INTERNAL_COHORT_LIVE_HEADER) ===
+				INTERNAL_COHORT_LIVE_TOKEN
+		) {
+			const requestHeaders = new Headers(req.headers)
+			requestHeaders.delete(INTERNAL_COHORT_LIVE_HEADER)
+			const response = NextResponse.next({
+				request: { headers: requestHeaders },
+			})
+			const comp = parseCompCookie(req.cookies.get(COMP_COOKIE)?.value)
+			if (comp?.path.toLowerCase() === `/cohorts/${slug.toLowerCase()}`) {
+				response.headers.set('Cache-Control', 'private, no-store')
+				response.headers.set('Referrer-Policy', 'no-referrer')
+			}
+			return response
+		}
+		const targetPath = slug ? `/cohorts/${slug}` : '/cohorts'
 		return NextResponse.redirect(buildRewriteUrl(req, targetPath), 308)
 	}
 

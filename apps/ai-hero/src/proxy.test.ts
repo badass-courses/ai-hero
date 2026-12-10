@@ -728,6 +728,89 @@ describe('cohort static ISR vs live rewrite', () => {
 		expect(authSpy).not.toHaveBeenCalled()
 	})
 
+	it('keeps the internal rewrite origin equal to req.nextUrl.origin when Host and x-forwarded-proto differ', async () => {
+		const req = new NextRequest(
+			`http://localhost:3310${C5}?code=ordinary-free`,
+			{
+				headers: {
+					host: '127.0.0.1:3310',
+					'x-forwarded-proto': 'https',
+				},
+			},
+		)
+		const res = await runProxy(req)
+		expect(res.headers.get('x-middleware-rewrite')).toBe(
+			`${req.nextUrl.origin}/_cohort-live/software-factories-for-real-engineers-xdy1m?code=ordinary-free`,
+		)
+	})
+
+	it('still 308 redirects direct /_cohort-live/[slug] requests carrying a forged internal header', async () => {
+		const res = await runProxy(
+			new NextRequest(
+				'http://127.0.0.1:3310/_cohort-live/software-factories-for-real-engineers-xdy1m?code=ordinary-free',
+				{
+					headers: {
+						host: '127.0.0.1:3310',
+						'x-cohort-live-internal': 'forged-token',
+					},
+				},
+			),
+		)
+		expect(res.status).toBe(308)
+		expect(res.headers.get('location')).toBe(
+			'http://127.0.0.1:3310/cohorts/software-factories-for-real-engineers-xdy1m?code=ordinary-free',
+		)
+	})
+
+	it('lets Next loopback proxy re-entry pass through with the per-process internal token and strips it', async () => {
+		const pass1 = await runProxy(
+			new NextRequest(`http://127.0.0.1:3310${C5}?code=ordinary-free`, {
+				headers: { host: '127.0.0.1:3310' },
+			}),
+		)
+		const token = pass1.headers.get(
+			'x-middleware-request-x-cohort-live-internal',
+		)
+		expect(token).toBeTruthy()
+
+		const pass2 = await runProxy(
+			new NextRequest(
+				'http://localhost:3310/_cohort-live/software-factories-for-real-engineers-xdy1m?code=ordinary-free',
+				{
+					headers: {
+						host: 'localhost:3310',
+						'x-cohort-live-internal': token!,
+					},
+				},
+			),
+		)
+		expect(pass2.status).toBe(200)
+		expect(pass2.headers.get('x-middleware-next')).toBe('1')
+		expect(pass2.headers.get('location')).toBeNull()
+		expect(
+			pass2.headers.get('x-middleware-request-x-cohort-live-internal'),
+		).toBeNull()
+		expect(pass2.headers.get('referrer-policy')).toBeNull()
+
+		const code = `c5comp_${'a'.repeat(40)}`
+		const pass2Comp = await runProxy(
+			new NextRequest(
+				'http://localhost:3310/_cohort-live/software-factories-for-real-engineers-xdy1m',
+				{
+					headers: {
+						host: 'localhost:3310',
+						cookie: `aih-c5-comp=${C5}~${code}`,
+						'x-cohort-live-internal': token!,
+					},
+				},
+			),
+		)
+		expect(pass2Comp.status).toBe(200)
+		expect(pass2Comp.headers.get('x-middleware-next')).toBe('1')
+		expect(pass2Comp.headers.get('cache-control')).toBe('private, no-store')
+		expect(pass2Comp.headers.get('referrer-policy')).toBe('no-referrer')
+	})
+
 	it('serves static ISR for signed-out visitors when x-vercel-ip-country is US or missing', async () => {
 		const prevDefault = process.env.DEFAULT_COUNTRY
 		delete process.env.DEFAULT_COUNTRY
