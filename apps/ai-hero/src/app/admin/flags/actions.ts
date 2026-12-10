@@ -1,7 +1,8 @@
 'use server'
 
-import { revalidatePath } from 'next/cache'
+import { revalidatePath, revalidateTag } from 'next/cache'
 import { FLAGS } from '@/flags'
+import { C5_PRICING_ENABLED } from '@/flags/flag-definitions'
 import { getFlagKey } from '@/flags/flags-adapter'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
@@ -71,6 +72,9 @@ export async function toggleFlag(key: string, value: boolean) {
 		await redis.set(redisKey, value.toString())
 
 		revalidatePath('/admin/flags')
+		if (key === C5_PRICING_ENABLED) {
+			revalidateTag('pricing', 'max')
+		}
 
 		await log.info('admin.flag.updated', {
 			flagKey: key,

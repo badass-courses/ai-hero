@@ -18,6 +18,7 @@ import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { getCachedDefaultCoupon } from '@/lib/default-coupon'
+import { withTrustedPricingCountry } from '@/lib/c5-pricing/trusted-country'
 import { COMP_COOKIE, parseCompCookie } from '@/lib/coupon-batches/browser-claim'
 import { PRODUCT as COMP_PRODUCT } from '@/lib/coupon-batches/namespace'
 import { getPurchaseCount } from '@/lib/purchase-count'
@@ -209,6 +210,205 @@ function getWorkshopResourcesFromCohort(cohort: Cohort): Workshop[] {
 		.filter((resource): resource is Workshop => resource?.type === 'workshop')
 }
 
+export function parseCohortProduct(cohort: Cohort): Product | null {
+	const rawProduct = first(cohort.resourceProducts)?.product
+	const productToValidate =
+		rawProduct && rawProduct.price
+			? {
+					...rawProduct,
+					price: {
+						...rawProduct.price,
+						createdAt:
+							typeof rawProduct.price.createdAt === 'string'
+								? new Date(rawProduct.price.createdAt)
+								: rawProduct.price.createdAt,
+						updatedAt:
+							typeof rawProduct.price.updatedAt === 'string'
+								? new Date(rawProduct.price.updatedAt)
+								: rawProduct.price.updatedAt,
+					},
+				}
+			: rawProduct
+
+	const productParsed = productSchema.safeParse(productToValidate)
+	return productParsed.success ? productParsed.data : null
+}
+
+export type PublicCohortPageData = {
+	cohort: Cohort
+	product: Product | null
+	pricingDataLoader: ReturnType<typeof getPricingData>
+	commerceProps: Awaited<ReturnType<typeof propsForCommerce>>
+	purchaseCount: number
+	quantityAvailable: number
+	totalQuantity: number
+	defaultCoupon: CohortPageData['defaultCoupon']
+	saleData: CohortPageData['saleData']
+	workshops: Workshop[]
+}
+
+export const PUBLIC_COHORT_PRICING_REVALIDATE_SECONDS = 300
+
+const getCachedPublicCohortPricing = unstable_cache(
+	async (productId: string) => {
+		const countryCode = process.env.DEFAULT_COUNTRY || 'US'
+		const product = await courseBuilderAdapter.getProduct(productId)
+		if (!product) return null
+
+		const couponResult = await courseBuilderAdapter.getDefaultCoupon([
+			product.id,
+		])
+		const defaultCoupon = couponResult?.defaultCoupon ?? null
+		const merchantCouponId = defaultCoupon?.merchantCouponId ?? undefined
+		const usedCouponId = merchantCouponId ? defaultCoupon?.id : undefined
+
+		const [pricingData, commerceProps, saleData] = await Promise.all([
+			withTrustedPricingCountry(countryCode, () =>
+				getPricingData({
+					productId: product.id,
+					merchantCouponId,
+					usedCouponId,
+				}),
+			),
+			propsForCommerce(
+				{
+					query: {},
+					userId: undefined,
+					products: [product],
+					countryCode,
+				},
+				courseBuilderAdapter,
+			),
+			defaultCoupon ? getSaleBannerData(defaultCoupon) : Promise.resolve(null),
+		])
+
+		return {
+			pricingData,
+			commerceProps,
+			defaultCoupon,
+			saleData,
+			productQuantityAvailable: product.quantityAvailable ?? -1,
+		}
+	},
+	['public-cohort-pricing-v1'],
+	{
+		revalidate: PUBLIC_COHORT_PRICING_REVALIDATE_SECONDS,
+		tags: ['products', 'pricing', 'default-coupon'],
+	},
+)
+
+/**
+ * Anonymous, request-free data loader for the static ISR `/cohorts/[slug]` shell.
+ * Reads no cookies, headers, session, or searchParams so Vercel can serve signed-out
+ * visitors directly from the CDN/ISR cache.
+ */
+export async function loadPublicCohortPageData(
+	cohortSlug: string,
+): Promise<PublicCohortPageData | null> {
+	const cohort = await getCachedCohort(cohortSlug)
+	if (!cohort) return null
+
+	const workshops = getWorkshopResourcesFromCohort(cohort)
+	const product = parseCohortProduct(cohort)
+	const countryCode = process.env.DEFAULT_COUNTRY || 'US'
+
+	if (!product) {
+		const commerceProps = await propsForCommerce(
+			{
+				query: {},
+				userId: undefined,
+				products: [],
+				countryCode,
+			},
+			courseBuilderAdapter,
+		)
+		commerceProps.products = []
+
+		return {
+			cohort,
+			product: null,
+			pricingDataLoader: Promise.resolve<PricingData>({
+				formattedPrice: null,
+				purchaseToUpgrade: null,
+				quantityAvailable: -1,
+			}),
+			commerceProps,
+			purchaseCount: 0,
+			quantityAvailable: -1,
+			totalQuantity: 0,
+			defaultCoupon: null,
+			saleData: null,
+			workshops,
+		}
+	}
+
+	const cachedPricing = await getCachedPublicCohortPricing(product.id)
+
+	let defaultCoupon: CohortPageData['defaultCoupon'] =
+		cachedPricing?.defaultCoupon
+			? {
+					...cachedPricing.defaultCoupon,
+					createdAt: cachedPricing.defaultCoupon.createdAt
+						? new Date(cachedPricing.defaultCoupon.createdAt)
+						: null,
+					expires: cachedPricing.defaultCoupon.expires
+						? new Date(cachedPricing.defaultCoupon.expires)
+						: null,
+				}
+			: null
+	let saleData: CohortPageData['saleData'] = cachedPricing?.saleData ?? null
+	let pricingData: PricingData = cachedPricing?.pricingData ?? {
+		formattedPrice: null,
+		purchaseToUpgrade: null,
+		quantityAvailable: -1,
+	}
+
+	// Never serve an expired default coupon from a cached ISR entry.
+	if (defaultCoupon?.expires && defaultCoupon.expires <= new Date()) {
+		defaultCoupon = null
+		saleData = null
+		pricingData = await withTrustedPricingCountry(countryCode, () =>
+			getPricingData({ productId: product.id }),
+		)
+	}
+
+	const commerceProps: Awaited<ReturnType<typeof propsForCommerce>> = {
+		...(cachedPricing?.commerceProps ??
+			(await propsForCommerce(
+				{
+					query: {},
+					userId: undefined,
+					products: [product],
+					countryCode,
+				},
+				courseBuilderAdapter,
+			))),
+		products: [product],
+	}
+
+	const productQuantity =
+		cachedPricing?.productQuantityAvailable ?? product.quantityAvailable ?? -1
+	const totalQuantity = productQuantity >= 0 ? productQuantity : 0
+	const quantityAvailable = pricingData.quantityAvailable
+	const purchaseCount =
+		productQuantity >= 0 && quantityAvailable >= 0
+			? Math.max(0, productQuantity - quantityAvailable)
+			: 0
+
+	return {
+		cohort,
+		product,
+		pricingDataLoader: Promise.resolve(pricingData),
+		commerceProps,
+		purchaseCount,
+		quantityAvailable,
+		totalQuantity,
+		defaultCoupon,
+		saleData,
+		workshops,
+	}
+}
+
 export async function loadCohortPageData(
 	cohortSlug: string,
 	searchParams: Record<string, string | string[] | undefined>,
@@ -277,26 +477,7 @@ export async function loadCohortPageData(
 		user?.id,
 	)
 
-	const rawProduct = first(cohort.resourceProducts)?.product
-	const productToValidate =
-		rawProduct && rawProduct.price
-			? {
-					...rawProduct,
-					price: {
-						...rawProduct.price,
-						createdAt:
-							typeof rawProduct.price.createdAt === 'string'
-								? new Date(rawProduct.price.createdAt)
-								: rawProduct.price.createdAt,
-						updatedAt:
-							typeof rawProduct.price.updatedAt === 'string'
-								? new Date(rawProduct.price.updatedAt)
-								: rawProduct.price.updatedAt,
-					},
-				}
-			: rawProduct
-
-	const productParsed = productSchema.safeParse(productToValidate)
+	const parsedProduct = parseCohortProduct(cohort)
 
 	let product: Product | null = null
 	let pricingDataLoader: ReturnType<typeof getPricingData> =
@@ -315,8 +496,8 @@ export async function loadCohortPageData(
 	let defaultCoupon: CohortPageData['defaultCoupon'] = null
 	let saleData: CohortPageData['saleData'] = null
 
-	if (productParsed.success) {
-		product = productParsed.data
+	if (parsedProduct) {
+		product = parsedProduct
 
 		const countryCode =
 			headerList.get('x-vercel-ip-country') ||
