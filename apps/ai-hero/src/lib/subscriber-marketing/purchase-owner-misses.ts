@@ -36,6 +36,9 @@ export async function findPurchasesMissingOwnerFact(
 	const oldest = new Date(now.getTime() - REHOME_RECONCILE_WINDOW_DAYS * 86_400_000)
 	// semanticIdempotencyKey is stored lowercased (purchaseRecordedSemanticKey).
 	const base = sql`CONCAT(${purchaseRecordedSemanticKey('')}, LOWER(${purchases.id}))`
+	// The prefix goes into LIKE: escape its wildcards so an id with % or _ can
+	// only match itself.
+	const likeBase = sql`REPLACE(REPLACE(REPLACE(${base}, '!', '!!'), '%', '!%'), '_', '!_')`
 	const rows = await db
 		.select({ id: purchases.id })
 		.from(purchases)
@@ -57,21 +60,24 @@ export async function findPurchasesMissingOwnerFact(
 						AND ${contactEvent.eventType} = 'purchase.recorded'
 					WHERE ${contact.userId} = ${purchases.userId}
 					AND (${contactEvent.semanticIdempotencyKey} = ${base}
-						OR ${contactEvent.semanticIdempotencyKey} LIKE CONCAT(${base}, ':%'))
+						OR ${contactEvent.semanticIdempotencyKey} LIKE CONCAT(${likeBase}, ':%') ESCAPE '!')
 				)`,
-				// Email fallback for a contact with no user id. Raw equality first so
-				// Contact_email_idx drives it, then the normalised compare. Not
-				// emailKey: this query does not assume its normalisation.
-				sql`NOT EXISTS (
-					SELECT 1 FROM ${contact}
-					INNER JOIN ${contactEvent}
-						ON ${contactEvent.contactId} = ${contact.id}
-						AND ${contactEvent.eventType} = 'purchase.recorded'
-					WHERE ${contact.userId} IS NULL
-					AND ${contact.email} = ${users.email}
-					AND LOWER(TRIM(${contact.email})) = LOWER(TRIM(${users.email}))
-					AND (${contactEvent.semanticIdempotencyKey} = ${base}
-						OR ${contactEvent.semanticIdempotencyKey} LIKE CONCAT(${base}, ':%'))
+				// The writer resolves the owner's userId contact first and falls back
+				// to email only without one. Mirror it: a fact on an email-only
+				// contact covers the purchase only when no userId contact exists.
+				sql`(
+					NOT EXISTS (
+						SELECT 1 FROM ${contact}
+						INNER JOIN ${contactEvent}
+							ON ${contactEvent.contactId} = ${contact.id}
+							AND ${contactEvent.eventType} = 'purchase.recorded'
+						WHERE ${contact.userId} IS NULL
+						AND ${contact.email} = ${users.email}
+						AND LOWER(TRIM(${contact.email})) = LOWER(TRIM(${users.email}))
+						AND (${contactEvent.semanticIdempotencyKey} = ${base}
+							OR ${contactEvent.semanticIdempotencyKey} LIKE CONCAT(${likeBase}, ':%') ESCAPE '!')
+					)
+					OR EXISTS (SELECT 1 FROM ${contact} WHERE ${contact.userId} = ${purchases.userId})
 				)`,
 			),
 		)

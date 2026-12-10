@@ -130,4 +130,75 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 
 		expect(found).toContain(shortId)
 	})
+
+	/** A bare purchase.recorded row with the given key on a contact. */
+	async function recordOn(contactId: string, key: string, tag: string) {
+		await db.insert(schema.providerIdentity).values({
+			id: `identity-${tag}`,
+			contactId,
+			provider: 'ai-hero',
+			externalId: `ext-${tag}`,
+			evidence: {},
+		})
+		const fact = buildPurchaseRecordedEvent(
+			{
+				purchaseId: 'x',
+				status: 'Valid',
+				productId: 'fixture-product',
+				totalAmount: '10',
+				purchasedAt: daysAgo(2).toISOString(),
+			},
+			{ source: 'ai-hero', strength: 'strong' },
+		)
+		await db.insert(schema.contactEvent).values({
+			...fact,
+			id: `event-${tag}`,
+			contactId,
+			providerIdentityId: `identity-${tag}`,
+			semanticIdempotencyKey: key,
+			occurredAt: daysAgo(2),
+			createdAt: daysAgo(2),
+		} as never)
+	}
+
+	it('is still a miss when only a separate email-only contact holds the fact', async () => {
+		// The owner has a userId contact (no fact) AND a NULL-userId contact with
+		// their email that holds the fact. The writer resolves the userId contact.
+		const id = await seed('conflict', { createdAt: daysAgo(2), match: 'userId' })
+		await db.insert(schema.contact).values({
+			id: 'email-only-conflict',
+			userId: null,
+			email: 'conflict@example.test',
+		})
+		await recordOn('email-only-conflict', `ai-hero:purchase.recorded:purchase:${id}`, 'conflict')
+
+		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+
+		expect(found).toContain(id)
+	})
+
+	it('a longer id on the SAME contact is not a record of the shorter id', async () => {
+		const shortId = await seed('same', { createdAt: daysAgo(2), match: 'userId' })
+		await recordOn('owner-same', `ai-hero:purchase.recorded:purchase:${shortId}2`, 'same-long')
+
+		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+
+		expect(found).toContain(shortId)
+	})
+
+	it('treats % and _ in an id as plain characters', async () => {
+		const userId = 'user-wild'
+		await db.insert(schema.users).values({ id: userId, email: 'wild@example.test' })
+		await db.insert(schema.contact).values({ id: 'owner-wild', userId, email: 'wild@example.test' })
+		await db.insert(schema.purchases).values({
+			id: 'wild_1', productId: 'fixture-product', userId, status: 'Valid',
+			totalAmount: '10', createdAt: daysAgo(2),
+		})
+		// 'wildX1' would match the unescaped pattern 'wild_1:%' via the wildcard.
+		await recordOn('owner-wild', 'ai-hero:purchase.recorded:purchase:wildx1:owner:user-wild', 'wild')
+
+		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+
+		expect(found).toContain('wild_1')
+	})
 })

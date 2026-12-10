@@ -100,6 +100,7 @@ async function main() {
 			else counts.skippedOther++
 		} catch {
 			counts.errors++
+			process.exitCode = 1
 		}
 	}
 }
