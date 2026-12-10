@@ -39,6 +39,7 @@ describe('content-derived sitemap timestamps', () => {
 	beforeEach(() => {
 		mocks.sandcastle.mockResolvedValue({
 			lead: 'A library.',
+			offMenu: [],
 			pages: [
 				{
 					title: 'Quick start',
@@ -97,6 +98,25 @@ describe('content-derived sitemap timestamps', () => {
 			entries.find((entry) => entry.url.endsWith('/skills/subscribe'))
 				?.lastModified,
 		).toBeUndefined()
+	})
+	it('leaves alias URLs out so /skills and each changelog entry are listed once', async () => {
+		mocks.execute.mockReset()
+		mocks.execute
+			.mockResolvedValueOnce({ rows: [] })
+			.mockResolvedValueOnce({
+				rows: [
+					published,
+					{ ...published, type: 'list', slug: 'skills-catalog' },
+					{ ...published, slug: 'skills-changelog-v13-example' },
+				],
+			})
+			.mockResolvedValueOnce({ rows: [] })
+		const urls = (await sitemap()).map((entry) => entry.url)
+		expect(urls).toContain('https://www.aihero.dev/public-post')
+		expect(urls).not.toContain('https://www.aihero.dev/skills-catalog')
+		expect(urls).not.toContain(
+			'https://www.aihero.dev/skills-changelog-v13-example',
+		)
 	})
 	it('excludes draft workshops and lessons and uses lesson updates', async () => {
 		const workshop = {

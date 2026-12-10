@@ -25,6 +25,7 @@ import { skillIconUrl } from '@/lib/skill-icon'
 import { getAllPosts } from '@/lib/posts-query'
 import { getRoutePost } from './get-route-post'
 import { resolvePostCta } from '@/lib/post-cta'
+import { canonicalPathForSlug } from '@/lib/canonical-path'
 import { PostStructuredData } from '@/lib/structured-data'
 import { getLatestCohort, getUpcomingCohort } from '@/lib/upcoming-cohort-query'
 import { log } from '@/server/logger'
@@ -936,7 +937,7 @@ export async function generateMetadata(
 		title: resource.fields.title,
 		description: metaDescription(resource.fields.description),
 		alternates: {
-			canonical: `/${resource.fields.slug}`,
+			canonical: canonicalPathForSlug(resource.fields.slug),
 		},
 		openGraph: {
 			images: [

@@ -1,6 +1,7 @@
 import { db } from '@/db'
 import { contentResource, contentResourceResource } from '@/db/schema'
 import { getAiCodingDictionary } from '@/lib/ai-coding-dictionary'
+import { isAliasSlug } from '@/lib/canonical-path'
 import {
 	getSandcastleDocs,
 	SANDCASTLE_DOCS_CACHE_TAG,
@@ -224,6 +225,8 @@ async function buildIndex(mode: IndexMode): Promise<SitemapEntry[]> {
 
 	otherContentItems.rows.forEach((item: any) => {
 		if (item.state !== 'published' || item.visibility !== 'public') return
+		// Alias URLs (same content as /skills or /skills/<changelog>) are not listed.
+		if (item.slug && isAliasSlug(String(item.slug))) return
 		let url: string
 		let priority: number
 		let changeFrequency:
