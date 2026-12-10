@@ -368,6 +368,22 @@ export async function postDrovrSignup(
 	},
 ): Promise<DrovrSignupStatus> {
 	requireLiveEffect('email')
+	// Confirmation can birth the directory and its sending journey inside
+	// drovr, without a preceding AI Hero contact.created post.
+	if (!config.fetch) {
+		try {
+			const { replayLiveContactOwnership } = await import(
+				'./contact-ownership-replay-live'
+			)
+			await replayLiveContactOwnership(
+				request.contactId,
+				{ ingestUrl: `${config.baseUrl}/events`, apiKey: config.apiKey },
+				Date.now(),
+			)
+		} catch {
+			throw new DrovrSignupRetryableError('contact ownership replay failed before signup')
+		}
+	}
 	// One deadline covers the whole exchange, body included: a 200 whose
 	// body stalls must not hold a delivery slot forever.
 	const controller = new AbortController()

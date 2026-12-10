@@ -1,4 +1,5 @@
 import { log } from '@/server/logger'
+import type { BeforeDrovrBirths } from './contact-ownership-replay'
 
 import { clampBirths, logClampedBirths } from './drovr-birth-clamp'
 import { parseRetryAfterMs } from './drovr-retry-after'
@@ -6,6 +7,7 @@ import { parseRetryAfterMs } from './drovr-retry-after'
 import { drovrDeferralReasonOf } from './drovr-refusal-outcome'
 import {
 	boundedProblemBody,
+	canAdmitDrovrContact,
 	deliverDrovrShadowEvent,
 	type DrovrDeliveryConfig,
 	type DrovrDeliveryOutcome,
@@ -224,6 +226,7 @@ function coversEveryEvent(body: BatchBody, count: number): boolean {
  */
 export async function deliverBatchOrThrow(args: {
 	events: readonly DrovrShadowEvent[]
+	beforeBirths?: BeforeDrovrBirths
 	config: DrovrDeliveryConfig
 	fetcher?: typeof fetch
 	warn?: typeof log.warn
@@ -251,6 +254,16 @@ export async function deliverBatchOrThrow(args: {
 	const clamped = clampBirths(args.events, args.clampAt)
 	await logClampedBirths(clamped, 'batch', args.info)
 	const keys = args.events.map((event) => event.idempotencyKey)
+	if (args.events.some(canAdmitDrovrContact)) {
+		try {
+			const beforeBirths = args.beforeBirths ?? (!args.fetcher
+				? (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths
+				: undefined)
+			await beforeBirths?.(args)
+		} catch {
+			throw new DrovrBatchDeliveryFailedError(keys, 'contact ownership replay failed before birth')
+		}
+	}
 	const controller = new AbortController()
 	const timeout = setTimeout(() => controller.abort(), args.timeoutMs ?? 30_000)
 	try {

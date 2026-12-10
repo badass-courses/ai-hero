@@ -1,4 +1,5 @@
 import { admitValuePathBirths } from './drovr-value-path-birth-admission'
+import type { BeforeDrovrBirths } from './contact-ownership-replay'
 import { env } from '@/env.mjs'
 import { withoutSyntheticContacts } from '@/lib/synthetic-principal'
 import { log } from '@/server/logger'
@@ -124,7 +125,7 @@ export type DrovrShadowEvent = {
 		| { list: string }
 		| { scope: 'course' | 'all' }
 		| { formId: string; kitFormId: number }
-		| { productId: string }
+		| { productId: string; at?: string }
 		| { productId: string; couponId: string; sameOffer: true }
 		| EntitlementGrantedPayload
 		| EntitlementRevokedPayload
@@ -340,6 +341,11 @@ export async function emitDrovrShadowEvents(
 	await logClampedBirths(clamped, 'single', info)
 
 	try {
+		const apiKey = drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID, config)
+		if (!options.fetch && apiKey && clamped.events.some(canAdmitDrovrContact)) {
+			const { replayBeforeDrovrBirths } = await import('./contact-ownership-replay-live')
+			await replayBeforeDrovrBirths({ events: clamped.events, config: { ingestUrl, apiKey }, clampAt: options.clampAt ?? Date.now() })
+		}
 		await Promise.all(
 			clamped.events.map(async (event) => {
 				const apiKey = drovrApiKeyForTenant(event.tenantId, config)
@@ -1277,8 +1283,22 @@ export type DrovrDeliveryConfig = { ingestUrl: string; apiKey: string }
  * durable delivery function builds its retry decision on this; the legacy
  * fire-and-forget path above keeps its own warnings.
  */
+export function canAdmitDrovrContact(event: DrovrShadowEvent): boolean {
+	if (event.tenantId !== DROVR_AUTHORITY_TENANT_ID) return false
+	if (event.type === 'contact.created') return true
+	// Drovr can implicitly birth a directory contact on these events even
+	// when the explicit birth's Inngest run or outbox retry is still queued.
+	return (
+		event.journeyId === DROVR_CONTACT_DIRECTORY_JOURNEY_ID &&
+		(event.type === 'contact.profile.updated' ||
+			event.type === 'contact.confirmed' ||
+			event.type === 'contact.links.issued')
+	)
+}
+
 export async function deliverDrovrShadowEvent(args: {
 	event: DrovrShadowEvent
+	beforeBirths?: BeforeDrovrBirths
 	config: DrovrDeliveryConfig
 	fetcher?: typeof fetch
 	timeoutMs?: number
@@ -1292,6 +1312,16 @@ export async function deliverDrovrShadowEvent(args: {
 }): Promise<DrovrDeliveryOutcome> {
 	const fetcher = args.fetcher ?? fetch
 	const clamped = clampBirths([args.event], args.clampAt)
+	if (canAdmitDrovrContact(args.event)) {
+		try {
+			const beforeBirths = args.beforeBirths ?? (!args.fetcher
+				? (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths
+				: undefined)
+			await beforeBirths?.({ events: [args.event], config: args.config, clampAt: args.clampAt })
+		} catch {
+			return { status: 'failed', reason: 'contact ownership replay failed before birth' }
+		}
+	}
 	await logClampedBirths(clamped, 'single', args.info)
 	const controller = new AbortController()
 	const timeout = setTimeout(() => controller.abort(), args.timeoutMs ?? 10_000)
