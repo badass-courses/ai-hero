@@ -126,7 +126,7 @@ vi.mock('@/components/office-hours-schedule', () => ({
 	),
 }))
 
-import { CohortPageView } from './page'
+import { CohortPageView } from './_components/cohort-page-view'
 
 const workshop = (id: string, state: string, startsAt?: string) => ({
 	id,

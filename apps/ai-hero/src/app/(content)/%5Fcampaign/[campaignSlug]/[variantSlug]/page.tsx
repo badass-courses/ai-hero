@@ -8,7 +8,7 @@ import {
 	getCampaignLandingStaticParams,
 } from '@/lib/campaign-landings'
 
-import { CohortPageView } from '../../../cohorts/[slug]/page'
+import { CohortPageView } from '../../../cohorts/[slug]/_components/cohort-page-view'
 
 export const dynamic = 'force-dynamic'
 
