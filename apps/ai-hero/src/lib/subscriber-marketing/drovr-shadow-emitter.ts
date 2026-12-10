@@ -1,4 +1,5 @@
 import { admitValuePathBirths } from './drovr-value-path-birth-admission'
+import type { BeforeDrovrBirths } from './contact-ownership-replay'
 import { env } from '@/env.mjs'
 import { withoutSyntheticContacts } from '@/lib/synthetic-principal'
 import { log } from '@/server/logger'
@@ -6,7 +7,7 @@ import { log } from '@/server/logger'
 import { parseIanaTimeZone } from './evergreen-offer-journey/primitives'
 import { clampBirths, logClampedBirths } from './drovr-birth-clamp'
 import { drovrFailureReason } from './drovr-failure'
-import { isOutboxStop } from './drovr-outbox'
+import { isOutboxBirth, isOutboxStop } from './drovr-outbox'
 import { parseRetryAfterMs } from './drovr-retry-after'
 import {
 	drovrStopVerdict,
@@ -124,7 +125,7 @@ export type DrovrShadowEvent = {
 		| { list: string }
 		| { scope: 'course' | 'all' }
 		| { formId: string; kitFormId: number }
-		| { productId: string }
+		| { productId: string; at?: string }
 		| { productId: string; couponId: string; sameOffer: true }
 		| EntitlementGrantedPayload
 		| EntitlementRevokedPayload
@@ -297,22 +298,23 @@ export function drovrShadowFactContactId(fact: DrovrShadowFact): string {
 export async function emitDrovrShadowFact(
 	fact: DrovrShadowFact,
 	options: DrovrShadowEmitterOptions = {},
-): Promise<void> {
-	await emitDrovrShadowEvents(mapDrovrShadowFact(fact), options)
+): Promise<{ deferred: DrovrShadowEvent[] }> {
+	return emitDrovrShadowEvents(mapDrovrShadowFact(fact), options)
 }
 
 /** Post already-mapped events directly, each with its tenant's key. */
 export async function emitDrovrShadowEvents(
 	events: readonly DrovrShadowEvent[],
 	options: DrovrShadowEmitterOptions = {},
-): Promise<void> {
+): Promise<{ deferred: DrovrShadowEvent[] }> {
 	const config = options.config ?? {
 		ingestUrl: env.DROVR_SHADOW_INGEST_URL,
 		authorityApiKey: env.DROVR_API_KEY_ORG_AIHERO,
 	}
 	const ingestUrl = config.ingestUrl
-	if (!ingestUrl) return
-	if (events.length === 0) return
+	const deferred: DrovrShadowEvent[] = []
+	if (!ingestUrl || events.length === 0) return { deferred }
+	const clampAt = options.clampAt ?? Date.now()
 
 	const fetcher = options.fetch ?? fetch
 	const info = options.info ?? log.info
@@ -329,17 +331,27 @@ export async function emitDrovrShadowEvents(
 			deliveryLane: 'direct',
 		})
 	}
-	if (deliverableEvents.length === 0) return
+	if (deliverableEvents.length === 0) return { deferred }
 	// Row 201g: one attempt, clamped at its start like every other road.
 	const admitted = await admitValuePathBirths({
 		events: deliverableEvents,
 		read: options.readBirthOptOuts ?? readBirthOptOuts,
 		info,
 	})
-	const clamped = clampBirths(admitted.events, options.clampAt ?? Date.now())
-	await logClampedBirths(clamped, 'single', info)
-
 	try {
+		const apiKey = drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID, config)
+		const blocked = apiKey && admitted.events.some(canAdmitDrovrContact)
+			? await (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths({
+					events: admitted.events, config: { ingestUrl, apiKey, fetcher }, clampAt,
+				})
+			: new Set<string>()
+		const eligible = admitted.events.filter((event) => {
+			if (!canAdmitDrovrContact(event) || !blocked.has(event.contactId)) return true
+			deferred.push(event)
+			return false
+		})
+		const clamped = clampBirths(eligible, clampAt)
+		await logClampedBirths(clamped, 'single', info)
 		await Promise.all(
 			clamped.events.map(async (event) => {
 				const apiKey = drovrApiKeyForTenant(event.tenantId, config)
@@ -366,6 +378,7 @@ export async function emitDrovrShadowEvents(
 		})
 		if (options.rethrow) throw error
 	}
+	return { deferred }
 }
 
 /**
@@ -409,6 +422,13 @@ export async function deliverDrovrShadowEventsDirect(
 		info,
 	})
 	const unsent: DrovrShadowEvent[] = []
+	const fetcher = options.fetch ?? fetch
+	const authorityKey = drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID, config)
+	const blocked = authorityKey && admitted.events.some(canAdmitDrovrContact)
+		? await (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths({
+				events: admitted.events, config: { ingestUrl, apiKey: authorityKey, fetcher }, clampAt,
+			})
+		: new Set<string>()
 	await Promise.all(
 		admitted.events.map(async (event) => {
 			const apiKey = drovrApiKeyForTenant(event.tenantId, config)
@@ -419,10 +439,13 @@ export async function deliverDrovrShadowEventsDirect(
 				})
 				return
 			}
-			const outcome = await deliverDrovrShadowEvent({
+			if (canAdmitDrovrContact(event) && blocked.has(event.contactId)) {
+				unsent.push(event)
+				return
+			}
+			const outcome = await postSingleDrovrEvent({
 				event,
-				config: { ingestUrl, apiKey },
-				fetcher: options.fetch,
+				config: { ingestUrl, apiKey, fetcher },
 				timeoutMs: options.timeoutMs ?? 3000,
 				clampAt,
 				info,
@@ -1270,15 +1293,29 @@ export type DrovrDeliveryOutcome =
 			retryAfterMs?: number
 	  }
 
-export type DrovrDeliveryConfig = { ingestUrl: string; apiKey: string }
+export type DrovrDeliveryConfig = { ingestUrl: string; apiKey: string; fetcher?: typeof fetch; signal?: AbortSignal }
 
 /**
  * Post one event and report the outcome instead of swallowing it. The
  * durable delivery function builds its retry decision on this; the legacy
  * fire-and-forget path above keeps its own warnings.
  */
-export async function deliverDrovrShadowEvent(args: {
+export function canAdmitDrovrContact(event: DrovrShadowEvent): boolean {
+	if (event.tenantId !== DROVR_AUTHORITY_TENANT_ID) return false
+	if (isOutboxBirth({ endpoint: 'events', journeyId: event.journeyId, eventType: event.type })) return true
+	// Drovr can implicitly birth a directory contact on these events even
+	// when the explicit birth's Inngest run or outbox retry is still queued.
+	return (
+		event.journeyId === DROVR_CONTACT_DIRECTORY_JOURNEY_ID &&
+		(event.type === 'contact.profile.updated' ||
+			event.type === 'contact.confirmed' ||
+			event.type === 'contact.links.issued')
+	)
+}
+
+type SingleDrovrDeliveryArgs = {
 	event: DrovrShadowEvent
+	beforeBirths?: BeforeDrovrBirths
 	config: DrovrDeliveryConfig
 	fetcher?: typeof fetch
 	timeoutMs?: number
@@ -1289,12 +1326,33 @@ export async function deliverDrovrShadowEvent(args: {
 	 */
 	clampAt: number
 	info?: typeof log.info
-}): Promise<DrovrDeliveryOutcome> {
-	const fetcher = args.fetcher ?? fetch
+}
+
+export async function deliverDrovrShadowEvent(args: SingleDrovrDeliveryArgs): Promise<DrovrDeliveryOutcome> {
+	if (canAdmitDrovrContact(args.event)) {
+		try {
+			const beforeBirths = args.beforeBirths ?? (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths
+			const blocked = await beforeBirths({ events: [args.event], config: { ...args.config, fetcher: args.fetcher ?? args.config.fetcher }, clampAt: args.clampAt })
+			if (blocked?.has(args.event.contactId)) {
+				return { status: 'failed', reason: 'contact ownership replay failed before birth' }
+			}
+		} catch {
+			return { status: 'failed', reason: 'contact ownership replay failed before birth' }
+		}
+	}
+	return postSingleDrovrEvent(args)
+}
+
+async function postSingleDrovrEvent(args: Omit<SingleDrovrDeliveryArgs, 'beforeBirths'>): Promise<DrovrDeliveryOutcome> {
+	const fetcher = args.fetcher ?? args.config.fetcher ?? fetch
 	const clamped = clampBirths([args.event], args.clampAt)
 	await logClampedBirths(clamped, 'single', args.info)
 	const controller = new AbortController()
-	const timeout = setTimeout(() => controller.abort(), args.timeoutMs ?? 10_000)
+	const upstream = args.config.signal
+	const abort = () => controller.abort()
+	if (upstream?.aborted) abort()
+	else upstream?.addEventListener('abort', abort, { once: true })
+	const timeout = setTimeout(abort, args.timeoutMs ?? 10_000)
 	try {
 		const response = await fetcher(args.config.ingestUrl, {
 			method: 'POST',
@@ -1358,6 +1416,7 @@ export async function deliverDrovrShadowEvent(args: {
 		}
 	} finally {
 		clearTimeout(timeout)
+		upstream?.removeEventListener('abort', abort)
 	}
 }
 

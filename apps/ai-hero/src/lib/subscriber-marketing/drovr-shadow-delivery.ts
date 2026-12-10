@@ -1,4 +1,5 @@
 import { log } from '@/server/logger'
+import type { BeforeDrovrBirths } from './contact-ownership-replay'
 
 import { clampBirths, logClampedBirths } from './drovr-birth-clamp'
 import { parseRetryAfterMs } from './drovr-retry-after'
@@ -6,6 +7,7 @@ import { parseRetryAfterMs } from './drovr-retry-after'
 import { drovrDeferralReasonOf } from './drovr-refusal-outcome'
 import {
 	boundedProblemBody,
+	canAdmitDrovrContact,
 	deliverDrovrShadowEvent,
 	type DrovrDeliveryConfig,
 	type DrovrDeliveryOutcome,
@@ -115,7 +117,7 @@ export class DrovrBatchDeliveryFailedError extends Error {
 export type DrovrBatchOutcome = {
 	accepted: number
 	rejected: number
-	/** deferNotLive only: refusals to re-send unchanged after drovr's straggler pass. */
+	/** Items held for ownership replay or an explicitly deferred drovr refusal. */
 	deferred?: DeferredDrovrEvent[]
 	/**
 	 * The items drovr refused for good (a 4xx that is not event-not-live or
@@ -132,7 +134,10 @@ export type RefusedDrovrEvent = {
 	problem: unknown
 }
 
-export type DeferredDrovrEventReason = 'event-not-live' | 'cold-start-unhandled'
+export type DeferredDrovrEventReason =
+	| 'event-not-live'
+	| 'cold-start-unhandled'
+	| 'ownership-replay'
 
 export type DeferredDrovrEvent = {
 	event: DrovrShadowEvent
@@ -222,8 +227,9 @@ function coversEveryEvent(body: BatchBody, count: number): boolean {
  * timeout) throws too; a 4xx envelope (bad key, bad shape) is final for
  * the chunk, warned and counted as rejected, never retried.
  */
-export async function deliverBatchOrThrow(args: {
+type DrovrBatchDeliveryArgs = {
 	events: readonly DrovrShadowEvent[]
+	beforeBirths?: BeforeDrovrBirths
 	config: DrovrDeliveryConfig
 	fetcher?: typeof fetch
 	warn?: typeof log.warn
@@ -243,8 +249,28 @@ export async function deliverBatchOrThrow(args: {
 	info?: typeof log.info
 	/** Which path posted this batch; logged once with drovr's answer. */
 	caller?: DrovrDeliveryCaller
-}): Promise<DrovrBatchOutcome> {
-	const fetcher = args.fetcher ?? fetch
+}
+
+export async function deliverBatchOrThrow(args: DrovrBatchDeliveryArgs): Promise<DrovrBatchOutcome> {
+	const beforeBirths = args.events.some(canAdmitDrovrContact)
+		? args.beforeBirths ?? (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths
+		: undefined
+	const blocked = await beforeBirths?.({ ...args, config: { ...args.config, fetcher: args.fetcher ?? args.config.fetcher } })
+	if (!blocked?.size) return postBatchOrThrow(args)
+	const deferred: DeferredDrovrEvent[] = []
+	const deliverable = args.events.filter((event) => {
+		if (!canAdmitDrovrContact(event) || !blocked.has(event.contactId)) return true
+		deferred.push({ event, reason: 'ownership-replay' })
+		return false
+	})
+	const outcome = deliverable.length
+		? await postBatchOrThrow({ ...args, events: deliverable })
+		: { accepted: 0, rejected: 0 }
+	return { ...outcome, deferred: [...(outcome.deferred ?? []), ...deferred] }
+}
+
+async function postBatchOrThrow(args: DrovrBatchDeliveryArgs): Promise<DrovrBatchOutcome> {
+	const fetcher = args.fetcher ?? args.config.fetcher ?? fetch
 	const warn = args.warn ?? log.warn
 	// Items are read back by index, so the clamped copies stand in only for
 	// the body.

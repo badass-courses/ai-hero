@@ -1,4 +1,5 @@
 import { contactEventId } from '@/db/contact-event-id'
+import { DROVR_CONTACT_OWNERSHIP_REPLAY_EVENT } from '@/inngest/events/drovr'
 import { longId } from '@/db/long-id'
 import { courseSequenceContactEvent } from '@/db/course-sequence-exhaustion-schema'
 import { CONTACT_STOP_RULE_EVENT_TYPES } from './contact-stop-rule'
@@ -352,8 +353,40 @@ export class DrizzleCaptureMarketingRepository implements CaptureMarketingReposi
 		}
 	}
 
+	private async enqueueLinkedOwnershipReplay(identity: ProviderIdentityRecord) {
+		// Kit can link a signup to a known address (including from drovr's
+		// intents route). The replay reader still resolves the user from the
+		// contact; it never treats a Kit id or a DOI alias as a user id.
+		if (
+			identity.provider !== 'kit' &&
+			(identity.provider !== 'ai-hero' ||
+				identity.externalId !== identity.evidence.userId)
+		) return
+		const ingestUrl = process.env.DROVR_SHADOW_INGEST_URL
+		const apiKey = process.env.DROVR_API_KEY_ORG_AIHERO
+		if (!ingestUrl || !apiKey) return
+		try {
+			const { inngest } = await import('@/inngest/inngest.server')
+			await inngest.send({
+				name: DROVR_CONTACT_OWNERSHIP_REPLAY_EVENT,
+				data: { contactId: identity.contactId },
+			})
+		} catch {
+			// Identity and fulfilment writes are authoritative. Keep them even if
+			// the queue is unavailable; the backfill can find unrecorded facts.
+			try {
+				const { log } = await import('@/server/logger')
+				await log.error('drovr.contact_ownership.link_enqueue_failed')
+			} catch {
+				// Logging cannot change the result of the identity write.
+			}
+		}
+	}
+
 	async createProviderIdentity(input: Omit<ProviderIdentityRecord, 'id'>) {
-		return this.insertProviderIdentity(this.database, input)
+		const identity = await this.insertProviderIdentity(this.database, input)
+		await this.enqueueLinkedOwnershipReplay(identity)
+		return identity
 	}
 
 	async linkProviderIdentityToContact(identityId: string, contactId: string) {
@@ -363,6 +396,7 @@ export class DrizzleCaptureMarketingRepository implements CaptureMarketingReposi
 			.where(eq(providerIdentity.id, identityId))
 		const identity = await this.findProviderIdentityById(identityId)
 		if (!identity) throw new Error(`Missing provider identity ${identityId}`)
+		await this.enqueueLinkedOwnershipReplay(identity)
 		return identity
 	}
 
@@ -495,6 +529,21 @@ export class DrizzleCaptureMarketingRepository implements CaptureMarketingReposi
 			)
 			if (existing) {
 				options?.onExisting()
+				if (
+					existing.contactId === record.contactId &&
+					'ownershipReplayCreated' in existing.identityEvidence &&
+					existing.identityEvidence.ownershipReplayCreated === 1 &&
+					(record.eventType === 'purchase.recorded' ||
+						ENTITLEMENT_EVENT_TYPES.some((type) => type === record.eventType))
+				) {
+					// A contact birth can win the insert with a directory-only
+					// replay. Still send the live writer's journey facts, including
+					// the coupon and grant payload that the source just supplied.
+					await this.redispatchContactEvent({
+						...existing,
+						domainPayload: record.domainPayload,
+					})
+				}
 				return existing
 			}
 			throw cause

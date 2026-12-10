@@ -675,6 +675,7 @@ const deliverBatch = async (
  */
 /** A chunk's memoized answer: the counts, and which of its stops now gate. */
 type ChunkOutcome = Omit<DrovrBatchOutcome, 'refused'> & {
+	ownershipOutboxed?: number
 	heldStops?: number
 	deferredStopsGated?: number
 	/** Stops held or deferred and outboxed: they gate the chunks after. */
@@ -779,7 +780,16 @@ const deliverBulk = async (
 								? { events: chunk, config, clampAt, deferNotLive: true }
 								: { events: chunk, config, clampAt },
 						)
-						const { refused = [], ...counts } = answer
+						const { refused = [], deferred = [], ...counts } = answer
+						const ownership = deferred.filter(({ reason }) => reason === 'ownership-replay')
+						if (ownership.length) {
+							const captured = await context.capture(
+								ownership.map(({ event }) => outboxEntryForEvent(event, context.lane, { sentAt: clampAt })),
+								new Error('contact ownership replay failed before birth'),
+							)
+							if (captured.status !== 'outboxed') throw new Error('Unable to defer the blocked birth')
+						}
+						const stragglers = deferred.filter(({ reason }) => reason !== 'ownership-replay')
 						const gatedKeys: string[] = []
 						// Row 204c: a stop drovr refused for good (not "never born")
 						// is held for a human, not counted rejected.
@@ -804,7 +814,7 @@ const deliverBulk = async (
 						// straggler retry, and to the outbox too, so it gates its
 						// contact until it lands (row 204c). The straggler owns it
 						// for a day; the replay after that.
-						const deferredStops = (counts.deferred ?? []).filter(({ event }) =>
+						const deferredStops = stragglers.filter(({ event }) =>
 							isStopEvent(event),
 						)
 						let deferredGated = 0
@@ -831,6 +841,8 @@ const deliverBulk = async (
 						}
 						return {
 							...counts,
+							...(stragglers.length ? { deferred: stragglers } : {}),
+							...(ownership.length ? { ownershipOutboxed: ownership.length } : {}),
 							rejected: counts.rejected - held,
 							...(held > 0 ? { heldStops: held } : {}),
 							...(deferredGated > 0
@@ -863,6 +875,7 @@ const deliverBulk = async (
 			rejected += outcome.rejected
 			outboxed += outcome.outboxed ?? 0
 			heldStops += outcome.heldStops ?? 0
+			outboxed += outcome.ownershipOutboxed ?? 0
 			deferredStopsGated += outcome.deferredStopsGated ?? 0
 			options.refused?.push(...(outcome.deferred ?? []))
 			if (outcome.outboxed)

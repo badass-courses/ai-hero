@@ -126,6 +126,7 @@ on:
       - "apps/ai-hero/src/db/contact-sync-schema.ts"
       - "apps/ai-hero/src/lib/checkout-reconcile/**"
       - "apps/ai-hero/src/lib/certificates*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/contact-ownership-replay*"
   push:
     branches: [main]
     paths:
@@ -252,6 +253,7 @@ on:
       - "apps/ai-hero/src/db/contact-sync-schema.ts"
       - "apps/ai-hero/src/lib/checkout-reconcile/**"
       - "apps/ai-hero/src/lib/certificates*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/contact-ownership-replay*"
 
 permissions:
   contents: read
@@ -315,6 +317,7 @@ jobs:
           src/lib/subscriber-marketing/owner-birth-guard.mysql.test.ts
           src/lib/subscriber-marketing/drovr-outbox-drizzle.mysql.test.ts
           src/lib/subscriber-marketing/drovr-outbox-live.mysql.test.ts
+          src/lib/subscriber-marketing/contact-ownership-replay.mysql.test.ts
           src/lib/subscriber-marketing/exit-held-intents.mysql.test.ts
           src/lib/subscriber-marketing/purchase-exit-proof.mysql.test.ts
           src/lib/purchase-disputes.mysql.test.ts

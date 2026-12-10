@@ -169,6 +169,13 @@ export type DrovrSignupRequested = {
 	data: import('@/lib/subscriber-marketing/drovr-doi-signup').DrovrSignupRequest
 }
 
+export const DROVR_CONTACT_OWNERSHIP_REPLAY_EVENT = 'drovr/contact-ownership.replay-requested'
+
+export type DrovrContactOwnershipReplayRequested = {
+	name: typeof DROVR_CONTACT_OWNERSHIP_REPLAY_EVENT
+	data: { contactId: string }
+}
+
 /**
  * Row 204: run the drovr outbox replay now instead of at the next cron
  * tick (the stage proof, or after an operator released held rows).

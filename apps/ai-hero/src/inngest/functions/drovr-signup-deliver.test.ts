@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
 	env: {} as Record<string, string | undefined>,
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	capture: vi.fn(),
+	replayOwnership: vi.fn(async () => 0),
 	createFunction: vi.fn(
 		(config: unknown, trigger: unknown, handler: unknown) => ({
 			config,
@@ -19,6 +20,9 @@ vi.mock('@/inngest/inngest.server', () => ({
 	inngest: { createFunction: mocks.createFunction },
 }))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
+vi.mock('@/lib/subscriber-marketing/contact-ownership-replay-live', () => ({
+	replayLiveContactOwnership: mocks.replayOwnership,
+}))
 vi.mock('@/lib/subscriber-marketing/drovr-outbox-live', () => ({
 	captureDrovrOutboxLive: mocks.capture,
 }))
@@ -74,7 +78,12 @@ describe('drovr-signup-deliver (owns the retry of POST /signups)', () => {
 	it('records the signup and logs drovr answer, without the address', async () => {
 		vi.stubGlobal(
 			'fetch',
-			vi.fn(async () => Response.json({ status: 'awaiting-confirmation' })),
+			vi.fn(async () => {
+				expect(mocks.replayOwnership).toHaveBeenCalledWith('contact-1', expect.objectContaining({
+					ingestUrl: 'https://drovr.test/events', apiKey: 'drovr_key', signal: expect.any(AbortSignal),
+				}), expect.any(Number))
+				return Response.json({ status: 'awaiting-confirmation' })
+			}),
 		)
 		await expect(handler({ event, step })).resolves.toEqual({
 			status: 'awaiting-confirmation',

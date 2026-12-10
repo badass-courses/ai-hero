@@ -56,6 +56,7 @@ import { drovrSuppressionPull } from './functions/drovr-suppression-pull'
 import { drovrEvergreenSender } from './functions/drovr-evergreen-sender'
 import { couponBatchAlarms, couponBatchDrain } from './functions/coupon-batch-drain'
 import { drovrSignupDeliver } from './functions/drovr-signup-deliver'
+import { drovrContactOwnershipReplay } from './functions/drovr-contact-ownership-replay'
 import { drovrOutboxReplay } from './functions/drovr-outbox-replay'
 import { kitDirectoryIngest } from './functions/kit-directory-ingest'
 import { lessonTranscriptReady } from './functions/lesson-transcript-ready'
@@ -213,6 +214,7 @@ const allFunctions = [
 	drovrContactSyncBackfill,
 	drovrContactSyncRetry,
 	drovrSignupDeliver,
+	drovrContactOwnershipReplay,
 	drovrOutboxReplay,
 	kitDirectoryIngest,
 	newsletterVeteransAssign,
