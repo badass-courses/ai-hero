@@ -142,12 +142,11 @@ export async function runSweepDefaultCouponExpiries({
 			const now = deps.now()
 			const windowEnd = new Date(now.getTime() + lookaheadMs)
 			const rows = await deps.findExpiringCoupons(now, windowEnd)
-			return rows
-				.filter((row) => isEligibleForExpirySweep(row, now, windowEnd))
-				.map((row) => ({
-					couponId: row.id,
-					expiresAt: row.expires.toISOString(),
-				}))
+			return rows.flatMap((row) =>
+				isEligibleForExpirySweep(row, now, windowEnd) && row.expires
+					? [{ couponId: row.id, expiresAt: row.expires.toISOString() }]
+					: [],
+			)
 		})
 
 	for (const candidate of candidates) {
