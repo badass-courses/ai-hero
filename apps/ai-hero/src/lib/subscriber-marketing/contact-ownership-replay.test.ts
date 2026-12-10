@@ -109,7 +109,11 @@ describe('drovr contact ownership replay', () => {
 			occurredAt: purchasedAt,
 			journeyId: 'contact-directory',
 			idempotencyKey: 'aihero:ai-hero:purchase.recorded:purchase:past',
-			payload: { productId: 'product-fixture', at: purchasedAt },
+			payload: {
+				productId: 'product-fixture',
+				at: purchasedAt,
+				sameOffer: false,
+			},
 		})
 		expect(f.mirrored).toEqual(
 			new Set([
@@ -117,6 +121,38 @@ describe('drovr contact ownership replay', () => {
 				'ai-hero:entitlement.granted:grant-fixture',
 			]),
 		)
+	})
+
+	it('treats a historical evergreen redemption as ownership, not a new conversion', async () => {
+		const f = fixture({
+			purchases: [
+				{
+					...purchase('coupon-order', 'Valid'),
+					evergreenOffer: {
+						contactId: birth.contactId,
+						couponId: `eoj-coupon:${'a'.repeat(64)}`,
+					},
+				},
+			],
+			entitlements: [],
+		})
+		await f.replay(birth.contactId)
+		expect(f.wire).toEqual([
+			{
+				tenantId: 'org-aihero',
+				journeyId: 'contact-directory',
+				type: 'purchase.recorded',
+				contactId: birth.contactId,
+				occurredAt: purchasedAt,
+				idempotencyKey:
+					'aihero:ai-hero:purchase.recorded:purchase:coupon-order',
+				payload: {
+					productId: 'product-fixture',
+					at: purchasedAt,
+					sameOffer: false,
+				},
+			},
+		])
 	})
 
 	it('uses the same event keys on re-link and does not replay ineligible purchases or revoked grants', async () => {
