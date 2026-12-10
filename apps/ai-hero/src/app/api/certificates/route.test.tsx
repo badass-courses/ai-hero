@@ -42,9 +42,13 @@ vi.mock('@/lib/certificates', () => ({
 	checkCertificateEligibility: mocks.checkCertificateEligibility,
 	checkCohortCertificateEligibility: mocks.checkCohortCertificateEligibility,
 }))
-vi.mock('@/lib/subscriber-marketing/value-path-certificates', () => ({
-	isEmailAddress: (value: string | null | undefined) =>
-		!!value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()),
+vi.mock('@/lib/subscriber-marketing/value-path-certificates', async () => ({
+	// The real detector, so route tests can't drift from production.
+	isEmailAddress: (
+		await vi.importActual<
+			typeof import('@/lib/subscriber-marketing/value-path-certificates')
+		>('@/lib/subscriber-marketing/value-path-certificates')
+	).isEmailAddress,
 	checkSkillsWorkflowValuePathCertificateEligibility:
 		mocks.checkSkillsWorkflowValuePathCertificateEligibility,
 	isSkillsWorkflowCertificateResource: (resource: string) =>

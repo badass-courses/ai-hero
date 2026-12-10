@@ -19,7 +19,10 @@ vi.mock('@/db', () => ({
 vi.mock('./drovr-certificate-completion', () => ({
 	readDrovrCertificateCompletion: mocks.delivery,
 }))
-import { checkSkillsWorkflowValuePathCertificateEligibility as check } from './value-path-certificates'
+import {
+	checkSkillsWorkflowValuePathCertificateEligibility as check,
+	isEmailAddress,
+} from './value-path-certificates'
 const date = '2026-07-18T12:00:00.000Z'
 const email6 = 'ai-hero-skills-workflow.email-6'
 const teamEmail6 = 'ai-hero-skills-team-workflow.team-email-6'
@@ -96,6 +99,56 @@ describe('certificate learner name', () => {
 		expect(await check({ contactId: 'test-contact' })).toMatchObject({
 			learnerName: 'Riley',
 		})
+	})
+	it('skips a quoted-local-part email account name', async () => {
+		mocks.contact.mockResolvedValue({
+			id: 'test-contact',
+			userId: 'test-user',
+			name: 'Riley',
+			email: 'learner@example.test',
+		})
+		mocks.user.mockResolvedValue({ name: '"Riley Castine"@example.test' })
+		expect(await check({ contactId: 'test-contact' })).toMatchObject({
+			learnerName: 'Riley',
+		})
+	})
+	it('skips an email-valued contact name after a blank account name', async () => {
+		mocks.contact.mockResolvedValue({
+			id: 'test-contact',
+			userId: 'test-user',
+			name: 'other@example.test',
+			email: 'learner@example.test',
+		})
+		mocks.user.mockResolvedValue({ name: 'J. Riley Castine' })
+		expect(await check({ contactId: 'test-contact' })).toMatchObject({
+			learnerName: 'J. Riley Castine',
+		})
+		mocks.user.mockResolvedValue({ name: null })
+		expect(await check({ contactId: 'test-contact' })).toMatchObject({
+			learnerName: 'learner@example.test',
+		})
+	})
+	it('falls back to the email when both names are email-valued', async () => {
+		mocks.contact.mockResolvedValue({
+			id: 'test-contact',
+			userId: 'test-user',
+			name: 'a@example.test',
+			email: 'learner@example.test',
+		})
+		mocks.user.mockResolvedValue({ name: 'b@example.test' })
+		expect(await check({ contactId: 'test-contact' })).toMatchObject({
+			learnerName: 'learner@example.test',
+		})
+	})
+	it.each([
+		['plain', 'learner@example.test', true],
+		['quoted local part', '"Riley Castine"@example.test', true],
+		['padded', '  learner@example.test  ', true],
+		['name with spaced @', 'Riley @ Acme', false],
+		['name with @ and no domain', 'Jo@nne', false],
+		['empty', '', false],
+	])('isEmailAddress: %s', (_, value, expected) => {
+		expect(isEmailAddress(value)).toBe(expected)
 	})
 	it('keeps a real name that contains @', async () => {
 		mocks.contact.mockResolvedValue({
