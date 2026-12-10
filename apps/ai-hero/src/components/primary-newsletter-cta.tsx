@@ -1,9 +1,12 @@
 'use client'
 
 import * as React from 'react'
+import type { SignupSurveyPlacement } from '@/lib/signup-survey/contract'
 import { useRouter } from 'next/navigation'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder, SubscribeToConvertkitForm } from '@/convertkit'
+import { setSubscriberIdFromUrl } from '@/lib/convertkit'
+import { trackInlineSignupConfirmation } from '@/lib/signup-survey/track-inline-confirmation'
 import { useCtaGate } from '@/hooks/use-cta-gate'
 import { isOnEmailList } from '@/lib/cta-gating'
 import { Subscriber } from '@/schemas/subscriber'
@@ -16,6 +19,8 @@ import common from '../text/common'
 
 type PrimaryNewsletterCtaProps = {
 	onSuccess?: () => void
+	inlineSurvey?: boolean | Promise<boolean>
+	surveyPlacement?: SignupSurveyPlacement
 	/**
 	 * Accepts a ReactNode so SERVER call sites can pass the live-count title
 	 * (`title={<PrimaryNewsletterTitle />}` from subscriber-count.tsx). The
@@ -93,14 +98,27 @@ export const PrimaryNewsletterCta: React.FC<
 	formId,
 	fields,
 	onSuccess,
+	inlineSurvey = false,
+	surveyPlacement,
 	backdrop,
 }) => {
 	const router = useRouter()
 	const { subscriber } = useCtaGate()
 
-	const handleOnSuccess = (subscriber: Subscriber | undefined) => {
+	const [surveyStarted, setSurveyStarted] = React.useState(false)
+	const handleOnSuccess = (
+		subscriber: Subscriber | undefined,
+		_email?: string,
+		surveyOffered?: true,
+	) => {
 		if (subscriber) {
 			track(trackProps.event as string, trackProps.params)
+			if (surveyOffered) {
+				setSurveyStarted(true)
+				trackInlineSignupConfirmation()
+				if (subscriber.id) return setSubscriberIdFromUrl(String(subscriber.id))
+				return
+			}
 			const redirectUrl = redirectUrlBuilder(subscriber, '/confirm')
 			router.push(redirectUrl)
 		}
@@ -110,8 +128,22 @@ export const PrimaryNewsletterCta: React.FC<
 	// `isOnEmailList`, not a truthy record: an unconfirmed or cancelled Kit
 	// subscriber is exactly who this ask still needs to reach, and hiding it
 	// from them was hiding it from the people closest to saying yes.
-	const isSubscribed = isOnEmailList(subscriber)
+	const isSubscribed = !surveyStarted && isOnEmailList(subscriber)
 	const shouldHideForSubscriber = isHiddenForSubscribers && isSubscribed
+
+	// The visible placeholders lead the row, but sr-only labels still name
+	// both inputs for assistive technology.
+	const form = (enabled: boolean) => (
+		<SubscribeToConvertkitForm
+			inlineSurvey={enabled && !onSuccess}
+			surveyPlacement={surveyPlacement}
+			onSuccess={onSuccess ?? handleOnSuccess}
+			actionLabel={actionLabel}
+			formId={formId}
+			fields={fields}
+			className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_button]:shadow-none [&_input]:border-input [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-2.5 desk:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)_auto] [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:px-[18px] [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:min-w-0 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-3.5 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:sr-only"
+		/>
+	)
 
 	const Title = titleElement
 
@@ -187,19 +219,13 @@ export const PrimaryNewsletterCta: React.FC<
 						</p>
 					) : (
 						<>
-							<SubscribeToConvertkitForm
-								onSuccess={onSuccess ? onSuccess : handleOnSuccess}
-								actionLabel={actionLabel}
-								formId={formId}
-								fields={fields}
-								// The row is placeholder-led by design, so the ConvertKit
-								// labels are hidden — but `sr-only`, not `hidden`.
-								// `display: none` takes them out of the accessibility tree
-								// as well, and a placeholder is only a last-resort
-								// accessible name: screen readers were left announcing two
-								// unnamed text fields on the site's main conversion surface.
-								className="[&_button]:bg-accent-fill [&_button]:text-accent-fill-foreground [&_button]:hover:bg-accent-fill-hover [&_button]:shadow-none [&_input]:border-input [&_input]:bg-background [&_input]:text-foreground grid w-full grid-cols-1 gap-2.5 desk:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)_auto] [&_button]:h-[50px] desk:[&_button]:h-11 [&_button]:rounded-[9px] [&_button]:border-0 [&_button]:px-[18px] [&_button]:text-sm [&_button]:font-bold [&_input]:h-12 desk:[&_input]:h-11 [&_input]:min-w-0 [&_input]:rounded-[9px] [&_input]:border [&_input]:px-3.5 [&_input]:text-sm [&_input]:placeholder:text-[color:var(--ah-fg-faint)] [&_label]:sr-only"
-							/>
+							<React.Suspense fallback={<div inert>{form(false)}</div>}>
+								<ResolvedSurveyForm
+									availability={inlineSurvey}
+									started={surveyStarted}
+									render={form}
+								/>
+							</React.Suspense>
 							<p
 								data-nospam=""
 								className={cn(
@@ -214,5 +240,22 @@ export const PrimaryNewsletterCta: React.FC<
 				</div>
 			</div>
 		</section>
+	)
+}
+
+function ResolvedSurveyForm({
+	availability,
+	started,
+	render,
+}: {
+	availability: boolean | Promise<boolean>
+	started: boolean
+	render: (enabled: boolean) => React.ReactNode
+}) {
+	// A cookie refresh can pass a fresh pending promise. An open survey
+	// already has a grant; don't hide its form behind the fallback again.
+	if (started) return render(true)
+	return render(
+		typeof availability === 'boolean' ? availability : React.use(availability),
 	)
 }

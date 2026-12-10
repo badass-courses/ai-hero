@@ -72,10 +72,15 @@ type ReturningUnsubscriberInput = {
 
 export async function routeReturningUnsubscriberWithKit(
 	args: ReturningUnsubscriberInput,
+	onDoiRequested?: (contactId: string) => void,
 ): Promise<ReturningUnsubscriberResult> {
+	const requestDoi = async () => {
+		const signup = await requestDrovrDoiSignup(args)
+		if (signup?.contactId) onDoiRequested?.(signup.contactId)
+	}
 	const drovrConfig = parseDrovrSignupDeliveryConfig(env)
 	const result = gatedAsksOffKitEnabled()
-		? await routeReturningUnsubscriberOffKit(args, drovrConfig)
+		? await routeReturningUnsubscriberOffKit(args, drovrConfig, requestDoi)
 		: await routeReturningUnsubscriber({
 				email: args.email,
 				drovrConfigured: Boolean(drovrConfig),
@@ -104,9 +109,7 @@ export async function routeReturningUnsubscriberWithKit(
 						throw error
 					}
 				},
-				requestDoi: async () => {
-					await requestDrovrDoiSignup(args)
-				},
+				requestDoi,
 			})
 	if (result.status === 'lookup-failed') {
 		await log.warn('optin.resubscribe.lookup_failed', {
@@ -133,6 +136,7 @@ export async function routeReturningUnsubscriberWithKit(
 async function routeReturningUnsubscriberOffKit(
 	args: ReturningUnsubscriberInput,
 	config: ReturnType<typeof parseDrovrSignupDeliveryConfig>,
+	requestDoi: () => Promise<void>,
 ): Promise<ReturningUnsubscriberResult> {
 	const { list } = await readGatedAskForEmailFresh(args.email)
 	if (
@@ -147,7 +151,7 @@ async function routeReturningUnsubscriberOffKit(
 	if (!DOI_DROVR_FORM_IDS.has(args.kitFormId))
 		return { status: 'blocked', reason: 'unmapped-form' }
 	if (!config) return { status: 'blocked', reason: 'drovr-unconfigured' }
-	await requestDrovrDoiSignup(args)
+	await requestDoi()
 	return { status: 'doi-requested' }
 }
 

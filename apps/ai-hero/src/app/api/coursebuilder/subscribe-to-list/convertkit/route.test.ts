@@ -7,6 +7,7 @@ import { NextRequest } from 'next/server'
 const mocks = vi.hoisted(() => {
 	const courseBuilderPOST = vi.fn()
 	const redisGet = vi.fn().mockResolvedValue(false)
+	const redisSet = vi.fn().mockResolvedValue('OK')
 	const checkBotId = vi.fn().mockResolvedValue({ isBot: false })
 	const recordSignupAttribution = vi.fn().mockResolvedValue('captured')
 	const createShortlinkAttribution = vi.fn().mockResolvedValue(undefined)
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => {
 	const reconcile = vi.fn()
 	const routeReturning = vi.fn()
 	const cookieGet = vi.fn()
+	const after = vi.fn()
 	const resolveDoi = vi.fn()
 	const resolveJoin = vi.fn()
 	const setFields = vi.fn().mockResolvedValue(undefined)
@@ -32,6 +34,7 @@ const mocks = vi.hoisted(() => {
 	return {
 		courseBuilderPOST,
 		redisGet,
+		redisSet,
 		checkBotId,
 		recordSignupAttribution,
 		createShortlinkAttribution,
@@ -40,6 +43,7 @@ const mocks = vi.hoisted(() => {
 		reconcile,
 		routeReturning,
 		cookieGet,
+		after,
 		resolveDoi,
 		resolveJoin,
 		setFields,
@@ -55,6 +59,11 @@ vi.mock('@coursebuilder/core/providers/convertkit', async (importOriginal) => ({
 	setConvertkitSubscriberFields: mocks.setFields,
 }))
 
+vi.mock('next/server', async (original) => ({
+	...(await original<typeof import('next/server')>()),
+	after: mocks.after,
+}))
+
 vi.mock('next/headers', () => ({
 	cookies: async () => ({
 		get: mocks.cookieGet,
@@ -66,7 +75,9 @@ vi.mock('@/coursebuilder/course-builder-config', () => ({
 }))
 
 vi.mock('@/env.mjs', () => ({ env: mocks.env }))
-vi.mock('@/server/redis-client', () => ({ redis: { get: mocks.redisGet } }))
+vi.mock('@/server/redis-client', () => ({
+	redis: { get: mocks.redisGet, set: mocks.redisSet },
+}))
 vi.mock('botid/server', () => ({ checkBotId: mocks.checkBotId }))
 
 vi.mock('@/db', () => ({ db: {} }))
@@ -125,6 +136,10 @@ vi.mock('@/server/with-skill', () => ({
 }))
 
 import { KitSubscribeError } from '@/coursebuilder/email-list-provider'
+import { SIGNUP_SURVEY_INLINE } from '@/flags/flag-definitions'
+import { getFlagKey } from '@/flags/flag-key'
+import { SIGNUP_SURVEY_HEADER } from '@/lib/signup-survey/contract'
+import { readSignupSurveyToken } from '@/lib/signup-survey/token'
 import { contactEmailWriteValues } from '@/lib/subscriber-marketing/contact-email-equivalence'
 import { InMemorySubscriberMarketingRepository } from '@/lib/subscriber-marketing/dry-run'
 
@@ -142,6 +157,7 @@ function subscriberResponse(body: Record<string, unknown>, status = 200) {
 function request(
 	body: Record<string, unknown>,
 	timeZone: string | null = 'Asia/Tokyo',
+	wantsSurvey = false,
 ) {
 	return new NextRequest(
 		'http://localhost/api/coursebuilder/subscribe-to-list/convertkit',
@@ -153,6 +169,7 @@ function request(
 				'x-path': '/api/coursebuilder/subscribe-to-list/convertkit',
 				'x-method': 'POST',
 				...(timeZone ? { 'x-vercel-ip-timezone': timeZone } : {}),
+				...(wantsSurvey && { [SIGNUP_SURVEY_HEADER]: '1' }),
 			},
 			body: JSON.stringify(body),
 		},
@@ -230,6 +247,71 @@ afterEach(() => {
 })
 
 describe('subscribe-to-list convertkit route attribution', () => {
+	it('preserves main Kit signup when the survey is off, without a signup flag read for the ordinary form', async () => {
+		const body = { email: 'reader@example.com', listId: 1234 }
+		const payload = {
+			id: 42,
+			email_address: body.email,
+			state: 'active',
+			fields: {},
+		}
+		mocks.courseBuilderPOST.mockImplementation(async () =>
+			subscriberResponse(payload),
+		)
+		const plain = await POST(request(body))
+		expect(mocks.redisGet).not.toHaveBeenCalledWith(
+			getFlagKey(SIGNUP_SURVEY_INLINE),
+		)
+		const staleOfferHint = await POST(request(body, null, true))
+		expect(plain.status).toBe(200)
+		expect(staleOfferHint.status).toBe(plain.status)
+		expect(await staleOfferHint.json()).toEqual(await plain.json())
+		expect(staleOfferHint.headers.get('set-cookie')).toBe(
+			plain.headers.get('set-cookie'),
+		)
+		expect(staleOfferHint.headers.get(SIGNUP_SURVEY_HEADER)).toBeNull()
+		expect(mocks.courseBuilderPOST).toHaveBeenCalledTimes(2)
+	})
+
+	it('offers a Kit survey after attribution and preserves the signup response cookies', async () => {
+		const body = { email: 'reader@example.com', listId: 1234 }
+		const payload = {
+			id: 42,
+			email_address: body.email,
+			state: 'active',
+			fields: {},
+		}
+		const signup = subscriberResponse(payload)
+		signup.headers.append('set-cookie', 'existing=one; Path=/')
+		const original = signup.headers.getSetCookie()
+		mocks.courseBuilderPOST.mockResolvedValue(signup)
+		mocks.redisGet.mockImplementation(
+			async (key) => key === getFlagKey(SIGNUP_SURVEY_INLINE),
+		)
+		const response = await POST(request(body, null, true))
+		expect(await response.json()).toEqual(payload)
+		expect(mocks.recordSignupAttribution).toHaveBeenCalled()
+		expect(mocks.after).toHaveBeenCalledTimes(1)
+		await mocks.after.mock.calls[0]?.[0]()
+		expect(mocks.redisSet).toHaveBeenCalledWith(
+			expect.stringContaining('signup-survey:kit-evidence:'),
+			expect.objectContaining({ id: 42, email_address: body.email }),
+			{ ex: 900 },
+		)
+		expect(response.headers.getSetCookie()[0]).toBe(original[0])
+		const proof = response.headers
+			.getSetCookie()[1]
+			?.split(';')[0]
+			?.split('=')[1]
+		expect(
+			readSignupSurveyToken({
+				secret: mocks.env.NEXTAUTH_SECRET,
+				token: response.headers.get(SIGNUP_SURVEY_HEADER),
+				proof,
+			}),
+		).toMatchObject({ source: 'kit' })
+	})
+
 	it('writes signup attribution for a non-Skills signup and returns 200', async () => {
 		mocks.courseBuilderPOST.mockResolvedValue(
 			subscriberResponse({
@@ -661,7 +743,11 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 				fields: {},
 			}),
 		)
-	const signup = (email = 'reader@example.com', listId = 9376133) =>
+	const signup = (
+		email = 'reader@example.com',
+		listId = 9376133,
+		offerSurvey = false,
+	) =>
 		POST(
 			new NextRequest(
 				'https://www.aihero.dev/api/coursebuilder/subscribe-to-list/convertkit',
@@ -670,6 +756,7 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 					headers: {
 						'content-type': 'application/json',
 						referer: 'https://www.aihero.dev/skills',
+						...(offerSurvey && { [SIGNUP_SURVEY_HEADER]: '1' }),
 					},
 					body: JSON.stringify({ email, name: 'Reader', listId }),
 				},
@@ -771,6 +858,54 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 			state: 'awaiting-confirmation',
 			fields: {},
 		})
+	})
+
+	it('offers a browser-bound token for the contact handed to drovr, only with the survey flag on', async () => {
+		drovrOn('9376133')
+		const off = await signup('reader@example.test', 9376133, true)
+		expect(off.status).toBe(200)
+		expect(off.headers.get(SIGNUP_SURVEY_HEADER)).toBeNull()
+		mocks.redisGet.mockImplementation(
+			async (key: string) => key === getFlagKey(SIGNUP_SURVEY_INLINE),
+		)
+		try {
+			const on = await signup('reader@example.test', 9376133, true)
+			const proof = on.headers.get('set-cookie')?.split(';')[0]?.split('=')[1]
+			expect(await on.json()).toEqual(await off.json())
+			expect(
+				readSignupSurveyToken({
+					secret: mocks.env.NEXTAUTH_SECRET,
+					proof,
+					token: on.headers.get(SIGNUP_SURVEY_HEADER),
+				}),
+			).toMatchObject({ contactId: 'contact-doi-1', source: 'drovr' })
+		} finally {
+			mocks.redisGet.mockResolvedValue(false)
+		}
+	})
+
+	it('ignores a survey header on the skills-course form, preserving course DOI', async () => {
+		drovrOn('9376133')
+		mocks.redisGet.mockImplementation(
+			async (key) => key === getFlagKey(SIGNUP_SURVEY_INLINE),
+		)
+		const response = await POST(
+			request(
+				{
+					email: 'reader@example.test',
+					listId: 9376133,
+					fields: { interest: 'skills' },
+				},
+				null,
+				true,
+			),
+		)
+		expect((await response.json()).state).toBe('awaiting-confirmation')
+		expect(response.headers.get(SIGNUP_SURVEY_HEADER)).toBeNull()
+		expect(mocks.redisGet).not.toHaveBeenCalledWith(
+			getFlagKey(SIGNUP_SURVEY_INLINE),
+		)
+		expect(drovrEvents()).toHaveLength(1)
 	})
 
 	it('answers 502 when the drovr path fails, and never falls back to Kit', async () => {
@@ -1091,6 +1226,42 @@ describe('returning unsubscriber (Kit or drovr)', () => {
 				listId: 9376133,
 			}),
 		)
+
+	it('preserves returning-unsubscriber DOI with the survey off and grants only an offered DOI', async () => {
+		mocks.routeReturning.mockImplementation(async (_args, onDoiRequested) => {
+			onDoiRequested?.('returning-contact')
+			return { status: 'doi-requested' }
+		})
+		const plain = await post()
+		expect(mocks.routeReturning.mock.calls[0]).toHaveLength(1)
+		expect(mocks.redisGet).not.toHaveBeenCalledWith(
+			getFlagKey(SIGNUP_SURVEY_INLINE),
+		)
+		const body = { email: 'person@example.com', name: 'Pat', listId: 9376133 }
+		const off = await POST(request(body, null, true))
+		const payload = await plain.json()
+		expect(await off.json()).toEqual(payload)
+		expect(off.headers.get('set-cookie')).toBe(plain.headers.get('set-cookie'))
+		expect(off.headers.get(SIGNUP_SURVEY_HEADER)).toBeNull()
+		mocks.redisGet.mockImplementation(
+			async (key) => key === getFlagKey(SIGNUP_SURVEY_INLINE),
+		)
+		const on = await POST(request(body, null, true))
+		expect(await on.json()).toEqual(payload)
+		expect(
+			readSignupSurveyToken({
+				secret: mocks.env.NEXTAUTH_SECRET,
+				token: on.headers.get(SIGNUP_SURVEY_HEADER),
+				proof: on.headers.get('set-cookie')?.split(';')[0]?.split('=')[1],
+			}),
+		).toMatchObject({
+			source: 'drovr',
+			contactId: 'returning-contact',
+			formId: 'skills-newsletter',
+		})
+		expect(mocks.courseBuilderPOST).not.toHaveBeenCalled()
+		expect(mocks.reconcile).not.toHaveBeenCalled()
+	})
 
 	it.each(['tagged', 'drovr consent unknown with DOI enabled'])(
 		'%s: answers the DOI shape, no Kit subscribe, no untag',
@@ -1978,6 +2149,36 @@ describe('AIH_WAITLIST_OFF_KIT_ENABLED: the posted form off Kit', () => {
 			expect(factEvents()).toEqual([])
 		},
 	)
+
+	it('offers the off-Kit newsletter survey for the queued DOI contact', async () => {
+		drovrConfigured()
+		mocks.redisGet.mockImplementation(
+			async (key) => key === getFlagKey(SIGNUP_SURVEY_INLINE),
+		)
+		const response = await POST(
+			request({ email: 'reader@example.com' }, null, true),
+		)
+		expect(response.status).toBe(200)
+		expect(await response.json()).toMatchObject({
+			state: 'awaiting-confirmation',
+		})
+		const proof = response.headers
+			.get('set-cookie')
+			?.split(';')[0]
+			?.split('=')[1]
+		expect(
+			readSignupSurveyToken({
+				secret: mocks.env.NEXTAUTH_SECRET,
+				token: response.headers.get(SIGNUP_SURVEY_HEADER),
+				proof,
+			}),
+		).toMatchObject({
+			source: 'drovr',
+			contactId: doiRequests()[0]?.data.contactId,
+			formId: 'skills-newsletter',
+		})
+		noKit()
+	})
 
 	it('newsletter ask with drovr unconfigured: 502, never Kit', async () => {
 		const response = await post({

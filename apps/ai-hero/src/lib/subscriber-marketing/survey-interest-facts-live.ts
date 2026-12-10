@@ -1,6 +1,9 @@
 import { after } from 'next/server'
 
-import { INTEREST_FACT_REQUESTED_EVENT } from '@/inngest/events/interest-fact'
+import {
+	INTEREST_FACT_REQUESTED_EVENT,
+	type InterestFactRequested,
+} from '@/inngest/events/interest-fact'
 
 import {
 	normalizeResolveEmail,
@@ -31,6 +34,14 @@ async function logFailure(logger: Logger, rowId: string, reason: string) {
 }
 
 const MAX_INTEREST_FACTS_PER_BATCH = 500
+
+// A survey rollout must not opt the reader into campaign segmentation.
+export const signupSurveyGoalForwardingEnabled = () =>
+	process.env.AIH_DROVR_SIGNUP_SURVEY_GOALS_ENABLED === 'true' &&
+	drovrSurveyInterestFactsEnabled()
+
+export const drovrSurveyInterestFactsEnabled = () =>
+	process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED === 'true'
 
 export async function recordInterestFacts(args: {
 	facts: readonly (
@@ -149,43 +160,79 @@ export async function recordGoalInterestFact(args: {
 	return 'recorded'
 }
 
-/** Sends the survey goal fact to the interest-fact-record Inngest function,
- * which retries drovr failures. Next keeps the task alive after the response;
- * no provider round trip is on the save/request path. Scheduling, send and
- * logging failures all stay outside the survey's success result. No fallback
- * to an untracked promise.
- */
-export function scheduleGoalInterestFact(row: GoalAnswerSaved, logger: Logger) {
-	if (process.env.AIH_DROVR_SURVEY_INTEREST_FACTS_ENABLED !== 'true') return
+type SignupDoi = NonNullable<
+	InterestFactRequested['data']['survey']
+>['signupDoi']
+
+function goalEvent(
+	row: GoalAnswerSaved,
+	logger: Logger,
+	signupDoi?: SignupDoi,
+) {
+	if (
+		!(signupDoi
+			? signupSurveyGoalForwardingEnabled()
+			: drovrSurveyInterestFactsEnabled())
+	)
+		return
 	if (!goalInterestFact({ ...row, contactId: 'validation-only' })) return
 	if (!row.email) {
 		void logFailure(logger, row.id, 'missing-email')
 		return
 	}
-	const email = row.email.trim()
+	return {
+		id: `${signupDoi ? 'signup-survey-goal-fact' : 'survey-goal-fact'}:${row.id}`,
+		name: INTEREST_FACT_REQUESTED_EVENT,
+		data: {
+			email: row.email.trim(),
+			fieldKey: `${signupDoi ? 'signup_survey_goal' : 'survey_goal'}:${row.id}`,
+			expressedAt: row.createdAt.toISOString(),
+			via: 'survey',
+			survey: {
+				rowId: row.id,
+				questionId: row.questionId,
+				answer: row.answer,
+				...(signupDoi && { signupDoi }),
+			},
+		},
+	} as const
+}
+
+async function sendGoalEvent(
+	event: NonNullable<ReturnType<typeof goalEvent>>,
+	logger: Logger,
+) {
 	try {
-		after(async () => {
-			try {
-				const { inngest } = await import('@/inngest/inngest.server')
-				await inngest.send({
-					id: `survey-goal-fact:${row.id}`,
-					name: INTEREST_FACT_REQUESTED_EVENT,
-					data: {
-						email,
-						fieldKey: `survey_goal:${row.id}`,
-						expressedAt: row.createdAt.toISOString(),
-						via: 'survey',
-						survey: {
-							rowId: row.id,
-							questionId: row.questionId,
-							answer: row.answer,
-						},
-					},
-				})
-			} catch {
-				await logFailure(logger, row.id, 'enqueue-failed')
-			}
-		})
+		const { inngest } = await import('@/inngest/inngest.server')
+		await inngest.send(event)
+	} catch {
+		await logFailure(logger, event.data.survey.rowId, 'enqueue-failed')
+	}
+}
+
+// Use this from a task that Next is already keeping alive after the response.
+export async function enqueueGoalInterestFact(
+	row: GoalAnswerSaved,
+	logger: Logger,
+	signupDoi?: SignupDoi,
+) {
+	try {
+		const event = goalEvent(row, logger, signupDoi)
+		if (event) await sendGoalEvent(event, logger)
+	} catch {
+		await logFailure(logger, row.id, 'enqueue-failed')
+	}
+}
+
+// Request-path callers keep the enqueue off the response path.
+export function scheduleGoalInterestFact(
+	row: GoalAnswerSaved,
+	logger: Logger,
+	signupDoi?: SignupDoi,
+) {
+	try {
+		const event = goalEvent(row, logger, signupDoi)
+		if (event) after(() => sendGoalEvent(event, logger))
 	} catch {
 		void logFailure(logger, row.id, 'schedule-failed')
 	}

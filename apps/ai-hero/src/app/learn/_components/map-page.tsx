@@ -8,6 +8,7 @@ import { AskAIHeroBotCard } from '@/components/navigation/ask-ai-hero-bot-card'
 import type { GoalSection } from '@/components/navigation/goal-sections-data'
 import { HeroShader } from '@/components/landing/hero-shader'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/availability.server'
 import { PrimaryNewsletterTitle } from '@/components/subscriber-count'
 import type { ResolvedItem } from '@/lib/goal-sections-query'
 
@@ -238,6 +239,8 @@ export function MapPage({ goalSections, whatsNew, tocItems }: MapPageProps) {
 			    way onward. Same shader and settings as `/newsletter`, at half
 			    strength, edge to edge. */}
 			<PrimaryNewsletterCta
+				inlineSurvey={signupSurveyAvailableOnServer()}
+				surveyPlacement="learn-bookend"
 				className="py-16 md:py-24"
 				title={<PrimaryNewsletterTitle />}
 				titleElement="h2"

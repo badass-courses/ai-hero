@@ -6,6 +6,7 @@ import { ContentReadTracker } from '@/components/content-read-tracker'
 import LayoutClient from '@/components/layout-client'
 import { HubLayout } from '@/components/navigation/hub-layout'
 import { PrimaryNewsletterCta } from '@/components/primary-newsletter-cta'
+import { signupSurveyAvailableOnServer } from '@/lib/signup-survey/availability.server'
 import {
 	AI_CODING_DICTIONARY_DESCRIPTION,
 	AI_CODING_DICTIONARY_TITLE,
@@ -112,6 +113,8 @@ export default async function DictionaryPage() {
 					</C5SaleSwitch>
 
 					<PrimaryNewsletterCta
+						inlineSurvey={signupSurveyAvailableOnServer()}
+						surveyPlacement="dictionary-index"
 						title="Want more than vocabulary?"
 						byline="Join AI Hero for practical skills, thinking on AI engineering, and resources that keep you ahead of the curve."
 						id="dictionary-newsletter-cta"

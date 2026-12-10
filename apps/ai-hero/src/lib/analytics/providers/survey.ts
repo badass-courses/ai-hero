@@ -1,17 +1,13 @@
 import { db } from '@/db'
-import {
-	contentResource,
-	contentResourceResource,
-	questionResponse,
-	users,
-} from '@/db/schema'
+import { contentResource, contentResourceResource, users } from '@/db/schema'
+import { responsesForRegisteredSurveyAnalytics } from '@/lib/signup-survey/answer-visibility.server'
 
 import { createSurveyProvider } from '@coursebuilder/analytics/providers/survey'
 
 const provider = createSurveyProvider(db, {
 	contentResource,
 	contentResourceResource,
-	questionResponse,
+	questionResponse: responsesForRegisteredSurveyAnalytics(),
 	users,
 })
 

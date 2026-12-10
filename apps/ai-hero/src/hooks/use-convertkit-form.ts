@@ -1,3 +1,8 @@
+import {
+	SIGNUP_SURVEY_HEADER,
+	SIGNUP_SURVEY_PLACEMENT_HEADER,
+	type SignupSurveyPlacement,
+} from '@/lib/signup-survey/contract'
 import { type Subscriber } from '@/schemas/subscriber'
 import axios from 'axios'
 import { useFormik } from 'formik'
@@ -13,15 +18,25 @@ export function useConvertkitForm({
 	onError,
 	validationSchema,
 	validateOnChange = false,
+	requestSurvey = false,
+	surveyPlacement,
 }: {
 	submitUrl?: string
 	formId?: number
-	onSuccess: (subscriber: Subscriber, email?: string) => void | Promise<void>
+	onSuccess: (
+		subscriber: Subscriber,
+		email?: string,
+		inlineSurvey?: true,
+	) => void | Promise<void>
 	onError: (error?: any) => void
 	fields?: any
 	validationSchema?: Yup.ObjectSchema<any>
 	validateOnChange?: boolean
+	requestSurvey?: boolean
+	surveyPlacement?: SignupSurveyPlacement
 }): {
+	surveyToken?: string
+	surveyConfirmationRequired: boolean
 	isSubmitting: boolean
 	status: string
 	handleChange: any
@@ -50,16 +65,41 @@ export function useConvertkitForm({
 			onSubmit: async ({ email, first_name }, { setStatus }) => {
 				try {
 					await prepareBotProtection()
-					const response = await axios.post(submitUrl, {
+					const data = {
 						email,
 						name: first_name,
 						...(formId > 0 ? { listId: formId } : {}),
 						fields,
-					})
+					}
+					const response = requestSurvey
+						? await axios.post(submitUrl, data, {
+								headers: {
+									[SIGNUP_SURVEY_HEADER]: '1',
+									...(surveyPlacement && {
+										[SIGNUP_SURVEY_PLACEMENT_HEADER]: surveyPlacement,
+									}),
+								},
+							})
+						: await axios.post(submitUrl, data)
 					const subscriber: Subscriber = response.data
-					setStatus(subscriber ? 'success' : 'error')
+					const token: unknown = requestSurvey
+						? response.headers?.[SIGNUP_SURVEY_HEADER]
+						: undefined
+					const surveyToken =
+						subscriber && typeof token === 'string' && token ? token : undefined
+					setStatus(
+						surveyToken
+							? {
+									surveyToken,
+									surveyConfirmationRequired: subscriber?.state !== 'active',
+								}
+							: subscriber
+								? 'success'
+								: 'error',
+					)
 					try {
-						await onSuccess(subscriber, email)
+						if (surveyToken) await onSuccess(subscriber, email, true)
+						else await onSuccess(subscriber, email)
 					} catch (callbackError) {
 						// Kit already accepted the request. Preserve the successful form
 						// state even when navigation or analytics fails afterwards.
@@ -72,5 +112,16 @@ export function useConvertkitForm({
 			},
 		})
 
-	return { isSubmitting, status, handleChange, handleSubmit, errors, touched }
+	const surveyToken =
+		typeof status?.surveyToken === 'string' ? status.surveyToken : undefined
+	return {
+		isSubmitting,
+		status: surveyToken ? 'success' : status,
+		handleChange,
+		handleSubmit,
+		errors,
+		touched,
+		surveyToken,
+		surveyConfirmationRequired: status?.surveyConfirmationRequired !== false,
+	}
 }

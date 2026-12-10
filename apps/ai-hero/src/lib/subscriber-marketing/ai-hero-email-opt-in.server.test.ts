@@ -2,12 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   getSubscriberByEmail: vi.fn(),
+  offKit: vi.fn(),
+  readList: vi.fn(),
   requestDoi: vi.fn(),
   readDrovrOptOuts: vi.fn(),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   env: {} as Record<string, string | undefined>,
 }));
 
+vi.mock("@/lib/gated-asks-off-kit", () => ({
+  gatedAsksOffKitEnabled: mocks.offKit,
+  readGatedAskForEmailFresh: mocks.readList,
+}));
 vi.mock("@/env.mjs", () => ({ env: mocks.env }));
 vi.mock("@/server/logger", () => ({ log: mocks.log }));
 vi.mock("@/coursebuilder/email-list-provider", () => ({
@@ -34,6 +40,7 @@ const call = (kitFormId = 9376133) =>
 describe("routeReturningUnsubscriberWithKit", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.offKit.mockReturnValue(false);
     for (const key of Object.keys(mocks.env)) delete mocks.env[key];
     mocks.getSubscriberByEmail.mockResolvedValue({
       state: "active",
@@ -51,6 +58,26 @@ describe("routeReturningUnsubscriberWithKit", () => {
     expect(mocks.requestDoi).toHaveBeenCalledWith(
       expect.objectContaining({ kitFormId: 9376133, entry: "form" }),
     );
+  });
+
+  it.each([false, true])("passes the actual DOI contact to the offer callback (off Kit: %s)", async (offKit) => {
+    mocks.env.DROVR_API_BASE_URL = "https://drovr.test";
+    mocks.env.DROVR_API_KEY_ORG_AIHERO = "drovr_key";
+    mocks.offKit.mockReturnValue(offKit);
+    mocks.readList.mockResolvedValue({ list: { state: "stopped", stops: [{ scope: "all", reason: "unsubscribed" }] } });
+    const offered = vi.fn();
+    const signup = () => routeReturningUnsubscriberWithKit({
+      email: "person@example.test",
+      kitFormId: 9376133,
+      page: "/newsletter",
+      entry: "form",
+    }, offered);
+    await expect(signup()).resolves.toEqual({ status: "doi-requested" });
+    expect(offered.mock.calls).toEqual([["contact-1"]]);
+    expect(mocks.getSubscriberByEmail).toHaveBeenCalledTimes(offKit ? 0 : 1);
+    mocks.requestDoi.mockResolvedValueOnce(undefined);
+    await signup();
+    expect(offered).toHaveBeenCalledTimes(1);
   });
 
   it("blocks and logs when drovr is not configured", async () => {

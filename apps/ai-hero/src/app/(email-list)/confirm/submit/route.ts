@@ -1,7 +1,8 @@
-import { NextResponse, type NextRequest } from 'next/server'
+import { after, NextResponse, type NextRequest } from 'next/server'
 
 import { env } from '@/env.mjs'
 import { isSameOriginPost } from '@/lib/http/same-origin-post'
+import { SIGNUP_SURVEY_COOKIE } from '@/lib/signup-survey/contract'
 import {
 	requestConfirmResend,
 	submitConfirm,
@@ -34,6 +35,28 @@ export const POST = withSkill(async (request: NextRequest) => {
 		action === 'resend'
 			? await requestConfirmResend(token, config)
 			: await submitConfirm(token, config)
+
+	if (
+		action === 'confirm' &&
+		token &&
+		(result === 'confirmed' || result === 'already-confirmed')
+	) {
+		const cookie = request.cookies.get(SIGNUP_SURVEY_COOKIE)
+		// Keep a proof-store failure off the confirmation success path.
+		if (cookie) {
+			after(async () => {
+				try {
+					const { bindAcceptedConfirmation } =
+						await import('@/lib/signup-survey/ownership.server')
+					await bindAcceptedConfirmation(token, [cookie])
+				} catch {
+					await log
+						.warn('signup-survey.confirmation.proof_failed')
+						.catch(() => undefined)
+				}
+			})
+		}
+	}
 
 	// The token and the address are never logged.
 	await log.info('confirm-page.submit', { action, result })

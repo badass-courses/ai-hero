@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
 	PostNewsletterCell,
 	PostNewsletterCellSkeleton,
@@ -16,26 +16,36 @@ import { useSession } from 'next-auth/react'
 export function PostClosingNewsletter({
 	postSlug,
 	subscriberCount,
+	inlineSurvey = false,
 }: {
 	postSlug: string
 	/** Server-rendered `<SubscriberCount />`, passed through to the cell. */
 	subscriberCount: ReactNode
+	inlineSurvey?: boolean
 }) {
+	const [surveyStarted, setSurveyStarted] = useState(false)
+	const [oneClickPending, setOneClickPending] = useState(false)
+	const keepCell = surveyStarted || oneClickPending
 	const { subscriber, isResolved } = useCtaGate()
 	const { data: session, status: sessionStatus } = useSession()
 
-	if (!isResolved || sessionStatus === 'loading') {
+	if (!keepCell && (!isResolved || sessionStatus === 'loading')) {
 		return <PostNewsletterCellSkeleton />
 	}
 
-	if (isOnEmailList(subscriber)) return null
+	if (!keepCell && isOnEmailList(subscriber)) return null
 
 	return (
 		<PostNewsletterCell
+			inlineSurvey={inlineSurvey}
+			onSurveyStarted={() => setSurveyStarted(true)}
+			onOneClickPendingChange={inlineSurvey ? setOneClickPending : undefined}
 			subscriberCount={subscriberCount}
 			trackParams={{ post: postSlug, location: 'post' }}
 			knownIdentity={
-				subscriber?.hasIdentity === true || Boolean(session?.user?.email)
+				oneClickPending ||
+				subscriber?.hasIdentity === true ||
+				Boolean(session?.user?.email)
 			}
 		/>
 	)
