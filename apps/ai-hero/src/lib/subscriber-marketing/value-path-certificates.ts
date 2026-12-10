@@ -131,16 +131,18 @@ async function readCertificateLessonDelivery(
  * only: this certificate route is unauthenticated.
  */
 /**
- * A whole email address, not a name that merely contains `@`. Anything ending
- * in `@domain.tld` or an `@[address literal]` counts, so a quoted local part
- * with spaces (`"Riley Castine"@example.test`) and `learner@[IPv6:2001:db8::1]`
- * are still treated as emails. A name like `Riley @ Acme` has a space after
- * `@` and is kept.
+ * A whole email address, not a name that merely contains `@`. The local part
+ * is either quoted (`"Riley Castine"@example.test`) or has no whitespace; the
+ * domain is `domain.tld` or an `[address literal]` such as
+ * `[IPv6:2001:db8::1]`. Names with a space around the `@` (`Riley @ Acme`,
+ * `Riley @Acme.com`) are not addresses and are kept.
  */
 export function isEmailAddress(value: string | null | undefined) {
 	return (
 		!!value &&
-		/^.+@(?:\[[^\]\s]+\]|[^\s@]+\.[^\s@]+)$/.test(value.trim())
+		/^(?:"[^"]+"|[^\s@"]+)@(?:\[[^\]\s]+\]|[^\s@]+\.[^\s@]+)$/.test(
+			value.trim(),
+		)
 	)
 }
 

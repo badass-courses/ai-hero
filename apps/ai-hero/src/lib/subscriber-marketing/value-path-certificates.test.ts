@@ -148,6 +148,8 @@ describe('certificate learner name', () => {
 		['IPv4 literal', 'learner@[192.0.2.1]', true],
 		['dotless host', 'learner@localhost', false],
 		['name with spaced @', 'Riley @ Acme', false],
+		['name with space before @domain', 'Riley @Acme.com', false],
+		['name with space after @', 'Riley@ Acme.com', false],
 		['name with @ and no domain', 'Jo@nne', false],
 		['empty', '', false],
 	])('isEmailAddress: %s', (_, value, expected) => {
