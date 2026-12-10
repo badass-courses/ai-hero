@@ -1348,7 +1348,11 @@ async function postSingleDrovrEvent(args: Omit<SingleDrovrDeliveryArgs, 'beforeB
 	const clamped = clampBirths([args.event], args.clampAt)
 	await logClampedBirths(clamped, 'single', args.info)
 	const controller = new AbortController()
-	const timeout = setTimeout(() => controller.abort(), args.timeoutMs ?? 10_000)
+	const upstream = args.config.signal
+	const abort = () => controller.abort()
+	if (upstream?.aborted) abort()
+	else upstream?.addEventListener('abort', abort, { once: true })
+	const timeout = setTimeout(abort, args.timeoutMs ?? 10_000)
 	try {
 		const response = await fetcher(args.config.ingestUrl, {
 			method: 'POST',
@@ -1357,7 +1361,7 @@ async function postSingleDrovrEvent(args: Omit<SingleDrovrDeliveryArgs, 'beforeB
 				'content-type': 'application/json',
 			},
 			body: JSON.stringify(clamped.events[0]),
-			signal: args.config.signal ? AbortSignal.any([args.config.signal, controller.signal]) : controller.signal,
+			signal: controller.signal,
 		})
 		if (response.status === 200 || response.status === 202) {
 			// Accepted is decided by the status alone. The body is never read,
@@ -1412,6 +1416,7 @@ async function postSingleDrovrEvent(args: Omit<SingleDrovrDeliveryArgs, 'beforeB
 		}
 	} finally {
 		clearTimeout(timeout)
+		upstream?.removeEventListener('abort', abort)
 	}
 }
 

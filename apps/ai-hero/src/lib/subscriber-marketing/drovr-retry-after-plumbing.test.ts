@@ -74,6 +74,18 @@ describe('drovr status and Retry-After reach the retry decision (row 204)', () =
 		},
 	)
 
+	it('forwards the outer ownership deadline into the single POST', async () => {
+		const outer = new AbortController()
+		const fetcher: typeof fetch = async (_url, init) => new Promise((_resolve, reject) => {
+			init?.signal?.addEventListener('abort', () => reject(new Error('outer abort')), { once: true })
+			outer.abort()
+		})
+		await expect(deliverDrovrShadowEvent({
+			clampAt: Date.now(), event: { ...event('ownership'), type: 'purchase.recorded' },
+			config: { ...config, signal: outer.signal }, fetcher, timeoutMs: 500,
+		})).resolves.toMatchObject({ status: 'failed', reason: 'outer abort' })
+	})
+
 	it('the direct sender answers with what drovr did not take', async () => {
 		const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
 			const sent = JSON.parse(String(init.body)) as DrovrShadowEvent
