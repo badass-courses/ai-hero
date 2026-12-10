@@ -27,6 +27,8 @@ describe('runRehomeBatch', () => {
 			requested: 6,
 			written: 1,
 			wouldWrite: 1,
+			wouldCreate: 0,
+			requestedRehomes: 0,
 			skippedAlreadyRecorded: 1,
 			skippedNoContact: 1,
 			skippedOther: 1,
@@ -75,14 +77,16 @@ describe('scripts/rehome-purchase-recorded.ts', () => {
 describe('runRehomeCli guards (injected database)', () => {
 	const written = { status: 'written', contactIds: ['c'], summary: {} } as never
 	const open = (over: Partial<RehomeCliDatabase> = {}) => {
-		const rehome = vi.fn(async () => written)
+		const preview = vi.fn(async () => written)
+		const requestRehome = vi.fn(async () => ({ status: 'requested' as const }))
 		const db: RehomeCliDatabase = {
 			serverMode: async () => ({ readOnly: 1, superReadOnly: 1 }),
-			rehome,
+			preview,
+			requestRehome,
 			close: async () => undefined,
 			...over,
 		}
-		return { db, rehome }
+		return { db, rehome: preview, requestRehome }
 	}
 	const run = (argv: string[], env: Record<string, string>, db: RehomeCliDatabase) =>
 		runRehomeCli({
@@ -116,14 +120,19 @@ describe('runRehomeCli guards (injected database)', () => {
 		const { db, rehome } = open()
 		const r = await run([], {}, db)
 		expect(r).toMatchObject({ apply: 0, exitCode: 0 })
-		expect(rehome).toHaveBeenCalledWith('a', true)
+		expect(rehome).toHaveBeenCalledWith('a')
 	})
 
 	it('writes only with --apply on a primary', async () => {
-		const { db, rehome } = open({ serverMode: async () => ({ readOnly: 0, superReadOnly: 0 }) })
+		const { db, rehome, requestRehome } = open({
+			serverMode: async () => ({ readOnly: 0, superReadOnly: 0 }),
+		})
 		const r = await run(['--apply'], { REPLAY_BACKFILL_TARGET: 'primary' }, db)
 		expect(r).toMatchObject({ apply: 1, exitCode: 0 })
-		expect(rehome).toHaveBeenCalledWith('a', false)
+		// --apply never writes in-process: it requests, and Inngest writes.
+		expect(requestRehome).toHaveBeenCalledWith('a')
+		expect(rehome).not.toHaveBeenCalled()
+		expect(r.counts.requestedRehomes).toBe(2)
 	})
 
 	it('exits nonzero after a forced per-purchase failure, still processing the rest', async () => {
@@ -131,7 +140,7 @@ describe('runRehomeCli guards (injected database)', () => {
 			if (id === 'a') throw new Error('forced')
 			return written
 		})
-		const { db } = open({ rehome })
+		const { db } = open({ preview: rehome })
 		const r = await run([], {}, db)
 		expect(r.exitCode).toBe(1)
 		expect(r.counts).toMatchObject({ requested: 2, errors: 1, written: 1 })

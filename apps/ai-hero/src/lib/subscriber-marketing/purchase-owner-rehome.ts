@@ -31,6 +31,8 @@ export type PurchaseOwnerRehomeOutcome =
 	| { status: 'written'; contactIds: string[]; summary: LifecycleContactEventSummary }
 	/** Dry run: the contacts that would receive the record. */
 	| { status: 'would-write'; contactIds: string[] }
+	/** Dry run: the owner has no contact; apply creates one and writes the record. */
+	| { status: 'would-create' }
 	| {
 			status: 'skipped'
 			reason:
@@ -93,6 +95,12 @@ async function rehomeUnserialised(args: {
 		const recorded = decisions.some(
 			(d) => d.status === 'skipped' && d.reason === 'duplicate-semantic-key',
 		)
+		if (
+			!recorded &&
+			decisions.some((d) => d.status === 'skipped' && d.reason === 'no-existing-contact')
+		) {
+			return { status: 'would-create' }
+		}
 		return {
 			status: 'skipped',
 			reason: recorded ? 'already-recorded' : 'no-contact',

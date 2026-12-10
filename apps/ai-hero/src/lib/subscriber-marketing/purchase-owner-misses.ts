@@ -22,7 +22,7 @@ export const REHOME_RECONCILE_LIMIT = 2000
  *     contact whose userId is the owner.
  *   - (c) only when the owner has NO contact with their userId: the checkout
  *     record or `:buyer` copy sits on a contact with userId NULL and the
- *     owner's normalized email (an ordinary buyer's email-only contact, where
+ *     owner's email (trimmed, lowercased on both sides) (an ordinary buyer's email-only contact, where
  *     the writer would write anyway).
  * Nothing else counts. The writer applies the same test before it writes
  * (purchaseOwnerFactCovered), so the two cannot disagree. Exact keys only: no
@@ -60,16 +60,17 @@ export async function findPurchasesMissingOwnerFact(
 					WHERE ${contact.userId} = ${purchases.userId}
 					AND ${contactEvent.semanticIdempotencyKey} IN (${base}, CONCAT(${base}, ':buyer'))
 				)`,
+				// (c) Starts from the fact (unique-key lookup), then Contact by
+				// primary key, so the email compare needs no email index and can
+				// normalize BOTH sides exactly as the writer does (trim, lower).
 				sql`NOT EXISTS (
-					SELECT 1 FROM ${users}
-					JOIN ${contact} AS emailContact
-						ON emailContact.email = LOWER(TRIM(${users.email}))
-						AND emailContact.userId IS NULL
-					JOIN ${contactEvent} AS emailEvent
-						ON emailEvent.contactId = emailContact.id
-						AND emailEvent.eventType = 'purchase.recorded'
-					WHERE ${users.id} = ${purchases.userId}
-					AND emailEvent.semanticIdempotencyKey IN (${base}, CONCAT(${base}, ':buyer'))
+					SELECT 1 FROM ${contactEvent} AS emailEvent
+					STRAIGHT_JOIN ${contact} AS emailContact ON emailContact.id = emailEvent.contactId
+					STRAIGHT_JOIN ${users} ON ${users.id} = ${purchases.userId}
+					WHERE emailEvent.semanticIdempotencyKey IN (${base}, CONCAT(${base}, ':buyer'))
+					AND emailEvent.eventType = 'purchase.recorded'
+					AND emailContact.userId IS NULL
+					AND LOWER(TRIM(emailContact.email)) = LOWER(TRIM(${users.email}))
 					AND NOT EXISTS (
 						SELECT 1 FROM ${contact} AS ownerContact FORCE INDEX (Contact_userId_idx)
 						WHERE ownerContact.userId = ${purchases.userId}

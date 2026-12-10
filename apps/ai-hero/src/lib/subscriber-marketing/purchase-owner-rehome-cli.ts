@@ -9,7 +9,13 @@ import {
 /** What the script needs from a database, injectable so the guards test without one. */
 export type RehomeCliDatabase = {
 	serverMode(): Promise<{ readOnly: number; superReadOnly: number } | undefined>
-	rehome(purchaseId: string, dryRun: boolean): Promise<PurchaseOwnerRehomeOutcome>
+	/** Read-only preview of what a re-home would do. */
+	preview(purchaseId: string): Promise<PurchaseOwnerRehomeOutcome>
+	/**
+	 * Apply: sends the owner-changed event for a purchase whose preview shows
+	 * work, so the keyed Inngest function does the write (never this process).
+	 */
+	requestRehome(purchaseId: string): Promise<PurchaseOwnerRehomeOutcome | { status: 'requested' }>
 	close(): Promise<unknown>
 }
 
@@ -17,7 +23,8 @@ export type RehomeCliDatabase = {
  * The script's whole decision flow. Dry run unless --apply; the target
  * (REPLAY_BACKFILL_TARGET: replica for a dry run, primary for --apply) and the
  * server's own read-only flags must both match the mode before any purchase is
- * read. Returns counts only; exitCode is nonzero on any refusal or failure.
+ * read. --apply writes nothing itself: it sends owner-changed events and the
+ * per-owner-serialised Inngest function writes. Returns counts only; exitCode is nonzero on any refusal or failure.
  */
 export async function runRehomeCli(args: {
 	argv: string[]
@@ -47,7 +54,7 @@ export async function runRehomeCli(args: {
 			throw new Error('Database server mode does not match the requested backfill target')
 		}
 		const db = database
-		counts = await runRehomeBatch(ids, (id) => db.rehome(id, !apply))
+		counts = await runRehomeBatch(ids, (id) => (apply ? db.requestRehome(id) : db.preview(id)))
 		if (counts.errors > 0) exitCode = 1
 	} catch {
 		counts.errors++

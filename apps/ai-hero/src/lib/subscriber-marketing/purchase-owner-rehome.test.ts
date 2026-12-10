@@ -194,7 +194,7 @@ describe('re-home purchase.recorded on owner change', () => {
 		})
 
 		expect(found).toEqual({ status: 'would-write', contactIds: [owner.id] })
-		expect(none).toMatchObject({ status: 'skipped', reason: 'no-contact' })
+		expect(none).toEqual({ status: 'would-create' })
 		expect(factsOn(repository, owner.id)).toHaveLength(0)
 		expect(repository.contacts.size).toBe(contactsBefore)
 	})
@@ -314,7 +314,7 @@ describe('the owner guard: a contact owned by another user is never written', ()
 			now: NOW,
 		})
 
-		expect(outcome).toEqual({ status: 'skipped', reason: 'no-contact' })
+		expect(outcome).toEqual({ status: 'would-create' })
 		expect(factsOn(repository, stranger.id)).toHaveLength(0)
 	})
 
@@ -416,8 +416,11 @@ describe('the owner guard: a contact owned by another user is never written', ()
 			rehomePurchaseRecordedToOwner({ repository, source, now: NOW }),
 		])
 
-		const owners = []
-		for (const c of [await repository.findContactByUserId('user-owner')]) if (c) owners.push(c)
+		// Every contact for this user or this email, not one lookup result:
+		// a duplicate would show here.
+		const owners = [...repository.contacts.values()].filter(
+			(c) => c.userId === 'user-owner' || c.email === 'owner@example.test',
+		)
 		expect(owners).toHaveLength(1)
 		expect(factsOn(repository, owners[0]!.id)).toHaveLength(1)
 		expect(factsOn(repository, holder.id)).toHaveLength(0)

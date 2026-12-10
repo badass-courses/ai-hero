@@ -129,3 +129,21 @@ fact on a contact with userId NULL and the owner's normalized email, but only
 when the owner has no contact with their userId (`NOT EXISTS` on
 `Contact_userId_idx`). Same test in the SQL and in `purchaseOwnerFactCovered`.
 Blocks (a) and (b) are unchanged. Replica count to be confirmed by Whistler.
+
+## r6: duplicate-contact races, email compare, dry-run counts
+
+- `perform-purchase-rehome` holds the concurrency key of the event's owner. If
+  the reloaded purchase now belongs to someone else it writes nothing and
+  re-emits `rehome-requested` for the current owner (test: owner A request,
+  purchase now B).
+- The replay script no longer writes. `--apply` sends
+  `ai-hero/purchase.owner-changed` (via `replay-script`) for purchases whose
+  preview shows work; the keyed function writes. Dry run lists counts only.
+- Block (c) now starts from the fact (unique-key lookup), reaches Contact by
+  primary key and compares `LOWER(TRIM(contact.email)) = LOWER(TRIM(users.email))`
+  on both sides, as the writer does. It needs no email index. The SQL changed,
+  so Whistler should re-EXPLAIN.
+- Dry run reports `wouldCreate` for owners with no contact (apply creates the
+  contact and the fact) instead of calling them skipped.
+- The rejected-identity concurrency test counts every contact for that user or
+  email, so a duplicate fails it.

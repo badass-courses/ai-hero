@@ -125,6 +125,23 @@ describe('performing the re-home', () => {
 		expect(mocks.sync).toHaveBeenCalledTimes(1)
 	})
 
+	it('hands off instead of writing when the purchase now belongs to someone else', async () => {
+		mocks.load.mockResolvedValue({ purchaseId: 'p-1', userId: 'owner-b' })
+
+		const result = await performFn.handler({
+			event: { data: { purchaseId: 'p-1', ownerUserId: 'owner-a' } },
+			step,
+		})
+
+		expect(mocks.rehome).not.toHaveBeenCalled()
+		expect(mocks.sync).not.toHaveBeenCalled()
+		expect(step.sendEvent).toHaveBeenCalledWith('request re-home for current owner', {
+			name: PURCHASE_REHOME_REQUESTED_EVENT,
+			data: { purchaseId: 'p-1', ownerUserId: 'owner-b' },
+		})
+		expect(result).toEqual({ status: 'forwarded' })
+	})
+
 	it('a second run that finds the record already there writes and syncs nothing', async () => {
 		mocks.rehome.mockResolvedValue({ status: 'skipped', reason: 'already-recorded' })
 

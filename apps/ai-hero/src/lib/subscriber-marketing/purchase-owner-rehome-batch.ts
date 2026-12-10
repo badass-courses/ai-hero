@@ -4,6 +4,10 @@ import type { PurchaseOwnerRehomeOutcome } from './purchase-owner-rehome'
 export type RehomeCounts = {
 	requested: number
 	wouldWrite: number
+	/** Owner has no contact: apply creates it and writes the record. */
+	wouldCreate: number
+	/** Apply: re-home requests sent to Inngest. */
+	requestedRehomes: number
 	written: number
 	skippedAlreadyRecorded: number
 	skippedNoContact: number
@@ -14,6 +18,8 @@ export type RehomeCounts = {
 export const emptyRehomeCounts = (): RehomeCounts => ({
 	requested: 0,
 	wouldWrite: 0,
+	wouldCreate: 0,
+	requestedRehomes: 0,
 	written: 0,
 	skippedAlreadyRecorded: 0,
 	skippedNoContact: 0,
@@ -40,14 +46,16 @@ export function parseIds(text: string): string[] {
 /** Runs every id; a thrown failure is counted, never rethrown. Counts only. */
 export async function runRehomeBatch(
 	ids: string[],
-	rehome: (purchaseId: string) => Promise<PurchaseOwnerRehomeOutcome>,
+	rehome: (purchaseId: string) => Promise<PurchaseOwnerRehomeOutcome | { status: 'requested' }>,
 ): Promise<RehomeCounts> {
 	const counts = emptyRehomeCounts()
 	counts.requested = ids.length
 	for (const id of ids) {
 		try {
 			const outcome = await rehome(id)
-			if (outcome.status === 'would-write') counts.wouldWrite++
+			if (outcome.status === 'requested') counts.requestedRehomes++
+			else if (outcome.status === 'would-write') counts.wouldWrite++
+			else if (outcome.status === 'would-create') counts.wouldCreate++
 			else if (outcome.status === 'written') counts.written++
 			else if (outcome.reason === 'already-recorded')
 				counts.skippedAlreadyRecorded++

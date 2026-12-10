@@ -19,8 +19,13 @@ import {
 	PURCHASE_TRANSFERRED_EVENT,
 } from '@coursebuilder/core/events/purchase-transfer'
 
-async function rehomeOne(purchaseId: string) {
+async function rehomeOne(purchaseId: string, ownerUserId: string) {
 	const source = await loadPurchaseOwnerSource(db, purchaseId)
+	// This run holds ownerUserId's concurrency key. Writing for anyone else
+	// would let a run keyed on that other owner race it, so hand off instead.
+	if (source?.userId && source.userId !== ownerUserId) {
+		return { status: 'owner-changed' as const, currentOwnerUserId: source.userId }
+	}
 	const repository = new DrizzleCaptureMarketingRepository(db)
 	const outcome = await rehomePurchaseRecordedToOwner({
 		repository,
@@ -30,9 +35,11 @@ async function rehomeOne(purchaseId: string) {
 	if (outcome.status === 'written') requestBuyerProfileSync(outcome.summary)
 	// Only plain data leaves the step: the summary drags Drizzle record types
 	// through Inngest's Jsonify.
-	return outcome.status === 'written' || outcome.status === 'would-write'
-		? { status: outcome.status, contactIds: outcome.contactIds }
-		: { status: 'skipped' as const, reason: outcome.reason }
+	if (outcome.status === 'written' || outcome.status === 'would-write') {
+		return { status: outcome.status, contactIds: outcome.contactIds }
+	}
+	if (outcome.status === 'would-create') return { status: 'skipped' as const, reason: 'no-contact' as const }
+	return { status: 'skipped' as const, reason: outcome.reason }
 }
 
 /**
@@ -87,8 +94,21 @@ export const performPurchaseRehome = inngest.createFunction(
 	{ event: PURCHASE_REHOME_REQUESTED_EVENT },
 	async ({ event, step }) => {
 		const result = await step.run('re-home purchase.recorded', () =>
-			rehomeOne(event.data.purchaseId),
+			rehomeOne(event.data.purchaseId, event.data.ownerUserId),
 		)
+		if (result.status === 'owner-changed') {
+			await step.sendEvent('request re-home for current owner', {
+				name: PURCHASE_REHOME_REQUESTED_EVENT,
+				data: {
+					purchaseId: event.data.purchaseId,
+					ownerUserId: result.currentOwnerUserId,
+				},
+			})
+			await log.info('contact_event.purchase_rehome_forwarded', {
+				purchaseId: event.data.purchaseId,
+			})
+			return { status: 'forwarded' as const }
+		}
 		await log.info('contact_event.purchase_rehomed', {
 			purchaseId: event.data.purchaseId,
 			...result,
