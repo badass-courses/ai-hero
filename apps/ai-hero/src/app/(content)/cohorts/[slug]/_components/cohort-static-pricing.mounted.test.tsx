@@ -55,9 +55,11 @@ vi.mock('@coursebuilder/commerce-next/coupons/use-coupon', () => ({
 	}),
 }))
 
+import { PricingInline } from '@/components/pricing/pricing-inline'
 import { api } from '@/trpc/react'
 
 import {
+	CohortEnrollPricingButton,
 	CohortLivePricingRail,
 	CohortStaticDiscountCountdown,
 	CohortStaticDiscountDeadline,
@@ -121,6 +123,23 @@ function makeQuote(calculatedPrice: number, expiresIso?: string) {
 					}
 				: undefined,
 		usedCouponId: calculatedPrice < 299 ? 'coupon-sale-149' : undefined,
+		availableCoupons: [],
+	}
+}
+
+function makeCodeQuote(calculatedPrice: number) {
+	return {
+		id: PRODUCT.id,
+		unitPrice: 299,
+		fullPrice: 299,
+		calculatedPrice,
+		quantity: 1,
+		appliedMerchantCoupon: {
+			id: 'mc-code-199',
+			type: 'special',
+			percentageDiscount: 0.33,
+		},
+		usedCouponId: 'coupon-code-199',
 		availableCoupons: [],
 	}
 }
@@ -519,5 +538,200 @@ describe('real rail and real inline Enroll integration across coupon expiry', ()
 					.visibilityState
 			}
 		}
+	})
+
+	it('preserves active ?code pricing across a timed default coupon deadline on personalized route components and hides default sale copy/timers', async () => {
+		const defaultCouponExpiresIso = '2026-12-22T07:59:59.000Z'
+		const expiresMs = Date.parse(defaultCouponExpiresIso)
+		vi.setSystemTime(expiresMs - 5_000)
+
+		const couponFromCode = {
+			id: 'coupon-code-199',
+			code: 'PARTNER100',
+			isValid: true,
+			isRedeemable: false,
+			isExpired: false,
+			isUsedUp: false,
+			percentageDiscount: 0.33,
+		} as any
+		const couponIdFromCoupon = 'coupon-code-199'
+		// Mirrors cohort-page-view.tsx:276-281: explicit ?code disables default-coupon expiry remounts.
+		const activeDefaultCouponExpiresIso: string | null = null
+
+		const requestBodies: Array<Record<string, unknown>> = []
+		fetchMock.mockImplementation(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (String(input).includes('/api/coursebuilder/prices-formatted')) {
+					const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+						string,
+						unknown
+					>
+					requestBodies.push(body)
+					return {
+						ok: true,
+						json: async () =>
+							body.couponId === couponIdFromCoupon
+								? makeCodeQuote(199)
+								: Date.now() >= expiresMs
+									? makeQuote(299)
+									: makeQuote(149, defaultCouponExpiresIso),
+					}
+				}
+				return { ok: true, json: async () => ({}) }
+			},
+		)
+
+		const pricingDataLoader = Promise.resolve({
+			formattedPrice: makeCodeQuote(199) as any,
+			purchaseToUpgrade: null,
+			quantityAvailable: -1,
+		})
+
+		const personalizedProps = {
+			cohort: COHORT,
+			product: PRODUCT,
+			products: [PRODUCT],
+			pricingDataLoader,
+			quantityAvailable: -1,
+			totalQuantity: -1,
+			purchaseCount: 0,
+			availableBonuses: [],
+			country: 'US',
+			allowPurchase: true,
+			couponFromCode,
+			couponIdFromCoupon,
+			hasPurchasedCurrentProduct: false,
+			existingPurchase: null,
+			userId: undefined,
+			organizationId: null,
+		}
+
+		await act(async () => {
+			root!.render(
+				<React.Suspense fallback={null}>
+					{makeProviders({
+						children: (
+							<div>
+								<div data-test-has-discount="">
+									<CohortStaticHasDiscount
+										hasDiscount
+										expiresIso={defaultCouponExpiresIso}
+										fallback={<span>Regular price</span>}
+									>
+										<span>Save 50% today</span>
+									</CohortStaticHasDiscount>
+								</div>
+								<div data-test-discount-deadline="">
+									<CohortStaticDiscountDeadline
+										format="short"
+										expiresIso={defaultCouponExpiresIso}
+									/>
+								</div>
+								<div data-test-discount-countdown="">
+									<CohortStaticDiscountCountdown
+										expiresIso={defaultCouponExpiresIso}
+									/>
+								</div>
+								<div data-test-pricing-inline="">
+									<PricingInline
+										type="discounted"
+										pricingDataLoader={pricingDataLoader}
+									/>
+								</div>
+								<section data-test-live-rail="">
+									<CohortLivePricingRail
+										{...personalizedProps}
+										workshops={[]}
+										lessonCount={0}
+										isOnWaitlist={false}
+										knownIdentity={false}
+										enrollmentOpenDateString={null}
+										defaultCouponExpiresIso={activeDefaultCouponExpiresIso}
+									/>
+								</section>
+								<section data-test-personalized-enroll="">
+									<CohortEnrollPricingButton
+										defaultCouponExpiresIso={activeDefaultCouponExpiresIso}
+										pricingProps={{
+											...personalizedProps,
+											label: 'Reserve Your Spot',
+										}}
+									/>
+								</section>
+							</div>
+						),
+					})}
+				</React.Suspense>,
+			)
+			await flushMicrotasks()
+		})
+
+		const liveRail = container.querySelector('[data-test-live-rail]')!
+		const inlineEnroll = container.querySelector(
+			'[data-test-personalized-enroll]',
+		)!
+		const pricingInline = container.querySelector('[data-test-pricing-inline]')!
+		const hasDiscount = container.querySelector('[data-test-has-discount]')!
+		const discountDeadline = container.querySelector(
+			'[data-test-discount-deadline]',
+		)!
+		const discountCountdown = container.querySelector(
+			'[data-test-discount-countdown]',
+		)!
+
+		// Before default-coupon deadline:
+		expect(requestBodies.length).toBe(2)
+		// Buy box (CohortLivePricingRail -> PricingWidget) forwards couponIdFromCoupon as couponId.
+		expect(requestBodies[0]?.couponId).toBe(couponIdFromCoupon)
+		expect(liveRail.textContent).toContain('$199')
+		expect(liveRail.textContent).toContain('Save 33%')
+		expect(liveRail.querySelector('form')?.getAttribute('action')).toContain(
+			'usedCouponId=coupon-code-199',
+		)
+		// Current behavior on CohortEnrollPricingButton (inherited from pre-PR Enroll):
+		// spreads clientCohortProps (couponFromCode/couponIdFromCoupon) to Pricing.Root
+		// without mapping couponId, so Pricing.Root posts couponId: null and receives the
+		// default quote ($149) rather than the ?code quote ($199). Reported in Wave 8.
+		expect(requestBodies[1]?.couponId ?? null).toBeNull()
+		expect(inlineEnroll.querySelector('.tabular-nums')?.textContent).toBe('$149')
+		expect(inlineEnroll.querySelector('form')?.getAttribute('action')).toContain(
+			'usedCouponId=coupon-sale-149',
+		)
+
+		expect(pricingInline.textContent).toBe('$199')
+		expect(hasDiscount.textContent).toContain('Save 50% today')
+		expect(discountDeadline.textContent?.trim()).not.toBe('')
+		expect(discountCountdown.textContent?.trim()).not.toBe('')
+
+		// Cross the default coupon's deadline:
+		await act(async () => {
+			vi.advanceTimersByTime(5_100)
+			await flushMicrotasks()
+		})
+
+		// Neither buy box nor inline Enroll remounted, stripped coupon props, or refetched.
+		expect(requestBodies.length).toBe(2)
+		expect(liveRail.textContent).toContain('$199')
+		expect(liveRail.textContent).toContain('Save 33%')
+		expect(liveRail.textContent).not.toContain('$149')
+		expect(liveRail.querySelector('form')?.getAttribute('action')).toContain(
+			'usedCouponId=coupon-code-199',
+		)
+		expect(inlineEnroll.querySelector('.tabular-nums')?.textContent).toBe('$149')
+		expect(inlineEnroll.querySelector('form')?.getAttribute('action')).toContain(
+			'usedCouponId=coupon-sale-149',
+		)
+
+		// PricingInline still displays the ?code price.
+		expect(pricingInline.textContent).toBe('$199')
+
+		// Default coupon's deadline and countdown disappear.
+		expect(discountDeadline.textContent).toBe('')
+		expect(discountCountdown.textContent).toBe('')
+
+		// Current behavior on HasDiscount: wired to defaultCouponExpiresIso (site-wide sale),
+		// so it hides children and renders fallback at the default deadline even while ?code is active.
+		expect(hasDiscount.textContent).toContain('Regular price')
+		expect(hasDiscount.textContent).not.toContain('Save 50% today')
 	})
 })
