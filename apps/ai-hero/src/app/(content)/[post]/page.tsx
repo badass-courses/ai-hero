@@ -4,7 +4,7 @@ import { unstable_cache } from 'next/cache'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { CourseCta } from '@/app/(content)/_components/course-cta'
-import { metaDescription } from '@/lib/meta-description'
+import { searchMetadata } from '@/lib/search-metadata'
 import { ContentReadTracker } from '@/components/content-read-tracker'
 import { BADGE_OUTLINE, TYPE } from '@/components/landing/type'
 import { Callout, type CalloutIntent } from '@/components/mdx/callout'
@@ -934,8 +934,7 @@ export async function generateMetadata(
 
 	return {
 		robots: publicRouteRobots(resource.fields),
-		title: resource.fields.title,
-		description: metaDescription(resource.fields.description),
+		...searchMetadata(resource.fields),
 		alternates: {
 			canonical: canonicalPathForSlug(resource.fields.slug),
 		},
