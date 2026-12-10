@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { sandcastleDescription, sandcastleTitle } from '@/lib/sandcastle-meta'
 import { notFound, permanentRedirect } from 'next/navigation'
 import {
 	getSandcastleDocs,
@@ -30,8 +31,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 	const found = await getSandcastleDocsPage((await params).slug)
 	if (!found) return {}
 	const { page, docs } = found
-	const title = `${page.title} | Sandcastle docs | AI Hero`
-	const description = page.description || docs.lead
+	const title = sandcastleTitle(page.title)
+	const description = sandcastleDescription(page.description, docs.lead)
 	return {
 		title,
 		description,
