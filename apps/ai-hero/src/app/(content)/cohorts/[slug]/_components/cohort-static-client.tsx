@@ -11,6 +11,7 @@ import { useCtaGate } from '@/hooks/use-cta-gate'
 import type { Cohort, CohortPageProps } from '@/lib/cohort'
 import { formatOpensIn } from '@/lib/cohort-opening'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
+import { resolveCouponIdForPricing } from '@/lib/pricing-decisions'
 import { CheckCircle } from 'lucide-react'
 
 import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
@@ -379,13 +380,16 @@ export function CohortEnrollPricingButton({
 	pricingProps: CohortEnrollPricingProps
 	defaultCouponExpiresIso?: string | null
 }) {
-	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
+	const { label = 'Enroll Now', pricingDataLoader, ...rootProps } = pricingProps
+	const hasValidCodeCoupon = Boolean(rootProps.couponFromCode?.isValid)
+	const couponExpired = useCouponExpired(
+		hasValidCodeCoupon ? null : defaultCouponExpiresIso,
+	)
 	const [retryEpoch, setRetryEpoch] = React.useState(0)
 	const handleRetry = React.useCallback(
 		() => setRetryEpoch((epoch) => epoch + 1),
 		[],
 	)
-	const { label = 'Enroll Now', pricingDataLoader, ...rootProps } = pricingProps
 	const effectivePricingDataLoader = React.useMemo(
 		() =>
 			couponExpired
@@ -393,14 +397,20 @@ export function CohortEnrollPricingButton({
 				: pricingDataLoader,
 		[couponExpired, pricingDataLoader],
 	)
+	const activeCouponId = couponExpired
+		? undefined
+		: resolveCouponIdForPricing({
+				couponIdFromCoupon: rootProps.couponIdFromCoupon,
+				couponFromCode: rootProps.couponFromCode,
+			})
 
 	return (
 		<Pricing.Root
 			key={couponExpired ? `post-expiry-${retryEpoch}` : 'pre-expiry'}
 			{...rootProps}
+			couponId={activeCouponId}
 			{...(couponExpired
 				? {
-						couponId: undefined,
 						couponFromCode: undefined,
 						couponIdFromCoupon: undefined,
 					}
@@ -448,7 +458,9 @@ export function CohortLivePricingRail({
 }: React.ComponentProps<typeof CohortPricingWidgetContainer> & {
 	defaultCouponExpiresIso?: string | null
 }) {
-	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
+	const couponExpired = useCouponExpired(
+		props.couponFromCode?.isValid ? null : defaultCouponExpiresIso,
+	)
 	const [retryEpoch, setRetryEpoch] = React.useState(0)
 	const handleRetry = React.useCallback(
 		() => setRetryEpoch((epoch) => epoch + 1),

@@ -77,6 +77,24 @@ export function inlineBuyLabel(input: { isSoldOut: boolean }) {
 	return input.isSoldOut ? 'Sold Out' : 'Buy Now'
 }
 
+/**
+ * Resolves the coupon id `Pricing.Root` sends to `/api/coursebuilder/prices-formatted`.
+ * Prefers an explicit `couponIdFromCoupon`, otherwise falls back to a validated
+ * `couponFromCode.id`.
+ */
+export function resolveCouponIdForPricing(input: {
+	couponIdFromCoupon?: string | null
+	couponFromCode?: { id?: string | null; isValid?: boolean } | null
+	validCoupon?: boolean
+}): string | undefined {
+	const couponFromCodeValid =
+		input.validCoupon ?? Boolean(input.couponFromCode?.isValid)
+	return (
+		input.couponIdFromCoupon ||
+		(couponFromCodeValid ? (input.couponFromCode?.id ?? undefined) : undefined)
+	)
+}
+
 /** A purchase row, reduced to what the seat count reads. */
 export type SeatRow = {
 	status: string | null | undefined
