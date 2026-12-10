@@ -43,6 +43,8 @@ vi.mock('@/lib/certificates', () => ({
 	checkCohortCertificateEligibility: mocks.checkCohortCertificateEligibility,
 }))
 vi.mock('@/lib/subscriber-marketing/value-path-certificates', () => ({
+	isEmailAddress: (value: string | null | undefined) =>
+		!!value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()),
 	checkSkillsWorkflowValuePathCertificateEligibility:
 		mocks.checkSkillsWorkflowValuePathCertificateEligibility,
 	isSkillsWorkflowCertificateResource: (resource: string) =>
@@ -119,6 +121,30 @@ describe('value-path certificate PNG', () => {
 			)
 		},
 	)
+	it.each([
+		['a real name containing @', 'Riley @ Acme', null, 'Riley @ Acme'],
+		['an email-valued account name', 'Riley', 'other@example.test', 'Riley'],
+	])('renders %s correctly', async (_, contactName, accountName, shown) => {
+		await useRealResolver()
+		mocks.contactFindFirst.mockResolvedValue({
+			id: 'test-contact',
+			userId: accountName ? 'test-user' : null,
+			name: contactName,
+			email: 'learner@example.test',
+		})
+		mocks.userFindFirst.mockResolvedValue(
+			accountName ? { name: accountName } : undefined,
+		)
+		mocks.delivery.mockResolvedValue({
+			status: 'completed',
+			completedAt: new Date('2026-07-18T12:00:00Z'),
+		})
+		const response = await GET(request())
+		expect(response.status).toBe(200)
+		const rendered = JSON.stringify(mocks.imageResponse.mock.calls[0]?.[0])
+		expect(rendered).toContain(shown)
+		expect(rendered).not.toContain('@example.test')
+	})
 	it('never renders the email when the contact has no name', async () => {
 		await useRealResolver()
 		mocks.contactFindFirst.mockResolvedValue({

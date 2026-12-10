@@ -85,6 +85,28 @@ describe('certificate learner name', () => {
 			learnerName: 'learner@example.test',
 		})
 	})
+	it('skips an email-valued account name for the contact name', async () => {
+		mocks.contact.mockResolvedValue({
+			id: 'test-contact',
+			userId: 'test-user',
+			name: 'Riley',
+			email: 'learner@example.test',
+		})
+		mocks.user.mockResolvedValue({ name: 'other@example.test' })
+		expect(await check({ contactId: 'test-contact' })).toMatchObject({
+			learnerName: 'Riley',
+		})
+	})
+	it('keeps a real name that contains @', async () => {
+		mocks.contact.mockResolvedValue({
+			id: 'test-contact',
+			name: 'Riley @ Acme',
+			email: 'learner@example.test',
+		})
+		expect(await check({ contactId: 'test-contact' })).toMatchObject({
+			learnerName: 'Riley @ Acme',
+		})
+	})
 	it('never puts the email in the name when the account has a name', async () => {
 		mocks.contact.mockResolvedValue({
 			id: 'test-contact',

@@ -14,6 +14,7 @@ import { certificateTitleFor } from '@/lib/certificate-title'
 import { workshopAwardsCertificate } from '@/lib/workshops'
 import {
 	checkSkillsWorkflowValuePathCertificateEligibility,
+	isEmailAddress,
 	isSkillsWorkflowCertificateResource,
 } from '@/lib/subscriber-marketing/value-path-certificates'
 import { getPublicSkillsWorkflowCertificateShare } from '@/lib/subscriber-marketing/value-path-certificate-shares'
@@ -116,7 +117,7 @@ export async function GET(request: Request) {
 			certificateName =
 				eligibility.learnerName &&
 				eligibility.learnerName !== eligibility.learnerEmail &&
-				!eligibility.learnerName.includes('@')
+				!isEmailAddress(eligibility.learnerName)
 					? eligibility.learnerName
 					: undefined
 		} else if (!publicShare && resource?.type === 'cohort' && userId) {

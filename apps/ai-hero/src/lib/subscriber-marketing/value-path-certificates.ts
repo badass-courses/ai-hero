@@ -74,9 +74,10 @@ export async function checkSkillsWorkflowValuePathCertificateEligibility(input: 
 		resourceIdOrSlug: SKILLS_WORKFLOW_CERTIFICATE_RESOURCE,
 		contactId: resolvedContact.id,
 		learnerName:
-			(await linkedAccountName(resolvedContact.userId)) ||
-			resolvedContact.name ||
-			resolvedContact.email,
+			firstPersonName(
+				await linkedAccountName(resolvedContact.userId),
+				resolvedContact.name,
+			) || resolvedContact.email,
 		learnerEmail: resolvedContact.email,
 	} as const
 	if (completedTerminalIntent) {
@@ -129,6 +130,20 @@ async function readCertificateLessonDelivery(
  * often a first name from a signup form (support thread cnv_1ooa5mlh). Name
  * only: this certificate route is unauthenticated.
  */
+/** A whole email address, not a name that merely contains `@`. */
+export function isEmailAddress(value: string | null | undefined) {
+	return !!value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
+}
+
+/** The first trimmed, non-empty candidate that is a name rather than an email. */
+function firstPersonName(...candidates: Array<string | null | undefined>) {
+	for (const candidate of candidates) {
+		const name = candidate?.trim()
+		if (name && !isEmailAddress(name)) return name
+	}
+	return null
+}
+
 async function linkedAccountName(userId: string | null | undefined) {
 	if (!userId) return null
 	const user = await db.query.users.findFirst({
