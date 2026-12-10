@@ -92,6 +92,9 @@ export const PostSchema = ContentResourceSchema.merge(
 			title: z.string(),
 			summary: z.string().optional().nullable(),
 			description: z.string().nullish(),
+			/** Optional search-result copy; `generateMetadata` prefers these over title/description. */
+			seoTitle: z.string().nullish(),
+			seoDescription: z.string().nullish(),
 			slug: z.string(),
 			state: PostStateSchema.default('draft'),
 			visibility: PostVisibilitySchema.default('public'),
@@ -157,6 +160,8 @@ export const PostUpdateSchema = z.object({
 		body: z.string().optional().nullable(),
 		slug: z.string(),
 		description: z.string().nullish(),
+		seoTitle: z.string().nullish(),
+		seoDescription: z.string().nullish(),
 		state: PostStateSchema.optional(),
 		visibility: PostVisibilitySchema.optional(),
 		github: z.string().nullish(),
