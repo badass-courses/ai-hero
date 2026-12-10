@@ -139,7 +139,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 	/** Owner with an email-only contact (and optionally a userId contact) holding the checkout fact. */
 	async function seedEmailOnly(
 		suffix: string,
-		opts: { factEmail?: string; ownerEmail?: string; withUserIdContact?: boolean },
+		opts: { factEmail?: string; ownerEmail?: string; withUserIdContact?: boolean; buyerKey?: boolean },
 	) {
 		const userId = `user-${suffix}`
 		const email = `${suffix}@example.test`
@@ -182,6 +182,9 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		)
 		await db.insert(schema.contactEvent).values({
 			...fact,
+			...(opts.buyerKey
+				? { semanticIdempotencyKey: `${fact.semanticIdempotencyKey}:buyer` }
+				: {}),
 			id: `event-${suffix}`,
 			contactId: `emailonly-${suffix}`,
 			providerIdentityId: `identity-${suffix}`,
@@ -195,6 +198,21 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		const covered = await seedEmailOnly('eo-covered', {})
 		const withUserId = await seedEmailOnly('eo-userid', { withUserIdContact: true })
 		const otherEmail = await seedEmailOnly('eo-other', { factEmail: 'someone-else@example.test' })
+
+		const found = await missing()
+
+		expect(found).not.toContain(covered)
+		expect(found).toContain(withUserId)
+		expect(found).toContain(otherEmail)
+	})
+
+	it('counts the :buyer copy on the email-only contact too, under the same conditions', async () => {
+		const covered = await seedEmailOnly('eo-buyer', { buyerKey: true })
+		const withUserId = await seedEmailOnly('eo-buyer-uid', { buyerKey: true, withUserIdContact: true })
+		const otherEmail = await seedEmailOnly('eo-buyer-other', {
+			buyerKey: true,
+			factEmail: 'someone-else@example.test',
+		})
 
 		const found = await missing()
 

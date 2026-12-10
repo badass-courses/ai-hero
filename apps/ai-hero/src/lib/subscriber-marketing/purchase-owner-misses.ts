@@ -60,14 +60,28 @@ export async function findPurchasesMissingOwnerFact(
 					WHERE ${contact.userId} = ${purchases.userId}
 					AND ${contactEvent.semanticIdempotencyKey} IN (${base}, CONCAT(${base}, ':buyer'))
 				)`,
-				// (c) Starts from the fact (unique-key lookup), then Contact by
-				// primary key, so the email compare needs no email index and can
-				// normalize BOTH sides exactly as the writer does (trim, lower).
+				// (c) One exact-key probe per fact key, each starting from the fact
+				// (unique-key lookup, `=` not IN, which would scan), then Contact and
+				// users by primary key. Email is compared trimmed and lowercased on
+				// both sides, as the writer does, so no email index is needed.
 				sql`NOT EXISTS (
 					SELECT 1 FROM ${contactEvent} AS emailEvent
 					STRAIGHT_JOIN ${contact} AS emailContact ON emailContact.id = emailEvent.contactId
 					STRAIGHT_JOIN ${users} ON ${users.id} = ${purchases.userId}
-					WHERE emailEvent.semanticIdempotencyKey IN (${base}, CONCAT(${base}, ':buyer'))
+					WHERE emailEvent.semanticIdempotencyKey = ${base}
+					AND emailEvent.eventType = 'purchase.recorded'
+					AND emailContact.userId IS NULL
+					AND LOWER(TRIM(emailContact.email)) = LOWER(TRIM(${users.email}))
+					AND NOT EXISTS (
+						SELECT 1 FROM ${contact} AS ownerContact FORCE INDEX (Contact_userId_idx)
+						WHERE ownerContact.userId = ${purchases.userId}
+					)
+				)`,
+				sql`NOT EXISTS (
+					SELECT 1 FROM ${contactEvent} AS emailEvent
+					STRAIGHT_JOIN ${contact} AS emailContact ON emailContact.id = emailEvent.contactId
+					STRAIGHT_JOIN ${users} ON ${users.id} = ${purchases.userId}
+					WHERE emailEvent.semanticIdempotencyKey = CONCAT(${base}, ':buyer')
 					AND emailEvent.eventType = 'purchase.recorded'
 					AND emailContact.userId IS NULL
 					AND LOWER(TRIM(emailContact.email)) = LOWER(TRIM(${users.email}))
