@@ -100,6 +100,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 				id: `event-${suffix}`,
 				contactId,
 				providerIdentityId: `identity-${suffix}`,
+				occurredAt: opts.createdAt,
 				createdAt: opts.createdAt,
 			} as never)
 		}
