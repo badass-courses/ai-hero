@@ -18,7 +18,7 @@ vi.mock('@/components/cohort-waitlist-form', () => ({
 		<div data-waitlist-form={productName}>Join Waitlist</div>
 	),
 }))
-vi.mock('@/components/mdx/mdx-components', () => ({
+vi.mock('@/components/pricing/discount-countdown', () => ({
 	DiscountCountdown: ({ date }: { date: Date }) => (
 		<span data-countdown={date.toISOString()}>Countdown</span>
 	),

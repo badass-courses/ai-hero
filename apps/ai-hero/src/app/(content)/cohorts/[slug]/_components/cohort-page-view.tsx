@@ -7,7 +7,6 @@ import { notFound } from 'next/navigation'
 import { CldImage } from '@/components/cld-image'
 import { C5PastCohortCallout } from '@/components/c5-past-cohort-callout'
 import { WaitlistForm } from '@/components/cohort-waitlist-form'
-import { CheckoutSurveyBuyButton } from '@/components/commerce/checkout-survey-buy-button'
 import { Contributor } from '@/components/contributor'
 import LayoutClient from '@/components/layout-client'
 import { TYPE } from '@/components/landing/type'
@@ -16,9 +15,7 @@ import { giftSharePresentation, giftShareTitle } from '@/lib/c5-pricing/gift-sha
 import { signedGiftFact, giftEnrollmentAccess } from '@/lib/c5-pricing/gift-server'
 import { GiftShareAttribution } from '@/components/gift-share-attribution'
 import { C5_PRODUCT_ID } from '@/lib/c5-pricing/products'
-import { DiscountCountdown } from '@/components/mdx/mdx-components'
 import { PROSE_MEASURE } from '@/components/mdx/prose'
-import { DiscountDeadline } from '@/components/pricing/discount-deadline'
 import { HasPurchased } from '@/components/pricing/has-purchased'
 import { PricingInline } from '@/components/pricing/pricing-inline'
 import { env } from '@/env.mjs'
@@ -44,8 +41,6 @@ import { formatDiscount } from '@/utils/discount-formatter'
 import { CheckCircle } from 'lucide-react'
 import { Markdown as ReactMarkdown } from '@/components/markdown'
 
-import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
-
 import { Certificate } from '../../../_components/cohort-certificate-container'
 import { EditWorkshopButton } from '../../../workshops/_components/edit-workshop-button'
 import {
@@ -54,13 +49,19 @@ import {
 } from './cohort-coming-soon'
 import { CohortCertificateProgress } from './cohort-certificate-progress'
 import { CohortContents } from './cohort-contents'
-import { CohortEnrollPrice } from './cohort-enroll-price'
 import { CohortFactStrip } from './cohort-fact-strip'
 import { CohortBuyerStrip } from './cohort-buyer-strip'
 import { discordAccountsForCurrentUser } from '@/lib/users'
 import { CohortIncludes } from './cohort-includes'
-import { CohortPricingWidgetContainer } from './cohort-pricing-widget-container'
 import { CohortSidebar } from './cohort-sidebar'
+import {
+	CohortEnrollPricingButton,
+	CohortLivePricingRail,
+	CohortStaticDiscountCountdown,
+	CohortStaticDiscountDeadline,
+	CohortStaticHasDiscount,
+	CohortStaticPricingInline,
+} from './cohort-static-client'
 import { PrivateCompOffer } from './private-comp-offer'
 import { redactCompBearer } from '@/lib/coupon-batches/telemetry'
 import { CohortTeamLink } from './cohort-team-link'
@@ -269,6 +270,16 @@ export async function CohortPageView(props: CohortPageViewProps) {
 		? formatOpensIn(openEnrollmentDate, PT, new Date())
 		: null
 
+	const defaultCouponExpiresIso = defaultCoupon?.expires
+		? new Date(defaultCoupon.expires).toISOString()
+		: (saleData?.expires ?? null)
+	const hasExplicitCodeCoupon = Boolean(
+		commerceProps.couponFromCode || commerceProps.couponIdFromCoupon,
+	)
+	const activeDefaultCouponExpiresIso = hasExplicitCodeCoupon
+		? null
+		: defaultCouponExpiresIso
+
 	const [alumniCount, productMap] = await Promise.all([
 		alumniCountRead,
 		productMapRead,
@@ -390,36 +401,17 @@ export async function CohortPageView(props: CohortPageViewProps) {
 				if (privateCompAvailable) return <a href="#buy">Claim your seat · $0</a>
 
 				return (
-					<Pricing.Root
-						{...clientCohortProps}
-						product={clientCohortProps.product}
-						country={cohortProps.country}
-						options={{
-							withTitle: false,
-							withImage: false,
+					<CohortEnrollPricingButton
+						defaultCouponExpiresIso={activeDefaultCouponExpiresIso}
+						pricingProps={{
+							...clientCohortProps,
+							product: clientCohortProps.product,
+							country: cohortProps.country,
+							userId: clientCohortProps.userId,
+							pricingDataLoader: clientCohortProps.pricingDataLoader,
+							label: children,
 						}}
-						userId={clientCohortProps.userId}
-						pricingDataLoader={clientCohortProps.pricingDataLoader}
-						className="not-prose my-8 items-center justify-center"
-					>
-						<Pricing.Product>
-							<CheckoutSurveyBuyButton
-								className="bg-primary text-primary-foreground hover:bg-primary/90 relative h-auto w-full cursor-pointer rounded-lg px-8 font-semibold sm:h-14 sm:w-auto md:px-16"
-								trailing={<CohortEnrollPrice />}
-							>
-								<span className="relative z-10 sm:hidden">Enroll</span>
-								<span className="relative z-10 hidden sm:inline">
-									{children}
-								</span>
-								<div
-									style={{
-										backgroundSize: '200% 100%',
-									}}
-									className="animate-shine pointer-events-none absolute inset-0 rounded-[inherit] bg-[linear-gradient(120deg,rgba(255,255,255,0)40%,rgba(255,255,255,1)50%,rgba(255,255,255,0)60%)] opacity-10 dark:opacity-20"
-								/>
-							</CheckoutSurveyBuyButton>
-						</Pricing.Product>
-					</Pricing.Root>
+					/>
 				)
 			},
 			CanEnroll: ({ children }: { children: React.ReactNode }) =>
@@ -444,29 +436,36 @@ export async function CohortPageView(props: CohortPageViewProps) {
 			}: {
 				children: React.ReactNode
 				fallback?: React.ReactNode
-			}) => {
-				const hasDefaultCoupon = saleData || defaultCoupon
-				return hasDefaultCoupon ? (
-					<>{children}</>
-				) : fallback ? (
-					<>{fallback}</>
-				) : null
-			},
-			DiscountCountdown: () => {
-				return defaultCoupon?.expires ? (
-					<DiscountCountdown date={new Date(defaultCoupon?.expires)} />
-				) : null
-			},
-			PricingInline: ({ type }: { type: 'original' | 'discounted' }) => (
-				<PricingInline
-					type={type}
-					pricingDataLoader={clientCohortProps.pricingDataLoader}
-				/>
+			}) => (
+				<CohortStaticHasDiscount
+					hasDiscount={Boolean(saleData || defaultCoupon)}
+					expiresIso={defaultCouponExpiresIso}
+					fallback={fallback}
+				>
+					{children}
+				</CohortStaticHasDiscount>
 			),
+			DiscountCountdown: () => (
+				<CohortStaticDiscountCountdown expiresIso={defaultCouponExpiresIso} />
+			),
+			PricingInline: ({ type }: { type: 'original' | 'discounted' }) =>
+				activeDefaultCouponExpiresIso ? (
+					<CohortStaticPricingInline
+						type={type}
+						productId={clientCohortProps.product?.id}
+						pricingDataLoader={clientCohortProps.pricingDataLoader}
+						defaultCouponExpiresIso={activeDefaultCouponExpiresIso}
+					/>
+				) : (
+					<PricingInline
+						type={type}
+						pricingDataLoader={clientCohortProps.pricingDataLoader}
+					/>
+				),
 			DiscountDeadline: ({ format }: { format?: 'short' | 'long' }) => (
-				<DiscountDeadline
+				<CohortStaticDiscountDeadline
 					format={format}
-					expires={defaultCoupon?.expires ?? null}
+					expiresIso={defaultCouponExpiresIso}
 				/>
 			),
 			HasPurchased: ({
@@ -706,7 +705,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 								email={session?.user?.email}
 							/>
 						) : ALLOW_PURCHASE ? (
-							<CohortPricingWidgetContainer
+							<CohortLivePricingRail
 								{...clientCohortProps}
 								cohort={clientCohort}
 								giftEnrollmentOpen={giftEnrollmentOpen}
@@ -717,6 +716,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 								workshops={railWorkshops}
 								lessonCount={lessonCount}
 								teamOptionsHref={teamOptionsHref}
+								defaultCouponExpiresIso={activeDefaultCouponExpiresIso}
 							/>
 						) : isComingSoon && cohortProps.product ? (
 							<div className="p-5">

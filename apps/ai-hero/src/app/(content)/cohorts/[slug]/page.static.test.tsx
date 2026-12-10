@@ -131,7 +131,7 @@ vi.mock('@/components/commerce/checkout-survey-buy-button', () => ({
 	),
 }))
 vi.mock('@/components/contributor', () => ({ Contributor: () => null }))
-vi.mock('@/components/mdx/mdx-components', () => ({
+vi.mock('@/components/pricing/discount-countdown', () => ({
 	DiscountCountdown: ({ date }: { date: Date }) => (
 		<span data-countdown={date.toISOString()} />
 	),

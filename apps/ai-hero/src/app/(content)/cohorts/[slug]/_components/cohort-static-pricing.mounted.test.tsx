@@ -1,0 +1,523 @@
+// @vitest-environment happy-dom
+import * as React from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { observable } from '@trpc/server/observable'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Runtime-only shims (mirrors workshop-pricing.mounted.test.tsx): never mock
+// CohortPricingWidgetContainer, PricingWidget, Pricing.Root, CardPrice,
+// CheckoutSurveyBuyButton, or CohortEnrollPrice.
+vi.mock('next/image', () => ({ default: () => null }))
+vi.mock('next/link', () => ({
+	default: ({
+		children,
+		href,
+		...props
+	}: {
+		children?: React.ReactNode
+		href: string
+	}) => (
+		<a href={href} {...props}>
+			{children}
+		</a>
+	),
+}))
+vi.mock('next/navigation', () => ({
+	usePathname: () => '/cohorts/software-factories-for-real-engineers-xdy1m',
+	useSearchParams: () => new URLSearchParams(),
+	useRouter: () => ({ push: vi.fn() }),
+}))
+vi.mock('next-auth/react', () => ({
+	useSession: () => ({ status: 'unauthenticated', data: null }),
+}))
+vi.mock('@/env.mjs', () => ({
+	env: { NEXT_PUBLIC_URL: 'https://www.aihero.dev' },
+}))
+vi.mock('@/utils/analytics', () => ({ track: vi.fn() }))
+// Server-action RPC module ('use server'): Next replaces this with a client
+// fetch proxy in browser builds; Vitest evaluates the raw server file instead.
+vi.mock('@/lib/cta/conversion-intent-actions', () => ({
+	completeKnownConversionIntent: vi.fn(),
+	finalizeAnonymousConversionIntent: vi.fn(),
+}))
+// The published coupon-context module imports an extensionless sibling that
+// Node's Vitest loader cannot resolve. Keep only its inert context boundary.
+vi.mock('@coursebuilder/commerce-next/coupons/coupon-context', async () => ({
+	CouponContext: (await import('react')).createContext({}),
+}))
+vi.mock('@coursebuilder/commerce-next/coupons/use-coupon', () => ({
+	useCoupon: (coupon?: { isValid?: boolean }) => ({
+		validCoupon: Boolean(coupon?.isValid),
+		redeemableCoupon: false,
+		RedeemDialogForCoupon: () => null,
+	}),
+}))
+
+import { api } from '@/trpc/react'
+
+import {
+	CohortLivePricingRail,
+	CohortStaticDiscountCountdown,
+	CohortStaticDiscountDeadline,
+	CohortStaticEnroll,
+	CohortStaticHasDiscount,
+	CohortStaticPricingRail,
+	resetLiveCohortPriceCacheForTests,
+} from './cohort-static-client'
+
+;(
+	globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true
+
+const COHORT = {
+	id: 'cohort-c5',
+	type: 'cohort',
+	fields: {
+		slug: 'software-factories-for-real-engineers-xdy1m',
+		title: 'Software Factories for Real Engineers',
+		timezone: 'America/Los_Angeles',
+		startsAt: '2027-01-10T17:00:00.000Z',
+		endsAt: '2027-01-17T17:00:00.000Z',
+	},
+	resources: [],
+} as any
+
+const PRODUCT = {
+	id: 'product-s00zs',
+	name: 'Software Factories for Real Engineers',
+	type: 'cohort',
+	status: 1,
+	quantityAvailable: -1,
+	fields: {
+		state: 'published',
+		visibility: 'public',
+		openEnrollment: '2026-12-01T00:00:00.000Z',
+		closeEnrollment: '2027-01-01T00:00:00.000Z',
+	},
+} as any
+
+function makeQuote(calculatedPrice: number, expiresIso?: string) {
+	return {
+		id: PRODUCT.id,
+		unitPrice: 299,
+		fullPrice: 299,
+		calculatedPrice,
+		quantity: 1,
+		appliedMerchantCoupon:
+			calculatedPrice < 299
+				? {
+						id: 'mc-sale-149',
+						type: 'special',
+						percentageDiscount: 0.5,
+					}
+				: undefined,
+		defaultCoupon:
+			calculatedPrice < 299 && expiresIso
+				? {
+						id: 'coupon-sale-149',
+						expires: expiresIso,
+					}
+				: undefined,
+		usedCouponId: calculatedPrice < 299 ? 'coupon-sale-149' : undefined,
+		availableCoupons: [],
+	}
+}
+
+function makeProviders({ children }: { children: React.ReactNode }) {
+	const queryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	})
+	const trpcClient = api.createClient({
+		links: [
+			() =>
+				({ op }) =>
+					observable((observer) => {
+						if (op.path === 'convertkit.checkoutSurveyAnswer') {
+							observer.next({ result: { type: 'data', data: { answer: null } } })
+							observer.complete()
+							return
+						}
+						if (op.path === 'ability.getSubscriberForCtaGating') {
+							observer.next({ result: { type: 'data', data: null } })
+							observer.complete()
+							return
+						}
+						observer.next({ result: { type: 'data', data: null } })
+						observer.complete()
+					}),
+		],
+	})
+	return (
+		<api.Provider client={trpcClient} queryClient={queryClient}>
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		</api.Provider>
+	)
+}
+
+async function flushMicrotasks(rounds = 6) {
+	for (let i = 0; i < rounds; i++) {
+		await Promise.resolve()
+	}
+}
+
+describe('real rail and real inline Enroll integration across coupon expiry', () => {
+	let container: HTMLDivElement
+	let root: Root | null = null
+	let fetchMock: ReturnType<typeof vi.fn>
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+		resetLiveCohortPriceCacheForTests()
+		vi.useFakeTimers()
+		process.env.NEXT_PUBLIC_URL = 'https://www.aihero.dev'
+		vi.spyOn(navigator, 'sendBeacon').mockReturnValue(true)
+		fetchMock = vi.fn()
+		vi.stubGlobal('fetch', fetchMock)
+		container = document.createElement('div')
+		document.body.appendChild(container)
+		root = createRoot(container)
+	})
+
+	afterEach(async () => {
+		if (root) {
+			await act(async () => {
+				root?.unmount()
+			})
+			root = null
+		}
+		container.remove()
+		vi.useRealTimers()
+		vi.unstubAllGlobals()
+		vi.restoreAllMocks()
+	})
+
+	function renderRealSurfaces(expiresIso: string) {
+		const pricingDataLoader = Promise.resolve({
+			formattedPrice: makeQuote(149, expiresIso) as any,
+			purchaseToUpgrade: null,
+			quantityAvailable: -1,
+		})
+
+		return (
+			<React.Suspense fallback={null}>
+				{makeProviders({
+					children: (
+						<div>
+							<div data-test-sale-copy="">
+								<CohortStaticHasDiscount
+									hasDiscount
+									expiresIso={expiresIso}
+									fallback={<span>Regular price</span>}
+								>
+									<span>Save 50% today</span>
+								</CohortStaticHasDiscount>
+								<CohortStaticDiscountDeadline
+									format="short"
+									expiresIso={expiresIso}
+								/>
+								<CohortStaticDiscountCountdown expiresIso={expiresIso} />
+							</div>
+							<section data-test-rail="">
+								<CohortStaticPricingRail
+									cohort={COHORT}
+									product={PRODUCT}
+									products={[PRODUCT]}
+									pricingDataLoader={pricingDataLoader}
+									quantityAvailable={-1}
+									totalQuantity={-1}
+									purchaseCount={0}
+									availableBonuses={[]}
+									workshops={[]}
+									lessonCount={0}
+									country="US"
+									allowPurchase
+									couponIdFromCoupon="coupon-sale-149"
+									enrollmentOpenDateString={null}
+									openEnrollment={PRODUCT.fields.openEnrollment}
+									closeEnrollment={PRODUCT.fields.closeEnrollment}
+									initialPhase="open"
+									timezone="America/Los_Angeles"
+									defaultCouponExpiresIso={expiresIso}
+								/>
+							</section>
+							<section data-test-inline-enroll="">
+								<CohortStaticEnroll
+									productName={PRODUCT.name}
+									productState={PRODUCT.fields.state}
+									hasActiveProduct
+									openEnrollment={PRODUCT.fields.openEnrollment}
+									closeEnrollment={PRODUCT.fields.closeEnrollment}
+									timezone="America/Los_Angeles"
+									initialPhase="open"
+									initialOpenDateString={null}
+									defaultCouponExpiresIso={expiresIso}
+									enrollPricingProps={{
+										cohort: COHORT,
+										product: PRODUCT,
+										products: [PRODUCT],
+										pricingDataLoader,
+										quantityAvailable: -1,
+										totalQuantity: -1,
+										purchaseCount: 0,
+										availableBonuses: [],
+										country: 'US',
+										allowPurchase: true,
+										couponIdFromCoupon: 'coupon-sale-149',
+										hasPurchasedCurrentProduct: false,
+										existingPurchase: null,
+										userId: undefined,
+										organizationId: null,
+										label: 'Reserve Your Spot',
+									}}
+								/>
+							</section>
+						</div>
+					),
+				})}
+			</React.Suspense>
+		)
+	}
+
+	it('renders $149 before the deadline, then refetches and shows $299 after the deadline on both real rail and real inline Enroll without stale coupons', async () => {
+		const expiresIso = '2026-12-22T07:59:59.000Z'
+		const expiresMs = Date.parse(expiresIso)
+		vi.setSystemTime(expiresMs - 5_000)
+
+		const requestBodies: Array<Record<string, unknown>> = []
+		fetchMock.mockImplementation(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (String(input).includes('/api/coursebuilder/prices-formatted')) {
+					requestBodies.push(JSON.parse(String(init?.body ?? '{}')))
+					return {
+						ok: true,
+						json: async () =>
+							Date.now() >= expiresMs
+								? makeQuote(299)
+								: makeQuote(149, expiresIso),
+					}
+				}
+				return { ok: true, json: async () => ({}) }
+			},
+		)
+
+		await act(async () => {
+			root!.render(renderRealSurfaces(expiresIso))
+			await flushMicrotasks()
+		})
+
+		const rail = container.querySelector('[data-test-rail]')!
+		const inlineEnroll = container.querySelector('[data-test-inline-enroll]')!
+
+		expect(rail.textContent).toContain('$149')
+		expect(rail.textContent).toContain('Save 50%')
+		expect(inlineEnroll.textContent).toContain('$149')
+		expect(container.querySelector('[data-test-sale-copy]')?.textContent).toContain(
+			'Save 50% today',
+		)
+		expect(requestBodies.length).toBe(2)
+
+		// Advance past deadline: both real Pricing.Root instances remount and refetch.
+		await act(async () => {
+			vi.advanceTimersByTime(5_100)
+			await flushMicrotasks()
+		})
+
+		expect(rail.textContent).toContain('$299')
+		expect(rail.textContent).not.toContain('$149')
+		expect(rail.textContent).not.toContain('Save 50%')
+		expect(inlineEnroll.textContent).toContain('$299')
+		expect(inlineEnroll.textContent).not.toContain('$149')
+		expect(container.querySelector('[data-test-sale-copy]')?.textContent).toContain(
+			'Regular price',
+		)
+		expect(
+			container.querySelector('[data-test-sale-copy]')?.textContent,
+		).not.toContain('Save 50% today')
+
+		// Post-expiry requests must not carry the expired coupon id.
+		expect(requestBodies.length).toBe(4)
+		for (const postBody of requestBodies.slice(2)) {
+			expect(postBody.couponId ?? null).toBeNull()
+		}
+	})
+
+	it('shows no sale price after a failed post-expiry fetch, then recovers to $299 on visibilitychange or focus', async () => {
+		const expiresIso = '2026-12-22T07:59:59.000Z'
+		const expiresMs = Date.parse(expiresIso)
+		vi.setSystemTime(expiresMs - 5_000)
+
+		let failPostExpiry = true
+		fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+			if (String(input).includes('/api/coursebuilder/prices-formatted')) {
+				if (Date.now() >= expiresMs && failPostExpiry) {
+					return { ok: false, status: 503, json: async () => null }
+				}
+				return {
+					ok: true,
+					json: async () =>
+						Date.now() >= expiresMs
+							? makeQuote(299)
+							: makeQuote(149, expiresIso),
+				}
+			}
+			return { ok: true, json: async () => ({}) }
+		})
+
+		await act(async () => {
+			root!.render(renderRealSurfaces(expiresIso))
+			await flushMicrotasks()
+		})
+
+		const rail = container.querySelector('[data-test-rail]')!
+		const inlineEnroll = container.querySelector('[data-test-inline-enroll]')!
+		expect(rail.textContent).toContain('$149')
+		expect(inlineEnroll.textContent).toContain('$149')
+
+		// Cross deadline while network fails: neither surface may keep $149.
+		await act(async () => {
+			vi.advanceTimersByTime(5_100)
+			await flushMicrotasks()
+		})
+
+		expect(rail.textContent).not.toContain('$149')
+		expect(rail.textContent).toContain('Price unavailable')
+		expect(inlineEnroll.textContent).not.toContain('$149')
+		expect(
+			(inlineEnroll.querySelector('button') as HTMLButtonElement)?.disabled,
+		).toBe(true)
+
+		// Network recovers and reader returns to the tab via window focus.
+		failPostExpiry = false
+		await act(async () => {
+			window.dispatchEvent(new Event('focus'))
+			await flushMicrotasks()
+		})
+
+		expect(rail.textContent).toContain('$299')
+		expect(rail.textContent).not.toContain('$149')
+		expect(inlineEnroll.textContent).toContain('$299')
+		expect(inlineEnroll.textContent).not.toContain('$149')
+		expect(
+			(inlineEnroll.querySelector('button') as HTMLButtonElement)?.disabled,
+		).toBe(false)
+	})
+
+	it('flips both real surfaces and personalized CohortLivePricingRail when a tab hidden across the deadline becomes visible', async () => {
+		const expiresIso = '2026-12-22T07:59:59.000Z'
+		const expiresMs = Date.parse(expiresIso)
+		vi.setSystemTime(expiresMs - 10_000)
+
+		fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+			if (String(input).includes('/api/coursebuilder/prices-formatted')) {
+				return {
+					ok: true,
+					json: async () =>
+						Date.now() >= expiresMs
+							? makeQuote(299)
+							: makeQuote(149, expiresIso),
+				}
+			}
+			return { ok: true, json: async () => ({}) }
+		})
+
+		const originalVisibility = Object.getOwnPropertyDescriptor(
+			Document.prototype,
+			'visibilityState',
+		)
+		let visibilityState: DocumentVisibilityState = 'visible'
+		Object.defineProperty(document, 'visibilityState', {
+			configurable: true,
+			get: () => visibilityState,
+		})
+
+		const livePricingLoader = Promise.resolve({
+			formattedPrice: makeQuote(149, expiresIso) as any,
+			purchaseToUpgrade: null,
+			quantityAvailable: -1,
+		})
+
+		try {
+			await act(async () => {
+				root!.render(
+					<>
+						{renderRealSurfaces(expiresIso)}
+						<React.Suspense fallback={null}>
+							{makeProviders({
+								children: (
+									<section data-test-live-rail="">
+										<CohortLivePricingRail
+											cohort={COHORT}
+											product={PRODUCT}
+											products={[PRODUCT]}
+											pricingDataLoader={livePricingLoader}
+											quantityAvailable={-1}
+											totalQuantity={-1}
+											purchaseCount={0}
+											availableBonuses={[]}
+											workshops={[]}
+											lessonCount={0}
+											country="US"
+											allowPurchase
+											isOnWaitlist={false}
+											knownIdentity={false}
+											enrollmentOpenDateString={null}
+											defaultCouponExpiresIso={expiresIso}
+										/>
+									</section>
+								),
+							})}
+						</React.Suspense>
+					</>,
+				)
+				await flushMicrotasks()
+			})
+
+			const rail = container.querySelector('[data-test-rail]')!
+			const inlineEnroll = container.querySelector('[data-test-inline-enroll]')!
+			const liveRail = container.querySelector('[data-test-live-rail]')!
+
+			expect(rail.textContent).toContain('$149')
+			expect(inlineEnroll.textContent).toContain('$149')
+			expect(liveRail.textContent).toContain('$149')
+
+			// Hide tab and jump wall clock past deadline WITHOUT running timers.
+			visibilityState = 'hidden'
+			await act(async () => {
+				document.dispatchEvent(new Event('visibilitychange'))
+				vi.setSystemTime(expiresMs + 60_000)
+				await flushMicrotasks()
+			})
+			expect(rail.textContent).toContain('$149')
+
+			// Tab becomes visible again: all real surfaces flip immediately to $299.
+			visibilityState = 'visible'
+			await act(async () => {
+				document.dispatchEvent(new Event('visibilitychange'))
+				await flushMicrotasks()
+			})
+
+			expect(rail.textContent).toContain('$299')
+			expect(rail.textContent).not.toContain('$149')
+			expect(inlineEnroll.textContent).toContain('$299')
+			expect(inlineEnroll.textContent).not.toContain('$149')
+			expect(liveRail.textContent).toContain('$299')
+			expect(liveRail.textContent).not.toContain('$149')
+			expect(
+				container.querySelector('[data-test-sale-copy]')?.textContent,
+			).toContain('Regular price')
+		} finally {
+			if (originalVisibility) {
+				Object.defineProperty(
+					Document.prototype,
+					'visibilityState',
+					originalVisibility,
+				)
+			} else {
+				delete (document as { visibilityState?: DocumentVisibilityState })
+					.visibilityState
+			}
+		}
+	})
+})

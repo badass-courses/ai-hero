@@ -2,16 +2,18 @@
 
 import * as React from 'react'
 import { WaitlistForm } from '@/components/cohort-waitlist-form'
+import { CheckoutSurveyBuyButton } from '@/components/commerce/checkout-survey-buy-button'
 import { TYPE } from '@/components/landing/type'
-import { DiscountCountdown } from '@/components/mdx/mdx-components'
+import { DiscountCountdown } from '@/components/pricing/discount-countdown'
 import { DiscountDeadline } from '@/components/pricing/discount-deadline'
 import type { PricingData } from '@/components/pricing/pricing-inline'
 import { useCtaGate } from '@/hooks/use-cta-gate'
-import type { Cohort } from '@/lib/cohort'
+import type { Cohort, CohortPageProps } from '@/lib/cohort'
 import { formatOpensIn } from '@/lib/cohort-opening'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
 import { CheckCircle } from 'lucide-react'
 
+import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
 import type { FormattedPrice } from '@coursebuilder/commerce/types'
 
 import {
@@ -19,6 +21,8 @@ import {
 	cohortEnrollmentPhase,
 	type CohortEnrollmentPhase,
 } from './cohort-coming-soon'
+import { CohortEnrollPrice } from './cohort-enroll-price'
+import { PricingErrorRetryOnReturn } from './cohort-pricing-retry'
 import { CohortPricingWidgetContainer } from './cohort-pricing-widget-container'
 import { CohortSidebar } from './cohort-sidebar'
 
@@ -343,6 +347,137 @@ export function CohortStaticSidebar({
 	)
 }
 
+function stripExpiredPricingDataLoader(
+	loader: Promise<PricingData>,
+): Promise<PricingData> {
+	return loader.then((data) => ({
+		...data,
+		formattedPrice: null,
+	}))
+}
+
+export type CohortEnrollPricingProps = Omit<
+	CohortPageProps,
+	'product' | 'pricingDataLoader'
+> & {
+	product: NonNullable<CohortPageProps['product']>
+	pricingDataLoader: Promise<PricingData>
+	label?: React.ReactNode
+}
+
+/**
+ * Shared inline `<Enroll>` button wrapped in `Pricing.Root`. When
+ * `defaultCouponExpiresIso` is supplied and passes (either at the deadline or
+ * on tab return), remounts `Pricing.Root` with coupon props and stale
+ * `formattedPrice` stripped so `/api/coursebuilder/prices-formatted` is
+ * refetched cleanly; retries on tab return if the post-expiry fetch fails.
+ */
+export function CohortEnrollPricingButton({
+	pricingProps,
+	defaultCouponExpiresIso,
+}: {
+	pricingProps: CohortEnrollPricingProps
+	defaultCouponExpiresIso?: string | null
+}) {
+	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
+	const [retryEpoch, setRetryEpoch] = React.useState(0)
+	const handleRetry = React.useCallback(
+		() => setRetryEpoch((epoch) => epoch + 1),
+		[],
+	)
+	const { label = 'Enroll Now', pricingDataLoader, ...rootProps } = pricingProps
+	const effectivePricingDataLoader = React.useMemo(
+		() =>
+			couponExpired
+				? stripExpiredPricingDataLoader(pricingDataLoader)
+				: pricingDataLoader,
+		[couponExpired, pricingDataLoader],
+	)
+
+	return (
+		<Pricing.Root
+			key={couponExpired ? `post-expiry-${retryEpoch}` : 'pre-expiry'}
+			{...rootProps}
+			{...(couponExpired
+				? {
+						couponId: undefined,
+						couponFromCode: undefined,
+						couponIdFromCoupon: undefined,
+					}
+				: {})}
+			product={rootProps.product}
+			country={rootProps.country}
+			options={{
+				withTitle: false,
+				withImage: false,
+			}}
+			userId={rootProps.userId}
+			pricingDataLoader={effectivePricingDataLoader}
+			className="not-prose my-8 items-center justify-center"
+		>
+			<PricingErrorRetryOnReturn active={couponExpired} onRetry={handleRetry} />
+			<Pricing.Product>
+				<CheckoutSurveyBuyButton
+					className="bg-primary text-primary-foreground hover:bg-primary/90 relative h-auto w-full cursor-pointer rounded-lg px-8 font-semibold sm:h-14 sm:w-auto md:px-16"
+					trailing={<CohortEnrollPrice />}
+				>
+					<span className="relative z-10 sm:hidden">Enroll</span>
+					<span className="relative z-10 hidden sm:inline">{label}</span>
+					<div
+						style={{
+							backgroundSize: '200% 100%',
+						}}
+						className="animate-shine pointer-events-none absolute inset-0 rounded-[inherit] bg-[linear-gradient(120deg,rgba(255,255,255,0)40%,rgba(255,255,255,1)50%,rgba(255,255,255,0)60%)] opacity-10 dark:opacity-20"
+					/>
+				</CheckoutSurveyBuyButton>
+			</Pricing.Product>
+		</Pricing.Root>
+	)
+}
+
+/**
+ * Dynamic-route wrapper around {@link CohortPricingWidgetContainer} that keeps
+ * all personalized server props intact pre-expiry and remounts with fresh
+ * `/api/coursebuilder/prices-formatted` pricing once a default sale coupon
+ * deadline passes (and retries on tab return if that fetch fails).
+ */
+export function CohortLivePricingRail({
+	defaultCouponExpiresIso,
+	pricingDataLoader,
+	...props
+}: React.ComponentProps<typeof CohortPricingWidgetContainer> & {
+	defaultCouponExpiresIso?: string | null
+}) {
+	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
+	const [retryEpoch, setRetryEpoch] = React.useState(0)
+	const handleRetry = React.useCallback(
+		() => setRetryEpoch((epoch) => epoch + 1),
+		[],
+	)
+	const effectivePricingDataLoader = React.useMemo(
+		() =>
+			couponExpired
+				? stripExpiredPricingDataLoader(pricingDataLoader)
+				: pricingDataLoader,
+		[couponExpired, pricingDataLoader],
+	)
+
+	return (
+		<CohortPricingWidgetContainer
+			key={couponExpired ? `post-expiry-${retryEpoch}` : 'pre-expiry'}
+			{...props}
+			pricingDataLoader={effectivePricingDataLoader}
+			{...(couponExpired
+				? {
+						couponFromCode: undefined,
+						couponIdFromCoupon: undefined,
+						onRetryAfterError: handleRetry,
+					}
+				: {})}
+		/>
+	)
+}
+
 /**
  * Static-shell wrapper around {@link CohortPricingWidgetContainer} that
  * resolves waitlist status and known reader identity on the client, updates
@@ -357,10 +492,11 @@ export function CohortStaticPricingRail({
 	timezone,
 	enrollmentOpenDateString,
 	defaultCouponExpiresIso,
+	pricingDataLoader,
 	...props
 }: Omit<
 	React.ComponentProps<typeof CohortPricingWidgetContainer>,
-	'isOnWaitlist' | 'knownIdentity'
+	'isOnWaitlist' | 'knownIdentity' | 'onRetryAfterError'
 > & {
 	openEnrollment?: string | null
 	closeEnrollment?: string | null
@@ -374,6 +510,18 @@ export function CohortStaticPricingRail({
 		initialPhase,
 	})
 	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
+	const [retryEpoch, setRetryEpoch] = React.useState(0)
+	const handleRetry = React.useCallback(
+		() => setRetryEpoch((epoch) => epoch + 1),
+		[],
+	)
+	const effectivePricingDataLoader = React.useMemo(
+		() =>
+			couponExpired
+				? stripExpiredPricingDataLoader(pricingDataLoader)
+				: pricingDataLoader,
+		[couponExpired, pricingDataLoader],
+	)
 	const { subscriber } = useCtaGate()
 	const productName = props.product?.name ?? props.products?.[0]?.name
 	const isOnWaitlist = isOnCohortWaitlist(subscriber, productName)
@@ -387,10 +535,15 @@ export function CohortStaticPricingRail({
 
 	return (
 		<CohortPricingWidgetContainer
-			key={couponExpired ? 'post-expiry' : 'pre-expiry'}
+			key={couponExpired ? `post-expiry-${retryEpoch}` : 'pre-expiry'}
 			{...props}
+			pricingDataLoader={effectivePricingDataLoader}
 			{...(couponExpired
-				? { couponFromCode: undefined, couponIdFromCoupon: undefined }
+				? {
+						couponFromCode: undefined,
+						couponIdFromCoupon: undefined,
+						onRetryAfterError: handleRetry,
+					}
 				: {})}
 			enrollmentOpenDateString={liveOpenDateString}
 			isOnWaitlist={isOnWaitlist}
@@ -445,6 +598,7 @@ export function CohortStaticEnroll({
 	initialPhase,
 	initialOpenDateString,
 	defaultCouponExpiresIso,
+	enrollPricingProps,
 	enrollButton,
 }: {
 	productName: string
@@ -456,7 +610,8 @@ export function CohortStaticEnroll({
 	initialPhase: CohortEnrollmentPhase
 	initialOpenDateString: string | null
 	defaultCouponExpiresIso?: string | null
-	enrollButton: React.ReactNode
+	enrollPricingProps?: CohortEnrollPricingProps
+	enrollButton?: React.ReactNode
 }) {
 	const { phase, mobileCta, knownIdentity } = useLiveCohortCta({
 		openEnrollment,
@@ -503,6 +658,14 @@ export function CohortStaticEnroll({
 	}
 
 	if (mobileCta !== 'enroll') return null
+	if (enrollPricingProps) {
+		return (
+			<CohortEnrollPricingButton
+				pricingProps={enrollPricingProps}
+				defaultCouponExpiresIso={defaultCouponExpiresIso}
+			/>
+		)
+	}
 	return (
 		<React.Fragment key={couponExpired ? 'post-expiry' : 'pre-expiry'}>
 			{enrollButton}

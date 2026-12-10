@@ -3,7 +3,6 @@ import type { Metadata, ResolvingMetadata } from 'next'
 import { notFound } from 'next/navigation'
 import { CldImage } from '@/components/cld-image'
 import { C5PastCohortCallout } from '@/components/c5-past-cohort-callout'
-import { CheckoutSurveyBuyButton } from '@/components/commerce/checkout-survey-buy-button'
 import { Contributor } from '@/components/contributor'
 import LayoutClient from '@/components/layout-client'
 import { TYPE } from '@/components/landing/type'
@@ -29,15 +28,12 @@ import { compileMDX } from '@/utils/compile-mdx'
 import { formatDiscount } from '@/utils/discount-formatter'
 import { Markdown as ReactMarkdown } from '@/components/markdown'
 
-import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
-
 import { EditWorkshopButton } from '../../workshops/_components/edit-workshop-button'
 import {
 	cohortCallsToAction,
 	cohortEnrollmentPhase,
 } from './_components/cohort-coming-soon'
 import { CohortContents } from './_components/cohort-contents'
-import { CohortEnrollPrice } from './_components/cohort-enroll-price'
 import { CohortFactStrip } from './_components/cohort-fact-strip'
 import { CohortIncludes } from './_components/cohort-includes'
 import {
@@ -277,38 +273,14 @@ export default async function CohortPage(props: Props) {
 						initialPhase={enrollmentPhase}
 						initialOpenDateString={enrollmentOpenDateString}
 						defaultCouponExpiresIso={defaultCouponExpiresIso}
-						enrollButton={
-							<Pricing.Root
-								{...clientCohortProps}
-								product={clientCohortProps.product}
-								country={cohortProps.country}
-								options={{
-									withTitle: false,
-									withImage: false,
-								}}
-								userId={undefined}
-								pricingDataLoader={clientCohortProps.pricingDataLoader}
-								className="not-prose my-8 items-center justify-center"
-							>
-								<Pricing.Product>
-									<CheckoutSurveyBuyButton
-										className="bg-primary text-primary-foreground hover:bg-primary/90 relative h-auto w-full cursor-pointer rounded-lg px-8 font-semibold sm:h-14 sm:w-auto md:px-16"
-										trailing={<CohortEnrollPrice />}
-									>
-										<span className="relative z-10 sm:hidden">Enroll</span>
-										<span className="relative z-10 hidden sm:inline">
-											{children}
-										</span>
-										<div
-											style={{
-												backgroundSize: '200% 100%',
-											}}
-											className="animate-shine pointer-events-none absolute inset-0 rounded-[inherit] bg-[linear-gradient(120deg,rgba(255,255,255,0)40%,rgba(255,255,255,1)50%,rgba(255,255,255,0)60%)] opacity-10 dark:opacity-20"
-										/>
-									</CheckoutSurveyBuyButton>
-								</Pricing.Product>
-							</Pricing.Root>
-						}
+						enrollPricingProps={{
+							...clientCohortProps,
+							product: clientCohortProps.product,
+							country: cohortProps.country,
+							userId: undefined,
+							pricingDataLoader: clientCohortProps.pricingDataLoader,
+							label: children,
+						}}
 					/>
 				)
 			},
