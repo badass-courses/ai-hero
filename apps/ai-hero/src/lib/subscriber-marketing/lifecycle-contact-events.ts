@@ -830,7 +830,7 @@ export async function ensureOwnerContact(args: {
  * userId is the owner, or (no userId contact) sits on the owner's email-only
  * contact. Which contact the writer would pick is not part of it.
  */
-async function purchaseOwnerFactCovered(
+export async function purchaseOwnerFactCovered(
 	repository: ContactEventPreviewRepository,
 	purchaseId: string,
 	ownerUserId: string,

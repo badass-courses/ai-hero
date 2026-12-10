@@ -139,13 +139,13 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 	/** Owner with an email-only contact (and optionally a userId contact) holding the checkout fact. */
 	async function seedEmailOnly(
 		suffix: string,
-		opts: { factEmail?: string; withUserIdContact?: boolean },
+		opts: { factEmail?: string; ownerEmail?: string; withUserIdContact?: boolean },
 	) {
 		const userId = `user-${suffix}`
 		const email = `${suffix}@example.test`
 		const purchaseId = `purchase-${suffix}`
 		const createdAt = daysAgo(2)
-		await db.insert(schema.users).values({ id: userId, email })
+		await db.insert(schema.users).values({ id: userId, email: opts.ownerEmail ?? email })
 		await db.insert(schema.contact).values({
 			id: `emailonly-${suffix}`,
 			userId: null,
@@ -201,6 +201,16 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		expect(found).not.toContain(covered)
 		expect(found).toContain(withUserId)
 		expect(found).toContain(otherEmail)
+	})
+
+	it('normalizes both emails: a padded mixed-case contact email covers a lowercase owner email, and the reverse', async () => {
+		const storedPadded = await seedEmailOnly('eo-padded', { factEmail: '  EO-Padded@Example.TEST ' })
+		const ownerPadded = await seedEmailOnly('eo-ownerpad', { ownerEmail: '  EO-OwnerPad@Example.TEST ', factEmail: 'eo-ownerpad@example.test' })
+
+		const found = await missing()
+
+		expect(found).not.toContain(storedPadded)
+		expect(found).not.toContain(ownerPadded)
 	})
 
 	it('does not treat a longer purchase id as a record of a shorter one', async () => {

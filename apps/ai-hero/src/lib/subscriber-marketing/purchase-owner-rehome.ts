@@ -7,6 +7,7 @@ import {
 	writePurchaseOwnerRehomeContactEvents,
 	type LifecycleContactEventSummary,
 	type PurchaseRecordedSource,
+	purchaseOwnerFactCovered,
 } from './lifecycle-contact-events'
 
 /**
@@ -107,6 +108,11 @@ async function rehomeUnserialised(args: {
 		}
 	}
 
+	// Covered already (the same test the reconciler's SQL applies): no spare
+	// contact is created for an owner whose record exists.
+	if (await purchaseOwnerFactCovered(repository, source.purchaseId, source.userId, source.email)) {
+		return { status: 'skipped', reason: 'already-recorded' }
+	}
 	await ensureOwnerContact({
 		repository,
 		owner: { userId: source.userId, email: source.email, name: source.name },

@@ -357,6 +357,55 @@ describe('the owner guard: a contact owned by another user is never written', ()
 		expect(emailOnly.id).not.toBe(byUser.id)
 	})
 
+	it.each([
+		['the stored contact email is padded and mixed case', '  Owner@Example.COM ', 'owner@example.com'],
+		['the owner email is padded and mixed case', 'owner@example.com', '  Owner@Example.COM '],
+	])('covers a checkout fact on the email-only contact when %s', async (_name, stored, ownerEmail) => {
+		const repository = new InMemorySubscriberMarketingRepository()
+		const emailOnly = seedContact(repository, { email: 'owner@example.com' })
+		await writePurchaseRecordedContactEvents({
+			repository,
+			rows: [movedTo('user-owner', 'owner@example.com')],
+			now: NOW,
+		})
+		repository.contacts.get(emailOnly.id)!.email = stored
+		const contactsBefore = repository.contacts.size
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', ownerEmail),
+			now: NOW,
+		})
+
+		expect(outcome).toMatchObject({ status: 'skipped', reason: 'already-recorded' })
+		expect(repository.contacts.size).toBe(contactsBefore)
+		expect(factsOn(repository, emailOnly.id)).toHaveLength(1)
+	})
+
+	it('apply creates no spare contact for an owner whose record already exists elsewhere', async () => {
+		const { repository } = await checkoutRecorded()
+		const old = seedContact(repository, { email: 'old@example.test' })
+		await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'old@example.test'),
+			now: NOW,
+		})
+		// The holder is no longer reachable by the owner's userId or email.
+		const held = repository.contacts.get(old.id)!
+		held.userId = 'user-someone-else'
+		held.email = 'elsewhere@example.test'
+		const contactsBefore = repository.contacts.size
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'fresh@example.test'),
+			now: NOW,
+		})
+
+		expect(outcome).toMatchObject({ status: 'skipped', reason: 'already-recorded' })
+		expect(repository.contacts.size).toBe(contactsBefore)
+	})
+
 	it('prefers the userId contact over an email-only contact (the order the SQL mirrors)', async () => {
 		const { repository } = await checkoutRecorded()
 		const byUser = seedContact(repository, {
