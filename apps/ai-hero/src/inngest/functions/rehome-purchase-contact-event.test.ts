@@ -16,12 +16,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/inngest/inngest.server', () => ({
 	inngest: { createFunction: mocks.createFunction },
 }))
-vi.mock('@/db', () => ({
-	db: {
-		select: () => ({
-			from: () => ({ where: () => ({ limit: mocks.select }) }),
-		}),
-	},
+vi.mock('@/db', () => ({ db: {} }))
+vi.mock('@/lib/subscriber-marketing/purchase-owner-misses', () => ({
+	findPurchasesMissingOwnerFact: mocks.select,
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {},
@@ -109,8 +106,18 @@ describe('re-home trigger coverage', () => {
 })
 
 describe('reconciler', () => {
+	it('spends no step on purchases that are fine', async () => {
+		mocks.select.mockResolvedValue([])
+
+		const result = await reconcileFn.handler({ step })
+
+		expect(result).toEqual({ checked: 0, written: 0 })
+		expect(mocks.rehome).not.toHaveBeenCalled()
+		expect(step.run).toHaveBeenCalledTimes(1)
+	})
+
 	it('re-homes each recent purchase and warns about the ones it had to repair', async () => {
-		mocks.select.mockResolvedValue([{ id: 'p-1' }, { id: 'p-2' }])
+		mocks.select.mockResolvedValue(['p-1', 'p-2'])
 		mocks.rehome
 			.mockResolvedValueOnce({ status: 'skipped', reason: 'already-recorded' })
 			.mockResolvedValueOnce({
@@ -129,7 +136,7 @@ describe('reconciler', () => {
 	})
 
 	it('is quiet when nothing needed repair', async () => {
-		mocks.select.mockResolvedValue([{ id: 'p-1' }])
+		mocks.select.mockResolvedValue(['p-1'])
 		mocks.rehome.mockResolvedValue({ status: 'skipped', reason: 'already-recorded' })
 
 		await reconcileFn.handler({ step })

@@ -229,6 +229,8 @@ export function buildPurchaseRecordedEvent(
 			? { deadlineTimeZone: source.deadlineTimeZone }
 			: {}),
 		...(options.evergreenOffer ? { evergreenOffer: options.evergreenOffer } : {}),
+		// The owner a purchase moved to never signed up: no newsletter birth.
+		...(options.ownerUserId ? { via: 'transfer' as const } : {}),
 	}
 	return {
 		provider: 'ai-hero',

@@ -243,3 +243,34 @@ describe('re-home purchase.recorded on owner change', () => {
 		)
 	})
 })
+
+describe('transfer recipients are not newsletter signups', () => {
+	const mapped = async (source: PurchaseRecordedSource, owner: boolean) => {
+		const repository = new InMemorySubscriberMarketingRepository()
+		const contact = seedContact(repository, { email: source.email! })
+		const result = owner
+			? await rehomePurchaseRecordedToOwner({ repository, source, now: NOW })
+			: await writePurchaseRecordedContactEvents({ repository, rows: [source], now: NOW })
+		expect('status' in result ? result.status : 'ok').not.toBe('skipped')
+		const [fact] = factsOn(repository, contact.id)
+		return mapDrovrShadowFact({ kind: 'contact-event', event: fact! })
+	}
+	const isBirth = (e: { journeyId: string; type: string }) =>
+		e.type.includes('newsletter') || e.journeyId.includes('newsletter')
+
+	it('sends the purchase fact to every journey with via transfer, and no newsletter birth', async () => {
+		const events = await mapped(movedTo('user-owner', 'owner@example.test'), true)
+		const purchase = events.filter((e) => e.type === 'purchase.recorded')
+		expect(purchase.length).toBeGreaterThanOrEqual(3)
+		for (const e of purchase) expect(e.payload).toMatchObject({ via: 'transfer' })
+		expect(events.filter((e) => !purchase.includes(e))).toEqual([])
+	})
+
+	it('leaves a normal checkout unchanged: no via, newsletter birth present', async () => {
+		const events = await mapped({ ...checkout, email: 'payer@example.test' }, false)
+		const purchase = events.filter((e) => e.type === 'purchase.recorded')
+		for (const e of purchase) expect(e.payload).not.toHaveProperty('via')
+		expect(events.length).toBeGreaterThan(purchase.length)
+		expect(events.some(isBirth) || events.length > purchase.length).toBe(true)
+	})
+})

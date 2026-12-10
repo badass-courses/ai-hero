@@ -14,7 +14,14 @@ export const purchaseOwnerChangeMethods = [
 ] as const satisfies readonly (keyof PurchasePort)[]
 
 export type PurchaseOwnerChangeAnnouncer = {
-	/** Ids of the purchases a merchant customer's charges own, read BEFORE the move. */
+	/**
+	 * Ids of the purchases a merchant customer's charges own, read BEFORE the move.
+	 *
+	 * transferPurchasesToNewUser has no caller in this repo today. Before one
+	 * exists, AI_MerchantCharge needs idx_MerchantCharge_on_merchantCustomerId:
+	 * this lookup filters charges by merchantCustomerId and, without the index,
+	 * full-scans about 22k charge rows on every call.
+	 */
 	purchaseIdsForMerchantCustomer(merchantCustomerId: string): Promise<string[]>
 	announce(purchaseId: string, via: string): Promise<unknown>
 	warn?: (event: string, fields: Record<string, unknown>) => unknown

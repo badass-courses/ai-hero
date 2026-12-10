@@ -1,26 +1,17 @@
 import { db } from '@/db'
-import { purchases as purchasesTable } from '@/db/schema'
 import { PURCHASE_OWNER_CHANGED_EVENT } from '@/inngest/events/purchase-owner'
 import { inngest } from '@/inngest/inngest.server'
 import { requestBuyerProfileSync } from '@/lib/subscriber-marketing/buyer-profile-sync'
-import { REPLAY_PURCHASE_STATUSES } from '@/lib/subscriber-marketing/contact-ownership-statuses'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
+import { findPurchasesMissingOwnerFact } from '@/lib/subscriber-marketing/purchase-owner-misses'
 import { rehomePurchaseRecordedToOwner } from '@/lib/subscriber-marketing/purchase-owner-rehome'
 import { loadPurchaseOwnerSource } from '@/lib/subscriber-marketing/purchase-owner-rehome-source'
 import { log } from '@/server/logger'
-import { and, gt, inArray, isNotNull, lt } from 'drizzle-orm'
 
 import {
 	PURCHASE_TRANSFERRED_API_EVENT,
 	PURCHASE_TRANSFERRED_EVENT,
 } from '@coursebuilder/core/events/purchase-transfer'
-
-/** How far back the reconciler looks, and how old a purchase must be before
- * it does, so a purchase whose checkout capture is still running is left to
- * that capture. */
-export const REHOME_RECONCILE_WINDOW_DAYS = 14
-export const REHOME_RECONCILE_MIN_AGE_MINUTES = 30
-const REHOME_RECONCILE_LIMIT = 200
 
 async function rehomeOne(purchaseId: string) {
 	const source = await loadPurchaseOwnerSource(db, purchaseId)
@@ -33,11 +24,9 @@ async function rehomeOne(purchaseId: string) {
 	if (outcome.status === 'written') requestBuyerProfileSync(outcome.summary)
 	// Only plain data leaves the step: the summary drags Drizzle record types
 	// through Inngest's Jsonify.
-	return outcome.status === 'written'
-		? { status: 'written' as const, contactIds: outcome.contactIds }
-		: outcome.status === 'would-write'
-			? { status: 'written' as const, contactIds: outcome.contactIds }
-			: { status: 'skipped' as const, reason: outcome.reason }
+	return outcome.status === 'written' || outcome.status === 'would-write'
+		? { status: outcome.status, contactIds: outcome.contactIds }
+		: { status: 'skipped' as const, reason: outcome.reason }
 }
 
 /**
@@ -75,9 +64,9 @@ export const rehomePurchaseContactEvent = inngest.createFunction(
 
 /**
  * Safety net for a move nothing announced: a direct database edit or a
- * script that forgot to send PURCHASE_OWNER_CHANGED_EVENT. Re-runs the
- * idempotent re-home over recent purchases; one with its record already on
- * the owner's contact costs a few reads and writes nothing.
+ * script that forgot to send PURCHASE_OWNER_CHANGED_EVENT. Finds recent
+ * purchases whose owner's contact has no record and re-homes just those; one with its record already on
+ * the owner's contact is not even listed.
  */
 export const reconcilePurchaseOwnerFacts = inngest.createFunction(
 	{
@@ -88,28 +77,10 @@ export const reconcilePurchaseOwnerFacts = inngest.createFunction(
 	},
 	{ cron: 'TZ=UTC */30 * * * *' },
 	async ({ step }) => {
-		const purchaseIds = await step.run('list recent purchases', async () => {
-			const now = Date.now()
-			const rows = await db
-				.select({ id: purchasesTable.id })
-				.from(purchasesTable)
-				.where(
-					and(
-						isNotNull(purchasesTable.userId),
-						inArray(purchasesTable.status, [...REPLAY_PURCHASE_STATUSES]),
-						gt(
-							purchasesTable.createdAt,
-							new Date(now - REHOME_RECONCILE_WINDOW_DAYS * 86_400_000),
-						),
-						lt(
-							purchasesTable.createdAt,
-							new Date(now - REHOME_RECONCILE_MIN_AGE_MINUTES * 60_000),
-						),
-					),
-				)
-				.limit(REHOME_RECONCILE_LIMIT)
-			return rows.map((row) => row.id)
-		})
+		// Only the misses: a set-based read, so the cost is the real repairs.
+		const purchaseIds = await step.run('find purchases missing the owner fact', () =>
+			findPurchasesMissingOwnerFact(db),
+		)
 		const written: string[] = []
 		for (const purchaseId of purchaseIds) {
 			const result = await step.run(`re-home ${purchaseId}`, () =>

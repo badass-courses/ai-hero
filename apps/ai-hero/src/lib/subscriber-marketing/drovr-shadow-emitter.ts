@@ -125,8 +125,8 @@ export type DrovrShadowEvent = {
 		| { list: string }
 		| { scope: 'course' | 'all' }
 		| { formId: string; kitFormId: number }
-		| { productId: string; at?: string; sameOffer?: false }
-		| { productId: string; couponId: string; sameOffer: true }
+		| { productId: string; at?: string; sameOffer?: false; via?: PurchaseVia }
+		| { productId: string; couponId: string; sameOffer: true; via?: PurchaseVia }
 		| EntitlementGrantedPayload
 		| EntitlementRevokedPayload
 		| DrovrPinnedTimezonePayload
@@ -574,24 +574,34 @@ function mapContactEvent(event: ContactEventRecord): DrovrShadowEvent[] {
 			// Only the evergreen journey hears which offer converted: value-path's
 			// purchaseIsSameOffer guard reads sameOffer as its own offer's.
 			const evergreenOffer = evergreenOfferRedemption(event.domainPayload)
+			const via = purchaseVia(event.domainPayload)
 			return [
-				...bothJourneys(base, 'purchase.recorded', { productId }).map(
+				...bothJourneys(base, 'purchase.recorded', {
+					productId,
+					...(via ? { via } : {}),
+				}).map(
 					(shadowEvent) =>
 						evergreenOffer &&
 						shadowEvent.journeyId === DROVR_EVERGREEN_OFFER_JOURNEY_ID
 							? {
 									...shadowEvent,
-									payload: { productId, ...evergreenOffer },
+									payload: { productId, ...evergreenOffer, ...(via ? { via } : {}) },
 								}
 							: shadowEvent,
 				),
-				shadowNewsletterBirth({
-					contactId: event.contactId,
-					occurredAt: event.occurredAt,
-					timezone:
-						pinnedTimezonePayloadFromUnknown(event.domainPayload) ??
-						fallbackPinnedTimezone(),
-				}),
+				// A colleague handed a seat never signed up: every buyer-status
+				// fact above still goes out, but no weekly-newsletter birth.
+				...(via === 'transfer'
+					? []
+					: [
+							shadowNewsletterBirth({
+								contactId: event.contactId,
+								occurredAt: event.occurredAt,
+								timezone:
+									pinnedTimezonePayloadFromUnknown(event.domainPayload) ??
+									fallbackPinnedTimezone(),
+							}),
+						]),
 			]
 		}
 		// An included grant is ownership, like a purchase: the directory copy
@@ -1001,7 +1011,7 @@ function bothJourneys(
 		'tenantId' | 'contactId' | 'occurredAt' | 'idempotencyKey'
 	>,
 	type: 'contact.unsubscribed' | 'purchase.recorded',
-	payload?: { productId: string },
+	payload?: { productId: string; via?: PurchaseVia },
 ): DrovrShadowEvent[] {
 	const shadowJourneys = [
 		DROVR_SKILLS_COURSE_JOURNEY_ID,
@@ -1119,6 +1129,16 @@ function canonicalSkillsEmailResourceId(value: string) {
 	const position = Number(match[1])
 	if (!Number.isSafeInteger(position) || position < 0) return undefined
 	return `ai-hero-skills-workflow.email-${position}`
+}
+
+/** How a purchase fact came to be on this contact. Absent means checkout. */
+export type PurchaseVia = 'checkout' | 'transfer'
+
+function purchaseVia(domainPayload: unknown): 'transfer' | undefined {
+	if (!domainPayload || typeof domainPayload !== 'object') return undefined
+	return (domainPayload as Record<string, unknown>).via === 'transfer'
+		? 'transfer'
+		: undefined
 }
 
 function evergreenOfferRedemption(
