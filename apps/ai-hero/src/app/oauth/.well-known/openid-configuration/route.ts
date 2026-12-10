@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
+
+export { getPreflight as OPTIONS } from '../../preflight'
 import { oidcAuthorizationCodeFields } from '@/lib/learner-agent/oauth/metadata'
 
 export async function GET() {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const config = {
 		token_endpoint: `${process.env.NEXT_PUBLIC_URL}/oauth/token`,
 		token_endpoint_auth_methods_supported: [],

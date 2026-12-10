@@ -9,6 +9,7 @@ import {
 	OAUTH_NO_STORE_HEADERS,
 } from '@/lib/learner-agent/oauth/metadata'
 import { log } from '@/server/logger'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { and, eq, isNull } from 'drizzle-orm'
 
 export const dynamic = 'force-dynamic'
@@ -22,6 +23,7 @@ const done = () =>
  * none, still answers 200, so the endpoint tells a caller nothing.
  */
 export async function POST(request: Request) {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const form = await request.formData().catch(() => null)
 	const token = form?.get('token')
 	if (typeof token !== 'string' || !token || token.length > 255) return done()
@@ -50,4 +52,7 @@ export async function POST(request: Request) {
 	return done()
 }
 
-export const OPTIONS = corsPreflight
+export function OPTIONS() {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
+	return corsPreflight()
+}

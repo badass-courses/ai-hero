@@ -17,6 +17,7 @@ import {
 import { readLearnerAgentStage } from '@/lib/learner-agent/retirement.server'
 import { nowSeconds } from '@/lib/learner-agent/oauth/sealed'
 import { log } from '@/server/logger'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { customAlphabet } from 'nanoid'
 
 const nanoid = customAlphabet('ABCDEFGHIJKLMNOP', 6)
@@ -37,6 +38,7 @@ async function jsonBody(request: Request) {
  * Anything else gets the device flow's demo response, unchanged.
  */
 export async function POST(request: Request) {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const body = await jsonBody(request)
 	if (
 		body &&
@@ -87,4 +89,7 @@ export async function POST(request: Request) {
 	)
 }
 
-export const OPTIONS = corsPreflight
+export function OPTIONS() {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
+	return corsPreflight()
+}

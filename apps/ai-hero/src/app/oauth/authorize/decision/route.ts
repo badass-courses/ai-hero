@@ -6,6 +6,8 @@ import {
 import { learnerOAuthUrls } from '@/lib/learner-agent/oauth/metadata'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
+export { postPreflight as OPTIONS } from '../../preflight'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,6 +36,7 @@ function fromOurOrigin(request: Request, baseUrl: string) {
  * client's redirect URI, Deny sends `access_denied`.
  */
 export async function POST(request: Request) {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const urls = learnerOAuthUrls()
 	const showError = (reason: string) =>
 		seeOther(`${urls.consent}?error=${encodeURIComponent(reason)}`)

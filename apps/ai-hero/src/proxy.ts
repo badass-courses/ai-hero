@@ -4,7 +4,6 @@ import {
 	type NextRequest,
 } from 'next/server'
 import { hasRole } from './ability/has-role'
-import { isPreviewDeployment } from './lib/preview-deployment.mjs'
 import { invoiceLinkResponse } from './lib/invoice-link-http'
 import { compDeliveryRedirect, protectCompPageResponse } from './lib/coupon-batches/browser-claim'
 import {
@@ -337,11 +336,6 @@ export function rememberEarlyBirdCode<T extends Response>(
 }
 
 export default async function proxy(req: NextRequest, event: NextFetchEvent) {
-	const pathname = req.nextUrl.pathname
-	// Learner OAuth publishes a canonical issuer and must not run on preview.
-	if (pathname === '/oauth' || pathname.startsWith('/oauth/')) {
-		return isPreviewDeployment() ? new NextResponse(null, { status: 404 }) : NextResponse.next()
-	}
 	const delivery = compDeliveryRedirect(req)
 	if (delivery) return delivery
 	const early = respondWithoutSession(req)
@@ -363,7 +357,6 @@ export const config = {
 	matcher: [
 		{ source: '/', has: [{ type: 'query', key: 'code' }] },
 		{ source: '/', has: [{ type: 'query', key: 'coupon' }] },
-		'/oauth/:path*',
 		'/admin',
 		'/admin/:path*',
 		'/c/:path*',

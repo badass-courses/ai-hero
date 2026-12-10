@@ -1,10 +1,11 @@
 import * as React from 'react'
 import type { Metadata } from 'next'
-import { redirect } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import LayoutClient from '@/components/layout-client'
 import { TYPE } from '@/components/landing/type'
 import { openConsentTicket } from '@/lib/learner-agent/oauth/codes'
 import { redirectDisplay } from '@/lib/learner-agent/oauth/redirect-uri'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { getServerAuthSession } from '@/server/auth'
 
 import { Button } from '@coursebuilder/ui'
@@ -52,6 +53,7 @@ function ErrorView({ reason }: { reason: string }) {
 export default async function ConsentPage(props: {
 	searchParams: Promise<{ ticket?: string; error?: string }>
 }) {
+	if (isPreviewDeployment()) notFound()
 	const { ticket, error } = await props.searchParams
 	if (error || !ticket) return <ErrorView reason={error ?? 'missing'} />
 

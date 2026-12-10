@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/db'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { deviceAccessToken as deviceAccessTokenTable } from '@/db/schema'
 import { LEARNER_READ_SCOPE } from '@/lib/learner-agent/identity'
 import { clientNamesFor } from '@/lib/learner-agent/oauth/client-name'
@@ -11,6 +12,8 @@ import {
 } from '@/server/device-token-grant'
 import { eq } from 'drizzle-orm'
 
+export { getPreflight as OPTIONS } from '../preflight'
+
 import { getUser } from './get-user'
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' }
@@ -20,6 +23,7 @@ function json(body: unknown, status = 200) {
 }
 
 export async function GET(request: Request) {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const [scheme, bearer] =
 		request.headers.get('Authorization')?.trim().split(/\s+/) ?? []
 	const denied = () =>

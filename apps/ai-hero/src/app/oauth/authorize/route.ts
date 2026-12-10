@@ -10,6 +10,8 @@ import { learnerSignInOpen } from '@/lib/learner-agent/retirement'
 import { readLearnerAgentStage } from '@/lib/learner-agent/retirement.server'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
+export { getPreflight as OPTIONS } from '../preflight'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,6 +28,7 @@ const redirectTo = (location: string) =>
  * bound to that learner. It never issues a code itself.
  */
 export async function GET(request: Request) {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const urls = learnerOAuthUrls()
 	const url = new URL(request.url)
 	const showError = (reason: string) =>

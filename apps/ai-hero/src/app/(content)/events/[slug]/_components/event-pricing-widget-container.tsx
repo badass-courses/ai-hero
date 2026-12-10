@@ -264,6 +264,11 @@ export const EventPricingWidgetContainer: React.FC<
 	}
 
 	// Merge pricing options: base defaults < props < container override
+	const cancelUrl = checkoutCancelUrl(
+		env.NEXT_PUBLIC_URL,
+		`/events/${event.fields?.slug || event.id}`,
+		preview,
+	)
 	const mergedPricingOptions: Partial<PricingOptions> = {
 		withTitle: false,
 		withImage: false,
@@ -277,9 +282,10 @@ export const EventPricingWidgetContainer: React.FC<
 					: quantityAvailable,
 		isPPPEnabled: false,
 		allowTeamPurchase: true,
-		cancelUrl: checkoutCancelUrl(env.NEXT_PUBLIC_URL, `/events/${event.fields?.slug || event.id}`, preview),
+		cancelUrl,
 		...pricingWidgetOptions,
 		...pricingWidgetOptionsOverride,
+		...(preview ? { cancelUrl } : {}),
 	}
 
 	return (
