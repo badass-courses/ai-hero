@@ -39,6 +39,7 @@ import { checkCohortCertificateEligibilityFromWorkshops } from './certificates'
 import { CohortAccess, CohortSchema } from './cohort'
 import type { Cohort } from './cohort'
 import { getAllUserEntitlements } from './entitlements-query'
+import { resolvePricingLoaderCoupon } from './pricing-decisions'
 import { getPricingData } from './pricing-query'
 import { getModuleProgressForUser } from './progress'
 import { getSaleBannerData } from './sale-banner'
@@ -567,26 +568,15 @@ export async function loadCohortPageData(
 			products: [product],
 		}
 
-		// Determine the active merchant coupon for pricing data
-		let merchantCouponId: string | undefined
-		let usedCouponId: string | undefined
-
-		if (defaultCouponFromAdapter?.merchantCouponId) {
-			merchantCouponId = defaultCouponFromAdapter.merchantCouponId
-			usedCouponId = defaultCouponFromAdapter.id
-		} else if (commerceProps.couponIdFromCoupon) {
-			// If there's a coupon from commerce props, get its merchant coupon
-			const coupon = await courseBuilderAdapter.couponForIdOrCode({
-				couponId: commerceProps.couponIdFromCoupon,
+		// Determine the active merchant coupon for pricing data (explicit comp/code before default)
+		const { merchantCouponId, usedCouponId } =
+			await resolvePricingLoaderCoupon({
+				couponIdFromCoupon: commerceProps.couponIdFromCoupon,
+				couponFromCode: commerceProps.couponFromCode,
+				defaultCoupon: defaultCouponFromAdapter,
+				lookupCouponById: (couponId) =>
+					courseBuilderAdapter.couponForIdOrCode({ couponId }),
 			})
-			if (coupon?.merchantCoupon?.id) {
-				merchantCouponId = coupon.merchantCoupon.id
-				usedCouponId = coupon.id
-			}
-		} else if (commerceProps.couponFromCode?.merchantCoupon?.id) {
-			merchantCouponId = commerceProps.couponFromCode.merchantCoupon.id
-			usedCouponId = commerceProps.couponFromCode.id
-		}
 
 		// Create pricing data loader with coupon information
 		pricingDataLoader = getPricingData({

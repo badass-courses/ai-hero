@@ -56,7 +56,9 @@ vi.mock('@coursebuilder/commerce-next/coupons/use-coupon', () => ({
 }))
 
 import { PricingInline } from '@/components/pricing/pricing-inline'
+import { resolvePricingLoaderCoupon } from '@/lib/pricing-decisions'
 import { api } from '@/trpc/react'
+import { formatPricesForProduct } from '@coursebuilder/commerce'
 
 import {
 	CohortEnrollPricingButton,
@@ -553,8 +555,14 @@ describe('real rail and real inline Enroll integration across coupon expiry', ()
 			isExpired: false,
 			isUsedUp: false,
 			percentageDiscount: 0.33,
+			merchantCoupon: { id: 'mc-code-199' },
 		} as any
 		const couponIdFromCoupon = 'coupon-code-199'
+		const defaultCoupon = {
+			id: 'coupon-sale-149',
+			merchantCouponId: 'mc-sale-149',
+			expires: new Date(defaultCouponExpiresIso),
+		}
 		// Mirrors cohort-page-view.tsx:276-281: explicit ?code disables default-coupon expiry remounts.
 		const activeDefaultCouponExpiresIso: string | null = null
 
@@ -581,11 +589,85 @@ describe('real rail and real inline Enroll integration across coupon expiry', ()
 			},
 		)
 
-		const pricingDataLoader = Promise.resolve({
-			formattedPrice: makeCodeQuote(199) as any,
+		// Production server loader path: resolvePricingLoaderCoupon (cohorts-query.ts)
+		// + formatPricesForProduct (@coursebuilder/commerce) with only adapter reads mocked.
+		const merchantCoupons: Record<string, any> = {
+			'mc-code-199': {
+				id: 'mc-code-199',
+				identifier: 'stripe-code-199',
+				status: 1,
+				merchantAccountId: 'acct-1',
+				type: 'special',
+				amountDiscount: 10000,
+				percentageDiscount: 0,
+			},
+			'mc-sale-149': {
+				id: 'mc-sale-149',
+				identifier: 'stripe-sale-149',
+				status: 1,
+				merchantAccountId: 'acct-1',
+				type: 'special',
+				amountDiscount: 15000,
+				percentageDiscount: 0,
+			},
+		}
+		const couponsById: Record<string, any> = {
+			'coupon-code-199': {
+				id: 'coupon-code-199',
+				merchantCouponId: 'mc-code-199',
+				merchantCoupon: merchantCoupons['mc-code-199'],
+				restrictedToProductId: PRODUCT.id,
+				maxUses: -1,
+				usedCount: 0,
+				expires: null,
+			},
+			'coupon-sale-149': {
+				id: 'coupon-sale-149',
+				merchantCouponId: 'mc-sale-149',
+				merchantCoupon: merchantCoupons['mc-sale-149'],
+				restrictedToProductId: PRODUCT.id,
+				maxUses: -1,
+				usedCount: 0,
+				expires: new Date(defaultCouponExpiresIso),
+			},
+		}
+		const loaderCoupon = await resolvePricingLoaderCoupon({
+			couponIdFromCoupon,
+			couponFromCode,
+			defaultCoupon,
+			lookupCouponById: async (id) => couponsById[id] ?? null,
+		})
+		const adapterStub = {
+			getProduct: async () => PRODUCT,
+			getPriceForProduct: async () => ({
+				id: 'price-1',
+				productId: PRODUCT.id,
+				unitAmount: 299,
+				status: 1,
+			}),
+			getCoupon: async (id: string) => couponsById[id] ?? null,
+			getMerchantCoupon: async (id: string) => merchantCoupons[id] ?? null,
+			getDefaultCoupon: async () => ({
+				defaultCoupon: couponsById['coupon-sale-149'],
+				defaultMerchantCoupon: merchantCoupons['mc-sale-149'],
+			}),
+			getPurchasesForUser: async () => [],
+			getMerchantCouponsForTypeAndPercent: async () => [],
+			getEntitlementTypeByName: async () => null,
+			getEntitlementsForUser: async () => [],
+			availableUpgradesForProduct: async () => [],
+		} as any
+		const pricingDataLoader = formatPricesForProduct({
+			productId: PRODUCT.id,
+			merchantCouponId: loaderCoupon.merchantCouponId,
+			usedCouponId: loaderCoupon.usedCouponId,
+			autoApplyPPP: false,
+			ctx: adapterStub,
+		}).then((formattedPrice) => ({
+			formattedPrice,
 			purchaseToUpgrade: null,
 			quantityAvailable: -1,
-		})
+		}))
 
 		const personalizedProps = {
 			cohort: COHORT,

@@ -28,6 +28,7 @@ import {
 } from '@/lib/cohort-stats'
 import { getCachedCohort, loadCohortPageData } from '@/lib/cohorts-query'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
+import { resolveCouponIdForPricing } from '@/lib/pricing-decisions'
 import { getActiveProductSlugMap } from '@/lib/product-slug-map'
 import { startEarly } from '@/lib/start-early'
 import { getSubscriberForGating } from '@/lib/subscriber-gate'
@@ -274,7 +275,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 		? new Date(defaultCoupon.expires).toISOString()
 		: (saleData?.expires ?? null)
 	const hasExplicitCodeCoupon = Boolean(
-		commerceProps.couponFromCode || commerceProps.couponIdFromCoupon,
+		resolveCouponIdForPricing(commerceProps),
 	)
 	const activeDefaultCouponExpiresIso = hasExplicitCodeCoupon
 		? null

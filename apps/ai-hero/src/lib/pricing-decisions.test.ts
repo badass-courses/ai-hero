@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
 	duplicatePurchaseGuard,
@@ -8,6 +8,8 @@ import { showEvergreenEndedNotice } from './subscriber-marketing/evergreen-offer
 import {
 	clearRegionalSelection,
 	inlineBuyLabel,
+	resolveCouponIdForPricing,
+	resolvePricingLoaderCoupon,
 	showRegionalReason,
 	seatsTaken,
 	showRegionalOffer,
@@ -276,5 +278,204 @@ describe('showEvergreenEndedNotice', () => {
 				)
 			}
 		expect(legacy('ended')).toBe(true) // the bug: owners saw it too
+	})
+})
+
+describe('resolveCouponIdForPricing', () => {
+	it('prefers couponIdFromCoupon, then valid couponFromCode, else undefined', () => {
+		expect(
+			resolveCouponIdForPricing({
+				couponIdFromCoupon: 'comp-1',
+				couponFromCode: { id: 'code-1', isValid: true },
+			}),
+		).toBe('comp-1')
+		expect(
+			resolveCouponIdForPricing({
+				couponFromCode: { id: 'code-1', isValid: true },
+			}),
+		).toBe('code-1')
+		expect(
+			resolveCouponIdForPricing({
+				couponFromCode: { id: 'code-bad', isValid: false },
+			}),
+		).toBeUndefined()
+		expect(
+			resolveCouponIdForPricing({
+				couponFromCode: { id: 'code-1', isValid: true },
+				validCoupon: false,
+			}),
+		).toBeUndefined()
+		expect(resolveCouponIdForPricing({})).toBeUndefined()
+	})
+})
+
+describe('resolvePricingLoaderCoupon precedence', () => {
+	const now = new Date('2026-12-21T12:00:00.000Z')
+	const defaultCoupon = {
+		id: 'coupon-sale-149',
+		merchantCouponId: 'mc-sale-149',
+	}
+	const validCodeCoupon = {
+		id: 'coupon-code-199',
+		isValid: true,
+		merchantCoupon: { id: 'mc-code-199' },
+	}
+	const invalidCodeCoupon = {
+		id: 'coupon-code-invalid',
+		isValid: false,
+		merchantCoupon: { id: 'mc-code-invalid' },
+	}
+
+	const couponTable: Record<
+		string,
+		{
+			id: string
+			merchantCoupon?: { id?: string | null } | null
+			expires?: Date | string | null
+			maxUses?: number | null
+			usedCount?: number | null
+		}
+	> = {
+		'coupon-comp-0': {
+			id: 'coupon-comp-0',
+			merchantCoupon: { id: 'mc-comp-0' },
+		},
+		'coupon-code-199': {
+			id: 'coupon-code-199',
+			merchantCoupon: { id: 'mc-code-199' },
+		},
+		'coupon-no-merchant': {
+			id: 'coupon-no-merchant',
+			merchantCoupon: null,
+		},
+		'coupon-expired': {
+			id: 'coupon-expired',
+			merchantCoupon: { id: 'mc-expired' },
+			expires: new Date('2026-12-20T00:00:00.000Z'),
+		},
+		'coupon-used-up': {
+			id: 'coupon-used-up',
+			merchantCoupon: { id: 'mc-used-up' },
+			maxUses: 1,
+			usedCount: 1,
+		},
+	}
+
+	const cases = [
+		{
+			name: 'code only (no couponIdFromCoupon, no default)',
+			input: { couponFromCode: validCodeCoupon },
+			expected: {
+				merchantCouponId: 'mc-code-199',
+				usedCouponId: 'coupon-code-199',
+			},
+		},
+		{
+			name: 'comp only (couponIdFromCoupon only, no default)',
+			input: { couponIdFromCoupon: 'coupon-comp-0' },
+			expected: {
+				merchantCouponId: 'mc-comp-0',
+				usedCouponId: 'coupon-comp-0',
+			},
+		},
+		{
+			name: 'default only',
+			input: { defaultCoupon },
+			expected: {
+				merchantCouponId: 'mc-sale-149',
+				usedCouponId: 'coupon-sale-149',
+			},
+		},
+		{
+			name: 'code + default (code wins)',
+			input: {
+				couponFromCode: validCodeCoupon,
+				couponIdFromCoupon: validCodeCoupon.id,
+				defaultCoupon,
+			},
+			expected: {
+				merchantCouponId: 'mc-code-199',
+				usedCouponId: 'coupon-code-199',
+			},
+		},
+		{
+			name: 'valid couponFromCode without couponIdFromCoupon + default (code wins)',
+			input: { couponFromCode: validCodeCoupon, defaultCoupon },
+			expected: {
+				merchantCouponId: 'mc-code-199',
+				usedCouponId: 'coupon-code-199',
+			},
+		},
+		{
+			name: 'comp + default (comp wins)',
+			input: { couponIdFromCoupon: 'coupon-comp-0', defaultCoupon },
+			expected: {
+				merchantCouponId: 'mc-comp-0',
+				usedCouponId: 'coupon-comp-0',
+			},
+		},
+		{
+			name: 'comp + valid code + default (comp couponIdFromCoupon wins)',
+			input: {
+				couponIdFromCoupon: 'coupon-comp-0',
+				couponFromCode: validCodeCoupon,
+				defaultCoupon,
+			},
+			expected: {
+				merchantCouponId: 'mc-comp-0',
+				usedCouponId: 'coupon-comp-0',
+			},
+		},
+		{
+			name: 'invalid code + default (default wins)',
+			input: { couponFromCode: invalidCodeCoupon, defaultCoupon },
+			expected: {
+				merchantCouponId: 'mc-sale-149',
+				usedCouponId: 'coupon-sale-149',
+			},
+		},
+		{
+			name: 'comp/code with no merchantCoupon + default (falls back to default, matching prices-formatted)',
+			input: { couponIdFromCoupon: 'coupon-no-merchant', defaultCoupon },
+			expected: {
+				merchantCouponId: 'mc-sale-149',
+				usedCouponId: 'coupon-sale-149',
+			},
+		},
+		{
+			name: 'comp/code with no merchantCoupon and no default (falls back to no coupon)',
+			input: { couponIdFromCoupon: 'coupon-no-merchant' },
+			expected: { merchantCouponId: undefined, usedCouponId: undefined },
+		},
+		{
+			name: 'expired lookup coupon + default (falls back to default)',
+			input: { couponIdFromCoupon: 'coupon-expired', defaultCoupon },
+			expected: {
+				merchantCouponId: 'mc-sale-149',
+				usedCouponId: 'coupon-sale-149',
+			},
+		},
+		{
+			name: 'used-up lookup coupon + default (falls back to default)',
+			input: { couponIdFromCoupon: 'coupon-used-up', defaultCoupon },
+			expected: {
+				merchantCouponId: 'mc-sale-149',
+				usedCouponId: 'coupon-sale-149',
+			},
+		},
+		{
+			name: 'none (no code, no comp, no default)',
+			input: {},
+			expected: { merchantCouponId: undefined, usedCouponId: undefined },
+		},
+	]
+
+	it.each(cases)('$name', async ({ input, expected }) => {
+		const lookupCouponById = vi.fn(
+			async (id: string) => couponTable[id] ?? null,
+		)
+		await expect(
+			resolvePricingLoaderCoupon({ ...input, lookupCouponById, now }),
+		).resolves.toEqual(expected)
 	})
 })

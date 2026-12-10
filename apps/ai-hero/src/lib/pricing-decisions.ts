@@ -95,6 +95,114 @@ export function resolveCouponIdForPricing(input: {
 	)
 }
 
+export type PricingLoaderCouponInput = {
+	couponIdFromCoupon?: string | null
+	couponFromCode?: {
+		id?: string | null
+		isValid?: boolean
+		merchantCoupon?: { id?: string | null } | null
+	} | null
+	defaultCoupon?: {
+		id: string
+		merchantCouponId?: string | null
+	} | null
+	lookupCouponById: (couponId: string) => Promise<{
+		id: string
+		merchantCoupon?: { id?: string | null } | null
+		expires?: Date | string | null
+		maxUses?: number | null
+		usedCount?: number | null
+	} | null>
+	now?: Date
+}
+
+export type ResolvedPricingLoaderCoupon = {
+	merchantCouponId: string | undefined
+	usedCouponId: string | undefined
+}
+
+function isLookupCouponValid(
+	coupon: {
+		expires?: Date | string | null
+		maxUses?: number | null
+		usedCount?: number | null
+	},
+	now: Date,
+): boolean {
+	if (coupon.expires && new Date(coupon.expires).getTime() <= now.getTime()) {
+		return false
+	}
+	if (
+		typeof coupon.maxUses === 'number' &&
+		coupon.maxUses > 0 &&
+		typeof coupon.usedCount === 'number' &&
+		coupon.usedCount >= coupon.maxUses
+	) {
+		return false
+	}
+	return true
+}
+
+/**
+ * Server sibling to {@link resolveCouponIdForPricing} for seeding
+ * `getPricingData` (`PricingInline` and initial `pricingDataLoader`).
+ *
+ * Precedence:
+ * 1. `couponIdFromCoupon` (via `lookupCouponById`, e.g. comp/coupon id or validated `?code`)
+ * 2. else a valid `couponFromCode` (`isValid === true`) with a `merchantCoupon.id`
+ * 3. else the active `defaultCoupon`
+ *
+ * When a code or comp coupon is invalid or has no `merchantCoupon`, falls back
+ * to the default coupon (or no coupon if none), matching
+ * `@coursebuilder/server`'s `prices-formatted` handler (`getActiveMerchantCoupon`).
+ */
+export async function resolvePricingLoaderCoupon(
+	input: PricingLoaderCouponInput,
+): Promise<ResolvedPricingLoaderCoupon> {
+	const now = input.now ?? new Date()
+	const explicitCouponId = resolveCouponIdForPricing({
+		couponIdFromCoupon: input.couponIdFromCoupon,
+		couponFromCode: input.couponFromCode,
+	})
+
+	if (explicitCouponId) {
+		if (input.couponIdFromCoupon) {
+			const rejectedByProps =
+				input.couponFromCode?.id === input.couponIdFromCoupon &&
+				input.couponFromCode.isValid === false
+			if (!rejectedByProps) {
+				const coupon = await input.lookupCouponById(input.couponIdFromCoupon)
+				if (coupon?.merchantCoupon?.id && isLookupCouponValid(coupon, now)) {
+					return {
+						merchantCouponId: coupon.merchantCoupon.id,
+						usedCouponId: coupon.id,
+					}
+				}
+			}
+		} else if (
+			input.couponFromCode?.isValid &&
+			input.couponFromCode.merchantCoupon?.id
+		) {
+			return {
+				merchantCouponId: input.couponFromCode.merchantCoupon.id,
+				usedCouponId: explicitCouponId,
+			}
+		}
+	}
+
+	if (input.defaultCoupon?.merchantCouponId) {
+		return {
+			merchantCouponId: input.defaultCoupon.merchantCouponId,
+			usedCouponId: input.defaultCoupon.id,
+		}
+	}
+
+	return {
+		merchantCouponId: undefined,
+		usedCouponId: undefined,
+	}
+}
+
 /** A purchase row, reduced to what the seat count reads. */
 export type SeatRow = {
 	status: string | null | undefined
