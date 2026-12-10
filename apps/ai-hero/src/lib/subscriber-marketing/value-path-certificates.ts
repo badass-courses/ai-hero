@@ -1,5 +1,5 @@
 import { db } from '@/db'
-import { contact, providerIdentity, sideEffectIntent } from '@/db/schema'
+import { contact, providerIdentity, sideEffectIntent, users } from '@/db/schema'
 import { and, eq } from 'drizzle-orm'
 
 import {
@@ -73,7 +73,10 @@ export async function checkSkillsWorkflowValuePathCertificateEligibility(input: 
 	const learner = {
 		resourceIdOrSlug: SKILLS_WORKFLOW_CERTIFICATE_RESOURCE,
 		contactId: resolvedContact.id,
-		learnerName: resolvedContact.name || resolvedContact.email,
+		learnerName:
+			(await linkedAccountName(resolvedContact.userId)) ||
+			resolvedContact.name ||
+			resolvedContact.email,
 		learnerEmail: resolvedContact.email,
 	} as const
 	if (completedTerminalIntent) {
@@ -119,6 +122,20 @@ async function readCertificateLessonDelivery(
 		'ai-hero-skills-team-workflow.team-email-6',
 	)
 	return team.status === 'completed' ? team : individual
+}
+
+/**
+ * A learner's own account name beats the marketing contact name, which is
+ * often a first name from a signup form (support thread cnv_1ooa5mlh). Name
+ * only: this certificate route is unauthenticated.
+ */
+async function linkedAccountName(userId: string | null | undefined) {
+	if (!userId) return null
+	const user = await db.query.users.findFirst({
+		where: eq(users.id, userId),
+		columns: { name: true },
+	})
+	return user?.name?.trim() || null
 }
 
 export function isSkillsWorkflowCertificateResource(resourceIdOrSlug: string) {

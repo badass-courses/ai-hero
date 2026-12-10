@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	contact: vi.fn(),
+	user: vi.fn(),
 	identity: vi.fn(),
 	intents: vi.fn(),
 	delivery: vi.fn(),
@@ -9,6 +10,7 @@ vi.mock('@/db', () => ({
 	db: {
 		query: {
 			contact: { findFirst: mocks.contact },
+			users: { findFirst: mocks.user },
 			providerIdentity: { findFirst: mocks.identity },
 			sideEffectIntent: { findMany: mocks.intents },
 		},
@@ -30,6 +32,47 @@ beforeEach(() => {
 	})
 	mocks.intents.mockResolvedValue([])
 	mocks.delivery.mockResolvedValue({ status: 'not-completed' })
+})
+describe('certificate learner name', () => {
+	beforeEach(() => {
+		mocks.delivery.mockResolvedValue({
+			status: 'completed',
+			completedAt: new Date(date),
+		})
+	})
+	it('uses the linked account name over the contact name', async () => {
+		mocks.contact.mockResolvedValue({
+			id: 'test-contact',
+			userId: 'test-user',
+			name: 'Riley',
+			email: 'learner@example.test',
+		})
+		mocks.user.mockResolvedValue({ name: '  J. Riley Castine ' })
+		expect(await check({ contactId: 'test-contact' })).toMatchObject({
+			eligible: true,
+			learnerName: 'J. Riley Castine',
+		})
+		expect(mocks.user).toHaveBeenCalledWith(
+			expect.objectContaining({ columns: { name: true } }),
+		)
+	})
+	it.each([
+		['no linked user', undefined, undefined],
+		['a missing user', 'test-user', undefined],
+		['a blank account name', 'test-user', { name: '   ' }],
+	])('falls back to the contact name with %s', async (_, userId, user) => {
+		mocks.contact.mockResolvedValue({
+			id: 'test-contact',
+			userId,
+			name: 'Riley',
+			email: 'learner@example.test',
+		})
+		mocks.user.mockResolvedValue(user)
+		expect(await check({ contactId: 'test-contact' })).toMatchObject({
+			learnerName: 'Riley',
+		})
+		if (!userId) expect(mocks.user).not.toHaveBeenCalled()
+	})
 })
 describe('shared certificate eligibility', () => {
 	it.each([email6, 'ai-hero-skills-team-workflow.team-email-6'])(
