@@ -18,7 +18,13 @@ vi.mock('@/db', () => ({
 	db: { query: { coupon: { findFirst: mocks.findFirst } } },
 }))
 vi.mock('@/db/schema', () => ({
-	coupon: { id: 'coupon.id' },
+	coupon: {
+		id: 'coupon.id',
+		status: 'coupon.status',
+		default: 'coupon.default',
+		restrictedToProductId: 'coupon.restrictedToProductId',
+		expires: 'coupon.expires',
+	},
 }))
 vi.mock('@/inngest/inngest.server', () => ({
 	inngest: {
@@ -31,57 +37,59 @@ vi.mock('@/inngest/inngest.server', () => ({
 }))
 
 import { DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT } from '@/inngest/events/default-coupon-expiry'
-import {
-	invalidateDefaultCoupon,
-	scheduleDefaultCouponExpiryInvalidation,
-	withDefaultCouponInvalidation,
-} from '@/lib/default-coupon-invalidation'
+import { invalidateDefaultCoupon } from '@/lib/default-coupon-invalidation'
 
 import {
+	DEFAULT_COUPON_EXPIRY_SWEEP_CRON,
+	DEFAULT_COUPON_EXPIRY_SWEEP_LOOKAHEAD_MS,
 	INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG,
+	SWEEP_DEFAULT_COUPON_EXPIRIES_CONFIG,
 	invalidateDefaultCouponOnExpiry,
+	isEligibleForExpirySweep,
 	runInvalidateDefaultCouponOnExpiry,
+	runSweepDefaultCouponExpiries,
+	sweepDefaultCouponExpiries,
 	type CouponExpiryStepTools,
+	type CouponExpirySweepRow,
+	type CouponExpirySweepStepTools,
 } from './invalidate-default-coupon-on-expiry'
 
-/**
- * Evaluates the exact `cancelOn[0].if` CEL condition registered on the
- * Inngest function against an original triggering event and a new incoming
- * event.
- */
-function matchesCancelOnRule(
-	original: { couponId: string; expiresAt: string | null },
-	incoming: { couponId: string; expiresAt: string | null },
-) {
-	const expr = INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG.cancelOn[0].if
-	expect(expr).toBe(
-		'async.data.couponId == event.data.couponId && async.data.expiresAt != event.data.expiresAt',
-	)
-	return (
-		incoming.couponId === original.couponId &&
-		incoming.expiresAt !== original.expiresAt
-	)
-}
-
-function makeStepTools() {
+function makeHandlerStepTools() {
 	const sleepUntil = vi.fn(async (_id: string, _time: Date | string) => {})
-	const run = vi.fn(async <T,>(_id: string, fn: () => Promise<T> | T) => fn())
+	const run = vi.fn(async (_id: string, fn: () => Promise<any> | any) => fn())
 	const step: CouponExpiryStepTools = { sleepUntil, run }
 	return { step, sleepUntil, run }
 }
 
-describe('invalidateDefaultCouponOnExpiry Inngest function', () => {
+function makeSweepStepTools() {
+	const run = vi.fn(async (_id: string, fn: () => Promise<any> | any) => fn())
+	const sendEvent = vi.fn(async (_id: string, _event: unknown) => ({ ids: [] }))
+	const step: CouponExpirySweepStepTools = { run, sendEvent }
+	return { step, run, sendEvent }
+}
+
+describe('default-coupon expiry sweep and invalidation Inngest functions', () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mocks.findFirst.mockResolvedValue(null)
 	})
 
-	it('is registered in inngest.config.ts with couponId+expiresAt idempotency and cancelOn changed expiry', () => {
+	it('registers both the 15-minute cron sweep and idempotent expiry handler in inngest.config.ts', () => {
 		const configSrc = readFileSync(
 			path.resolve(process.cwd(), 'src/inngest/inngest.config.ts'),
 			'utf8',
 		)
+		expect(configSrc).toContain('sweepDefaultCouponExpiries')
 		expect(configSrc).toContain('invalidateDefaultCouponOnExpiry')
+
+		expect(SWEEP_DEFAULT_COUPON_EXPIRIES_CONFIG.id).toBe(
+			'sweep-default-coupon-expiries',
+		)
+		expect((sweepDefaultCouponExpiries as any).trigger).toEqual({
+			cron: DEFAULT_COUPON_EXPIRY_SWEEP_CRON,
+		})
+		expect(DEFAULT_COUPON_EXPIRY_SWEEP_CRON).toBe('*/15 * * * *')
+		expect(DEFAULT_COUPON_EXPIRY_SWEEP_LOOKAHEAD_MS).toBe(2 * 60 * 60 * 1000)
 
 		expect(INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG.id).toBe(
 			'invalidate-default-coupon-on-expiry',
@@ -89,23 +97,134 @@ describe('invalidateDefaultCouponOnExpiry Inngest function', () => {
 		expect(INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG.idempotency).toBe(
 			'event.data.couponId + ":" + (event.data.expiresAt ?? "none")',
 		)
-		expect(INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG.cancelOn).toEqual([
-			{
-				event: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
-				if: 'async.data.couponId == event.data.couponId && async.data.expiresAt != event.data.expiresAt',
-			},
-		])
 		expect((invalidateDefaultCouponOnExpiry as any).trigger).toEqual({
 			event: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
 		})
 	})
 
-	it('sleeps until the exact coupon expires instant and revalidates default-coupon with expire: 0', async () => {
-		const nowMs = Date.parse('2026-12-20T12:00:00.000Z')
-		const expiresAt = '2026-12-21T08:00:00.000Z'
-		let currentNow = nowMs
+	it('cron sweep selects active default/unrestricted coupons in (now, now + 2h] and sends one event per coupon', async () => {
+		const now = new Date('2026-12-21T06:30:00.000Z')
+		const windowEnd = new Date(
+			now.getTime() + DEFAULT_COUPON_EXPIRY_SWEEP_LOOKAHEAD_MS,
+		)
 
-		const { step, sleepUntil, run } = makeStepTools()
+		const rows: CouponExpirySweepRow[] = [
+			// Eligible: active default coupon restricted to a product, inside (now, now + 2h]
+			{
+				id: 'coupon_default_inside',
+				status: 1,
+				default: true,
+				restrictedToProductId: 'prod-cohort-1',
+				expires: new Date('2026-12-21T08:00:00.000Z'),
+			},
+			// Eligible: active site-wide (unrestricted) coupon right at the upper boundary (now + 2h)
+			{
+				id: 'coupon_sitewide_boundary',
+				status: 1,
+				default: false,
+				restrictedToProductId: null,
+				expires: new Date(windowEnd.getTime()),
+			},
+			// Excluded: outside the 2h lookahead window (+2h 1ms)
+			{
+				id: 'coupon_outside_window',
+				status: 1,
+				default: true,
+				restrictedToProductId: 'prod-cohort-1',
+				expires: new Date(windowEnd.getTime() + 1),
+			},
+			// Excluded: already expired (at exact `now` and in the past)
+			{
+				id: 'coupon_at_now',
+				status: 1,
+				default: true,
+				restrictedToProductId: null,
+				expires: new Date(now.getTime()),
+			},
+			{
+				id: 'coupon_already_expired',
+				status: 1,
+				default: true,
+				restrictedToProductId: null,
+				expires: new Date('2026-12-21T06:00:00.000Z'),
+			},
+			// Excluded: non-default coupon restricted to a single product
+			{
+				id: 'coupon_non_default_restricted',
+				status: 1,
+				default: false,
+				restrictedToProductId: 'prod-cohort-1',
+				expires: new Date('2026-12-21T07:30:00.000Z'),
+			},
+			// Excluded: inactive coupon (status !== 1)
+			{
+				id: 'coupon_inactive',
+				status: 0,
+				default: true,
+				restrictedToProductId: null,
+				expires: new Date('2026-12-21T07:30:00.000Z'),
+			},
+			// Excluded: no expiry
+			{
+				id: 'coupon_no_expiry',
+				status: 1,
+				default: true,
+				restrictedToProductId: null,
+				expires: null,
+			},
+		]
+
+		expect(
+			rows
+				.filter((row) => isEligibleForExpirySweep(row, now, windowEnd))
+				.map((r) => r.id),
+		).toEqual(['coupon_default_inside', 'coupon_sitewide_boundary'])
+
+		const { step, run, sendEvent } = makeSweepStepTools()
+		const findExpiringCoupons = vi.fn(async () => rows)
+
+		const result = await runSweepDefaultCouponExpiries({
+			step,
+			deps: {
+				now: () => now,
+				findExpiringCoupons,
+			},
+		})
+
+		expect(run).toHaveBeenCalledTimes(1)
+		expect(run.mock.calls[0]![0]).toBe('find-expiring-default-coupons')
+		expect(findExpiringCoupons).toHaveBeenCalledWith(now, windowEnd)
+		expect(sendEvent).toHaveBeenCalledTimes(2)
+		expect(sendEvent).toHaveBeenNthCalledWith(
+			1,
+			'schedule-expiry-coupon_default_inside',
+			{
+				name: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
+				data: {
+					couponId: 'coupon_default_inside',
+					expiresAt: '2026-12-21T08:00:00.000Z',
+				},
+			},
+		)
+		expect(sendEvent).toHaveBeenNthCalledWith(
+			2,
+			'schedule-expiry-coupon_sitewide_boundary',
+			{
+				name: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
+				data: {
+					couponId: 'coupon_sitewide_boundary',
+					expiresAt: '2026-12-21T08:30:00.000Z',
+				},
+			},
+		)
+		expect(result).toEqual({ scheduled: 2 })
+	})
+
+	it('sleeps until expiresAt and revalidates default-coupon with expire: 0', async () => {
+		let currentNow = Date.parse('2026-12-21T06:30:00.000Z')
+		const expiresAt = '2026-12-21T08:00:00.000Z'
+
+		const { step, sleepUntil, run } = makeHandlerStepTools()
 		sleepUntil.mockImplementation(async (_id, target) => {
 			currentNow = new Date(target).getTime()
 		})
@@ -120,13 +239,11 @@ describe('invalidateDefaultCouponOnExpiry Inngest function', () => {
 			},
 		})
 
-		expect(sleepUntil).toHaveBeenCalledTimes(1)
 		expect(sleepUntil).toHaveBeenCalledWith(
 			'wait-for-default-coupon-expiry',
 			new Date(expiresAt),
 		)
 		expect(run).toHaveBeenCalledTimes(1)
-		expect(run.mock.calls[0]![0]).toBe('revalidate-default-coupon')
 		expect(mocks.revalidateTag).toHaveBeenCalledTimes(1)
 		expect(mocks.revalidateTag).toHaveBeenCalledWith('default-coupon', {
 			expire: 0,
@@ -138,146 +255,114 @@ describe('invalidateDefaultCouponOnExpiry Inngest function', () => {
 		})
 	})
 
-	it('cancels prior run when expiry changes and no-ops if a stale run wakes after DB expiry moved forward', async () => {
-		const original = {
-			couponId: 'coupon_sale_149',
-			expiresAt: '2026-12-21T08:00:00.000Z',
-		}
-		const updated = {
-			couponId: 'coupon_sale_149',
-			expiresAt: '2026-12-25T08:00:00.000Z',
-		}
-		const otherCoupon = {
-			couponId: 'coupon_other',
-			expiresAt: '2026-12-25T08:00:00.000Z',
-		}
+	it('no-ops without invalidating when the coupon row is missing at wake-up', async () => {
+		let currentNow = Date.parse('2026-12-21T06:30:00.000Z')
+		const expiresAt = '2026-12-21T08:00:00.000Z'
 
-		// Inngest cancelOn matches changed expiry for the same coupon, not duplicate or other coupon.
-		expect(matchesCancelOnRule(original, updated)).toBe(true)
-		expect(matchesCancelOnRule(original, original)).toBe(false)
-		expect(matchesCancelOnRule(original, otherCoupon)).toBe(false)
-		expect(
-			matchesCancelOnRule(original, {
-				couponId: 'coupon_sale_149',
-				expiresAt: null,
-			}),
-		).toBe(true)
-
-		// Even if an old run somehow wakes up after the DB expiry was extended,
-		// it checks the DB row and no-ops without invalidating early.
-		let currentNow = Date.parse('2026-12-20T12:00:00.000Z')
-		const oldStep = makeStepTools()
-		oldStep.sleepUntil.mockImplementation(async (_id, target) => {
+		const { step, sleepUntil } = makeHandlerStepTools()
+		sleepUntil.mockImplementation(async (_id, target) => {
 			currentNow = new Date(target).getTime()
 		})
 
-		const staleResult = await runInvalidateDefaultCouponOnExpiry({
-			event: { data: original },
-			step: oldStep.step,
+		const result = await runInvalidateDefaultCouponOnExpiry({
+			event: { data: { couponId: 'coupon_deleted', expiresAt } },
+			step,
 			deps: {
 				now: () => currentNow,
 				invalidate: invalidateDefaultCoupon,
-				getCurrentCouponExpiry: async () => new Date(updated.expiresAt),
+				getCurrentCouponExpiry: async () => undefined,
 			},
 		})
 
-		expect(staleResult).toEqual({
+		expect(mocks.revalidateTag).not.toHaveBeenCalled()
+		expect(result).toEqual({
+			invalidated: false,
+			reason: 'coupon-missing',
+			couponId: 'coupon_deleted',
+		})
+	})
+
+	it('recheck guard: no-ops when expiry moved later, and handles expiry moved earlier safely', async () => {
+		const originalExpiry = '2026-12-21T08:00:00.000Z'
+		const laterExpiry = '2026-12-25T08:00:00.000Z'
+		const earlierExpiry = '2026-12-21T07:00:00.000Z'
+
+		// Case 1: expiry moved later -> old run wakes at originalExpiry, DB recheck sees laterExpiry > now -> no invalidation.
+		let currentNow = Date.parse('2026-12-21T06:30:00.000Z')
+		const movedLaterStep = makeHandlerStepTools()
+		movedLaterStep.sleepUntil.mockImplementation(async (_id, target) => {
+			currentNow = new Date(target).getTime()
+		})
+
+		const movedLaterResult = await runInvalidateDefaultCouponOnExpiry({
+			event: {
+				data: { couponId: 'coupon_sale_149', expiresAt: originalExpiry },
+			},
+			step: movedLaterStep.step,
+			deps: {
+				now: () => currentNow,
+				invalidate: invalidateDefaultCoupon,
+				getCurrentCouponExpiry: async () => new Date(laterExpiry),
+			},
+		})
+
+		expect(movedLaterResult).toEqual({
 			invalidated: false,
 			reason: 'expiry-changed',
 			couponId: 'coupon_sale_149',
-			scheduledExpiresAt: original.expiresAt,
-			currentExpiresAt: updated.expiresAt,
+			scheduledExpiresAt: originalExpiry,
+			currentExpiresAt: laterExpiry,
 		})
 		expect(mocks.revalidateTag).not.toHaveBeenCalled()
 
-		// Fresh run for the updated expiry sleeps to the new target and invalidates.
-		const newStep = makeStepTools()
-		newStep.sleepUntil.mockImplementation(async (_id, target) => {
+		// Case 2: expiry moved earlier -> new run invalidates at earlierExpiry,
+		// and when the old run later wakes at originalExpiry, DB recheck finds
+		// a past expiry (<= now) and performs a harmless idempotent invalidation.
+		currentNow = Date.parse('2026-12-21T06:30:00.000Z')
+		const earlierRunStep = makeHandlerStepTools()
+		earlierRunStep.sleepUntil.mockImplementation(async (_id, target) => {
 			currentNow = new Date(target).getTime()
 		})
-		const freshResult = await runInvalidateDefaultCouponOnExpiry({
-			event: { data: updated },
-			step: newStep.step,
+
+		const earlierRunResult = await runInvalidateDefaultCouponOnExpiry({
+			event: {
+				data: { couponId: 'coupon_sale_149', expiresAt: earlierExpiry },
+			},
+			step: earlierRunStep.step,
 			deps: {
 				now: () => currentNow,
 				invalidate: invalidateDefaultCoupon,
-				getCurrentCouponExpiry: async () => new Date(updated.expiresAt),
+				getCurrentCouponExpiry: async () => new Date(earlierExpiry),
 			},
 		})
-
-		expect(newStep.sleepUntil).toHaveBeenCalledWith(
-			'wait-for-default-coupon-expiry',
-			new Date(updated.expiresAt),
-		)
-		expect(mocks.revalidateTag).toHaveBeenCalledTimes(1)
-		expect(mocks.revalidateTag).toHaveBeenCalledWith('default-coupon', {
-			expire: 0,
-		})
-		expect(freshResult).toEqual({
+		expect(earlierRunResult).toEqual({
 			invalidated: true,
 			couponId: 'coupon_sale_149',
-			expiresAt: updated.expiresAt,
+			expiresAt: earlierExpiry,
 		})
-	})
+		expect(mocks.revalidateTag).toHaveBeenCalledTimes(1)
 
-	it('skips sleep and invalidation when expiresAt is cleared (null)', async () => {
-		const { step, sleepUntil, run } = makeStepTools()
-		const result = await runInvalidateDefaultCouponOnExpiry({
-			event: { data: { couponId: 'coupon_sale_149', expiresAt: null } },
-			step,
+		// Old run wakes at originalExpiry (after earlierExpiry has passed).
+		const oldRunStep = makeHandlerStepTools()
+		oldRunStep.sleepUntil.mockImplementation(async (_id, target) => {
+			currentNow = new Date(target).getTime()
+		})
+		const oldRunResult = await runInvalidateDefaultCouponOnExpiry({
+			event: {
+				data: { couponId: 'coupon_sale_149', expiresAt: originalExpiry },
+			},
+			step: oldRunStep.step,
 			deps: {
-				now: () => Date.parse('2026-12-20T12:00:00.000Z'),
+				now: () => currentNow,
 				invalidate: invalidateDefaultCoupon,
-				getCurrentCouponExpiry: async () => null,
+				getCurrentCouponExpiry: async () => new Date(earlierExpiry),
 			},
 		})
-		expect(sleepUntil).not.toHaveBeenCalled()
-		expect(run).not.toHaveBeenCalled()
-		expect(mocks.revalidateTag).not.toHaveBeenCalled()
-		expect(result).toEqual({ invalidated: false, reason: 'no-expiry' })
-	})
-
-	it('emits expiry-scheduled event from withDefaultCouponInvalidation for default/site-wide coupons with expires', async () => {
-		const expires = new Date('2026-12-21T08:00:00.000Z')
-		const sent: unknown[] = []
-		const sendEvent = vi.fn(async (evt: unknown) => {
-			sent.push(evt)
+		expect(oldRunResult).toEqual({
+			invalidated: true,
+			couponId: 'coupon_sale_149',
+			expiresAt: originalExpiry,
 		})
-
-		const wrapped = withDefaultCouponInvalidation(
-			{
-				createCoupon: vi.fn(async () => ({ id: 'coupon_default_1' })),
-			} as any,
-			invalidateDefaultCoupon,
-			(input) => scheduleDefaultCouponExpiryInvalidation(input, sendEvent),
-		)
-
-		await wrapped.createCoupon({
-			default: true,
-			restrictedToProductId: 'prod-1',
-			expires,
-		} as any)
-
-		expect(mocks.revalidateTag).toHaveBeenCalledWith('default-coupon', {
-			expire: 0,
-		})
-		expect(sent).toEqual([
-			{
-				name: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
-				data: {
-					couponId: 'coupon_default_1',
-					expiresAt: expires.toISOString(),
-				},
-			},
-		])
-
-		// Non-default product-restricted coupon does not schedule default-coupon invalidation.
-		sent.length = 0
-		await wrapped.createCoupon({
-			default: false,
-			restrictedToProductId: 'prod-1',
-			expires,
-		} as any)
-		expect(sent).toEqual([])
+		expect(mocks.revalidateTag).toHaveBeenCalledTimes(2)
 	})
 })

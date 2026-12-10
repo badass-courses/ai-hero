@@ -6,18 +6,22 @@ import {
 } from '@/inngest/events/default-coupon-expiry'
 import { inngest } from '@/inngest/inngest.server'
 import { invalidateDefaultCoupon } from '@/lib/default-coupon-invalidation'
-import { eq } from 'drizzle-orm'
+import { and, eq, gt, isNull, lte, or } from 'drizzle-orm'
+
+/** Lookahead window for the 15-minute cron sweep (at least 7–8 sweeps see every expiry). */
+export const DEFAULT_COUPON_EXPIRY_SWEEP_LOOKAHEAD_MS = 2 * 60 * 60 * 1000
+export const DEFAULT_COUPON_EXPIRY_SWEEP_CRON = '*/15 * * * *'
 
 export const INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG = {
 	id: 'invalidate-default-coupon-on-expiry',
 	name: 'Invalidate Default Coupon On Expiry',
 	idempotency: 'event.data.couponId + ":" + (event.data.expiresAt ?? "none")',
-	cancelOn: [
-		{
-			event: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
-			if: 'async.data.couponId == event.data.couponId && async.data.expiresAt != event.data.expiresAt',
-		},
-	],
+	retries: 3,
+} as const
+
+export const SWEEP_DEFAULT_COUPON_EXPIRIES_CONFIG = {
+	id: 'sweep-default-coupon-expiries',
+	name: 'Sweep Default Coupon Expiries',
 	retries: 3,
 } as const
 
@@ -26,10 +30,82 @@ export type CouponExpiryStepTools = {
 	run: (id: string, fn: () => Promise<any> | any) => Promise<any>
 }
 
+export type CouponExpirySweepStepTools = {
+	run: (id: string, fn: () => Promise<any> | any) => Promise<any>
+	sendEvent: (
+		id: string,
+		event: DefaultCouponExpiryScheduled | DefaultCouponExpiryScheduled[],
+	) => Promise<any>
+}
+
+export type CouponExpirySweepRow = {
+	id: string
+	status: number
+	default: boolean
+	restrictedToProductId: string | null
+	expires: Date | null
+}
+
 export type InvalidateDefaultCouponOnExpiryDeps = {
 	now: () => number
 	invalidate: () => Promise<void>
 	getCurrentCouponExpiry: (couponId: string) => Promise<Date | null | undefined>
+}
+
+export type SweepDefaultCouponExpiriesDeps = {
+	now: () => Date
+	lookaheadMs?: number
+	findExpiringCoupons: (
+		now: Date,
+		windowEnd: Date,
+	) => Promise<CouponExpirySweepRow[]>
+}
+
+/**
+ * Selects active default or site-wide (unrestricted) coupons whose `expires`
+ * falls strictly after `now` and at or before `windowEnd`: `(now, windowEnd]`.
+ */
+export function isEligibleForExpirySweep(
+	row: CouponExpirySweepRow,
+	now: Date,
+	windowEnd: Date,
+): row is CouponExpirySweepRow & { expires: Date } {
+	if (row.status !== 1) return false
+	if (!row.expires) return false
+	const expiresMs = row.expires.getTime()
+	if (!Number.isFinite(expiresMs)) return false
+	if (expiresMs <= now.getTime() || expiresMs > windowEnd.getTime()) {
+		return false
+	}
+	return row.default === true || row.restrictedToProductId === null
+}
+
+/**
+ * Single query using the leading `status` prefix of
+ * `Coupon_status_default_expires_idx (status, default, expires)` to find
+ * active default or site-wide coupons expiring within `(now, windowEnd]`.
+ */
+async function defaultFindExpiringCoupons(
+	now: Date,
+	windowEnd: Date,
+): Promise<CouponExpirySweepRow[]> {
+	return db
+		.select({
+			id: coupon.id,
+			status: coupon.status,
+			default: coupon.default,
+			restrictedToProductId: coupon.restrictedToProductId,
+			expires: coupon.expires,
+		})
+		.from(coupon)
+		.where(
+			and(
+				eq(coupon.status, 1),
+				gt(coupon.expires, now),
+				lte(coupon.expires, windowEnd),
+				or(eq(coupon.default, true), isNull(coupon.restrictedToProductId)),
+			),
+		)
 }
 
 async function defaultGetCurrentCouponExpiry(
@@ -43,14 +119,55 @@ async function defaultGetCurrentCouponExpiry(
 }
 
 /**
- * Sleeps until a default/site-wide sale coupon's `expiresAt` instant, then
- * immediately invalidates the `default-coupon` cache tag (`expire: 0`).
- *
- * Idempotency is keyed on `couponId + expiresAt` and `cancelOn` cancels any
- * earlier sleeping run for the same coupon when `expiresAt` changes. As a
- * defense-in-depth backstop against out-of-band DB edits, the wake-up step
- * also skips invalidation if the coupon's current DB expiry moved to a later
- * future timestamp.
+ * Cron sweep runner: finds active default/site-wide coupons expiring in
+ * `(now, now + 2h]` and emits one `commerce/default-coupon.expiry-scheduled`
+ * event per coupon via `step.sendEvent`. Repeated sweeps are idempotent via
+ * `invalidateDefaultCouponOnExpiry`'s `couponId:expiresAt` idempotency key.
+ */
+export async function runSweepDefaultCouponExpiries({
+	step,
+	deps = {
+		now: () => new Date(),
+		findExpiringCoupons: defaultFindExpiringCoupons,
+	},
+}: {
+	step: CouponExpirySweepStepTools
+	deps?: SweepDefaultCouponExpiriesDeps
+}) {
+	const lookaheadMs =
+		deps.lookaheadMs ?? DEFAULT_COUPON_EXPIRY_SWEEP_LOOKAHEAD_MS
+
+	const candidates: Array<{ couponId: string; expiresAt: string }> =
+		await step.run('find-expiring-default-coupons', async () => {
+			const now = deps.now()
+			const windowEnd = new Date(now.getTime() + lookaheadMs)
+			const rows = await deps.findExpiringCoupons(now, windowEnd)
+			return rows
+				.filter((row) => isEligibleForExpirySweep(row, now, windowEnd))
+				.map((row) => ({
+					couponId: row.id,
+					expiresAt: row.expires.toISOString(),
+				}))
+		})
+
+	for (const candidate of candidates) {
+		await step.sendEvent(`schedule-expiry-${candidate.couponId}`, {
+			name: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
+			data: {
+				couponId: candidate.couponId,
+				expiresAt: candidate.expiresAt,
+			},
+		})
+	}
+
+	return { scheduled: candidates.length }
+}
+
+/**
+ * Sleeps until a default/site-wide sale coupon's `expiresAt` instant, rechecks
+ * the coupon row in the DB at wake-up, and invalidates `default-coupon`
+ * (`expire: 0`) if the coupon still exists and has not been extended into the
+ * future.
  */
 export async function runInvalidateDefaultCouponOnExpiry({
 	event,
@@ -81,6 +198,13 @@ export async function runInvalidateDefaultCouponOnExpiry({
 
 	return step.run('revalidate-default-coupon', async () => {
 		const currentExpiry = await deps.getCurrentCouponExpiry(couponId)
+		if (currentExpiry === undefined) {
+			return {
+				invalidated: false as const,
+				reason: 'coupon-missing' as const,
+				couponId,
+			}
+		}
 		if (
 			currentExpiry &&
 			currentExpiry.toISOString() !== targetDate.toISOString() &&
@@ -104,11 +228,16 @@ export async function runInvalidateDefaultCouponOnExpiry({
 	})
 }
 
-export const invalidateDefaultCouponOnExpiry = inngest.createFunction(
-	{
-		...INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG,
-		cancelOn: [...INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG.cancelOn],
+export const sweepDefaultCouponExpiries = inngest.createFunction(
+	SWEEP_DEFAULT_COUPON_EXPIRIES_CONFIG,
+	{ cron: DEFAULT_COUPON_EXPIRY_SWEEP_CRON },
+	async ({ step }) => {
+		return runSweepDefaultCouponExpiries({ step })
 	},
+)
+
+export const invalidateDefaultCouponOnExpiry = inngest.createFunction(
+	INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG,
 	{ event: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT },
 	async ({ event, step }) => {
 		return runInvalidateDefaultCouponOnExpiry({ event, step })
