@@ -19,7 +19,7 @@ vi.mock('@/lib/learner-agent/identity', () => ({
 	LEARNER_TOKEN_TTL_MS: 90 * 24 * 60 * 60 * 1000,
 }))
 
-import { GET, POST } from './route'
+import { DELETE, GET, OPTIONS, POST } from './route'
 
 const BASE = 'https://aihero.test'
 const METADATA =
@@ -68,6 +68,26 @@ beforeEach(() => {
 })
 
 describe('/mcp', () => {
+	it.each(['preview', 'production', undefined])('preserves the MCP method contract on %s', async (deployment) => {
+		vi.stubEnv('VERCEL_ENV', deployment ?? '')
+		if (deployment === undefined) delete process.env.VERCEL_ENV
+		const preview = deployment === 'preview'
+		try {
+			const post = await rpc(call('my_courses'))
+			expect(post.status).toBe(preview ? 404 : 401)
+			expect(post.headers.get('www-authenticate')).toBe(preview ? null : `Bearer resource_metadata="${METADATA}", scope="learner:read"`)
+			expect((await GET()).status).toBe(preview ? 404 : 405)
+			expect((await DELETE()).status).toBe(preview ? 404 : 405)
+			const options = OPTIONS()
+			expect(options.status).toBe(preview ? 404 : 204)
+			expect(options.headers.get('allow')).toBe(preview ? null : 'DELETE, GET, HEAD, OPTIONS, POST')
+			expect(mocks.stage).toHaveBeenCalledTimes(preview ? 0 : 1)
+			expect(mocks.resolveBearer).toHaveBeenCalledTimes(preview ? 0 : 1)
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+
 	it('lists the learner tools through the package projection', async () => {
 		const response = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
 		expect(response.status).toBe(200)

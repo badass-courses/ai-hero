@@ -1,8 +1,9 @@
 import * as React from 'react'
-import { redirect } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import LayoutClient from '@/components/layout-client'
 import { db } from '@/db'
 import { deviceVerifications } from '@/db/schema'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import {
 	deviceGrantFromCode,
 	mintDeviceConsent,
@@ -15,6 +16,7 @@ import Verify from './_components/verifiy'
 export default async function Activate(props: {
 	searchParams: Promise<{ user_code: string }>
 }) {
+	if (isPreviewDeployment()) notFound()
 	const searchParams = await props.searchParams
 	const { session } = await getServerAuthSession()
 	const userCode = searchParams.user_code

@@ -7,6 +7,7 @@ import {
 } from '@/lib/learner-agent/retirement'
 import { readLearnerAgentStage } from '@/lib/learner-agent/retirement.server'
 import { learnerSiteUrls } from '@/lib/learner-agent/site'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 
 import { makeLearnerAgent } from '@ai-hero/learner-agent'
 
@@ -25,6 +26,7 @@ export const runtime = 'nodejs'
  * minted for something else) always answers 401, never the public subset.
  */
 export async function POST(request: Request) {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const stage = await readLearnerAgentStage()
 	if (stage === 'retired') return retiredPost(request)
 	const response = await livePost(request)
@@ -128,7 +130,17 @@ async function livePost(request: Request) {
 
 /** No server-to-client stream: this server never pushes. */
 export async function GET() {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	return new Response(null, { status: 405, headers: { Allow: 'POST' } })
 }
 
 export const DELETE = GET
+
+export function OPTIONS() {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
+	// Preserve the response Next would synthesize for this route.
+	return new Response(null, {
+		status: 204,
+		headers: { Allow: 'DELETE, GET, HEAD, OPTIONS, POST' },
+	})
+}
