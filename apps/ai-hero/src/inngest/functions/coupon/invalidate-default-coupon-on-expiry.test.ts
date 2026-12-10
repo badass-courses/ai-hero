@@ -95,7 +95,7 @@ describe('default-coupon expiry sweep and invalidation Inngest functions', () =>
 			'invalidate-default-coupon-on-expiry',
 		)
 		expect(INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG.idempotency).toBe(
-			'event.data.couponId + ":" + (event.data.expiresAt ?? "none")',
+			'event.data.couponId + ":" + event.data.expiresAt',
 		)
 		expect((invalidateDefaultCouponOnExpiry as any).trigger).toEqual({
 			event: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
