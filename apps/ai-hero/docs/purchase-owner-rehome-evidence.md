@@ -61,11 +61,19 @@ Tests: purchase-owner-rehome.test.ts "the owner guard" (a contact with the
 owner's email and another userId is never written, dry run included; userId
 contact preferred over email contact), and the MySQL file (guard on real tables).
 
-## What the reconciler counts as covered
+## Coverage is decided by the fact, not by a contact (r4)
 
-A fact on the owner's userId contact; or, only when the owner has no userId
-contact, on a NULL-userId contact with the owner's email. After the writer runs,
-the MySQL test "no starvation" shows those purchases drop out of the list.
+A purchase is covered for its current owner when either:
+
+- an event with the exact owner key `ai-hero:purchase.recorded:purchase:<id>:owner:<userId>` exists on ANY contact (`ContactEvent_semanticIdempotencyKey_uq` lookup); or
+- the checkout record (`…:purchase:<id>`) or its `:buyer` copy sits on any contact whose `userId` is the owner.
+
+Nothing else counts. Exact keys only: no LIKE, so no wildcard escaping. The
+writer applies the same test first (`purchaseOwnerFactCovered`,
+lifecycle-contact-events.ts) and only then looks for a contact to write to, so
+the two cannot disagree. The email contact is used only to find where to write.
+Multiple contacts for one userId and a stale owner-keyed fact on an unselected
+contact are therefore both covered or both listed, never half-and-half.
 
 ## One owner fact at most (concurrency)
 
@@ -94,3 +102,20 @@ tests in purchase-owner-rehome-batch.test.ts cover a writable server on a dry ru
 a read-only server on --apply, an unprovable mode, default dry run, and nonzero
 exit after a forced per-purchase failure, plus subprocess runs of the real script
 for target refusals and counts-only output.
+
+## Serialising ensures per owner (r4)
+
+The transfer and owner-changed events carry no owner, so
+`rehome-purchase-contact-event` reads the current owner and forwards
+`ai-hero/purchase.rehome-requested {purchaseId, ownerUserId}`. The reconciler
+sends the same event per miss. `perform-purchase-rehome` runs with
+`concurrency: { key: 'event.data.ownerUserId', limit: 1 }`, so two ensures for
+one owner never overlap across processes; inside one process
+`rehomePurchaseRecordedToOwner` also chains calls per owner. The identity-free
+`createContact` branch re-reads by userId/email if the create throws. Tests:
+the unit and MySQL "two concurrent writes ... rejected provider identity" cases.
+
+## Reach of the safety net
+
+The reconciler covers purchases under 14 days old (and over 30 minutes). Older
+unannounced moves need the owner-changed event or the replay script. Accepted.

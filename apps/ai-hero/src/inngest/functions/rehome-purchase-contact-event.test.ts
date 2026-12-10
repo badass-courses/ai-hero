@@ -40,19 +40,28 @@ import {
 	PURCHASE_TRANSFERRED_EVENT,
 } from '@coursebuilder/core/events/purchase-transfer'
 
-import { PURCHASE_OWNER_CHANGED_EVENT } from '@/inngest/events/purchase-owner'
 import {
+	PURCHASE_OWNER_CHANGED_EVENT,
+	PURCHASE_REHOME_REQUESTED_EVENT,
+} from '@/inngest/events/purchase-owner'
+import {
+	performPurchaseRehome,
 	reconcilePurchaseOwnerFacts,
 	rehomePurchaseContactEvent,
 } from './rehome-purchase-contact-event'
 
 type Registered = {
+	config: { concurrency?: { key?: string; limit?: number } }
 	trigger: unknown
 	handler: (input: Record<string, unknown>) => Promise<unknown>
 }
-const rehomeFn = rehomePurchaseContactEvent as unknown as Registered
+const routeFn = rehomePurchaseContactEvent as unknown as Registered
+const performFn = performPurchaseRehome as unknown as Registered
 const reconcileFn = reconcilePurchaseOwnerFacts as unknown as Registered
-const step = { run: vi.fn(async (_id: string, work: () => unknown) => work()) }
+const step = {
+	run: vi.fn(async (_id: string, work: () => unknown) => work()),
+	sendEvent: vi.fn(async () => undefined),
+}
 
 beforeEach(() => {
 	vi.clearAllMocks()
@@ -64,11 +73,9 @@ beforeEach(() => {
 	})
 })
 
-describe('re-home trigger coverage', () => {
+describe('routing: every owner-change path funnels into one owner-keyed request', () => {
 	it('listens to both transfer paths and the owner-changed event', () => {
-		// support-complete and purchase-transfer-actions send the first; the API
-		// transfer sends the second; the adapter wrapper and scripts send the third.
-		expect(rehomeFn.trigger).toEqual([
+		expect(routeFn.trigger).toEqual([
 			{ event: PURCHASE_TRANSFERRED_EVENT },
 			{ event: PURCHASE_TRANSFERRED_API_EVENT },
 			{ event: PURCHASE_OWNER_CHANGED_EVENT },
@@ -79,16 +86,41 @@ describe('re-home trigger coverage', () => {
 		PURCHASE_TRANSFERRED_EVENT,
 		PURCHASE_TRANSFERRED_API_EVENT,
 		PURCHASE_OWNER_CHANGED_EVENT,
-	])('%s re-homes the purchase to its current owner', async (name) => {
-		const result = await rehomeFn.handler({
-			event: { name, data: { purchaseId: 'p-1' } },
+	])('%s requests a re-home for the current owner', async (name) => {
+		await routeFn.handler({ event: { name, data: { purchaseId: 'p-1' } }, step })
+
+		expect(step.sendEvent).toHaveBeenCalledWith('request re-home', {
+			name: PURCHASE_REHOME_REQUESTED_EVENT,
+			data: { purchaseId: 'p-1', ownerUserId: 'owner' },
+		})
+	})
+
+	it('requests nothing for a purchase with no owner', async () => {
+		mocks.load.mockResolvedValue({ purchaseId: 'p-1', userId: null })
+
+		const result = await routeFn.handler({
+			event: { name: PURCHASE_OWNER_CHANGED_EVENT, data: { purchaseId: 'p-1' } },
+			step,
+		})
+
+		expect(result).toEqual({ status: 'skipped', reason: 'no-owner' })
+		expect(step.sendEvent).not.toHaveBeenCalled()
+	})
+})
+
+describe('performing the re-home', () => {
+	it('is serialised per OWNER, limit 1', () => {
+		expect(performFn.config.concurrency).toEqual({ key: 'event.data.ownerUserId', limit: 1 })
+		expect(performFn.trigger).toEqual({ event: PURCHASE_REHOME_REQUESTED_EVENT })
+	})
+
+	it('re-homes the purchase and syncs once', async () => {
+		const result = await performFn.handler({
+			event: { data: { purchaseId: 'p-1', ownerUserId: 'owner' } },
 			step,
 		})
 
 		expect(mocks.load).toHaveBeenCalledWith(expect.anything(), 'p-1')
-		expect(mocks.rehome).toHaveBeenCalledWith(
-			expect.objectContaining({ source: { purchaseId: 'p-1', userId: 'owner' } }),
-		)
 		expect(result).toEqual({ status: 'written', contactIds: ['c-1'] })
 		expect(mocks.sync).toHaveBeenCalledTimes(1)
 	})
@@ -96,8 +128,8 @@ describe('re-home trigger coverage', () => {
 	it('a second run that finds the record already there writes and syncs nothing', async () => {
 		mocks.rehome.mockResolvedValue({ status: 'skipped', reason: 'already-recorded' })
 
-		const result = await rehomeFn.handler({
-			event: { name: PURCHASE_OWNER_CHANGED_EVENT, data: { purchaseId: 'p-1' } },
+		const result = await performFn.handler({
+			event: { data: { purchaseId: 'p-1', ownerUserId: 'owner' } },
 			step,
 		})
 
@@ -107,8 +139,36 @@ describe('re-home trigger coverage', () => {
 })
 
 describe('reconciler', () => {
+	it('requests a re-home per miss, keyed on each purchase and its owner', async () => {
+		mocks.select.mockResolvedValue([
+			{ purchaseId: 'p-1', ownerUserId: 'u-1' },
+			{ purchaseId: 'p-2', ownerUserId: 'u-2' },
+		])
+
+		const result = await reconcileFn.handler({ step })
+
+		expect(result).toEqual({ checked: 2, requested: 2 })
+		expect(step.sendEvent).toHaveBeenCalledWith('request re-homes', [
+			{ name: PURCHASE_REHOME_REQUESTED_EVENT, data: { purchaseId: 'p-1', ownerUserId: 'u-1' } },
+			{ name: PURCHASE_REHOME_REQUESTED_EVENT, data: { purchaseId: 'p-2', ownerUserId: 'u-2' } },
+		])
+		expect(mocks.rehome).not.toHaveBeenCalled()
+	})
+
+	it('spends nothing when nothing is missing', async () => {
+		mocks.select.mockResolvedValue([])
+
+		const result = await reconcileFn.handler({ step })
+
+		expect(result).toEqual({ checked: 0, requested: 0 })
+		expect(step.sendEvent).not.toHaveBeenCalled()
+		expect(mocks.log.warn).not.toHaveBeenCalled()
+	})
+
 	it('warns when the batch reaches the limit', async () => {
-		mocks.select.mockResolvedValue(['p-1', 'p-2', 'p-3'])
+		mocks.select.mockResolvedValue(
+			['p-1', 'p-2', 'p-3'].map((purchaseId) => ({ purchaseId, ownerUserId: 'u' })),
+		)
 
 		await reconcileFn.handler({ step })
 
@@ -116,43 +176,5 @@ describe('reconciler', () => {
 			'contact_event.purchase_rehome_batch_saturated',
 			{ found: 3, limit: 3 },
 		)
-	})
-
-	it('spends no step on purchases that are fine', async () => {
-		mocks.select.mockResolvedValue([])
-
-		const result = await reconcileFn.handler({ step })
-
-		expect(result).toEqual({ checked: 0, written: 0 })
-		expect(mocks.rehome).not.toHaveBeenCalled()
-		expect(step.run).toHaveBeenCalledTimes(1)
-	})
-
-	it('re-homes each recent purchase and warns about the ones it had to repair', async () => {
-		mocks.select.mockResolvedValue(['p-1', 'p-2'])
-		mocks.rehome
-			.mockResolvedValueOnce({ status: 'skipped', reason: 'already-recorded' })
-			.mockResolvedValueOnce({
-				status: 'written',
-				contactIds: ['c-9'],
-				summary: { written: [], decisions: [] },
-			})
-
-		const result = await reconcileFn.handler({ step })
-
-		expect(result).toEqual({ checked: 2, written: 1 })
-		expect(mocks.log.warn).toHaveBeenCalledWith(
-			'contact_event.purchase_rehome_reconciled',
-			expect.objectContaining({ purchaseIds: ['p-2'] }),
-		)
-	})
-
-	it('is quiet when nothing needed repair', async () => {
-		mocks.select.mockResolvedValue(['p-1'])
-		mocks.rehome.mockResolvedValue({ status: 'skipped', reason: 'already-recorded' })
-
-		await reconcileFn.handler({ step })
-
-		expect(mocks.log.warn).not.toHaveBeenCalled()
 	})
 })

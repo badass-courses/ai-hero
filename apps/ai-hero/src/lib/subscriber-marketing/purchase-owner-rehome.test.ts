@@ -255,8 +255,9 @@ describe('transfer recipients are not newsletter signups', () => {
 		const [fact] = factsOn(repository, contact.id)
 		return mapDrovrShadowFact({ kind: 'contact-event', event: fact! })
 	}
+	// The shadow newsletter birth is the one 'contact.created' on the newsletter journey.
 	const isBirth = (e: { journeyId: string; type: string }) =>
-		e.type.includes('newsletter') || e.journeyId.includes('newsletter')
+		e.type === 'contact.created' && e.journeyId.includes('newsletter')
 
 	it('sends the purchase fact to every journey with via transfer, and no newsletter birth', async () => {
 		const events = await mapped(movedTo('user-owner', 'owner@example.test'), true)
@@ -266,13 +267,15 @@ describe('transfer recipients are not newsletter signups', () => {
 		expect(events.filter((e) => !purchase.includes(e))).toEqual([])
 	})
 
-	it('leaves a normal checkout unchanged: no via, newsletter birth present', async () => {
+	it('leaves a normal checkout unchanged: no via, and the newsletter birth is still sent', async () => {
 		const events = await mapped({ ...checkout, email: 'payer@example.test' }, false)
 		const purchase = events.filter((e) => e.type === 'purchase.recorded')
 		for (const e of purchase) expect(e.payload).not.toHaveProperty('via')
-		expect(events.length).toBeGreaterThan(purchase.length)
-		expect(events.some(isBirth) || events.length > purchase.length).toBe(true)
+		const births = events.filter(isBirth)
+		expect(births).toHaveLength(1)
+		expect(births[0]).toMatchObject({ type: 'contact.created' })
 	})
+
 })
 
 describe('the owner guard: a contact owned by another user is never written', () => {
@@ -366,5 +369,48 @@ describe('the owner guard: a contact owned by another user is never written', ()
 		const fresh = await repository.findContactByUserId('user-owner')
 		expect(fresh!.id).not.toBe(providerOnly!.id)
 		expect(factsOn(repository, fresh!.id)).toHaveLength(1)
+	})
+
+	it('two concurrent writes for an owner with no contact and a rejected provider identity: one contact, one fact', async () => {
+		const { repository } = await checkoutRecorded()
+		// (ai-hero, user-owner) already points at another user's contact.
+		const holder = seedContact(repository, { email: 'holder@example.test', userId: 'user-holder' })
+		repository.createProviderIdentity({
+			provider: 'ai-hero',
+			externalId: 'user-owner',
+			contactId: holder.id,
+			evidence: {},
+			createdAt: NOW,
+			updatedAt: NOW,
+		} as never)
+		const source = movedTo('user-owner', 'owner@example.test')
+
+		await Promise.all([
+			rehomePurchaseRecordedToOwner({ repository, source, now: NOW }),
+			rehomePurchaseRecordedToOwner({ repository, source, now: NOW }),
+		])
+
+		const owners = []
+		for (const c of [await repository.findContactByUserId('user-owner')]) if (c) owners.push(c)
+		expect(owners).toHaveLength(1)
+		expect(factsOn(repository, owners[0]!.id)).toHaveLength(1)
+		expect(factsOn(repository, holder.id)).toHaveLength(0)
+	})
+
+	it('an owner-keyed fact on a contact that is no longer selected still counts as recorded', async () => {
+		const { repository } = await checkoutRecorded()
+		const old = seedContact(repository, { email: 'old@example.test' })
+		await rehomePurchaseRecordedToOwner({ repository, source: movedTo('user-owner', 'old@example.test'), now: NOW })
+		expect(factsOn(repository, old.id)).toHaveLength(1)
+		// The owner now also has a userId contact the writer would prefer.
+		seedContact(repository, { email: 'new@example.test', userId: 'user-owner' })
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'old@example.test'),
+			now: NOW,
+		})
+
+		expect(outcome).toMatchObject({ status: 'skipped', reason: 'already-recorded' })
 	})
 })

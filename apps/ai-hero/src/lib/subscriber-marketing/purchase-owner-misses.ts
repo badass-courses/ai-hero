@@ -1,11 +1,6 @@
 import type { DbExecutor } from '@/db/client'
-import {
-	contact,
-	contactEvent,
-	purchases,
-	users,
-} from '@/db/schema'
-import { and, eq, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm'
+import { contact, contactEvent, purchases } from '@/db/schema'
+import { and, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm'
 
 import { REPLAY_PURCHASE_STATUSES } from './contact-ownership-statuses'
 import { purchaseRecordedSemanticKey } from './lifecycle-contact-events'
@@ -19,39 +14,38 @@ export const REHOME_RECONCILE_MIN_AGE_MINUTES = 30
 export const REHOME_RECONCILE_LIMIT = 2000
 
 /**
- * Recent purchases whose CURRENT owner's contact holds no `purchase.recorded`
- * for them: the owner's contact is the one with the owner's user id, else the
- * one with the owner's email (the same order the writer resolves in). One
- * indexed read over the window; it returns only the misses, normally none, so
- * the caller spends a step on each real repair and nothing on the rest.
- *
- * A purchase's records carry its id in the semantic key: the checkout record
- * `…:purchase:<id>`, the buyer copy `…:buyer`, and the owner record `…:owner:<user>`.
+ * Recent purchases with no `purchase.recorded` for their CURRENT owner. Coverage
+ * is decided by the fact, never by which contact the writer would pick:
+ *   - an event with the exact owner key `…:purchase:<id>:owner:<userId>` exists
+ *     anywhere (unique-index lookup); or
+ *   - the checkout record (`…:purchase:<id>` or its `:buyer` copy) sits on any
+ *     contact whose userId is the owner.
+ * Nothing else counts. The writer applies the same test before it writes
+ * (purchaseOwnerFactCovered), so the two cannot disagree. Exact keys only: no
+ * LIKE, so no wildcard escaping.
  */
 export async function findPurchasesMissingOwnerFact(
 	db: Pick<DbExecutor, 'select'>,
 	options: { now?: Date; limit?: number } = {},
-): Promise<string[]> {
+): Promise<{ purchaseId: string; ownerUserId: string }[]> {
 	const now = options.now ?? new Date()
 	const newest = new Date(now.getTime() - REHOME_RECONCILE_MIN_AGE_MINUTES * 60_000)
 	const oldest = new Date(now.getTime() - REHOME_RECONCILE_WINDOW_DAYS * 86_400_000)
 	// semanticIdempotencyKey is stored lowercased (purchaseRecordedSemanticKey).
 	const base = sql`CONCAT(${purchaseRecordedSemanticKey('')}, LOWER(${purchases.id}))`
-	// The prefix goes into LIKE: escape its wildcards so an id with % or _ can
-	// only match itself.
-	const likeBase = sql`REPLACE(REPLACE(REPLACE(${base}, '!', '!!'), '%', '!%'), '_', '!_')`
 	const rows = await db
-		.select({ id: purchases.id })
+		.select({ purchaseId: purchases.id, ownerUserId: purchases.userId })
 		.from(purchases)
-		.innerJoin(users, eq(users.id, purchases.userId))
 		.where(
 			and(
 				isNotNull(purchases.userId),
 				inArray(purchases.status, [...REPLAY_PURCHASE_STATUSES]),
 				gt(purchases.createdAt, oldest),
 				lt(purchases.createdAt, newest),
-				// Two branches, not one OR: the disjunction stopped every index and
-				// read ~6.9M events per run (30 s on the replica); this is 67 ms.
+				sql`NOT EXISTS (
+					SELECT 1 FROM ${contactEvent}
+					WHERE ${contactEvent.semanticIdempotencyKey} = CONCAT(${base}, ':owner:', LOWER(${purchases.userId}))
+				)`,
 				// FORCE INDEX / STRAIGHT_JOIN: Contact_userId_idx has stale
 				// cardinality stats and the planner skips it otherwise.
 				sql`NOT EXISTS (
@@ -60,29 +54,13 @@ export async function findPurchasesMissingOwnerFact(
 						ON ${contactEvent.contactId} = ${contact.id}
 						AND ${contactEvent.eventType} = 'purchase.recorded'
 					WHERE ${contact.userId} = ${purchases.userId}
-					AND (${contactEvent.semanticIdempotencyKey} = ${base}
-						OR ${contactEvent.semanticIdempotencyKey} LIKE CONCAT(${likeBase}, ':%') ESCAPE '!')
-				)`,
-				// The writer resolves the owner's userId contact first and falls back
-				// to email only without one. Mirror it: a fact on an email-only
-				// contact covers the purchase only when no userId contact exists.
-				sql`(
-					NOT EXISTS (
-						SELECT 1 FROM ${contact}
-						INNER JOIN ${contactEvent}
-							ON ${contactEvent.contactId} = ${contact.id}
-							AND ${contactEvent.eventType} = 'purchase.recorded'
-						WHERE ${contact.userId} IS NULL
-						AND ${contact.email} = ${users.email}
-						AND LOWER(TRIM(${contact.email})) = LOWER(TRIM(${users.email}))
-						AND (${contactEvent.semanticIdempotencyKey} = ${base}
-							OR ${contactEvent.semanticIdempotencyKey} LIKE CONCAT(${likeBase}, ':%') ESCAPE '!')
-					)
-					OR EXISTS (SELECT 1 FROM ${contact} WHERE ${contact.userId} = ${purchases.userId})
+					AND ${contactEvent.semanticIdempotencyKey} IN (${base}, CONCAT(${base}, ':buyer'))
 				)`,
 			),
 		)
 		.orderBy(purchases.createdAt)
 		.limit(options.limit ?? REHOME_RECONCILE_LIMIT)
-	return rows.map((row) => row.id)
+	return rows.flatMap((row) =>
+		row.ownerUserId ? [{ purchaseId: row.purchaseId, ownerUserId: row.ownerUserId }] : [],
+	)
 }

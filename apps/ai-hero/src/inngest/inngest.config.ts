@@ -110,6 +110,7 @@ import { applyEmailPreferenceChangeFunction } from './functions/apply-email-pref
 import { capturePurchaseContactEvent } from './functions/capture-purchase-contact-event'
 import {
 	rehomePurchaseContactEvent,
+	performPurchaseRehome,
 	reconcilePurchaseOwnerFacts,
 } from './functions/rehome-purchase-contact-event'
 import { captureTeamSeatContactEvent } from './functions/capture-team-seat-contact-event'
@@ -238,6 +239,7 @@ const allFunctions = [
 	emailCourseShadowAnswer,
 	capturePurchaseContactEvent,
 	rehomePurchaseContactEvent,
+	performPurchaseRehome,
 	reconcilePurchaseOwnerFacts,
 	captureTeamSeatContactEvent,
 	captureContactUnsubscribed,

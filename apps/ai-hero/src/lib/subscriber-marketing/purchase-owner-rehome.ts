@@ -42,7 +42,25 @@ export type PurchaseOwnerRehomeOutcome =
 			summary?: LifecycleContactEventSummary
 	  }
 
-export async function rehomePurchaseRecordedToOwner(args: {
+/** In-process, per owner: ensure-then-write for one owner never overlaps in this process. Across processes the Inngest function's owner key does that. */
+const ownerChains = new Map<string, Promise<unknown>>()
+function serialisedPerOwner<T>(ownerUserId: string, work: () => Promise<T>): Promise<T> {
+	const previous = ownerChains.get(ownerUserId) ?? Promise.resolve()
+	const next = previous.then(work, work)
+	const settled = next.catch(() => undefined)
+	ownerChains.set(ownerUserId, settled)
+	void settled.then(() => {
+		if (ownerChains.get(ownerUserId) === settled) ownerChains.delete(ownerUserId)
+	})
+	return next
+}
+
+export function rehomePurchaseRecordedToOwner(args: Parameters<typeof rehomeUnserialised>[0]): Promise<PurchaseOwnerRehomeOutcome> {
+	const owner = args.source?.userId
+	return owner ? serialisedPerOwner(owner, () => rehomeUnserialised(args)) : rehomeUnserialised(args)
+}
+
+async function rehomeUnserialised(args: {
 	repository: PurchaseOwnerRehomeRepository
 	/** The purchase as it is now, with its current owner's email and name. */
 	source: PurchaseRecordedSource | null

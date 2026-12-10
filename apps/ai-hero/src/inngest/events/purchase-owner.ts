@@ -14,3 +14,16 @@ export type PurchaseOwnerChanged = {
 		via: string
 	}
 }
+
+/**
+ * Internal: re-home one purchase for one owner. Every path (transfer events,
+ * owner-changed, the reconciler) funnels into this so the function can take a
+ * concurrency key on the OWNER, which the original events do not carry.
+ */
+export const PURCHASE_REHOME_REQUESTED_EVENT =
+	'ai-hero/purchase.rehome-requested'
+
+export type PurchaseRehomeRequested = {
+	name: typeof PURCHASE_REHOME_REQUESTED_EVENT
+	data: { purchaseId: string; ownerUserId: string }
+}

@@ -1,5 +1,8 @@
 import { db } from '@/db'
-import { PURCHASE_OWNER_CHANGED_EVENT } from '@/inngest/events/purchase-owner'
+import {
+	PURCHASE_OWNER_CHANGED_EVENT,
+	PURCHASE_REHOME_REQUESTED_EVENT,
+} from '@/inngest/events/purchase-owner'
 import { inngest } from '@/inngest/inngest.server'
 import { requestBuyerProfileSync } from '@/lib/subscriber-marketing/buyer-profile-sync'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
@@ -33,19 +36,17 @@ async function rehomeOne(purchaseId: string) {
 }
 
 /**
- * Writes `purchase.recorded` onto the purchase's current owner's contact
- * after the purchase changes owner, by any path. The two app transfer paths
- * send PURCHASE_TRANSFERRED_EVENT; the adapter's direct transfers and any
- * script that moves a purchase send PURCHASE_OWNER_CHANGED_EVENT. The
- * handler reads the current owner, so the trigger only names the purchase.
- * Safe to run twice: one record per (purchase, owner).
+ * Entry for every owner-change path: the two app transfer paths send
+ * PURCHASE_TRANSFERRED_EVENT, the API transfer its twin, and the adapter's
+ * direct transfers and any script send PURCHASE_OWNER_CHANGED_EVENT. None of
+ * them carries the owner, so this reads the purchase's CURRENT owner and
+ * forwards one request keyed on that owner (see performPurchaseRehome).
  */
 export const rehomePurchaseContactEvent = inngest.createFunction(
 	{
 		id: 'rehome-purchase-contact-event',
-		name: 'Re-home Purchase Contact Event',
+		name: 'Route Purchase Owner Change',
 		retries: 3,
-		concurrency: { key: 'event.data.purchaseId', limit: 1 },
 	},
 	[
 		{ event: PURCHASE_TRANSFERRED_EVENT },
@@ -53,12 +54,43 @@ export const rehomePurchaseContactEvent = inngest.createFunction(
 		{ event: PURCHASE_OWNER_CHANGED_EVENT },
 	],
 	async ({ event, step }) => {
+		const ownerUserId = await step.run('read current owner', async () => {
+			const source = await loadPurchaseOwnerSource(db, event.data.purchaseId)
+			return source?.userId ?? null
+		})
+		if (!ownerUserId) return { status: 'skipped' as const, reason: 'no-owner' }
+		await step.sendEvent('request re-home', {
+			name: PURCHASE_REHOME_REQUESTED_EVENT,
+			data: { purchaseId: event.data.purchaseId, ownerUserId },
+		})
+		await log.info('contact_event.purchase_rehome_requested', {
+			purchaseId: event.data.purchaseId,
+			eventName: event.name,
+		})
+		return { status: 'requested' as const }
+	},
+)
+
+/**
+ * Writes `purchase.recorded` onto the purchase's current owner's contact.
+ * Concurrency is keyed on the OWNER, limit 1, so two re-homes for one owner
+ * never overlap while ensuring that owner's contact (Contact has no unique on
+ * userId). Safe to run twice: one record per (purchase, owner).
+ */
+export const performPurchaseRehome = inngest.createFunction(
+	{
+		id: 'perform-purchase-rehome',
+		name: 'Re-home Purchase Contact Event',
+		retries: 3,
+		concurrency: { key: 'event.data.ownerUserId', limit: 1 },
+	},
+	{ event: PURCHASE_REHOME_REQUESTED_EVENT },
+	async ({ event, step }) => {
 		const result = await step.run('re-home purchase.recorded', () =>
 			rehomeOne(event.data.purchaseId),
 		)
 		await log.info('contact_event.purchase_rehomed', {
 			purchaseId: event.data.purchaseId,
-			eventName: event.name,
 			...result,
 		})
 		return result
@@ -66,10 +98,10 @@ export const rehomePurchaseContactEvent = inngest.createFunction(
 )
 
 /**
- * Safety net for a move nothing announced: a direct database edit or a
- * script that forgot to send PURCHASE_OWNER_CHANGED_EVENT. Finds recent
- * purchases whose owner's contact has no record and re-homes just those; one with its record already on
- * the owner's contact is not even listed.
+ * Safety net for a move nothing announced (a direct database edit, a script
+ * that forgot PURCHASE_OWNER_CHANGED_EVENT). Lists recent purchases with no
+ * owner record and requests a re-home for each; the keyed function above does
+ * the work, one owner at a time. Covers purchases under 14 days old only.
  */
 export const reconcilePurchaseOwnerFacts = inngest.createFunction(
 	{
@@ -80,30 +112,28 @@ export const reconcilePurchaseOwnerFacts = inngest.createFunction(
 	},
 	{ cron: 'TZ=UTC */30 * * * *' },
 	async ({ step }) => {
-		// Only the misses: a set-based read, so the cost is the real repairs.
-		const purchaseIds = await step.run('find purchases missing the owner fact', () =>
+		const misses = await step.run('find purchases missing the owner fact', () =>
 			findPurchasesMissingOwnerFact(db),
 		)
-		if (purchaseIds.length >= REHOME_RECONCILE_LIMIT) {
+		if (misses.length >= REHOME_RECONCILE_LIMIT) {
 			await log.warn('contact_event.purchase_rehome_batch_saturated', {
-				found: purchaseIds.length,
+				found: misses.length,
 				limit: REHOME_RECONCILE_LIMIT,
 			})
 		}
-		const written: string[] = []
-		for (const purchaseId of purchaseIds) {
-			const result = await step.run(`re-home ${purchaseId}`, () =>
-				rehomeOne(purchaseId),
+		if (misses.length > 0) {
+			await step.sendEvent(
+				'request re-homes',
+				misses.map(({ purchaseId, ownerUserId }) => ({
+					name: PURCHASE_REHOME_REQUESTED_EVENT,
+					data: { purchaseId, ownerUserId },
+				})),
 			)
-			if (result.status === 'written') written.push(purchaseId)
-		}
-		if (written.length > 0) {
 			await log.warn('contact_event.purchase_rehome_reconciled', {
-				checked: purchaseIds.length,
-				written: written.length,
-				purchaseIds: written,
+				requested: misses.length,
+				purchaseIds: misses.map((miss) => miss.purchaseId),
 			})
 		}
-		return { checked: purchaseIds.length, written: written.length }
+		return { checked: misses.length, requested: misses.length }
 	},
 )

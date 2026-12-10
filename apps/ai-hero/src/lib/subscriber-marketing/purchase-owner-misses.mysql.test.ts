@@ -57,6 +57,11 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		}
 	})
 
+	const missing = async () =>
+		(await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })).map(
+			(miss) => miss.purchaseId,
+		)
+
 	/** A purchase owned by a user whose contact is matched by `match`. */
 	async function seed(
 		suffix: string,
@@ -126,7 +131,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		await seed('too-old', { createdAt: daysAgo(30), match: 'userId' })
 		await seed('refunded', { createdAt: daysAgo(2), match: 'userId', status: 'Refunded' })
 
-		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		const found = await missing()
 
 		expect(new Set(found)).toEqual(new Set([missByUser, missByEmail, noEvent]))
 	})
@@ -135,7 +140,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		const shortId = await seed('p1', { createdAt: daysAgo(2), match: 'userId' })
 		await seed('p1-longer', { createdAt: daysAgo(2), match: 'userId', recordedOn: 'owner' })
 
-		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		const found = await missing()
 
 		expect(found).toContain(shortId)
 	})
@@ -181,7 +186,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		})
 		await recordOn('email-only-conflict', `ai-hero:purchase.recorded:purchase:${id}`, 'conflict')
 
-		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		const found = await missing()
 
 		expect(found).toContain(id)
 	})
@@ -190,7 +195,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		const shortId = await seed('same', { createdAt: daysAgo(2), match: 'userId' })
 		await recordOn('owner-same', `ai-hero:purchase.recorded:purchase:${shortId}2`, 'same-long')
 
-		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		const found = await missing()
 
 		expect(found).toContain(shortId)
 	})
@@ -206,7 +211,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		// 'wildX1' would match the unescaped pattern 'wild_1:%' via the wildcard.
 		await recordOn('owner-wild', 'ai-hero:purchase.recorded:purchase:wildx1:owner:user-wild', 'wild')
 
-		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		const found = await missing()
 
 		expect(found).toContain('wild_1')
 	})
@@ -225,7 +230,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		// pattern 'wild%1:%' matches that key and hides 'wild%1'.
 		await recordOn('owner-pct', 'ai-hero:purchase.recorded:purchase:wildzzz1:owner:user-pct', 'pct')
 
-		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		const found = await missing()
 
 		expect(found).toContain('wild%1')
 		expect(found).not.toContain('wildzzz1')
@@ -241,7 +246,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		})
 		await recordOn('owner-bang', 'ai-hero:purchase.recorded:purchase:bang!1:owner:user-bang', 'bang')
 
-		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		const found = await missing()
 
 		expect(found).not.toContain('bang!1')
 	})
@@ -261,7 +266,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 			totalAmount: '10', createdAt: daysAgo(2),
 		})
 		await recordOn('prov-contact', 'ai-hero:purchase.recorded:purchase:purchase-provonly', 'provonly')
-		expect(await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })).toContain('purchase-provonly')
+		expect(await missing()).toContain('purchase-provonly')
 
 		const outcome = await rehomePurchaseRecordedToOwner({
 			repository,
@@ -269,7 +274,7 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		})
 
 		expect(outcome.status).toBe('written')
-		expect(await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })).not.toContain('purchase-provonly')
+		expect(await missing()).not.toContain('purchase-provonly')
 		const owned = await db.select().from(schema.contact).where(eq(schema.contact.userId, userId))
 		expect(owned).toHaveLength(1)
 		expect(owned[0]!.id).not.toBe('prov-contact')
@@ -334,9 +339,60 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		expect(facts).toHaveLength(1)
 	})
 
+	it('an owner-keyed fact on a contact the writer no longer selects still covers the purchase', async () => {
+		const id = await seed('stale-owner', { createdAt: daysAgo(2), match: 'userId', recordedOn: 'someone-else' })
+		await db.insert(schema.contact).values({ id: 'unrelated-stale', userId: null, email: 'unrelated-stale@example.test' })
+		await recordOn('unrelated-stale', `ai-hero:purchase.recorded:purchase:${id}:owner:user-stale-owner`, 'stale')
+
+		expect(await missing()).not.toContain(id)
+	})
+
+	it('with two contacts for one userId, the checkout fact on either covers the purchase', async () => {
+		const id = await seed('two-contacts', { createdAt: daysAgo(2), match: 'userId' })
+		await db.insert(schema.contact).values({ id: 'second-two', userId: 'user-two-contacts', email: 'second-two@example.test' })
+		await recordOn('second-two', `ai-hero:purchase.recorded:purchase:${id}`, 'two')
+
+		expect(await missing()).not.toContain(id)
+	})
+
+	it('an owner key for a DIFFERENT owner does not cover the current owner', async () => {
+		const id = await seed('other-owner', { createdAt: daysAgo(2), match: 'userId' })
+		await recordOn('owner-other-owner', `ai-hero:purchase.recorded:purchase:${id}:owner:user-someone-before`, 'other')
+
+		expect(await missing()).toContain(id)
+	})
+
+	it('two concurrent writes for an owner with no contact and a rejected provider identity leave one contact and one fact', async () => {
+		const repository = new DrizzleCaptureMarketingRepository(db)
+		const userId = 'user-rejected'
+		await db.insert(schema.users).values({ id: userId, email: 'rejected@example.test' })
+		await db.insert(schema.contact).values({ id: 'holder-rejected', userId: 'user-holder', email: 'holder@example.test' })
+		await db.insert(schema.providerIdentity).values({
+			id: 'rejected-identity', contactId: 'holder-rejected', provider: 'ai-hero', externalId: userId, evidence: {},
+		})
+		await db.insert(schema.purchases).values({
+			id: 'purchase-rejected', productId: 'fixture-product', userId, status: 'Valid',
+			totalAmount: '10', createdAt: daysAgo(2),
+		})
+		const attempt = async () =>
+			rehomePurchaseRecordedToOwner({
+				repository,
+				source: await loadPurchaseOwnerSource(db as unknown as DbExecutor, 'purchase-rejected'),
+			})
+
+		await Promise.all([attempt(), attempt()])
+
+		const contacts = await db.select().from(schema.contact).where(eq(schema.contact.userId, userId))
+		expect(contacts).toHaveLength(1)
+		const facts = await db.select().from(schema.contactEvent).where(
+			eq(schema.contactEvent.semanticIdempotencyKey, 'ai-hero:purchase.recorded:purchase:purchase-rejected:owner:user-rejected'),
+		)
+		expect(facts).toHaveLength(1)
+	})
+
 	it('a run that repairs everything is followed by a run that returns nothing', async () => {
 		const repository = new DrizzleCaptureMarketingRepository(db)
-		const first = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		const first = await missing()
 		expect(first.length).toBeGreaterThan(0)
 
 		for (const id of first) {
@@ -347,6 +403,6 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 			expect(outcome.status).toBe('written')
 		}
 
-		expect(await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })).toEqual([])
+		expect(await missing()).toEqual([])
 	})
 })
