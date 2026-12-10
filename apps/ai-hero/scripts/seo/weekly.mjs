@@ -547,7 +547,12 @@ L.push(
 	'',
 )
 fs.mkdirSync(REPORT_DIR, { recursive: true })
-const out = path.join(REPORT_DIR, `${HOST}-${today}.md`)
+// Never overwrite an earlier report: a second run on the same day gets a time suffix.
+let out = path.join(REPORT_DIR, `${HOST}-${today}.md`)
+if (fs.existsSync(out)) {
+	const hhmm = new Date().toISOString().slice(11, 16).replace(':', '')
+	out = path.join(REPORT_DIR, `${HOST}-${today}-${hhmm}.md`)
+}
 fs.writeFileSync(out, L.join('\n'))
 console.log(`wrote ${out}`)
 console.log(`top: ${top ? `${top.id} (${top.score})` : 'none'}; findings ${findings.length}`)
