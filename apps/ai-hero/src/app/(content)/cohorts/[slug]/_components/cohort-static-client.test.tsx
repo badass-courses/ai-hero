@@ -40,11 +40,46 @@ vi.mock('./cohort-sidebar', () => ({
 vi.mock('./cohort-pricing-widget-container', () => ({
 	CohortPricingWidgetContainer: ({
 		enrollmentOpenDateString,
+		product,
+		couponIdFromCoupon,
 	}: {
 		enrollmentOpenDateString?: string | null
-	}) => (
-		<div data-rail-open-string="">{enrollmentOpenDateString ?? ''}</div>
-	),
+		product?: { id?: string }
+		couponIdFromCoupon?: string
+	}) => {
+		const [price, setPrice] = React.useState<number | null>(null)
+		React.useEffect(() => {
+			if (!product?.id) return
+			let cancelled = false
+			void fetch('/api/coursebuilder/prices-formatted', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					productId: product.id,
+					quantity: 1,
+					couponId: couponIdFromCoupon ?? null,
+					autoApplyPPP: false,
+				}),
+			})
+				.then((res) => (res.ok ? res.json() : null))
+				.then((data) => {
+					if (!cancelled && data?.calculatedPrice != null) {
+						setPrice(data.calculatedPrice)
+					}
+				})
+				.catch(() => {})
+			return () => {
+				cancelled = true
+			}
+		}, [product?.id, couponIdFromCoupon])
+		return (
+			<div>
+				<div data-rail-open-string="">{enrollmentOpenDateString ?? ''}</div>
+				<div data-rail-price="">{price !== null ? `$${price}` : ''}</div>
+				<div data-rail-coupon="">{couponIdFromCoupon ?? ''}</div>
+			</div>
+		)
+	},
 }))
 
 import { formatOpensIn } from '@/lib/cohort-opening'
@@ -504,6 +539,325 @@ describe('static cohort client time-boundary transitions', () => {
 			)
 		} finally {
 			consoleErrorSpy.mockRestore()
+		}
+	})
+
+	it('refetches buy box rail, inline Enroll price, and inline PricingInline at the coupon deadline', async () => {
+		const expiresIso = '2026-12-22T07:59:59.000Z'
+		const expiresMs = Date.parse(expiresIso)
+		vi.setSystemTime(expiresMs - 5_000)
+
+		// Return $149 before deadline, $299 at/after deadline (mirrors server clock).
+		mocks.fetch.mockImplementation(async () => ({
+			ok: true,
+			json: async () =>
+				Date.now() >= expiresMs
+					? { unitPrice: 299, fullPrice: 299, calculatedPrice: 299 }
+					: { unitPrice: 299, fullPrice: 299, calculatedPrice: 149 },
+		}))
+
+		const MountOnlyEnrollPrice = ({ productId }: { productId: string }) => {
+			const [price, setPrice] = React.useState<number | null>(null)
+			React.useEffect(() => {
+				let cancelled = false
+				void fetch('/api/coursebuilder/prices-formatted', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ productId, quantity: 1, autoApplyPPP: false }),
+				})
+					.then((res) => (res.ok ? res.json() : null))
+					.then((data) => {
+						if (!cancelled && data?.calculatedPrice != null) {
+							setPrice(data.calculatedPrice)
+						}
+					})
+				return () => {
+					cancelled = true
+				}
+			}, [productId])
+			return (
+				<button data-enroll-price="">
+					{price !== null ? `Enroll $${price}` : 'Enroll'}
+				</button>
+			)
+		}
+
+		const pricingDataLoader = Promise.resolve({
+			formattedPrice: { unitPrice: 299, calculatedPrice: 149 } as any,
+			purchaseToUpgrade: null,
+			quantityAvailable: -1,
+		})
+
+		await act(async () => {
+			root!.render(
+				<div>
+					<CohortStaticPricingRail
+						cohort={cohortStub}
+						product={{ id: 'product-s00zs', name: 'Cohort' } as any}
+						products={[{ id: 'product-s00zs', name: 'Cohort' } as any]}
+						pricingDataLoader={pricingDataLoader}
+						quantityAvailable={-1}
+						totalQuantity={-1}
+						purchaseCount={0}
+						availableBonuses={[]}
+						workshops={[]}
+						lessonCount={0}
+						country="US"
+						allowPurchase
+						couponIdFromCoupon="coupon-sale-149"
+						enrollmentOpenDateString={null}
+						openEnrollment="2026-12-01T00:00:00.000Z"
+						closeEnrollment="2027-01-01T00:00:00.000Z"
+						initialPhase="open"
+						timezone="America/Los_Angeles"
+						defaultCouponExpiresIso={expiresIso}
+					/>
+					<CohortStaticEnroll
+						productName="Cohort"
+						productState="published"
+						hasActiveProduct
+						openEnrollment="2026-12-01T00:00:00.000Z"
+						closeEnrollment="2027-01-01T00:00:00.000Z"
+						timezone="America/Los_Angeles"
+						initialPhase="open"
+						initialOpenDateString={null}
+						defaultCouponExpiresIso={expiresIso}
+						enrollButton={<MountOnlyEnrollPrice productId="product-s00zs" />}
+					/>
+					<span data-inline-price="">
+						<CohortStaticPricingInline
+							type="discounted"
+							productId="product-s00zs"
+							pricingDataLoader={pricingDataLoader}
+							defaultCouponExpiresIso={expiresIso}
+						/>
+					</span>
+				</div>,
+			)
+		})
+
+		// Before deadline: all three price surfaces show $149.
+		expect(container.querySelector('[data-rail-price]')?.textContent).toBe(
+			'$149',
+		)
+		expect(container.querySelector('[data-enroll-price]')?.textContent).toBe(
+			'Enroll $149',
+		)
+		expect(container.querySelector('[data-inline-price]')?.textContent).toBe(
+			'$149',
+		)
+		expect(mocks.fetch).toHaveBeenCalledTimes(3)
+
+		// Advance past deadline: all three price surfaces refetch and flip to $299.
+		await act(async () => {
+			vi.advanceTimersByTime(5_100)
+			await Promise.resolve()
+		})
+
+		expect(container.querySelector('[data-rail-price]')?.textContent).toBe(
+			'$299',
+		)
+		expect(container.querySelector('[data-rail-coupon]')?.textContent).toBe('')
+		expect(container.querySelector('[data-enroll-price]')?.textContent).toBe(
+			'Enroll $299',
+		)
+		expect(container.querySelector('[data-inline-price]')?.textContent).toBe(
+			'$299',
+		)
+		expect(mocks.fetch).toHaveBeenCalledTimes(6)
+	})
+
+	it('refetches all price surfaces when a background-throttled tab returns via visibilitychange or focus after the deadline', async () => {
+		const expiresIso = '2026-12-22T07:59:59.000Z'
+		const expiresMs = Date.parse(expiresIso)
+		vi.setSystemTime(expiresMs - 10_000)
+
+		mocks.fetch.mockImplementation(async () => ({
+			ok: true,
+			json: async () =>
+				Date.now() >= expiresMs
+					? { unitPrice: 299, fullPrice: 299, calculatedPrice: 299 }
+					: { unitPrice: 299, fullPrice: 299, calculatedPrice: 149 },
+		}))
+
+		const MountOnlyEnrollPrice = ({ productId }: { productId: string }) => {
+			const [price, setPrice] = React.useState<number | null>(null)
+			React.useEffect(() => {
+				let cancelled = false
+				void fetch('/api/coursebuilder/prices-formatted', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ productId, quantity: 1, autoApplyPPP: false }),
+				})
+					.then((res) => (res.ok ? res.json() : null))
+					.then((data) => {
+						if (!cancelled && data?.calculatedPrice != null) {
+							setPrice(data.calculatedPrice)
+						}
+					})
+				return () => {
+					cancelled = true
+				}
+			}, [productId])
+			return (
+				<button data-enroll-price="">
+					{price !== null ? `Enroll $${price}` : 'Enroll'}
+				</button>
+			)
+		}
+
+		const pricingDataLoader = Promise.resolve({
+			formattedPrice: { unitPrice: 299, calculatedPrice: 149 } as any,
+			purchaseToUpgrade: null,
+			quantityAvailable: -1,
+		})
+
+		const originalVisibility = Object.getOwnPropertyDescriptor(
+			Document.prototype,
+			'visibilityState',
+		)
+		let visibilityState: DocumentVisibilityState = 'visible'
+		Object.defineProperty(document, 'visibilityState', {
+			configurable: true,
+			get: () => visibilityState,
+		})
+
+		try {
+			await act(async () => {
+				root!.render(
+					<div>
+						<CohortStaticHasDiscount hasDiscount expiresIso={expiresIso}>
+							<span data-sale-copy="">Save 50%</span>
+						</CohortStaticHasDiscount>
+						<CohortStaticPricingRail
+							cohort={cohortStub}
+							product={{ id: 'product-bg-1', name: 'Cohort' } as any}
+							products={[{ id: 'product-bg-1', name: 'Cohort' } as any]}
+							pricingDataLoader={pricingDataLoader}
+							quantityAvailable={-1}
+							totalQuantity={-1}
+							purchaseCount={0}
+							availableBonuses={[]}
+							workshops={[]}
+							lessonCount={0}
+							country="US"
+							allowPurchase
+							enrollmentOpenDateString={null}
+							openEnrollment="2026-12-01T00:00:00.000Z"
+							closeEnrollment="2027-01-01T00:00:00.000Z"
+							initialPhase="open"
+							timezone="America/Los_Angeles"
+							defaultCouponExpiresIso={expiresIso}
+						/>
+						<CohortStaticEnroll
+							productName="Cohort"
+							productState="published"
+							hasActiveProduct
+							openEnrollment="2026-12-01T00:00:00.000Z"
+							closeEnrollment="2027-01-01T00:00:00.000Z"
+							timezone="America/Los_Angeles"
+							initialPhase="open"
+							initialOpenDateString={null}
+							defaultCouponExpiresIso={expiresIso}
+							enrollButton={<MountOnlyEnrollPrice productId="product-bg-1" />}
+						/>
+						<span data-inline-price="">
+							<CohortStaticPricingInline
+								type="discounted"
+								productId="product-bg-1"
+								pricingDataLoader={pricingDataLoader}
+								defaultCouponExpiresIso={expiresIso}
+							/>
+						</span>
+					</div>,
+				)
+			})
+
+			expect(container.querySelector('[data-sale-copy]')).not.toBeNull()
+			expect(container.querySelector('[data-rail-price]')?.textContent).toBe(
+				'$149',
+			)
+			expect(container.querySelector('[data-enroll-price]')?.textContent).toBe(
+				'Enroll $149',
+			)
+			expect(container.querySelector('[data-inline-price]')?.textContent).toBe(
+				'$149',
+			)
+
+			// Hide tab and move wall clock past deadline WITHOUT firing timers (browser throttling).
+			visibilityState = 'hidden'
+			await act(async () => {
+				document.dispatchEvent(new Event('visibilitychange'))
+				vi.setSystemTime(expiresMs + 60_000)
+			})
+			expect(container.querySelector('[data-rail-price]')?.textContent).toBe(
+				'$149',
+			)
+
+			// Return to the tab: visibilitychange -> visible flips and refetches immediately.
+			visibilityState = 'visible'
+			await act(async () => {
+				document.dispatchEvent(new Event('visibilitychange'))
+				await Promise.resolve()
+			})
+
+			expect(container.querySelector('[data-sale-copy]')).toBeNull()
+			expect(container.querySelector('[data-rail-price]')?.textContent).toBe(
+				'$299',
+			)
+			expect(container.querySelector('[data-enroll-price]')?.textContent).toBe(
+				'Enroll $299',
+			)
+			expect(container.querySelector('[data-inline-price]')?.textContent).toBe(
+				'$299',
+			)
+			expect(mocks.fetch).toHaveBeenCalledTimes(6)
+
+			// Also verify window focus alone triggers the flip when timers are throttled.
+			await act(async () => {
+				root!.unmount()
+			})
+			resetLiveCohortPriceCacheForTests()
+			mocks.fetch.mockClear()
+			vi.setSystemTime(expiresMs - 10_000)
+			root = createRoot(container)
+
+			await act(async () => {
+				root!.render(
+					<span data-inline-price="">
+						<CohortStaticPricingInline
+							type="discounted"
+							productId="product-focus-1"
+							pricingDataLoader={pricingDataLoader}
+							defaultCouponExpiresIso={expiresIso}
+						/>
+					</span>,
+				)
+			})
+			expect(container.querySelector('[data-inline-price]')?.textContent).toBe(
+				'$149',
+			)
+
+			await act(async () => {
+				vi.setSystemTime(expiresMs + 30_000)
+				window.dispatchEvent(new Event('focus'))
+				await Promise.resolve()
+			})
+			expect(container.querySelector('[data-inline-price]')?.textContent).toBe(
+				'$299',
+			)
+			expect(mocks.fetch).toHaveBeenCalledTimes(2)
+		} finally {
+			if (originalVisibility) {
+				Object.defineProperty(
+					Document.prototype,
+					'visibilityState',
+					originalVisibility,
+				)
+			} else {
+				delete (document as { visibilityState?: DocumentVisibilityState })
+					.visibilityState
+			}
 		}
 	})
 })

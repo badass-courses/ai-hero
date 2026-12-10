@@ -276,6 +276,7 @@ export default async function CohortPage(props: Props) {
 						timezone={PT}
 						initialPhase={enrollmentPhase}
 						initialOpenDateString={enrollmentOpenDateString}
+						defaultCouponExpiresIso={defaultCouponExpiresIso}
 						enrollButton={
 							<Pricing.Root
 								{...clientCohortProps}
@@ -549,6 +550,7 @@ export default async function CohortPage(props: Props) {
 								closeEnrollment={closeEnrollment}
 								initialPhase={enrollmentPhase}
 								timezone={PT}
+								defaultCouponExpiresIso={defaultCouponExpiresIso}
 								workshops={railWorkshops}
 								lessonCount={lessonCount}
 								teamOptionsHref={teamOptionsHref}

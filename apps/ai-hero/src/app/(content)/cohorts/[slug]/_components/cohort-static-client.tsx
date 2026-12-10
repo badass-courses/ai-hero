@@ -29,27 +29,67 @@ const LIVE_PRICE_CACHE_TTL_MS = 15_000
 /**
  * Schedules `onReach` once `Date.now() >= targetMs`, chunking through
  * `MAX_TIMEOUT_MS` so long-lived tabs opened more than 24.8 days before a
- * boundary still fire on time.
+ * boundary still fire on time, and re-checking immediately on `visibilitychange`
+ * (to visible) and window `focus` so background-throttled timers never delay a
+ * past-deadline flip when a reader returns to the tab.
  */
 function scheduleAtOrAfter(targetMs: number, onReach: () => void): () => void {
+	if (targetMs - Date.now() <= 0) {
+		onReach()
+		return () => {}
+	}
+
 	let timer: ReturnType<typeof setTimeout> | undefined
 	let cancelled = false
 
+	const cleanup = () => {
+		cancelled = true
+		if (timer !== undefined) {
+			clearTimeout(timer)
+			timer = undefined
+		}
+		if (typeof document !== 'undefined') {
+			document.removeEventListener('visibilitychange', onTabReturn)
+		}
+		if (typeof window !== 'undefined') {
+			window.removeEventListener('focus', onTabReturn)
+		}
+	}
+
 	const arm = () => {
 		if (cancelled) return
+		if (timer !== undefined) {
+			clearTimeout(timer)
+			timer = undefined
+		}
 		const remaining = targetMs - Date.now()
 		if (remaining <= 0) {
+			cleanup()
 			onReach()
 			return
 		}
 		timer = setTimeout(arm, Math.max(1, Math.min(remaining, MAX_TIMEOUT_MS)))
 	}
 
-	arm()
-	return () => {
-		cancelled = true
-		if (timer !== undefined) clearTimeout(timer)
+	const onTabReturn = () => {
+		if (
+			typeof document !== 'undefined' &&
+			document.visibilityState === 'hidden'
+		) {
+			return
+		}
+		arm()
 	}
+
+	if (typeof document !== 'undefined') {
+		document.addEventListener('visibilitychange', onTabReturn)
+	}
+	if (typeof window !== 'undefined') {
+		window.addEventListener('focus', onTabReturn)
+	}
+
+	arm()
+	return cleanup
 }
 
 function nextEnrollmentTargetMs(
@@ -305,8 +345,10 @@ export function CohortStaticSidebar({
 
 /**
  * Static-shell wrapper around {@link CohortPricingWidgetContainer} that
- * resolves waitlist status and known reader identity on the client and
- * updates relative open text after mount.
+ * resolves waitlist status and known reader identity on the client, updates
+ * relative open text after mount, and remounts the pricing widget when a
+ * default coupon deadline passes so `Pricing.Root` refetches fresh pricing
+ * from `/api/coursebuilder/prices-formatted`.
  */
 export function CohortStaticPricingRail({
 	openEnrollment,
@@ -314,6 +356,7 @@ export function CohortStaticPricingRail({
 	initialPhase,
 	timezone,
 	enrollmentOpenDateString,
+	defaultCouponExpiresIso,
 	...props
 }: Omit<
 	React.ComponentProps<typeof CohortPricingWidgetContainer>,
@@ -323,12 +366,14 @@ export function CohortStaticPricingRail({
 	closeEnrollment?: string | null
 	initialPhase: CohortEnrollmentPhase
 	timezone: string
+	defaultCouponExpiresIso?: string | null
 }) {
 	const phase = useLiveEnrollmentPhase({
 		openEnrollment,
 		closeEnrollment,
 		initialPhase,
 	})
+	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
 	const { subscriber } = useCtaGate()
 	const productName = props.product?.name ?? props.products?.[0]?.name
 	const isOnWaitlist = isOnCohortWaitlist(subscriber, productName)
@@ -342,7 +387,11 @@ export function CohortStaticPricingRail({
 
 	return (
 		<CohortPricingWidgetContainer
+			key={couponExpired ? 'post-expiry' : 'pre-expiry'}
 			{...props}
+			{...(couponExpired
+				? { couponFromCode: undefined, couponIdFromCoupon: undefined }
+				: {})}
 			enrollmentOpenDateString={liveOpenDateString}
 			isOnWaitlist={isOnWaitlist}
 			knownIdentity={knownIdentity}
@@ -395,6 +444,7 @@ export function CohortStaticEnroll({
 	timezone,
 	initialPhase,
 	initialOpenDateString,
+	defaultCouponExpiresIso,
 	enrollButton,
 }: {
 	productName: string
@@ -405,6 +455,7 @@ export function CohortStaticEnroll({
 	timezone: string
 	initialPhase: CohortEnrollmentPhase
 	initialOpenDateString: string | null
+	defaultCouponExpiresIso?: string | null
 	enrollButton: React.ReactNode
 }) {
 	const { phase, mobileCta, knownIdentity } = useLiveCohortCta({
@@ -415,6 +466,7 @@ export function CohortStaticEnroll({
 		hasActiveProduct,
 		productName,
 	})
+	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
 	const openDateString = useLiveOpenDateString({
 		phase,
 		openEnrollment,
@@ -451,7 +503,11 @@ export function CohortStaticEnroll({
 	}
 
 	if (mobileCta !== 'enroll') return null
-	return <>{enrollButton}</>
+	return (
+		<React.Fragment key={couponExpired ? 'post-expiry' : 'pre-expiry'}>
+			{enrollButton}
+		</React.Fragment>
+	)
 }
 
 /**
@@ -603,16 +659,48 @@ function CohortStaticPricingInlineContent({
 	React.useEffect(() => {
 		if (!productId) return
 		let cancelled = false
+		let fetchedPostExpiry = false
 		if (couponExpired) {
 			setLiveState((prev) => (prev?.afterExpiry ? prev : null))
 		}
-		void fetchLiveCohortPrice(productId, couponExpired).then((price) => {
-			if (!cancelled && price) {
-				setLiveState({ price, afterExpiry: couponExpired })
+		const load = () => {
+			void fetchLiveCohortPrice(productId, couponExpired).then((price) => {
+				if (!cancelled && price) {
+					if (couponExpired) fetchedPostExpiry = true
+					setLiveState({ price, afterExpiry: couponExpired })
+				}
+			})
+		}
+		load()
+		if (!couponExpired) {
+			return () => {
+				cancelled = true
 			}
-		})
+		}
+		const onReturn = () => {
+			if (
+				fetchedPostExpiry ||
+				(typeof document !== 'undefined' &&
+					document.visibilityState === 'hidden')
+			) {
+				return
+			}
+			load()
+		}
+		if (typeof document !== 'undefined') {
+			document.addEventListener('visibilitychange', onReturn)
+		}
+		if (typeof window !== 'undefined') {
+			window.addEventListener('focus', onReturn)
+		}
 		return () => {
 			cancelled = true
+			if (typeof document !== 'undefined') {
+				document.removeEventListener('visibilitychange', onReturn)
+			}
+			if (typeof window !== 'undefined') {
+				window.removeEventListener('focus', onReturn)
+			}
 		}
 	}, [productId, couponExpired])
 
