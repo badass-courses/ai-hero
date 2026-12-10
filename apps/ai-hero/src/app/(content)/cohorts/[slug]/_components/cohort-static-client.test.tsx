@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import * as React from 'react'
 import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -41,24 +42,28 @@ vi.mock('./cohort-pricing-widget-container', () => ({
 		enrollmentOpenDateString,
 	}: {
 		enrollmentOpenDateString?: string | null
-	}) => <div data-rail-open-string={enrollmentOpenDateString ?? ''} />,
+	}) => (
+		<div data-rail-open-string="">{enrollmentOpenDateString ?? ''}</div>
+	),
 }))
 
+import { formatOpensIn } from '@/lib/cohort-opening'
+
 import {
-	CohortStaticCanEnroll,
 	CohortStaticDiscountCountdown,
 	CohortStaticDiscountDeadline,
 	CohortStaticEnroll,
+	CohortStaticEnrollmentGate,
 	CohortStaticHasDiscount,
-	CohortStaticMetadataSwitch,
 	CohortStaticPricingInline,
+	CohortStaticPricingRail,
 	CohortStaticSidebar,
-	CohortStaticWaitlistOnly,
 	resetLiveCohortPriceCacheForTests,
 } from './cohort-static-client'
 
-;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
-	true
+;(
+	globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true
 
 const cohortStub = {
 	id: 'cohort-c5',
@@ -73,7 +78,7 @@ const cohortStub = {
 
 describe('static cohort client time-boundary transitions', () => {
 	let container: HTMLDivElement
-	let root: Root
+	let root: Root | null = null
 
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -87,17 +92,19 @@ describe('static cohort client time-boundary transitions', () => {
 	})
 
 	afterEach(async () => {
-		await act(async () => {
-			root.unmount()
-		})
+		if (root) {
+			await act(async () => {
+				root?.unmount()
+			})
+			root = null
+		}
 		container.remove()
 		vi.useRealTimers()
 		vi.unstubAllGlobals()
 	})
 
-	it('drops HasDiscount, DiscountDeadline, DiscountCountdown, and $149 inline price across the coupon-expiry instant', async () => {
+	it('drops pre-expiry discount and displays live post-expiry price when post-expiry refresh succeeds', async () => {
 		const expiresIso = '2026-12-21T08:00:00.000Z'
-		// Start 5 seconds before coupon expiry
 		vi.setSystemTime(new Date('2026-12-21T07:59:55.000Z'))
 
 		mocks.fetch
@@ -107,7 +114,7 @@ describe('static cohort client time-boundary transitions', () => {
 			})
 			.mockResolvedValueOnce({
 				ok: true,
-				json: async () => ({ unitPrice: 299, calculatedPrice: 299 }),
+				json: async () => ({ unitPrice: 349, calculatedPrice: 349 }),
 			})
 
 		const pricingDataLoader = Promise.resolve({
@@ -117,7 +124,7 @@ describe('static cohort client time-boundary transitions', () => {
 		})
 
 		await act(async () => {
-			root.render(
+			root!.render(
 				<div>
 					<CohortStaticHasDiscount
 						hasDiscount
@@ -140,7 +147,6 @@ describe('static cohort client time-boundary transitions', () => {
 			)
 		})
 
-		// Before expiry: sale copy, deadline, countdown, and $149 price are shown
 		expect(container.textContent).toContain('Save $150 today')
 		expect(container.textContent).toContain('Deadline')
 		expect(container.textContent).toContain('Countdown')
@@ -148,7 +154,7 @@ describe('static cohort client time-boundary transitions', () => {
 			'$149',
 		)
 
-		// Advance clock past the exact expiry instant
+		// Cross expiry instant: pre-expiry fetch is discarded and post-expiry response applies.
 		await act(async () => {
 			vi.advanceTimersByTime(5_100)
 			await Promise.resolve()
@@ -159,13 +165,58 @@ describe('static cohort client time-boundary transitions', () => {
 		expect(container.querySelector('[data-deadline]')).toBeNull()
 		expect(container.querySelector('[data-countdown]')).toBeNull()
 		expect(container.querySelector('[data-inline-price]')?.textContent).toBe(
+			'$349',
+		)
+	})
+
+	it('discards a pre-expiry live price at expiry and falls back to unitPrice when post-expiry refresh fails', async () => {
+		const expiresIso = '2026-12-21T08:00:00.000Z'
+		vi.setSystemTime(new Date('2026-12-21T07:59:55.000Z'))
+
+		// Pre-expiry fetch succeeds with $149; post-expiry refresh fails.
+		mocks.fetch
+			.mockResolvedValueOnce({
+				ok: true,
+				json: async () => ({ unitPrice: 299, calculatedPrice: 149 }),
+			})
+			.mockRejectedValueOnce(new Error('network error'))
+
+		const pricingDataLoader = Promise.resolve({
+			formattedPrice: { unitPrice: 299, calculatedPrice: 149 } as any,
+			purchaseToUpgrade: null,
+			quantityAvailable: -1,
+		})
+
+		await act(async () => {
+			root!.render(
+				<span data-inline-price="">
+					<CohortStaticPricingInline
+						type="discounted"
+						productId="product-sale-1"
+						pricingDataLoader={pricingDataLoader}
+						defaultCouponExpiresIso={expiresIso}
+					/>
+				</span>,
+			)
+		})
+
+		expect(container.querySelector('[data-inline-price]')?.textContent).toBe(
+			'$149',
+		)
+
+		// Advance past expiry: pre-expiry $149 must be discarded even though refresh failed.
+		await act(async () => {
+			vi.advanceTimersByTime(5_100)
+			await Promise.resolve()
+		})
+
+		expect(container.querySelector('[data-inline-price]')?.textContent).toBe(
 			'$299',
 		)
 	})
 
 	it('immediately suppresses expired sale copy and falls back to unitPrice when cached HTML mounts after expiry', async () => {
 		const expiresIso = '2026-12-21T08:00:00.000Z'
-		// Cached HTML from before expiry, loaded 60s AFTER expiry; live fetch fails
 		vi.setSystemTime(new Date('2026-12-21T08:01:00.000Z'))
 		mocks.fetch.mockRejectedValue(new Error('offline'))
 
@@ -176,7 +227,7 @@ describe('static cohort client time-boundary transitions', () => {
 		})
 
 		await act(async () => {
-			root.render(
+			root!.render(
 				<div>
 					<CohortStaticHasDiscount hasDiscount expiresIso={expiresIso}>
 						<span>Ended sale text</span>
@@ -201,34 +252,15 @@ describe('static cohort client time-boundary transitions', () => {
 		)
 	})
 
-	it('flips mobile CTA, inline Enroll, CanEnroll, WaitlistOnly, and JSON-LD Offer across enrollment open and close instants', async () => {
+	it('flips mobile CTA, inline Enroll, CanEnroll, and WaitlistOnly across enrollment open and close instants', async () => {
 		const openEnrollment = '2026-12-10T10:00:00.000Z'
 		const closeEnrollment = '2026-12-10T10:01:00.000Z'
 
-		// Start 5 seconds before doors open (cached in `before-open`)
 		vi.setSystemTime(new Date('2026-12-10T09:59:55.000Z'))
 
 		await act(async () => {
-			root.render(
+			root!.render(
 				<div>
-					<CohortStaticMetadataSwitch
-						productState="published"
-						hasActiveProduct
-						openEnrollment={openEnrollment}
-						closeEnrollment={closeEnrollment}
-						initialPhase="before-open"
-						withOffer={<script id="server-with-offer" />}
-						withoutOffer={<script id="without-offer" />}
-						publicOfferSeed={{
-							title: 'Software Factories for Real Engineers',
-							description: 'Cohort description',
-							url: 'https://www.aihero.dev/cohorts/software-factories-for-real-engineers-xdy1m',
-							unitAmount: 299,
-							quantityAvailable: -1,
-							openEnrollment,
-							closeEnrollment,
-						}}
-					/>
 					<CohortStaticSidebar
 						cohort={cohortStub}
 						productName="Software Factories"
@@ -251,7 +283,8 @@ describe('static cohort client time-boundary transitions', () => {
 						initialOpenDateString="in 1 hour"
 						enrollButton={<button data-buy-btn="">Enroll Now</button>}
 					/>
-					<CohortStaticCanEnroll
+					<CohortStaticEnrollmentGate
+						showWhen="enroll"
 						productState="published"
 						hasActiveProduct
 						openEnrollment={openEnrollment}
@@ -259,8 +292,9 @@ describe('static cohort client time-boundary transitions', () => {
 						initialPhase="before-open"
 					>
 						<span data-can-enroll="">Doors are open</span>
-					</CohortStaticCanEnroll>
-					<CohortStaticWaitlistOnly
+					</CohortStaticEnrollmentGate>
+					<CohortStaticEnrollmentGate
+						showWhen="waitlist"
 						productState="published"
 						hasActiveProduct
 						openEnrollment={openEnrollment}
@@ -268,12 +302,12 @@ describe('static cohort client time-boundary transitions', () => {
 						initialPhase="before-open"
 					>
 						<span data-waitlist-only="">Drop your email below</span>
-					</CohortStaticWaitlistOnly>
+					</CohortStaticEnrollmentGate>
 				</div>,
 			)
 		})
 
-		// 1. Before open: waitlist everywhere, no JSON-LD offer
+		// 1. Before open: waitlist everywhere
 		expect(
 			container.querySelector('[data-mobile-cta]')?.getAttribute('data-mobile-cta'),
 		).toBe('waitlist')
@@ -281,10 +315,8 @@ describe('static cohort client time-boundary transitions', () => {
 		expect(container.querySelector('[data-buy-btn]')).toBeNull()
 		expect(container.querySelector('[data-can-enroll]')).toBeNull()
 		expect(container.querySelector('[data-waitlist-only]')).not.toBeNull()
-		expect(container.querySelector('#without-offer')).not.toBeNull()
-		expect(container.innerHTML).not.toContain('https://schema.org/InStock')
 
-		// 2. Cross openEnrollment (+5.1s -> 10:00:00.100Z): enroll everywhere + live Offer JSON-LD
+		// 2. Cross openEnrollment (+5.1s -> 10:00:00.100Z): enroll everywhere
 		await act(async () => {
 			vi.advanceTimersByTime(5_100)
 		})
@@ -296,10 +328,8 @@ describe('static cohort client time-boundary transitions', () => {
 		expect(container.querySelector('[data-waitlist-form]')).toBeNull()
 		expect(container.querySelector('[data-can-enroll]')).not.toBeNull()
 		expect(container.querySelector('[data-waitlist-only]')).toBeNull()
-		expect(container.innerHTML).toContain('https://schema.org/InStock')
-		expect(container.innerHTML).toContain('"price":299')
 
-		// 3. Cross closeEnrollment (+60s -> 10:01:00.100Z): back to waitlist, JSON-LD offer dropped
+		// 3. Cross closeEnrollment (+60s -> 10:01:00.100Z): back to waitlist
 		await act(async () => {
 			vi.advanceTimersByTime(60_000)
 		})
@@ -311,7 +341,161 @@ describe('static cohort client time-boundary transitions', () => {
 		expect(container.querySelector('[data-waitlist-form]')).not.toBeNull()
 		expect(container.querySelector('[data-can-enroll]')).toBeNull()
 		expect(container.querySelector('[data-waitlist-only]')).not.toBeNull()
-		expect(container.querySelector('#without-offer')).not.toBeNull()
-		expect(container.innerHTML).not.toContain('https://schema.org/InStock')
+	})
+
+	it('re-arms timers beyond the 24.8-day setTimeout cap for long-lived tabs', async () => {
+		const DAY_MS = 24 * 60 * 60 * 1000
+		const startMs = Date.parse('2026-12-01T00:00:00.000Z')
+		// 35 days until coupon expiry, 40 days until open, 70 days until close (all > 24.8 days)
+		const couponExpiresIso = new Date(startMs + 35 * DAY_MS).toISOString()
+		const openEnrollment = new Date(startMs + 40 * DAY_MS).toISOString()
+		const closeEnrollment = new Date(startMs + 70 * DAY_MS).toISOString()
+
+		vi.setSystemTime(startMs)
+
+		await act(async () => {
+			root!.render(
+				<div>
+					<CohortStaticHasDiscount hasDiscount expiresIso={couponExpiresIso}>
+						<span data-long-sale="">Early bird active</span>
+					</CohortStaticHasDiscount>
+					<CohortStaticSidebar
+						cohort={cohortStub}
+						productName="Long Tab Cohort"
+						productState="published"
+						hasActiveProduct
+						openEnrollment={openEnrollment}
+						closeEnrollment={closeEnrollment}
+						initialPhase="before-open"
+					>
+						<div />
+					</CohortStaticSidebar>
+				</div>,
+			)
+		})
+
+		expect(container.querySelector('[data-long-sale]')).not.toBeNull()
+		expect(
+			container.querySelector('[data-mobile-cta]')?.getAttribute('data-mobile-cta'),
+		).toBe('waitlist')
+
+		// Advance 30 days (past the 24.8-day setTimeout cap, before 35-day expiry)
+		await act(async () => {
+			vi.advanceTimersByTime(30 * DAY_MS)
+		})
+		expect(container.querySelector('[data-long-sale]')).not.toBeNull()
+		expect(
+			container.querySelector('[data-mobile-cta]')?.getAttribute('data-mobile-cta'),
+		).toBe('waitlist')
+
+		// Advance 5 days + 1s (day 35): coupon expires
+		await act(async () => {
+			vi.advanceTimersByTime(5 * DAY_MS + 1_000)
+		})
+		expect(container.querySelector('[data-long-sale]')).toBeNull()
+		expect(
+			container.querySelector('[data-mobile-cta]')?.getAttribute('data-mobile-cta'),
+		).toBe('waitlist')
+
+		// Advance 5 days (day 40): enrollment opens
+		await act(async () => {
+			vi.advanceTimersByTime(5 * DAY_MS)
+		})
+		expect(
+			container.querySelector('[data-mobile-cta]')?.getAttribute('data-mobile-cta'),
+		).toBe('enroll')
+
+		// Advance 30 days (day 70, another > 24.8-day span): enrollment closes
+		await act(async () => {
+			vi.advanceTimersByTime(30 * DAY_MS)
+		})
+		expect(
+			container.querySelector('[data-mobile-cta]')?.getAttribute('data-mobile-cta'),
+		).toBe('waitlist')
+	})
+
+	it('hydrates CohortStaticPricingRail and CohortStaticEnroll without hydration warnings when the clock crosses a formatting boundary', async () => {
+		// Unmount the default createRoot before using hydrateRoot on a fresh container
+		await act(async () => {
+			root!.unmount()
+		})
+		root = null
+
+		const openEnrollment = '2026-12-12T10:00:00.000Z'
+		const timezone = 'America/Los_Angeles'
+
+		// Server rendered 48h 1m before open -> "in 3 days (...)"
+		const serverNow = new Date('2026-12-10T09:59:00.000Z')
+		const serverOpenDateString = formatOpensIn(
+			new Date(openEnrollment),
+			timezone,
+			serverNow,
+		)
+		expect(serverOpenDateString).toContain('in 3 days')
+
+		const buildTree = () => (
+			<div>
+				<CohortStaticPricingRail
+					cohort={cohortStub}
+					product={{ id: 'prod-1', name: 'Cohort' } as any}
+					products={[{ id: 'prod-1', name: 'Cohort' } as any]}
+					pricingDataLoader={Promise.resolve({} as any)}
+					enrollmentOpenDateString={serverOpenDateString}
+					openEnrollment={openEnrollment}
+					closeEnrollment={undefined}
+					initialPhase="before-open"
+					timezone={timezone}
+				/>
+				<CohortStaticEnroll
+					productName="Cohort"
+					productState="published"
+					hasActiveProduct
+					openEnrollment={openEnrollment}
+					closeEnrollment={undefined}
+					timezone={timezone}
+					initialPhase="before-open"
+					initialOpenDateString={serverOpenDateString}
+					enrollButton={<button>Enroll Now</button>}
+				/>
+			</div>
+		)
+
+		vi.setSystemTime(serverNow)
+		const serverHtml = renderToString(buildTree())
+
+		// Client hydrates 2 minutes later (47h 59m before open -> "in 2 days (...)")
+		const clientNow = new Date('2026-12-10T10:01:00.000Z')
+		const expectedClientString = formatOpensIn(
+			new Date(openEnrollment),
+			timezone,
+			clientNow,
+		)
+		expect(expectedClientString).toContain('in 2 days')
+		vi.setSystemTime(clientNow)
+
+		container.innerHTML = serverHtml
+		const onRecoverableError = vi.fn()
+		const consoleErrorSpy = vi
+			.spyOn(console, 'error')
+			.mockImplementation(() => {})
+
+		try {
+			await act(async () => {
+				root = hydrateRoot(container, buildTree(), { onRecoverableError })
+			})
+
+			expect(onRecoverableError).not.toHaveBeenCalled()
+			expect(consoleErrorSpy).not.toHaveBeenCalled()
+
+			// After mount effect flushes, both surfaces show the updated live string.
+			expect(
+				container.querySelector('[data-rail-open-string]')?.textContent,
+			).toBe(expectedClientString)
+			expect(container.textContent).toContain(
+				`Enrollment opens ${expectedClientString}`,
+			)
+		} finally {
+			consoleErrorSpy.mockRestore()
+		}
 	})
 })

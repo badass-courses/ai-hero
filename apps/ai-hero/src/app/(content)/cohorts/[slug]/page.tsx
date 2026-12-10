@@ -41,19 +41,15 @@ import { CohortEnrollPrice } from './_components/cohort-enroll-price'
 import { CohortFactStrip } from './_components/cohort-fact-strip'
 import { CohortIncludes } from './_components/cohort-includes'
 import {
-	CohortStaticBottomContents,
-	CohortStaticCanEnroll,
 	CohortStaticComingSoonWaitlist,
 	CohortStaticDiscountCountdown,
 	CohortStaticDiscountDeadline,
 	CohortStaticEnroll,
+	CohortStaticEnrollmentGate,
 	CohortStaticHasDiscount,
-	CohortStaticInlineContentList,
-	CohortStaticMetadataSwitch,
 	CohortStaticPricingInline,
 	CohortStaticPricingRail,
 	CohortStaticSidebar,
-	CohortStaticWaitlistOnly,
 } from './_components/cohort-static-client'
 import { CohortTeamLink } from './_components/cohort-team-link'
 import { metaDescription } from '@/lib/meta-description'
@@ -64,10 +60,11 @@ type Props = {
 
 // Revalidate every 5 minutes as a backstop; content, product, price, coupon,
 // and C5 switch writes invalidate immediately via tags ('cohort', 'products',
-// 'pricing', 'default-coupon'). All time-sensitive surfaces (pricing widget,
-// inline prices, discount guards/deadlines, mobile CTA, enrollment CTAs, and
-// JSON-LD offers) also evaluate live client time / live pricing so an ISR
-// entry never advertises an expired sale or a closed window.
+// 'pricing', 'default-coupon'). Time-sensitive visible surfaces (pricing
+// widget, inline prices, discount guards/deadlines, mobile CTA, and enrollment
+// CTAs) also evaluate live client time / live pricing so an ISR entry never
+// advertises an expired sale or a closed window. Structured data JSON-LD is
+// rendered on the server and refreshes with ISR / tag revalidation.
 export const revalidate = 300
 export const dynamicParams = true
 export const dynamic = 'force-static'
@@ -185,7 +182,7 @@ export default async function CohortPage(props: Props) {
 		openEnrollment,
 		closeEnrollment,
 	})
-	const { isComingSoon } = cohortCallsToAction({
+	const { isComingSoon, offerInJsonLd } = cohortCallsToAction({
 		phase: enrollmentPhase,
 		productState,
 		allowPurchase: undefined,
@@ -315,7 +312,8 @@ export default async function CohortPage(props: Props) {
 				)
 			},
 			CanEnroll: ({ children }: { children: React.ReactNode }) => (
-				<CohortStaticCanEnroll
+				<CohortStaticEnrollmentGate
+					showWhen="enroll"
 					productState={productState}
 					hasActiveProduct={hasActiveProduct}
 					openEnrollment={openEnrollment}
@@ -323,10 +321,11 @@ export default async function CohortPage(props: Props) {
 					initialPhase={enrollmentPhase}
 				>
 					{children}
-				</CohortStaticCanEnroll>
+				</CohortStaticEnrollmentGate>
 			),
 			WaitlistOnly: ({ children }: { children: React.ReactNode }) => (
-				<CohortStaticWaitlistOnly
+				<CohortStaticEnrollmentGate
+					showWhen="waitlist"
 					productState={productState}
 					hasActiveProduct={hasActiveProduct}
 					openEnrollment={openEnrollment}
@@ -334,10 +333,11 @@ export default async function CohortPage(props: Props) {
 					initialPhase={enrollmentPhase}
 				>
 					{children}
-				</CohortStaticWaitlistOnly>
+				</CohortStaticEnrollmentGate>
 			),
 			CohortContentList: () => (
-				<CohortStaticInlineContentList
+				<CohortStaticEnrollmentGate
+					showWhen="enroll"
 					productState={productState}
 					hasActiveProduct={hasActiveProduct}
 					openEnrollment={openEnrollment}
@@ -351,7 +351,7 @@ export default async function CohortPage(props: Props) {
 						workshopProgressMap={workshopProgressMap}
 						timezone={PT}
 					/>
-				</CohortStaticInlineContentList>
+				</CohortStaticEnrollmentGate>
 			),
 			HasDiscount: ({
 				children,
@@ -424,44 +424,21 @@ export default async function CohortPage(props: Props) {
 		},
 	)
 
-	const publicOfferSeed = clientCohortProps.product
-		? {
-				title: fields.title,
-				description: fields.description,
-				url: `${env.NEXT_PUBLIC_URL}/cohorts/${fields.slug}`,
-				startsAt: fields.startsAt,
-				endsAt: fields.endsAt,
-				unitAmount: clientCohortProps.product.price?.unitAmount ?? null,
-				quantityAvailable,
-				openEnrollment,
-				closeEnrollment,
-			}
-		: null
-
 	return (
 		<LayoutClient withContainer>
 			<main className="relative">
 				<C5PastCohortCallout slug={fields.slug ?? cohort.id} />
-				<CohortStaticMetadataSwitch
-					productState={productState}
-					hasActiveProduct={hasActiveProduct}
-					openEnrollment={openEnrollment}
-					closeEnrollment={closeEnrollment}
-					initialPhase={enrollmentPhase}
-					publicOfferSeed={publicOfferSeed}
-					withOffer={
-						<React.Suspense fallback={null}>
-							<ResolvedCohortMetadata
-								cohort={displayCohort}
-								product={clientCohortProps.product}
-								pricingDataLoader={clientCohortProps.pricingDataLoader}
-							/>
-						</React.Suspense>
-					}
-					withoutOffer={
-						<CohortMetadata cohort={displayCohort} product={undefined} />
-					}
-				/>
+				{offerInJsonLd ? (
+					<React.Suspense fallback={null}>
+						<ResolvedCohortMetadata
+							cohort={displayCohort}
+							product={clientCohortProps.product}
+							pricingDataLoader={clientCohortProps.pricingDataLoader}
+						/>
+					</React.Suspense>
+				) : (
+					<CohortMetadata cohort={displayCohort} product={undefined} />
+				)}
 				<React.Suspense fallback={null}>
 					<EditWorkshopButton
 						className=""
@@ -525,7 +502,8 @@ export default async function CohortPage(props: Props) {
 							</article>
 						</div>
 
-						<CohortStaticBottomContents
+						<CohortStaticEnrollmentGate
+							showWhen="bottom-contents"
 							hasInlineContentListTag={hasInlineContentListTag}
 							productState={productState}
 							hasActiveProduct={hasActiveProduct}
@@ -540,7 +518,7 @@ export default async function CohortPage(props: Props) {
 								workshopProgressMap={workshopProgressMap}
 								timezone={PT}
 							/>
-						</CohortStaticBottomContents>
+						</CohortStaticEnrollmentGate>
 					</div>
 					<CohortStaticSidebar
 						cohort={clientCohort}

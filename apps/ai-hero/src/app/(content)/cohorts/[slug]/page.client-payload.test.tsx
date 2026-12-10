@@ -83,15 +83,11 @@ vi.mock('./_components/cohort-static-client', () => ({
 		'CohortStaticComingSoonWaitlist',
 	),
 	CohortStaticEnroll: captureClient('CohortStaticEnroll'),
-	CohortStaticCanEnroll: captureClient('CohortStaticCanEnroll'),
-	CohortStaticWaitlistOnly: captureClient('CohortStaticWaitlistOnly'),
-	CohortStaticInlineContentList: captureClient('CohortStaticInlineContentList'),
-	CohortStaticBottomContents: captureClient('CohortStaticBottomContents'),
+	CohortStaticEnrollmentGate: captureClient('CohortStaticEnrollmentGate'),
 	CohortStaticHasDiscount: captureClient('CohortStaticHasDiscount'),
 	CohortStaticDiscountDeadline: captureClient('CohortStaticDiscountDeadline'),
 	CohortStaticDiscountCountdown: captureClient('CohortStaticDiscountCountdown'),
 	CohortStaticPricingInline: captureClient('CohortStaticPricingInline'),
-	CohortStaticMetadataSwitch: captureClient('CohortStaticMetadataSwitch'),
 }))
 vi.mock('@/lib/structured-data', () => ({
 	CourseStructuredData: () => null,
@@ -350,12 +346,11 @@ describe('static cohort client payload privacy', () => {
 		const names = new Set(captured.clientProps.map((entry) => entry.component))
 		expect(names).toContain('CohortStaticSidebar')
 		expect(names).toContain('CohortStaticPricingRail')
-		expect(names).toContain('CohortStaticMetadataSwitch')
+		expect(names).toContain('CohortStaticEnrollmentGate')
 		expect(names).toContain('CohortStaticEnroll')
 		expect(names).toContain('CohortStaticPricingInline')
 		expect(names).toContain('CohortStaticHasDiscount')
 		expect(names).toContain('CohortStaticDiscountDeadline')
-		expect(names).toContain('CohortStaticBottomContents')
 
 		const allClientPropsSerialized = JSON.stringify(
 			await serializeDeep(captured.clientProps),

@@ -9,7 +9,6 @@ import type { PricingData } from '@/components/pricing/pricing-inline'
 import { useCtaGate } from '@/hooks/use-cta-gate'
 import type { Cohort } from '@/lib/cohort'
 import { formatOpensIn } from '@/lib/cohort-opening'
-import { buildCourseSchema } from '@/lib/course-schema'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
 import { CheckCircle } from 'lucide-react'
 
@@ -19,15 +18,41 @@ import {
 	cohortCallsToAction,
 	cohortEnrollmentPhase,
 	type CohortEnrollmentPhase,
-	type CohortMobileCta,
 } from './cohort-coming-soon'
 import { CohortPricingWidgetContainer } from './cohort-pricing-widget-container'
 import { CohortSidebar } from './cohort-sidebar'
 
+// setTimeout clamps delays above 2^31 - 1 ms (~24.8 days); chunk and re-arm.
 const MAX_TIMEOUT_MS = 2_147_483_647
 const LIVE_PRICE_CACHE_TTL_MS = 15_000
 
-function nextEnrollmentBoundaryMs(
+/**
+ * Schedules `onReach` once `Date.now() >= targetMs`, chunking through
+ * `MAX_TIMEOUT_MS` so long-lived tabs opened more than 24.8 days before a
+ * boundary still fire on time.
+ */
+function scheduleAtOrAfter(targetMs: number, onReach: () => void): () => void {
+	let timer: ReturnType<typeof setTimeout> | undefined
+	let cancelled = false
+
+	const arm = () => {
+		if (cancelled) return
+		const remaining = targetMs - Date.now()
+		if (remaining <= 0) {
+			onReach()
+			return
+		}
+		timer = setTimeout(arm, Math.max(1, Math.min(remaining, MAX_TIMEOUT_MS)))
+	}
+
+	arm()
+	return () => {
+		cancelled = true
+		if (timer !== undefined) clearTimeout(timer)
+	}
+}
+
+function nextEnrollmentTargetMs(
 	phase: CohortEnrollmentPhase,
 	openEnrollment: string | null | undefined,
 	closeEnrollment: string | null | undefined,
@@ -35,17 +60,13 @@ function nextEnrollmentBoundaryMs(
 ): number | null {
 	if (phase === 'before-open' && openEnrollment) {
 		const openMs = Date.parse(openEnrollment)
-		if (Number.isFinite(openMs) && openMs > nowMs) {
-			// Bounds in cohortEnrollmentPhase are exclusive (`<= openEnrollment` is
-			// before-open), so schedule +1ms after the exact boundary instant.
-			return openMs - nowMs + 1
-		}
+		// `now <= openMs` is still before-open, so transition at `openMs + 1`.
+		if (Number.isFinite(openMs) && openMs >= nowMs) return openMs + 1
 	}
 	if (phase === 'open' && closeEnrollment) {
 		const closeMs = Date.parse(closeEnrollment)
-		if (Number.isFinite(closeMs) && closeMs > nowMs) {
-			return closeMs - nowMs + 1
-		}
+		// `now >= closeMs` is closed, so transition at `closeMs`.
+		if (Number.isFinite(closeMs) && closeMs > nowMs) return closeMs
 	}
 	return null
 }
@@ -54,8 +75,7 @@ function nextEnrollmentBoundaryMs(
  * Keeps a static-shell cohort surface aligned with the live clock across
  * `openEnrollment` and `closeEnrollment`. Starts with the server-rendered
  * `initialPhase` (zero hydration mismatch), immediately corrects on mount if
- * the cached HTML crossed a boundary, and schedules a timer for the next
- * boundary so open tabs flip live.
+ * cached HTML crossed a boundary, and re-arms across long delays.
  */
 export function useLiveEnrollmentPhase({
 	openEnrollment,
@@ -69,7 +89,7 @@ export function useLiveEnrollmentPhase({
 	const [phase, setPhase] = React.useState<CohortEnrollmentPhase>(initialPhase)
 
 	React.useEffect(() => {
-		let timer: ReturnType<typeof setTimeout> | undefined
+		let cancelTimer: (() => void) | undefined
 
 		const sync = () => {
 			const now = new Date()
@@ -80,20 +100,20 @@ export function useLiveEnrollmentPhase({
 			})
 			setPhase(nextPhase)
 
-			const delay = nextEnrollmentBoundaryMs(
+			const targetMs = nextEnrollmentTargetMs(
 				nextPhase,
 				openEnrollment,
 				closeEnrollment,
 				now.getTime(),
 			)
-			if (delay !== null && delay <= MAX_TIMEOUT_MS) {
-				timer = setTimeout(sync, Math.max(1, delay))
+			if (targetMs !== null) {
+				cancelTimer = scheduleAtOrAfter(targetMs, sync)
 			}
 		}
 
 		sync()
 		return () => {
-			if (timer !== undefined) clearTimeout(timer)
+			cancelTimer?.()
 		}
 	}, [openEnrollment, closeEnrollment])
 
@@ -104,7 +124,7 @@ export function useLiveEnrollmentPhase({
  * Tracks whether a coupon deadline has passed against the live client clock.
  * Starts `false` on SSR/initial hydration (SSR already drops expired coupons
  * at render time), corrects immediately on mount if cached HTML outlived the
- * deadline, and flips at the exact expiry instant while the tab is open.
+ * deadline, and flips at the exact expiry instant even on long-lived tabs.
  */
 export function useCouponExpired(expiresIso: string | null | undefined): boolean {
 	const [expired, setExpired] = React.useState(false)
@@ -119,27 +139,48 @@ export function useCouponExpired(expiresIso: string | null | undefined): boolean
 			setExpired(false)
 			return
 		}
-
-		let timer: ReturnType<typeof setTimeout> | undefined
-		const check = () => {
-			const remaining = expiresMs - Date.now()
-			if (remaining <= 0) {
-				setExpired(true)
-			} else {
-				setExpired(false)
-				if (remaining <= MAX_TIMEOUT_MS) {
-					timer = setTimeout(check, Math.max(1, remaining + 1))
-				}
-			}
+		if (expiresMs <= Date.now()) {
+			setExpired(true)
+			return
 		}
-
-		check()
-		return () => {
-			if (timer !== undefined) clearTimeout(timer)
-		}
+		setExpired(false)
+		return scheduleAtOrAfter(expiresMs, () => setExpired(true))
 	}, [expiresIso])
 
 	return expired
+}
+
+/**
+ * Renders the server-supplied relative "opens in..." string during SSR and
+ * initial hydration, then refreshes against the live client clock after mount
+ * so cached HTML crossing a formatting boundary never causes a hydration error.
+ */
+function useLiveOpenDateString({
+	phase,
+	openEnrollment,
+	timezone,
+	initialOpenDateString,
+}: {
+	phase: CohortEnrollmentPhase
+	openEnrollment?: string | null
+	timezone: string
+	initialOpenDateString: string | null | undefined
+}): string | null | undefined {
+	const [openDateString, setOpenDateString] = React.useState(
+		initialOpenDateString,
+	)
+
+	React.useEffect(() => {
+		if (phase === 'before-open' && openEnrollment) {
+			setOpenDateString(
+				formatOpensIn(new Date(openEnrollment), timezone, new Date()),
+			)
+		} else {
+			setOpenDateString(initialOpenDateString)
+		}
+	}, [phase, openEnrollment, timezone, initialOpenDateString])
+
+	return openDateString
 }
 
 type LivePriceEntry = {
@@ -155,15 +196,12 @@ export function resetLiveCohortPriceCacheForTests() {
 
 function fetchLiveCohortPrice(
 	productId: string,
-	forceRefresh = false,
+	afterExpiry: boolean,
 ): Promise<FormattedPrice | null> {
+	const cacheKey = `${productId}:${afterExpiry ? 'post' : 'pre'}`
 	const now = Date.now()
-	const existing = livePriceCache.get(productId)
-	if (
-		!forceRefresh &&
-		existing &&
-		now - existing.fetchedAt < LIVE_PRICE_CACHE_TTL_MS
-	) {
+	const existing = livePriceCache.get(cacheKey)
+	if (existing && now - existing.fetchedAt < LIVE_PRICE_CACHE_TTL_MS) {
 		return existing.promise
 	}
 	const promise = fetch('/api/coursebuilder/prices-formatted', {
@@ -180,7 +218,13 @@ function fetchLiveCohortPrice(
 			return ((await res.json()) as FormattedPrice | null) ?? null
 		})
 		.catch(() => null)
-	livePriceCache.set(productId, { fetchedAt: now, promise })
+		.then((result) => {
+			if (result === null && livePriceCache.get(cacheKey)?.promise === promise) {
+				livePriceCache.delete(cacheKey)
+			}
+			return result
+		})
+	livePriceCache.set(cacheKey, { fetchedAt: now, promise })
 	return promise
 }
 
@@ -262,7 +306,7 @@ export function CohortStaticSidebar({
 /**
  * Static-shell wrapper around {@link CohortPricingWidgetContainer} that
  * resolves waitlist status and known reader identity on the client and
- * re-renders at enrollment open/close boundaries.
+ * updates relative open text after mount.
  */
 export function CohortStaticPricingRail({
 	openEnrollment,
@@ -289,10 +333,12 @@ export function CohortStaticPricingRail({
 	const productName = props.product?.name ?? props.products?.[0]?.name
 	const isOnWaitlist = isOnCohortWaitlist(subscriber, productName)
 	const knownIdentity = Boolean(subscriber?.hasIdentity)
-	const liveOpenDateString =
-		phase === 'before-open' && openEnrollment
-			? formatOpensIn(new Date(openEnrollment), timezone, new Date())
-			: enrollmentOpenDateString
+	const liveOpenDateString = useLiveOpenDateString({
+		phase,
+		openEnrollment,
+		timezone,
+		initialOpenDateString: enrollmentOpenDateString,
+	})
 
 	return (
 		<CohortPricingWidgetContainer
@@ -369,12 +415,14 @@ export function CohortStaticEnroll({
 		hasActiveProduct,
 		productName,
 	})
+	const openDateString = useLiveOpenDateString({
+		phase,
+		openEnrollment,
+		timezone,
+		initialOpenDateString,
+	})
 
 	if (mobileCta === 'waitlist' || mobileCta === 'on-waitlist') {
-		const openDateString =
-			phase === 'before-open' && openEnrollment
-				? formatOpensIn(new Date(openEnrollment), timezone, new Date())
-				: initialOpenDateString
 		return (
 			<div className="not-prose mx-auto my-8 flex max-w-xl flex-col items-center gap-2.5 text-center">
 				{mobileCta === 'on-waitlist' ? (
@@ -406,7 +454,13 @@ export function CohortStaticEnroll({
 	return <>{enrollButton}</>
 }
 
-export function CohortStaticCanEnroll({
+/**
+ * Single enrollment-window gate for `<CanEnroll>`, `<WaitlistOnly>`, inline
+ * `<CohortContentList>`, and the bottom curriculum list on the static shell.
+ */
+export function CohortStaticEnrollmentGate({
+	showWhen,
+	hasInlineContentListTag = false,
 	productState,
 	hasActiveProduct,
 	openEnrollment,
@@ -414,106 +468,8 @@ export function CohortStaticCanEnroll({
 	initialPhase,
 	children,
 }: {
-	productState: string | undefined
-	hasActiveProduct: boolean
-	openEnrollment?: string | null
-	closeEnrollment?: string | null
-	initialPhase: CohortEnrollmentPhase
-	children: React.ReactNode
-}) {
-	const phase = useLiveEnrollmentPhase({
-		openEnrollment,
-		closeEnrollment,
-		initialPhase,
-	})
-	const { mobileCta } = cohortCallsToAction({
-		phase,
-		productState,
-		allowPurchase: undefined,
-		hasCohortAccess: false,
-		isOnWaitlist: false,
-		hasActiveProduct,
-		bypassSoldOut: false,
-	})
-	return mobileCta === 'enroll' ? <>{children}</> : null
-}
-
-export function CohortStaticWaitlistOnly({
-	productState,
-	hasActiveProduct,
-	openEnrollment,
-	closeEnrollment,
-	initialPhase,
-	children,
-}: {
-	productState: string | undefined
-	hasActiveProduct: boolean
-	openEnrollment?: string | null
-	closeEnrollment?: string | null
-	initialPhase: CohortEnrollmentPhase
-	children: React.ReactNode
-}) {
-	const phase = useLiveEnrollmentPhase({
-		openEnrollment,
-		closeEnrollment,
-		initialPhase,
-	})
-	const { mobileCta } = cohortCallsToAction({
-		phase,
-		productState,
-		allowPurchase: undefined,
-		hasCohortAccess: false,
-		isOnWaitlist: false,
-		hasActiveProduct,
-		bypassSoldOut: false,
-	})
-	return mobileCta === 'waitlist' || mobileCta === 'on-waitlist' ? (
-		<>{children}</>
-	) : null
-}
-
-export function CohortStaticInlineContentList({
-	productState,
-	hasActiveProduct,
-	openEnrollment,
-	closeEnrollment,
-	initialPhase,
-	children,
-}: {
-	productState: string | undefined
-	hasActiveProduct: boolean
-	openEnrollment?: string | null
-	closeEnrollment?: string | null
-	initialPhase: CohortEnrollmentPhase
-	children: React.ReactNode
-}) {
-	const phase = useLiveEnrollmentPhase({
-		openEnrollment,
-		closeEnrollment,
-		initialPhase,
-	})
-	const { mobileCta } = cohortCallsToAction({
-		phase,
-		productState,
-		allowPurchase: undefined,
-		hasCohortAccess: false,
-		isOnWaitlist: false,
-		hasActiveProduct,
-		bypassSoldOut: false,
-	})
-	return mobileCta === 'enroll' ? <>{children}</> : null
-}
-
-export function CohortStaticBottomContents({
-	hasInlineContentListTag,
-	productState,
-	hasActiveProduct,
-	openEnrollment,
-	closeEnrollment,
-	initialPhase,
-	children,
-}: {
-	hasInlineContentListTag: boolean
+	showWhen: 'enroll' | 'waitlist' | 'bottom-contents'
+	hasInlineContentListTag?: boolean
 	productState: string | undefined
 	hasActiveProduct: boolean
 	openEnrollment?: string | null
@@ -535,6 +491,15 @@ export function CohortStaticBottomContents({
 		hasActiveProduct,
 		bypassSoldOut: false,
 	})
+
+	if (showWhen === 'enroll') {
+		return mobileCta === 'enroll' ? <>{children}</> : null
+	}
+	if (showWhen === 'waitlist') {
+		return mobileCta === 'waitlist' || mobileCta === 'on-waitlist' ? (
+			<>{children}</>
+		) : null
+	}
 	const showsInline = mobileCta === 'enroll' && hasInlineContentListTag
 	return !curriculumAnnounced || showsInline ? null : <>{children}</>
 }
@@ -585,9 +550,10 @@ export function CohortStaticDiscountCountdown({
 
 /**
  * Static-shell inline MDX price display (`<PricingInline>`): renders the
- * cached public price initially, refetches the live price from
- * `/api/coursebuilder/prices-formatted` on mount and across coupon expiry,
- * and never shows an expired discounted price after `defaultCouponExpiresIso`.
+ * cached public price initially, refetches live pricing from
+ * `/api/coursebuilder/prices-formatted`, and immediately discards any
+ * pre-expiry price at `defaultCouponExpiresIso` so a failed refresh can never
+ * leave an ended discount on screen.
  */
 export function CohortStaticPricingInline({
 	type,
@@ -629,14 +595,20 @@ function CohortStaticPricingInlineContent({
 }) {
 	const initialData = React.use(pricingDataLoader)
 	const couponExpired = useCouponExpired(defaultCouponExpiresIso)
-	const [livePrice, setLivePrice] = React.useState<FormattedPrice | null>(null)
+	const [liveState, setLiveState] = React.useState<{
+		price: FormattedPrice
+		afterExpiry: boolean
+	} | null>(null)
 
 	React.useEffect(() => {
 		if (!productId) return
 		let cancelled = false
+		if (couponExpired) {
+			setLiveState((prev) => (prev?.afterExpiry ? prev : null))
+		}
 		void fetchLiveCohortPrice(productId, couponExpired).then((price) => {
 			if (!cancelled && price) {
-				setLivePrice(price)
+				setLiveState({ price, afterExpiry: couponExpired })
 			}
 		})
 		return () => {
@@ -644,124 +616,17 @@ function CohortStaticPricingInlineContent({
 		}
 	}, [productId, couponExpired])
 
-	const formattedPrice = livePrice ?? initialData?.formattedPrice
-	let price: number | undefined
-	if (type === 'original') {
-		price = formattedPrice?.unitPrice
-	} else if (!livePrice && couponExpired) {
-		// Coupon already expired before live refetch returned: show full unit price,
-		// never the expired sale price.
-		price = formattedPrice?.unitPrice
-	} else {
-		price = formattedPrice?.calculatedPrice
-	}
+	// Never display a pre-expiry live price once the coupon has expired.
+	const usableLivePrice =
+		liveState && (!couponExpired || liveState.afterExpiry)
+			? liveState.price
+			: null
+	const formattedPrice = usableLivePrice ?? initialData?.formattedPrice
+	const price =
+		type === 'original' || (couponExpired && !usableLivePrice)
+			? formattedPrice?.unitPrice
+			: formattedPrice?.calculatedPrice
 
 	if (!price) return null
 	return <>${Math.floor(price)}</>
-}
-
-export type PublicOfferMetadataSeed = {
-	title: string
-	description?: string
-	url: string
-	startsAt?: string
-	endsAt?: string
-	unitAmount?: number | null
-	quantityAvailable?: number
-	openEnrollment?: string | null
-	closeEnrollment?: string | null
-}
-
-/**
- * Keeps JSON-LD structured data honest across enrollment open/close boundaries
- * even when served from a cached ISR response: drops the `Offer` immediately
- * once `closeEnrollment` passes and exposes the public `Course` offer once
- * `openEnrollment` arrives.
- */
-export function CohortStaticMetadataSwitch({
-	productState,
-	hasActiveProduct,
-	openEnrollment,
-	closeEnrollment,
-	initialPhase,
-	withOffer,
-	withoutOffer,
-	publicOfferSeed,
-}: {
-	productState: string | undefined
-	hasActiveProduct: boolean
-	openEnrollment?: string | null
-	closeEnrollment?: string | null
-	initialPhase: CohortEnrollmentPhase
-	withOffer: React.ReactNode
-	withoutOffer: React.ReactNode
-	publicOfferSeed?: PublicOfferMetadataSeed | null
-}) {
-	const phase = useLiveEnrollmentPhase({
-		openEnrollment,
-		closeEnrollment,
-		initialPhase,
-	})
-	const initialOfferInJsonLd = cohortCallsToAction({
-		phase: initialPhase,
-		productState,
-		allowPurchase: undefined,
-		hasCohortAccess: false,
-		isOnWaitlist: false,
-		hasActiveProduct,
-		bypassSoldOut: false,
-	}).offerInJsonLd
-	const liveOfferInJsonLd = cohortCallsToAction({
-		phase,
-		productState,
-		allowPurchase: undefined,
-		hasCohortAccess: false,
-		isOnWaitlist: false,
-		hasActiveProduct,
-		bypassSoldOut: false,
-	}).offerInJsonLd
-
-	if (!liveOfferInJsonLd) {
-		return <>{withoutOffer}</>
-	}
-
-	if (initialOfferInJsonLd) {
-		return <>{withOffer}</>
-	}
-
-	// Transitioned from before-open -> open after ISR render: build the live
-	// public Course Offer JSON-LD with current time so Googlebot sees InStock.
-	if (!publicOfferSeed) {
-		return <>{withoutOffer}</>
-	}
-
-	const liveCourseJsonLd = buildCourseSchema({
-		title: publicOfferSeed.title,
-		description: publicOfferSeed.description,
-		url: publicOfferSeed.url,
-		startsAt: publicOfferSeed.startsAt,
-		endsAt: publicOfferSeed.endsAt,
-		quantityAvailable: publicOfferSeed.quantityAvailable ?? -1,
-		product: {
-			price:
-				publicOfferSeed.unitAmount != null
-					? { unitAmount: publicOfferSeed.unitAmount }
-					: null,
-			fields: {
-				openEnrollment: publicOfferSeed.openEnrollment ?? undefined,
-				closeEnrollment: publicOfferSeed.closeEnrollment ?? undefined,
-			},
-		},
-		now: new Date(),
-	})
-
-	return (
-		<script
-			id="course-jsonld"
-			type="application/ld+json"
-			dangerouslySetInnerHTML={{
-				__html: JSON.stringify(liveCourseJsonLd).replace(/</g, '\\u003c'),
-			}}
-		/>
-	)
 }
