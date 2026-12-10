@@ -136,6 +136,73 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		expect(new Set(found)).toEqual(new Set([missByUser, missByEmail, noEvent]))
 	})
 
+	/** Owner with an email-only contact (and optionally a userId contact) holding the checkout fact. */
+	async function seedEmailOnly(
+		suffix: string,
+		opts: { factEmail?: string; withUserIdContact?: boolean },
+	) {
+		const userId = `user-${suffix}`
+		const email = `${suffix}@example.test`
+		const purchaseId = `purchase-${suffix}`
+		const createdAt = daysAgo(2)
+		await db.insert(schema.users).values({ id: userId, email })
+		await db.insert(schema.contact).values({
+			id: `emailonly-${suffix}`,
+			userId: null,
+			email: opts.factEmail ?? email,
+		})
+		if (opts.withUserIdContact) {
+			await db.insert(schema.contact).values({ id: `uid-${suffix}`, userId, email: `uid-${email}` })
+		}
+		await db.insert(schema.purchases).values({
+			id: purchaseId,
+			productId: 'fixture-product',
+			userId,
+			status: 'Valid' as 'Valid',
+			totalAmount: '10',
+			createdAt,
+		})
+		await db.insert(schema.providerIdentity).values({
+			id: `identity-${suffix}`,
+			contactId: `emailonly-${suffix}`,
+			provider: 'ai-hero',
+			externalId: `ext-${suffix}`,
+			evidence: {},
+		})
+		const fact = buildPurchaseRecordedEvent(
+			{
+				purchaseId,
+				status: 'Valid',
+				productId: 'fixture-product',
+				totalAmount: '10',
+				purchasedAt: createdAt.toISOString(),
+			},
+			{ source: 'ai-hero', strength: 'strong' },
+			{},
+		)
+		await db.insert(schema.contactEvent).values({
+			...fact,
+			id: `event-${suffix}`,
+			contactId: `emailonly-${suffix}`,
+			providerIdentityId: `identity-${suffix}`,
+			occurredAt: createdAt,
+			createdAt,
+		} as never)
+		return purchaseId
+	}
+
+	it('counts a checkout fact on the owner email-only contact only when there is no userId contact', async () => {
+		const covered = await seedEmailOnly('eo-covered', {})
+		const withUserId = await seedEmailOnly('eo-userid', { withUserIdContact: true })
+		const otherEmail = await seedEmailOnly('eo-other', { factEmail: 'someone-else@example.test' })
+
+		const found = await missing()
+
+		expect(found).not.toContain(covered)
+		expect(found).toContain(withUserId)
+		expect(found).toContain(otherEmail)
+	})
+
 	it('does not treat a longer purchase id as a record of a shorter one', async () => {
 		const shortId = await seed('p1', { createdAt: daysAgo(2), match: 'userId' })
 		await seed('p1-longer', { createdAt: daysAgo(2), match: 'userId', recordedOn: 'owner' })

@@ -1,5 +1,5 @@
 import type { DbExecutor } from '@/db/client'
-import { contact, contactEvent, purchases } from '@/db/schema'
+import { contact, contactEvent, purchases, users } from '@/db/schema'
 import { and, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm'
 
 import { REPLAY_PURCHASE_STATUSES } from './contact-ownership-statuses'
@@ -20,6 +20,10 @@ export const REHOME_RECONCILE_LIMIT = 2000
  *     anywhere (unique-index lookup); or
  *   - the checkout record (`…:purchase:<id>` or its `:buyer` copy) sits on any
  *     contact whose userId is the owner.
+ *   - (c) only when the owner has NO contact with their userId: the checkout
+ *     record or `:buyer` copy sits on a contact with userId NULL and the
+ *     owner's normalized email (an ordinary buyer's email-only contact, where
+ *     the writer would write anyway).
  * Nothing else counts. The writer applies the same test before it writes
  * (purchaseOwnerFactCovered), so the two cannot disagree. Exact keys only: no
  * LIKE, so no wildcard escaping.
@@ -55,6 +59,21 @@ export async function findPurchasesMissingOwnerFact(
 						AND ${contactEvent.eventType} = 'purchase.recorded'
 					WHERE ${contact.userId} = ${purchases.userId}
 					AND ${contactEvent.semanticIdempotencyKey} IN (${base}, CONCAT(${base}, ':buyer'))
+				)`,
+				sql`NOT EXISTS (
+					SELECT 1 FROM ${users}
+					JOIN ${contact} AS emailContact
+						ON emailContact.email = LOWER(TRIM(${users.email}))
+						AND emailContact.userId IS NULL
+					JOIN ${contactEvent} AS emailEvent
+						ON emailEvent.contactId = emailContact.id
+						AND emailEvent.eventType = 'purchase.recorded'
+					WHERE ${users.id} = ${purchases.userId}
+					AND emailEvent.semanticIdempotencyKey IN (${base}, CONCAT(${base}, ':buyer'))
+					AND NOT EXISTS (
+						SELECT 1 FROM ${contact} AS ownerContact FORCE INDEX (Contact_userId_idx)
+						WHERE ownerContact.userId = ${purchases.userId}
+					)
 				)`,
 			),
 		)

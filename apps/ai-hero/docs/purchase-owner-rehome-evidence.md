@@ -119,3 +119,13 @@ the unit and MySQL "two concurrent writes ... rejected provider identity" cases.
 
 The reconciler covers purchases under 14 days old (and over 30 minutes). Older
 unannounced moves need the owner-changed event or the replay script. Accepted.
+
+## Block (c): email-only owners (r5)
+
+Whistler's replica run of r4 listed 569 misses, 552 of them ordinary buyers with
+no userId contact whose checkout fact sits on their email-only contact
+(userId NULL, same email). Coverage now also counts the checkout or `:buyer`
+fact on a contact with userId NULL and the owner's normalized email, but only
+when the owner has no contact with their userId (`NOT EXISTS` on
+`Contact_userId_idx`). Same test in the SQL and in `purchaseOwnerFactCovered`.
+Blocks (a) and (b) are unchanged. Replica count to be confirmed by Whistler.

@@ -827,12 +827,14 @@ export async function ensureOwnerContact(args: {
  * "Already recorded" for an owner, the one test the reconciler's SQL also
  * applies (purchase-owner-misses.ts): the owner-keyed event exists on ANY
  * contact, or the checkout record (or its buyer copy) sits on a contact whose
- * userId is the owner. Which contact the writer would pick is not part of it.
+ * userId is the owner, or (no userId contact) sits on the owner's email-only
+ * contact. Which contact the writer would pick is not part of it.
  */
 async function purchaseOwnerFactCovered(
 	repository: ContactEventPreviewRepository,
 	purchaseId: string,
 	ownerUserId: string,
+	ownerEmail?: string | null,
 ): Promise<boolean> {
 	if (
 		await repository.findContactEventBySemanticKey(
@@ -849,6 +851,18 @@ async function purchaseOwnerFactCovered(
 		if (!prior) continue
 		const holder = await repository.findContactById(prior.contactId)
 		if (holder?.userId === ownerUserId) return true
+		// (c) With no userId contact, the owner's email-only contact is where
+		// the writer would write; a checkout fact there counts.
+		const email = normalizeEmail(ownerEmail)
+		if (
+			email &&
+			holder &&
+			!holder.userId &&
+			normalizeEmail(holder.email) === email &&
+			!(await repository.findContactByUserId(ownerUserId))
+		) {
+			return true
+		}
 	}
 	return false
 }
@@ -875,7 +889,7 @@ async function previewPurchaseOwnerRehomeDecisions(
 			},
 		]
 	}
-	if (await purchaseOwnerFactCovered(repository, row.purchaseId, ownerUserId)) {
+	if (await purchaseOwnerFactCovered(repository, row.purchaseId, ownerUserId, row.email)) {
 		return [
 			{
 				status: 'skipped',

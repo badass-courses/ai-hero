@@ -331,6 +331,32 @@ describe('the owner guard: a contact owned by another user is never written', ()
 		expect(outcome).toMatchObject({ status: 'written', contactIds: [free.id] })
 	})
 
+	it('treats a checkout fact on the owner email-only contact as recorded when there is no userId contact', async () => {
+		const repository = new InMemorySubscriberMarketingRepository()
+		const emailOnly = seedContact(repository, { email: 'owner@example.test' })
+		const source = movedTo('user-owner', 'owner@example.test')
+		await writePurchaseRecordedContactEvents({ repository, rows: [source], now: NOW })
+		expect(factsOn(repository, emailOnly.id)).toHaveLength(1)
+
+		const outcome = await rehomePurchaseRecordedToOwner({ repository, source, now: NOW })
+
+		expect(outcome.status).not.toBe('written')
+		expect(factsOn(repository, emailOnly.id)).toHaveLength(1)
+	})
+
+	it('writes the owner fact when a userId contact exists without it, even if the email-only contact holds the checkout fact', async () => {
+		const repository = new InMemorySubscriberMarketingRepository()
+		const emailOnly = seedContact(repository, { email: 'owner@example.test' })
+		const source = movedTo('user-owner', 'owner@example.test')
+		await writePurchaseRecordedContactEvents({ repository, rows: [source], now: NOW })
+		const byUser = seedContact(repository, { email: 'uid@example.test', userId: 'user-owner' })
+
+		const outcome = await rehomePurchaseRecordedToOwner({ repository, source, now: NOW })
+
+		expect(outcome).toMatchObject({ status: 'written', contactIds: [byUser.id] })
+		expect(emailOnly.id).not.toBe(byUser.id)
+	})
+
 	it('prefers the userId contact over an email-only contact (the order the SQL mirrors)', async () => {
 		const { repository } = await checkoutRecorded()
 		const byUser = seedContact(repository, {
