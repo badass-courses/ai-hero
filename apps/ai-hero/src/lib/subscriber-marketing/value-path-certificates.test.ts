@@ -73,6 +73,30 @@ describe('certificate learner name', () => {
 		})
 		if (!userId) expect(mocks.user).not.toHaveBeenCalled()
 	})
+	it('falls back to the email only when no name exists anywhere', async () => {
+		mocks.contact.mockResolvedValue({
+			id: 'test-contact',
+			userId: 'test-user',
+			name: null,
+			email: 'learner@example.test',
+		})
+		mocks.user.mockResolvedValue({ name: null })
+		expect(await check({ contactId: 'test-contact' })).toMatchObject({
+			learnerName: 'learner@example.test',
+		})
+	})
+	it('never puts the email in the name when the account has a name', async () => {
+		mocks.contact.mockResolvedValue({
+			id: 'test-contact',
+			userId: 'test-user',
+			name: null,
+			email: 'learner@example.test',
+		})
+		mocks.user.mockResolvedValue({ name: 'J. Riley Castine' })
+		const result = await check({ contactId: 'test-contact' })
+		expect(result.learnerName).toBe('J. Riley Castine')
+		expect(result.learnerName).not.toContain('@')
+	})
 })
 describe('shared certificate eligibility', () => {
 	it.each([email6, 'ai-hero-skills-team-workflow.team-email-6'])(
