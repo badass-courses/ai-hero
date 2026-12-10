@@ -23,7 +23,7 @@ export const INVALIDATE_DEFAULT_COUPON_ON_EXPIRY_CONFIG = {
 
 export type CouponExpiryStepTools = {
 	sleepUntil: (id: string, time: Date | string) => Promise<void>
-	run: <T>(id: string, fn: () => Promise<T> | T) => Promise<T>
+	run: (id: string, fn: () => Promise<any> | any) => Promise<any>
 }
 
 export type InvalidateDefaultCouponOnExpiryDeps = {
