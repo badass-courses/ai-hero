@@ -1,4 +1,5 @@
 import type { DbExecutor } from '@/db/client'
+import { contactProfileVersion } from '@/db/contact-sync-schema'
 import {
 	contact,
 	contactEvent,
@@ -10,7 +11,17 @@ import {
 	users,
 } from '@/db/schema'
 import { isSyntheticPrincipalId } from '@/lib/synthetic-principal'
-import { and, asc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
+import {
+	and,
+	asc,
+	eq,
+	gt,
+	inArray,
+	isNotNull,
+	isNull,
+	or,
+	sql,
+} from 'drizzle-orm'
 
 import { includedEntitlementFacts } from '../included-product-entitlement-events'
 import {
@@ -224,6 +235,7 @@ export async function replayStoredContactOwnership(args: {
 					identityEvidence: {
 						...fact.identityEvidence,
 						ownershipReplayDelivered: 1,
+						ownershipReplayCreated: 1,
 					},
 				})
 				.onDuplicateKeyUpdate({ set: { id: sql`${contactEvent.id}` } })
@@ -247,4 +259,17 @@ export async function replayLiveContactOwnership(
 
 export const replayBeforeDrovrBirths = beforeDrovrBirths(
 	replayLiveContactOwnership,
+	async (contacts) => {
+		const { db } = await import('@/db/client')
+		const rows = await db
+			.select({ id: contactProfileVersion.contactId })
+			.from(contactProfileVersion)
+			.where(
+				and(
+					inArray(contactProfileVersion.contactId, contacts),
+					isNotNull(contactProfileVersion.acknowledgedVersion),
+				),
+			)
+		return new Set(rows.map(({ id }) => id))
+	},
 )

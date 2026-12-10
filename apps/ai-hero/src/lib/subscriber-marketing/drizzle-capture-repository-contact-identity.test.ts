@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { contact, providerIdentity } from '@/db/schema'
 
 const dispatchShadowFact = vi.hoisted(() => vi.fn())
-const replayStoredContactOwnership = vi.hoisted(() => vi.fn(async () => 0))
+const enqueue = vi.hoisted(() => vi.fn(async () => ({ ids: ['queued-fixture'] })))
 
-vi.mock('./contact-ownership-replay-live', () => ({ replayStoredContactOwnership }))
+vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: enqueue } }))
 
 vi.mock('./drovr-shadow-dispatch', () => ({
 	dispatchDrovrShadowFactSafely: dispatchShadowFact,
@@ -111,7 +111,7 @@ describe('DrizzleCaptureMarketingRepository contact identity creation', () => {
 		dispatchShadowFact.mockReset()
 	})
 
-	it('replays an existing contact only after its AI Hero user identity is linked', async () => {
+	it('queues replay after linking a user, without running it in the request', async () => {
 		const values = vi.fn(async () => undefined)
 		const db = { insert: vi.fn(() => ({ values })) }
 		const repository = new DrizzleCaptureMarketingRepository(db)
@@ -125,11 +125,11 @@ describe('DrizzleCaptureMarketingRepository contact identity creation', () => {
 				externalId: 'user-fixture',
 				evidence: { userId: 'user-fixture', source: 'ai-hero', strength: 'strong' },
 			})
-			expect(replayStoredContactOwnership).toHaveBeenCalledWith(expect.objectContaining({
-				contactId: 'existing-fixture', database: db,
-			}))
+			expect(enqueue).toHaveBeenCalledWith({
+				name: 'drovr/contact-ownership.replay-requested', data: { contactId: 'existing-fixture' },
+			})
 			expect(values.mock.invocationCallOrder[0]).toBeLessThan(
-				replayStoredContactOwnership.mock.invocationCallOrder[0]!,
+				enqueue.mock.invocationCallOrder[0]!,
 			)
 		} finally {
 			vi.unstubAllEnvs()

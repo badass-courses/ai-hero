@@ -117,7 +117,7 @@ export class DrovrBatchDeliveryFailedError extends Error {
 export type DrovrBatchOutcome = {
 	accepted: number
 	rejected: number
-	/** deferNotLive only: refusals to re-send unchanged after drovr's straggler pass. */
+	/** Items held for ownership replay or an explicitly deferred drovr refusal. */
 	deferred?: DeferredDrovrEvent[]
 	/**
 	 * The items drovr refused for good (a 4xx that is not event-not-live or
@@ -134,7 +134,10 @@ export type RefusedDrovrEvent = {
 	problem: unknown
 }
 
-export type DeferredDrovrEventReason = 'event-not-live' | 'cold-start-unhandled'
+export type DeferredDrovrEventReason =
+	| 'event-not-live'
+	| 'cold-start-unhandled'
+	| 'ownership-replay'
 
 export type DeferredDrovrEvent = {
 	event: DrovrShadowEvent
@@ -224,7 +227,7 @@ function coversEveryEvent(body: BatchBody, count: number): boolean {
  * timeout) throws too; a 4xx envelope (bad key, bad shape) is final for
  * the chunk, warned and counted as rejected, never retried.
  */
-export async function deliverBatchOrThrow(args: {
+type DrovrBatchDeliveryArgs = {
 	events: readonly DrovrShadowEvent[]
 	beforeBirths?: BeforeDrovrBirths
 	config: DrovrDeliveryConfig
@@ -246,7 +249,29 @@ export async function deliverBatchOrThrow(args: {
 	info?: typeof log.info
 	/** Which path posted this batch; logged once with drovr's answer. */
 	caller?: DrovrDeliveryCaller
-}): Promise<DrovrBatchOutcome> {
+}
+
+export async function deliverBatchOrThrow(args: DrovrBatchDeliveryArgs): Promise<DrovrBatchOutcome> {
+	const beforeBirths = args.events.some(canAdmitDrovrContact)
+		? args.beforeBirths ?? (!args.fetcher
+			? (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths
+			: undefined)
+		: undefined
+	const blocked = await beforeBirths?.(args)
+	if (!blocked?.size) return postBatchOrThrow(args)
+	const deferred: DeferredDrovrEvent[] = []
+	const deliverable = args.events.filter((event) => {
+		if (!canAdmitDrovrContact(event) || !blocked.has(event.contactId)) return true
+		deferred.push({ event, reason: 'ownership-replay' })
+		return false
+	})
+	const outcome = deliverable.length
+		? await postBatchOrThrow({ ...args, events: deliverable })
+		: { accepted: 0, rejected: 0 }
+	return { ...outcome, deferred: [...(outcome.deferred ?? []), ...deferred] }
+}
+
+async function postBatchOrThrow(args: DrovrBatchDeliveryArgs): Promise<DrovrBatchOutcome> {
 	const fetcher = args.fetcher ?? fetch
 	const warn = args.warn ?? log.warn
 	// Items are read back by index, so the clamped copies stand in only for
@@ -254,16 +279,6 @@ export async function deliverBatchOrThrow(args: {
 	const clamped = clampBirths(args.events, args.clampAt)
 	await logClampedBirths(clamped, 'batch', args.info)
 	const keys = args.events.map((event) => event.idempotencyKey)
-	if (args.events.some(canAdmitDrovrContact)) {
-		try {
-			const beforeBirths = args.beforeBirths ?? (!args.fetcher
-				? (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths
-				: undefined)
-			await beforeBirths?.(args)
-		} catch {
-			throw new DrovrBatchDeliveryFailedError(keys, 'contact ownership replay failed before birth')
-		}
-	}
 	const controller = new AbortController()
 	const timeout = setTimeout(() => controller.abort(), args.timeoutMs ?? 30_000)
 	try {

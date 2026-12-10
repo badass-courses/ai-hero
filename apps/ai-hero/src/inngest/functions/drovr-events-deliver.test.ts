@@ -637,6 +637,23 @@ describe('contact-sync backfill batches on the bulk lane', () => {
 		vi.unstubAllEnvs()
 	})
 
+	it('outboxes only a blocked ownership admission from a partially delivered chunk', async () => {
+		const blocked = event('org-aihero', 'blocked-birth', 'contact-directory', 'contact.created')
+		const healthy = { ...blocked, contactId: 'contact-2', idempotencyKey: 'healthy-birth' }
+		mocks.deliverBatchOrThrow.mockResolvedValueOnce({
+			accepted: 1, rejected: 0, deferred: [{ event: blocked, reason: 'ownership-replay' }],
+		})
+		mocks.capture.mockResolvedValueOnce({ status: 'outboxed', count: 1 })
+		const receipt = await registeredBulk.handler({
+			events: [{ data: { events: [blocked, healthy], source: 'kit-directory-ingest' } }],
+			step: createStep(),
+		})
+		expect(receipt).toMatchObject({ accepted: 1, rejected: 0, outboxed: 1 })
+		expect(mocks.capture.mock.calls[0]?.[0]).toEqual([
+			expect.objectContaining({ idempotencyKey: 'blocked-birth' }),
+		])
+	})
+
 	it('delivers backfill batches while the flag is on', async () => {
 		vi.stubEnv('AIH_DROVR_PROFILE_SYNC', 'true')
 		const receipt = await registeredBulk.handler({

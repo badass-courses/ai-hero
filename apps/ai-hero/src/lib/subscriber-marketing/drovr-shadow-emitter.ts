@@ -7,7 +7,7 @@ import { log } from '@/server/logger'
 import { parseIanaTimeZone } from './evergreen-offer-journey/primitives'
 import { clampBirths, logClampedBirths } from './drovr-birth-clamp'
 import { drovrFailureReason } from './drovr-failure'
-import { isOutboxStop } from './drovr-outbox'
+import { isOutboxBirth, isOutboxStop } from './drovr-outbox'
 import { parseRetryAfterMs } from './drovr-retry-after'
 import {
 	drovrStopVerdict,
@@ -344,7 +344,10 @@ export async function emitDrovrShadowEvents(
 		const apiKey = drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID, config)
 		if (!options.fetch && apiKey && clamped.events.some(canAdmitDrovrContact)) {
 			const { replayBeforeDrovrBirths } = await import('./contact-ownership-replay-live')
-			await replayBeforeDrovrBirths({ events: clamped.events, config: { ingestUrl, apiKey }, clampAt: options.clampAt ?? Date.now() })
+			const blocked = await replayBeforeDrovrBirths({
+				events: clamped.events, config: { ingestUrl, apiKey }, clampAt: options.clampAt ?? Date.now(),
+			})
+			if (blocked.size) throw new Error('contact ownership replay failed before birth')
 		}
 		await Promise.all(
 			clamped.events.map(async (event) => {
@@ -1285,7 +1288,7 @@ export type DrovrDeliveryConfig = { ingestUrl: string; apiKey: string }
  */
 export function canAdmitDrovrContact(event: DrovrShadowEvent): boolean {
 	if (event.tenantId !== DROVR_AUTHORITY_TENANT_ID) return false
-	if (event.type === 'contact.created') return true
+	if (isOutboxBirth({ endpoint: 'events', journeyId: event.journeyId, eventType: event.type })) return true
 	// Drovr can implicitly birth a directory contact on these events even
 	// when the explicit birth's Inngest run or outbox retry is still queued.
 	return (
@@ -1317,7 +1320,10 @@ export async function deliverDrovrShadowEvent(args: {
 			const beforeBirths = args.beforeBirths ?? (!args.fetcher
 				? (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths
 				: undefined)
-			await beforeBirths?.({ events: [args.event], config: args.config, clampAt: args.clampAt })
+			const blocked = await beforeBirths?.({ events: [args.event], config: args.config, clampAt: args.clampAt })
+			if (blocked?.has(args.event.contactId)) {
+				return { status: 'failed', reason: 'contact ownership replay failed before birth' }
+			}
 		} catch {
 			return { status: 'failed', reason: 'contact ownership replay failed before birth' }
 		}

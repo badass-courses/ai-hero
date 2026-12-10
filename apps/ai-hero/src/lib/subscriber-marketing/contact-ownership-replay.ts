@@ -121,7 +121,7 @@ export type BeforeDrovrBirths = (args: {
 	events: readonly DrovrShadowEvent[]
 	config: DrovrDeliveryConfig
 	clampAt: number
-}) => Promise<void>
+}) => Promise<ReadonlySet<string>>
 
 export function beforeDrovrBirths(
 	replay: (
@@ -129,19 +129,40 @@ export function beforeDrovrBirths(
 		config: DrovrDeliveryConfig,
 		clampAt: number,
 	) => Promise<unknown>,
+	alreadyAdmitted?: (contactIds: string[]) => Promise<ReadonlySet<string>>,
 ): BeforeDrovrBirths {
 	return async ({ events, config, clampAt }) => {
-		const contacts = [
-			...new Set(
-				events.filter(canAdmitDrovrContact).map(({ contactId }) => contactId),
-			),
-		]
-		// Bound work within the bulk lane; never send the birth while a lookup
-		// or pre-post is still in flight.
-		for (let i = 0; i < contacts.length; i += 8) {
+		const admissions = events.filter(canAdmitDrovrContact)
+		const explicit = new Set(
+			admissions
+				.filter(
+					(e) =>
+						e.type === 'contact.created' ||
+						e.journeyId !== DROVR_CONTACT_DIRECTORY_JOURNEY_ID,
+				)
+				.map((e) => e.contactId),
+		)
+		const contacts = [...new Set(admissions.map(({ contactId }) => contactId))]
+		const implicit = contacts.filter((id) => !explicit.has(id))
+		// An acknowledged directory profile proves that a maintenance update
+		// cannot be the first admission. On a failed shortcut read, do the replay.
+		const admitted =
+			implicit.length && alreadyAdmitted
+				? await alreadyAdmitted(implicit).catch(() => new Set<string>())
+				: new Set<string>()
+		const pending = contacts.filter((id) => !admitted.has(id))
+		const blocked = new Set<string>()
+		for (let i = 0; i < pending.length; i += 8) {
 			await Promise.all(
-				contacts.slice(i, i + 8).map((id) => replay(id, config, clampAt)),
+				pending.slice(i, i + 8).map(async (id) => {
+					try {
+						await replay(id, config, clampAt)
+					} catch {
+						blocked.add(id)
+					}
+				}),
 			)
 		}
+		return blocked
 	}
 }

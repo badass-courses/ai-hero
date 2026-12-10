@@ -122,6 +122,7 @@ import {
 	DROVR_EVENTS_DELIVER_EVENT,
 	DROVR_OUTBOX_REPLAY_REQUESTED_EVENT,
 	DROVR_SIGNUP_REQUESTED_EVENT,
+	DROVR_CONTACT_OWNERSHIP_REPLAY_EVENT,
 } from '@/inngest/events/drovr'
 import type {
 	DrovrContactProfileSyncRequested,
@@ -130,6 +131,7 @@ import type {
 	DrovrEventsDeliver,
 	DrovrEventsDeliverBulk,
 	DrovrSignupRequested,
+	DrovrContactOwnershipReplayRequested,
 	DrovrOutboxReplayRequested,
 } from '@/inngest/events/drovr'
 import {
@@ -340,6 +342,7 @@ export type Events = {
 	[DROVR_EVENTS_DELIVER_EVENT]: DrovrEventsDeliver
 	[DROVR_EVENTS_DELIVER_BULK_EVENT]: DrovrEventsDeliverBulk
 	[DROVR_SIGNUP_REQUESTED_EVENT]: DrovrSignupRequested
+	[DROVR_CONTACT_OWNERSHIP_REPLAY_EVENT]: DrovrContactOwnershipReplayRequested
 	[DROVR_OUTBOX_REPLAY_REQUESTED_EVENT]: DrovrOutboxReplayRequested
 	[DROVR_CONTACT_PROFILE_SYNC_EVENT]: DrovrContactProfileSyncRequested
 	[DROVR_CONTACT_SYNC_BACKFILL_EVENT]: DrovrContactSyncBackfillRequested

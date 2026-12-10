@@ -183,24 +183,46 @@ describe('drovr contact ownership replay', () => {
 		])
 	})
 
-	it('keeps a rejected replay ahead of both single and batch birth retries', async () => {
+	it('skips the full read for acknowledged directory maintenance, not a real birth', async () => {
+		const replay = vi.fn(async () => 0)
+		const lookup = vi.fn(async () => new Set([birth.contactId]))
+		const guard = beforeDrovrBirths(replay, lookup)
+		await guard({
+			events: [{ ...birth, type: 'contact.profile.updated' }],
+			config,
+			clampAt: 0,
+		})
+		expect(lookup).toHaveBeenCalledWith([birth.contactId])
+		expect(replay).not.toHaveBeenCalled()
+		await guard({ events: [birth], config, clampAt: 0 })
+		expect(replay).toHaveBeenCalledOnce()
+	})
+
+	it('defers the failed birth without holding another contact in the batch', async () => {
 		const f = fixture({
 			purchases: [purchase('past', 'Valid')],
 			entitlements: [],
 		})
+		const otherBirth = {
+			...birth,
+			contactId: 'other-fixture',
+			idempotencyKey: 'other-birth',
+		}
 		const blocked = beforeDrovrBirths((id) =>
-			replayContactOwnership(id, {
-				read: f.read,
-				deliveredKeys: async () => new Set(),
-				record: async () => {
-					throw new Error('must not record')
-				},
-				post: async () => ({
-					status: 'rejected',
-					httpStatus: 409,
-					problem: { code: 'event-not-live' },
-				}),
-			}),
+			id !== birth.contactId
+				? Promise.resolve(0)
+				: replayContactOwnership(id, {
+						read: f.read,
+						deliveredKeys: async () => new Set(),
+						record: async () => {
+							throw new Error('must not record')
+						},
+						post: async () => ({
+							status: 'rejected',
+							httpStatus: 409,
+							problem: { code: 'event-not-live' },
+						}),
+					}),
 		)
 		await expect(
 			deliverDrovrShadowEvent({
@@ -210,14 +232,27 @@ describe('drovr contact ownership replay', () => {
 				beforeBirths: blocked,
 			}),
 		).resolves.toMatchObject({ status: 'failed' })
+		const fetcher: typeof fetch = async (url, init) => {
+			await f.fetcher(url, init)
+			return Response.json({
+				accepted: 1,
+				rejected: 0,
+				failed: 0,
+				results: [{ index: 0, status: 'accepted' }],
+			})
+		}
 		await expect(
 			deliverBatchOrThrow({
 				...f,
-				events: [birth],
+				events: [birth, otherBirth],
 				config,
+				fetcher,
 				beforeBirths: blocked,
 			}),
-		).rejects.toThrow('before birth')
-		expect(f.wire).toEqual([])
+		).resolves.toMatchObject({
+			accepted: 1,
+			deferred: [{ event: birth, reason: 'ownership-replay' }],
+		})
+		expect(f.wire).toEqual([otherBirth])
 	})
 })
