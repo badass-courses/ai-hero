@@ -157,6 +157,11 @@ export const CohortPricingWidgetContainer: React.FC<
 	}
 
 	const enrollmentState = getEnrollmentState()
+	const cancelUrl = checkoutCancelUrl(
+		env.NEXT_PUBLIC_URL,
+		`/cohorts/${cohort.fields.slug}`,
+		preview,
+	)
 
 	// Shared components
 	const renderImage = () => {
@@ -296,13 +301,14 @@ export const CohortPricingWidgetContainer: React.FC<
 							</div>
 						}
 						pricingWidgetOptions={{
-							cancelUrl: checkoutCancelUrl(env.NEXT_PUBLIC_URL, `/cohorts/${cohort.fields.slug}`, preview),
+							cancelUrl,
 							isCohort: true,
 							isLiveEvent: true,
 							withImage: false,
 							// The cover above the card already carries the title.
 							withTitle: false,
 							...pricingWidgetOptions,
+							...(preview ? { cancelUrl } : {}),
 						}}
 					/>
 				</div>

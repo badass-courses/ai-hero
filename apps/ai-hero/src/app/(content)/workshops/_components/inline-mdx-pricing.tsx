@@ -227,6 +227,12 @@ export const withEventPricing = (
 
 		if (product.fields?.state !== 'published') return null
 
+		const resourcePath = getResourcePath(resourceType, resource?.fields?.slug, 'view')
+		const cancelUrl = checkoutCancelUrl(
+			env.NEXT_PUBLIC_URL,
+			preview ? `/${resourcePath.replace(/^\/+/, '')}` : `/${resourcePath}`,
+			preview,
+		)
 		const defaultPricingOptions = {
 			withTitle: true,
 			withImage: false,
@@ -239,8 +245,9 @@ export const withEventPricing = (
 						? 100
 						: product.quantityAvailable,
 			isPPPEnabled: true,
-			cancelUrl: checkoutCancelUrl(env.NEXT_PUBLIC_URL, `/${getResourcePath(resourceType, resource?.fields?.slug, 'view')}`, preview),
+			cancelUrl,
 			...pricingOptions,
+			...(preview ? { cancelUrl } : {}),
 		}
 		const { openEnrollment, closeEnrollment } = product?.fields || {}
 		const { startsAt, endsAt, timezone } = resource?.fields

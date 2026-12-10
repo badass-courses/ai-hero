@@ -339,6 +339,7 @@ export const WorkshopPricingWidgetContainer: React.FC<
 							isPPPEnabled: true,
 							cancelUrl,
 							...pricingWidgetOptions,
+							...(preview ? { cancelUrl } : {}),
 						}}
 					/>
 				</div>

@@ -40,7 +40,7 @@ vi.mock('./cohort-team-link', () => ({
 
 import { CohortPricingWidgetContainer } from './cohort-pricing-widget-container'
 
-const render = (closeEnrollment: string, allowPurchase?: string, preview = false) =>
+const render = (closeEnrollment: string, allowPurchase?: string, preview = false, cancelUrl?: string) =>
 	renderToStaticMarkup(
 		<PreviewDeploymentContext.Provider value={preview}>
 		<CohortPricingWidgetContainer
@@ -64,6 +64,7 @@ const render = (closeEnrollment: string, allowPurchase?: string, preview = false
 				lessonCount: 0,
 				teamOptionsHref: '/cohorts/test-cohort/for-teams',
 				searchParams: { allowPurchase },
+				pricingWidgetOptions: cancelUrl ? { cancelUrl } : undefined,
 			} as any)}
 		/>
 		</PreviewDeploymentContext.Provider>,
@@ -95,9 +96,10 @@ describe('cohort rail purchase controls', () => {
 		expect(html).toContain('data-cancel-url="https://example.test/cohorts/test-cohort"')
 	})
 
-	it('passes only the relative cancel URL into the preview pricing form', () => {
-		const html = render('2026-11-20T00:00:00Z', undefined, true)
-		expect(html).toContain('data-cancel-url="/cohorts/test-cohort"')
-		expect(html).not.toContain('https://example.test')
+	it.each([true, false])('preserves cancel URL precedence with preview=%s', (preview) => {
+		const override = 'https://example.test/custom-cancel'
+		const html = render('2026-11-20T00:00:00Z', undefined, preview, override)
+		expect(html).toContain(`data-cancel-url="${preview ? '/cohorts/test-cohort' : override}"`)
+		if (preview) expect(html).not.toContain('https://example.test')
 	})
 })
