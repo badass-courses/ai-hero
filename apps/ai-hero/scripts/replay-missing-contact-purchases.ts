@@ -2,7 +2,7 @@
  * Counts only; dry run unless --apply. Run from apps/ai-hero with an approved
  * DATABASE_URL. Apply also needs REPLAY_BACKFILL_TARGET=primary and the
  * authority ingest URL and API key.
- *   pnpm exec tsx scripts/replay-missing-contact-purchases.ts [--apply]
+ *   pnpm exec tsx scripts/replay-missing-contact-purchases.ts [--apply] [--batch-size=25]
  */
 import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
@@ -19,9 +19,12 @@ import {
 } from '../src/db/schema'
 import { isSyntheticPrincipalId } from '../src/lib/synthetic-principal'
 import { REPLAY_PURCHASE_STATUSES } from '../src/lib/subscriber-marketing/contact-ownership-statuses'
+import {
+	pacedPurchaseReplay,
+	parsePurchaseReplayArgs,
+} from '../src/scripts/paced-purchase-replay'
 
-const args = process.argv.slice(2)
-const apply = args.length === 1 && args[0] === '--apply'
+let apply = false
 const counts = {
 	candidatePurchases: 0,
 	replayedPurchases: 0,
@@ -109,7 +112,8 @@ async function contactsOf(db: DbExecutor, userIds: string[]) {
 }
 
 async function main() {
-	if (args.length && !apply) throw new Error('Expected no arguments or --apply')
+	const options = parsePurchaseReplayArgs(process.argv.slice(2))
+	apply = options.apply
 	const target = process.env.REPLAY_BACKFILL_TARGET ?? 'replica'
 	if (target !== (apply ? 'primary' : 'replica')) {
 		throw new Error('Backfill target does not match the requested mode')
@@ -139,9 +143,32 @@ async function main() {
 	} finally {
 		connection.release()
 	}
-	const runtime = apply
-		? await import('../src/lib/subscriber-marketing/contact-ownership-replay-live')
-		: undefined
+	const sender =
+		apply && config
+			? await (async () => {
+					const [
+						{ replayStoredContactOwnership },
+						{ deliverDrovrShadowEvent },
+					] = await Promise.all([
+						import('../src/lib/subscriber-marketing/contact-ownership-replay-live'),
+						import('../src/lib/subscriber-marketing/drovr-shadow-emitter'),
+					])
+					const post = pacedPurchaseReplay(
+						(event) =>
+							deliverDrovrShadowEvent({ event, config, clampAt: Date.now() }),
+						options.batchSize,
+					)
+					return (contactId: string, purchaseId: string) =>
+						replayStoredContactOwnership({
+							database: db,
+							contactId,
+							config,
+							clampAt: Date.now(),
+							purchaseIds: [purchaseId],
+							post,
+						})
+				})()
+			: undefined
 	let cursor = ''
 	for (;;) {
 		// Keyset-page purchases, then use indexed joins from those user ids.
@@ -206,14 +233,8 @@ async function main() {
 			)[0]
 			if (!target) continue
 			counts.candidatePurchases++
-			if (runtime && config) {
-				const replayed = await runtime.replayStoredContactOwnership({
-					database: db,
-					contactId: target.id,
-					config,
-					clampAt: Date.now(),
-					purchaseIds: [candidate.id],
-				})
+			if (sender) {
+				const replayed = await sender(target.id, candidate.id)
 				if (replayed) counts.replayedPurchases++
 				else counts.noLongerEligible++
 			}

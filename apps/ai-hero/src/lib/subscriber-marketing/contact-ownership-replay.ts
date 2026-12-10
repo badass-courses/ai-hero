@@ -90,7 +90,12 @@ export async function replayContactOwnership(
 			}
 			directoryEvent = {
 				...event,
-				payload: { productId: event.payload.productId, at: event.occurredAt },
+				payload: {
+					productId: event.payload.productId,
+					at: event.occurredAt,
+					// Historical ownership is not a conversion of the current offer.
+					sameOffer: false,
+				},
 			}
 		}
 		const outcome = await ports.post(directoryEvent)

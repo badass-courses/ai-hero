@@ -125,7 +125,7 @@ export type DrovrShadowEvent = {
 		| { list: string }
 		| { scope: 'course' | 'all' }
 		| { formId: string; kitFormId: number }
-		| { productId: string; at?: string }
+		| { productId: string; at?: string; sameOffer?: false }
 		| { productId: string; couponId: string; sameOffer: true }
 		| EntitlementGrantedPayload
 		| EntitlementRevokedPayload

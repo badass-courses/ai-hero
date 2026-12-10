@@ -27,6 +27,7 @@ import { includedEntitlementFacts } from '../included-product-entitlement-events
 import {
 	beforeDrovrBirths,
 	replayContactOwnership,
+	type OwnershipReplayPorts,
 } from './contact-ownership-replay'
 import { REPLAY_PURCHASE_STATUSES } from './contact-ownership-statuses'
 import {
@@ -46,6 +47,7 @@ export async function replayStoredContactOwnership(args: {
 	config: DrovrDeliveryConfig
 	clampAt: number
 	purchaseIds?: readonly string[]
+	post?: OwnershipReplayPorts['post']
 }): Promise<number> {
 	if (isSyntheticPrincipalId(args.contactId)) return 0
 	const { database, contactId, config, clampAt } = args
@@ -160,7 +162,9 @@ export async function replayStoredContactOwnership(args: {
 		},
 		post: (event) => {
 			config.signal?.throwIfAborted()
-			return deliverDrovrShadowEvent({ event, config, clampAt })
+			return args.post
+				? args.post(event)
+				: deliverDrovrShadowEvent({ event, config, clampAt })
 		},
 		async deliveredKeys(id, keys) {
 			const rows = await database
