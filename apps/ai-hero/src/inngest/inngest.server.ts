@@ -267,8 +267,13 @@ import {
 	EARLY_ACCESS_REVOKE_EVENT,
 	type EarlyAccessRevoke,
 } from './events/early-access'
+import {
+	DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
+	type DefaultCouponExpiryScheduled,
+} from './events/default-coupon-expiry'
 
 export type Events = {
+	[DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT]: DefaultCouponExpiryScheduled
 	[EARLY_ACCESS_REVOKE_EVENT]: EarlyAccessRevoke
 	[INCLUDED_PRODUCT_ENTITLEMENTS_RETRY_EVENT]: IncludedProductEntitlementsRetry
 	[USER_CREATED_EVENT]: UserCreated

@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { stripeProvider } from '@/coursebuilder/stripe-provider'
 import { courseBuilderAdapter, db } from '@/db'
 import { coupon, merchantCoupon as merchantCouponTable } from '@/db/schema'
+import { DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT } from '@/inngest/events/default-coupon-expiry'
 import { GRANT_COUPON_ENTITLEMENTS_EVENT } from '@/inngest/functions/coupon/grant-coupon-entitlements'
 import { inngest } from '@/inngest/inngest.server'
 import { invalidateDefaultCoupon } from '@/lib/default-coupon-invalidation'
@@ -164,6 +165,27 @@ export async function createCoupon(rawInput: CouponInput) {
 		})
 
 		await invalidateDefaultCoupon()
+		if (
+			firstCouponId &&
+			input.expires &&
+			(input.default || !input.restrictedToProductId)
+		) {
+			try {
+				await inngest.send({
+					name: DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
+					data: {
+						couponId: firstCouponId,
+						expiresAt: input.expires.toISOString(),
+					},
+				})
+			} catch {
+				try {
+					await log.warn('default_coupon.expiry_schedule_failed', {
+						couponId: firstCouponId,
+					})
+				} catch {}
+			}
+		}
 		await log.info('coupon.created', {
 			quantity: input.quantity,
 			discountType: input.discountType,

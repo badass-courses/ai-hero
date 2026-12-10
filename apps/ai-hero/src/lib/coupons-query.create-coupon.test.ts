@@ -104,4 +104,23 @@ describe('createCoupon is admin-only and bounded (sec-049)', () => {
 		expect(mocks.inserted[0]).not.toHaveProperty('usedCount')
 		expect(mocks.inserted[0]!.id).not.toBe('attacker-chosen')
 	})
+
+	it('schedules default-coupon expiry invalidation when a default coupon has an expires date', async () => {
+		mocks.ability.can.mockImplementation(admin)
+		const expires = new Date('2026-12-21T08:00:00.000Z')
+		const codes = await createCoupon({
+			...valid,
+			quantity: '1',
+			default: true,
+			expires,
+		})
+		expect(codes).toHaveLength(1)
+		expect(mocks.send).toHaveBeenCalledWith({
+			name: 'commerce/default-coupon.expiry-scheduled',
+			data: {
+				couponId: codes[0],
+				expiresAt: expires.toISOString(),
+			},
+		})
+	})
 })
