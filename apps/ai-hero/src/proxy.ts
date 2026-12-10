@@ -17,6 +17,10 @@ import {
 	earlyBirdCouponId,
 } from './lib/c5-pricing/early-bird-code'
 import { GIFT_COOKIE } from './lib/c5-pricing/gift-cookie'
+import {
+	normalizeCountry,
+	trustedCountryFromHeaders,
+} from './lib/c5-pricing/trusted-country'
 
 import {
 	AI_CODING_COHORT_SLUG,
@@ -151,6 +155,11 @@ export function needsLiveCohortRender(req: NextRequest): boolean {
 
 	const comp = parseCompCookie(req.cookies.get(COMP_COOKIE)?.value)
 	if (comp?.path.toLowerCase() === `/cohorts/${slug.toLowerCase()}`) {
+		return true
+	}
+
+	const defaultCountry = normalizeCountry(process.env.DEFAULT_COUNTRY) ?? 'US'
+	if (trustedCountryFromHeaders(req.headers) !== defaultCountry) {
 		return true
 	}
 

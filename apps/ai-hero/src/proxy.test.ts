@@ -21,7 +21,12 @@ import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 
 import { FEATURED_PROMO } from '@/components/navigation/promo-config'
-import proxy, { config, hasSessionCookie, SESSION_COOKIE_PREFIXES } from './proxy'
+import proxy, {
+	config,
+	hasSessionCookie,
+	needsLiveCohortRender,
+	SESSION_COOKIE_PREFIXES,
+} from './proxy'
 import type { OrganizationRole } from './utils/determine-org-access'
 
 const doesProxyMatch = (url: string) =>
@@ -722,4 +727,51 @@ describe('cohort static ISR vs live rewrite', () => {
 		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
 		expect(authSpy).not.toHaveBeenCalled()
 	})
+
+	it('serves static ISR for signed-out visitors when x-vercel-ip-country is US or missing', async () => {
+		const prevDefault = process.env.DEFAULT_COUNTRY
+		delete process.env.DEFAULT_COUNTRY
+		try {
+			for (const headers of [
+				{} as Record<string, string>,
+				{ 'x-vercel-ip-country': 'US' },
+				{ 'x-vercel-ip-country': 'us' },
+			]) {
+				const req = new NextRequest(`https://www.aihero.dev${C5}`, { headers })
+				expect(needsLiveCohortRender(req)).toBe(false)
+				const res = await runProxy(req)
+				expect(res.headers.get('x-middleware-next')).toBe('1')
+				expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+				expect(authSpy).not.toHaveBeenCalled()
+			}
+		} finally {
+			if (prevDefault !== undefined) process.env.DEFAULT_COUNTRY = prevDefault
+		}
+	})
+
+	it.each([
+		['IN', 'PPP country India'],
+		['BR', 'PPP country Brazil'],
+		['GB', 'non-default non-PPP country UK'],
+		['DE', 'non-default non-PPP country Germany'],
+	])(
+		'rewrites signed-out visitors from %s (%s) to /_cohort-live without calling auth()',
+		async (country) => {
+			const prevDefault = process.env.DEFAULT_COUNTRY
+			delete process.env.DEFAULT_COUNTRY
+			try {
+				const req = new NextRequest(`https://www.aihero.dev${C5}`, {
+					headers: { 'x-vercel-ip-country': country },
+				})
+				expect(needsLiveCohortRender(req)).toBe(true)
+				const res = await runProxy(req)
+				expect(res.headers.get('x-middleware-rewrite')).toBe(
+					'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m',
+				)
+				expect(authSpy).not.toHaveBeenCalled()
+			} finally {
+				if (prevDefault !== undefined) process.env.DEFAULT_COUNTRY = prevDefault
+			}
+		},
+	)
 })
