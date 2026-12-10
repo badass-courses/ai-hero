@@ -3,7 +3,7 @@ import { env } from '@/env.mjs'
 import { USER_CREATED_EVENT } from '@/inngest/events/user-created'
 import { inngest } from '@/inngest/inngest.server'
 import { log } from '@/server/logger'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 import { Liquid } from 'liquidjs'
 
 export const userSignupAdminEmail = inngest.createFunction(

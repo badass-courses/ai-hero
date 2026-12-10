@@ -1,3 +1,4 @@
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { createAppAbility } from '@/ability'
 import { subject } from '@casl/ability'
 import { unstable_cache } from 'next/cache'
@@ -645,6 +646,7 @@ async function fetchDiscordRoles(accessToken: string): Promise<string[]> {
  * @param roleId - The ID of the role to add
  */
 async function addDiscordRole(accessToken: string, roleId: string) {
+	if (skipPreviewEffect('Discord writes')) return
 	await fetch(
 		`https://discord.com/api/guilds/${env.DISCORD_GUILD_ID}/members/@me/roles/${roleId}`,
 		{

@@ -1,3 +1,4 @@
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { aiCodingDictionaryIndex } from '@/inngest/functions/ai-coding-dictionary-index'
 import { archivePurchaseReconciliation } from '@/inngest/functions/archive-purchase-reconciliation'
 import { c5PurchaseDecision } from '@/inngest/functions/c5-purchase-decision'
@@ -246,5 +247,5 @@ const allFunctions = [
 
 export const inngestConfig = {
 	client: inngest,
-	functions: isVercelNonProduction ? [] : allFunctions,
+	functions: skipPreviewEffect('Inngest functions') || isVercelNonProduction ? [] : allFunctions,
 }

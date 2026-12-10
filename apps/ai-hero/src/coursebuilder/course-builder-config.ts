@@ -5,6 +5,7 @@ import { stripeProvider } from '@/coursebuilder/stripe-provider'
 import { transcriptProvider } from '@/coursebuilder/transcript-provider'
 import { courseBuilderAdapter, rawCourseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
+import { previewDeploymentOrigin } from '@/lib/preview-deployment.mjs'
 import { inngest } from '@/inngest/inngest.server'
 import { createUserWithPersonalOrg } from '@/lib/find-or-create-user'
 import { withPrivateCompClaim } from '@/lib/coupon-batches/free-claim-request'
@@ -20,6 +21,10 @@ import NextCourseBuilder, {
 	type NextCourseBuilderConfig,
 } from '@coursebuilder/next'
 
+// @coursebuilder/next also reads the raw variable to normalize request URLs.
+const previewOrigin = previewDeploymentOrigin()
+if (previewOrigin) process.env.COURSEBUILDER_URL = previewOrigin
+
 export const courseBuilderConfig = {
 	baseUrl: env.COURSEBUILDER_URL,
 	// Course Builder's handlers mint users (newsletter subscribe) through this
@@ -32,7 +37,8 @@ export const courseBuilderConfig = {
 		transcriptProvider,
 		emailListProvider,
 		openaiProvider,
-		emailProvider,
+		// Core can call its own mail transport, bypassing the app's provider callback.
+		...(previewOrigin ? [] : [emailProvider]),
 		stripeProvider,
 	],
 	basePath: '/api/coursebuilder',

@@ -48,7 +48,7 @@ import {
 } from '@coursebuilder/core/schemas'
 import { createPersonalOrganizationService } from '@coursebuilder/organizations'
 import { getResourcePath } from '@coursebuilder/utils/resource-paths'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 
 // Import shared configuration and utilities
 import {

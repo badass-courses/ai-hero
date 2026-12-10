@@ -1,3 +1,4 @@
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import type { Client as TypesenseClient } from 'typesense'
 
 import type { VideoFacts, VideoGraph } from './video-facts'
@@ -79,7 +80,7 @@ export async function writeVideoFactsUpdates(
 	collection: string,
 	updates: ReadonlyArray<VideoFactsUpdate>,
 ): Promise<{ written: number; failed: number }> {
-	if (updates.length === 0) return { written: 0, failed: 0 }
+	if (skipPreviewEffect('Typesense writes') || updates.length === 0) return { written: 0, failed: 0 }
 
 	const results = (await client
 		.collections(collection)

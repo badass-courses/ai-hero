@@ -1,3 +1,4 @@
+import { requireLiveEffect, skipPreviewEffect } from '@/lib/preview-effects'
 import { env } from '@/env.mjs'
 import { isSyntheticPrincipalEmail } from '@/lib/synthetic-principal'
 import { SubscriberSchema, type Subscriber } from '@/schemas/subscriber'
@@ -55,6 +56,7 @@ export async function getSubscriberFresh(
 export async function setKitSubscriberFields(
 	input: Parameters<typeof coreSetSubscriberFields>[0],
 ) {
+	if (skipPreviewEffect('Kit')) return undefined
 	try {
 		return await withKitRateLimitRetry(
 			'set-subscriber-fields',
@@ -134,6 +136,7 @@ async function refuseSyntheticKitWrite(
 async function subscribeWithFieldContract(
 	options: SubscribeToListOptions,
 ): Promise<Subscriber> {
+	requireLiveEffect('Kit')
 	await refuseSyntheticKitWrite(
 		'subscribe-to-list-with-fields',
 		options.user.email,
@@ -208,6 +211,7 @@ async function subscribeWithFieldContract(
 export async function subscribeToKitListWithoutFields(
 	options: LeanKitSubscribeOptions,
 ): Promise<Subscriber> {
+	requireLiveEffect('Kit')
 	const unsafeOptions = options as LeanKitSubscribeOptions & {
 		fields?: Record<string, unknown>
 	}
@@ -251,9 +255,14 @@ export const emailListProvider = {
 		id: Parameters<typeof convertkitProvider.getSubscriber>[0],
 	) => (id ? ((await subscriberCache.get(String(id))) ?? null) : null),
 	subscribeToList: subscribeWithFieldContract,
+	updateSubscriberPreference: async (input: Parameters<NonNullable<typeof convertkitProvider.updateSubscriberPreference>>[0]) => {
+		requireLiveEffect('Kit')
+		return convertkitProvider.updateSubscriberPreference!(input)
+	},
 	tagSubscriber: async (
 		input: Parameters<NonNullable<typeof convertkitProvider.tagSubscriber>>[0],
 	) => {
+		if (skipPreviewEffect('Kit')) return undefined
 		await refuseSyntheticKitWrite('tag-subscriber', input.email)
 		return convertkitProvider.tagSubscriber!(input)
 	},
@@ -262,6 +271,7 @@ export const emailListProvider = {
 			NonNullable<typeof convertkitProvider.updateSubscriberFields>
 		>[0],
 	) => {
+		if (skipPreviewEffect('Kit')) return null
 		await refuseSyntheticKitWrite(
 			'update-subscriber-fields',
 			input.subscriberEmail,

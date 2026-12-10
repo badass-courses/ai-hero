@@ -1,3 +1,4 @@
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { eq } from 'drizzle-orm'
 import { db } from '@/db'
 import { courseSyncPollLog, courseSyncRun } from '@/db/schema'
@@ -14,6 +15,7 @@ export async function sendThreadedCourseSyncSlackPayload(
 	runId: string,
 	channel: string,
 ): Promise<void> {
+	if (skipPreviewEffect('Slack posts')) return
 	await db.transaction(async (trx) => {
 		// Serialize review/live notices for one run so they cannot create two roots.
 		const [run] = await trx

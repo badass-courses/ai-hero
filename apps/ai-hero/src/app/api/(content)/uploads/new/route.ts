@@ -5,6 +5,7 @@ import { UploadBodySchema } from '@/lib/upload-contracts'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log, serializeError } from '@/server/logger'
 import { canCreateContentRelation, canUploadMedia } from '@/server/pat-scopes'
+import { withoutPreviewWrites } from '@/lib/preview-effects'
 import { withSkill } from '@/server/with-skill'
 import { VIDEO_UPLOADED_EVENT } from '@coursebuilder/core/events/video'
 
@@ -18,7 +19,7 @@ export const OPTIONS = async () => {
 	return NextResponse.json({}, { headers: corsHeaders })
 }
 
-export const POST = withSkill(async (request: NextRequest) => {
+export const POST = withoutPreviewWrites('Mux uploads', withSkill(async (request: NextRequest) => {
 	const { user, ability, authMethod } = await getUserAbilityForRequest(request)
 
 	if (!canUploadMedia(ability) || !canCreateContentRelation(ability)) {
@@ -112,4 +113,4 @@ export const POST = withSkill(async (request: NextRequest) => {
 			{ status: 500, headers: corsHeaders },
 		)
 	}
-})
+}))

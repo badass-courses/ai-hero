@@ -118,6 +118,8 @@ describe('Login email flow', () => {
 		['unexpected', authErrorView(undefined).message],
 	])('renders %s inline with the email field', async (code, message) => {
 		;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
+		const csrfFetch = vi.fn(async () => new Response(null, { status: 503 }))
+		vi.stubGlobal('fetch', csrfFetch)
 		vi.mocked(signIn).mockResolvedValue({
 			error: 'CredentialsSignin',
 			code,
@@ -129,6 +131,7 @@ describe('Login email flow', () => {
 			await act(async () =>
 				root.render(
 					<Login
+						previewCsrf={{ initialToken: undefined }}
 						providers={{
 							postmark: {
 								id: 'postmark',
@@ -151,6 +154,10 @@ describe('Login email flow', () => {
 				)!.set!.call(input, 'person@example.test')
 				input.dispatchEvent(new Event('input', { bubbles: true }))
 			})
+			expect(csrfFetch).toHaveBeenCalledWith('/api/auth/csrf', {
+				credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+			})
+			expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false)
 			await act(async () => {
 				container
 					.querySelector('form')!
@@ -165,6 +172,7 @@ describe('Login email flow', () => {
 		} finally {
 			await act(async () => root.unmount())
 			container.remove()
+			vi.unstubAllGlobals()
 		}
 	})
 	it('uses the Auth.js client sign-in flow instead of a stale server CSRF token', () => {

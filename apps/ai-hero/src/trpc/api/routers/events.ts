@@ -23,7 +23,7 @@ import {
 	protectedProcedure,
 	publicProcedure,
 } from '@/trpc/api/trpc'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 import { desc, eq } from 'drizzle-orm'
 import { Liquid } from 'liquidjs'
 import { requireContentEditor } from '@/trpc/api/require-content-editor'

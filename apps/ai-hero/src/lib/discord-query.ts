@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { db } from '@/db'
 import { accounts } from '@/db/schema'
 import { env } from '@/env.mjs'
@@ -29,6 +30,10 @@ export async function fetchAsDiscordBot(
 	endpoint: string,
 	config?: RequestInit,
 ) {
+	const method = (config?.method ?? 'GET').toUpperCase()
+	if (method !== 'GET' && method !== 'HEAD' && skipPreviewEffect('Discord writes')) {
+		return Response.json({ error: 'preview' }, { status: 403 })
+	}
 	const url = new URL(`https://discord.com/api/${endpoint}`)
 	return await fetch(url.toString(), {
 		...config,

@@ -11,6 +11,8 @@ import {
 } from '@/coursebuilder/protect-commerce-request'
 import { stripeProvider } from '@/coursebuilder/stripe-provider'
 import { env } from '@/env.mjs'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { CHECKOUT_ASYNC_PAYMENT_SUCCEEDED_EVENT } from '@/inngest/events/checkout-async-payment'
 import { INVOICE_SHORTFALL_RECONCILE_EVENT } from '@/inngest/events/invoice-shortfall'
 import { inngest } from '@/inngest/inngest.server'
@@ -299,5 +301,32 @@ const courseBuilderPOSTWithCashBalanceReconciliation = async (
 	return response
 }
 
-export const GET = withSkill(courseBuilderGETWithCouponAuthorization)
-export const POST = withSkill(courseBuilderPOSTWithCashBalanceReconciliation)
+// Short-circuit before telemetry, coupon authorization, Stripe or body reads.
+function guardPreviewCommerce<Args extends [NextRequest, ...unknown[]]>(
+	handler: (...args: Args) => Response | Promise<Response>,
+) {
+	return async (...args: Args) => {
+		if (isPreviewDeployment()) {
+			const request = args[0]
+			const path = request.nextUrl.pathname
+			if (/^\/api\/coursebuilder\/create-magic-link(?:\/|$)/.test(path)) {
+				skipPreviewEffect('email')
+				return new Response(null, { status: 404 })
+			}
+			if (request.headers.has('stripe-signature') || /^\/api\/coursebuilder\/webhook\/stripe\/?$/.test(path)) {
+				skipPreviewEffect('Stripe webhook')
+				return new Response(null, { status: 404 })
+			}
+			if (/^\/api\/coursebuilder\/(?:checkout|redeem|claimed|transfer|refund)(?:\/|$)/.test(path)) {
+				skipPreviewEffect('checkout')
+				return new Response(null, { status: 404 })
+			}
+		}
+		return handler(...args)
+	}
+}
+
+const GETHandler = withSkill(courseBuilderGETWithCouponAuthorization)
+const POSTHandler = withSkill(courseBuilderPOSTWithCashBalanceReconciliation)
+export const GET = guardPreviewCommerce(GETHandler)
+export const POST = guardPreviewCommerce(POSTHandler)

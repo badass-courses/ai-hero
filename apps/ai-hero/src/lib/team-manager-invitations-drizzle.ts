@@ -20,7 +20,7 @@ import { BILLING_ADMIN_ROLE } from '@/lib/team-roles'
 import { bustSessionAccessForUser } from '@/server/session-access-runtime'
 import { and, eq, gt, sql } from 'drizzle-orm'
 
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 
 const INVITATION_TTL_DAYS = 30
 

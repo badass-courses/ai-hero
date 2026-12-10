@@ -28,6 +28,7 @@ import type { SideEffectIntent } from './types'
  * answer is the completion, a retry, or a named block; never 202.
  */
 
+import { requireLiveEffect } from '@/lib/preview-effects'
 export const LIST_UNSUBSCRIBE_INTENT_KIND = 'list.unsubscribe' as const
 export const UNSUBSCRIBE_KIT_LIST_INTENT_TYPE = 'unsubscribe-kit-list' as const
 
@@ -77,6 +78,7 @@ export function createKitUnsubscriber(options: {
 	const fetcher = options.fetch ?? fetch
 	const tagId = options.tagId ?? AI_HERO_UNSUBSCRIBED_TAG_ID
 	return async ({ email, kitSubscriberId }) => {
+		requireLiveEffect('Kit')
 		const byId = kitSubscriberId && /^\d+$/.test(kitSubscriberId)
 		const url = byId
 			? `https://api.kit.com/v4/tags/${tagId}/subscribers/${kitSubscriberId}`

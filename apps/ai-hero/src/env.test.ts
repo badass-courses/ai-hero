@@ -58,3 +58,21 @@ it('exposes the configured value-path signing secret to server routes', async ()
 	const { env } = await import('./env.mjs')
 	expect(env.AI_HERO_VALUE_PATH_TOKEN_SECRET).toBe(secret)
 })
+
+it.each(['preview', 'production', undefined])('resolves origins without trusting request headers (%s)', async (deployment) => {
+	vi.stubEnv('SKIP_ENV_VALIDATION', '1')
+	vi.stubEnv('VERCEL_ENV', deployment ?? '')
+	if (deployment === undefined) delete process.env.VERCEL_ENV
+	vi.stubEnv('VERCEL_URL', 'deployment.example.test')
+	vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'project.example.test')
+	vi.stubEnv('NEXT_PUBLIC_URL', 'https://site.example.test')
+	vi.stubEnv('COURSEBUILDER_URL', 'https://course.example.test')
+	vi.stubEnv('NEXTAUTH_URL', 'https://auth.example.test')
+	vi.doUnmock('@/env.mjs')
+	vi.resetModules()
+	const { env } = await import('./env.mjs')
+	const preview = deployment === 'preview' ? 'https://deployment.example.test' : undefined
+	expect(env.NEXT_PUBLIC_URL).toBe(preview ?? 'https://site.example.test')
+	expect(env.COURSEBUILDER_URL).toBe(preview ?? 'https://course.example.test')
+	expect(env.NEXTAUTH_URL).toBe(preview ?? 'https://auth.example.test')
+})

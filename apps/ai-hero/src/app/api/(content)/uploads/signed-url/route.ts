@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
+import { withoutPreviewWrites } from '@/lib/preview-effects'
 import { withSkill } from '@/server/with-skill'
 import { getSignedUrlForVideoFile } from '@/video-uploader/get-signed-s3-url'
 
-export const GET = withSkill(async (request: NextRequest) => {
+export const GET = withoutPreviewWrites('AWS bucket writes', withSkill(async (request: NextRequest) => {
 	const { ability, user } = await getUserAbilityForRequest(request)
 	if (ability.cannot('create', 'Content')) {
 		return NextResponse.json(
@@ -45,4 +46,4 @@ export const GET = withSkill(async (request: NextRequest) => {
 			},
 		},
 	)
-})
+}))

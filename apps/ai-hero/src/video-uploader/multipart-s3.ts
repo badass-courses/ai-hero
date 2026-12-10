@@ -1,3 +1,4 @@
+import { requireLiveEffect } from '@/lib/preview-effects'
 import {
 	CompleteMultipartUploadCommand,
 	CreateMultipartUploadCommand,
@@ -31,6 +32,7 @@ function buildKey(filename: string) {
  * Initiate a multipart upload and return the uploadId + key.
  */
 export async function createMultipartUpload(options: { filename: string }) {
+	requireLiveEffect('AWS bucket writes')
 	const Key = buildKey(options.filename)
 	const Bucket = getBucket()
 
@@ -61,6 +63,7 @@ export async function getMultipartPartUrl(options: {
 	uploadId: string
 	partNumber: number
 }) {
+	requireLiveEffect('AWS bucket writes')
 	const Bucket = getBucket()
 
 	const command = new UploadPartCommand({
@@ -83,6 +86,7 @@ export async function completeMultipartUpload(options: {
 	uploadId: string
 	parts: Array<{ partNumber: number; etag: string }>
 }) {
+	requireLiveEffect('AWS bucket writes')
 	const Bucket = getBucket()
 
 	const command = new CompleteMultipartUploadCommand({

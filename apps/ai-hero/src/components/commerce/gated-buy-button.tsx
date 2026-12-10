@@ -128,6 +128,7 @@ export function GatedBuyButton({
 	asChild?: boolean
 }) {
 	const gate = usePurchaseGate()
+	if (process.env.AIH_PREVIEW_BUILD === '1') return null
 	if (gate.kind === 'support')
 		return <RegionalUpgradeSupport className={className} label={gate.label} />
 	if (gate.kind === 'blocked') {

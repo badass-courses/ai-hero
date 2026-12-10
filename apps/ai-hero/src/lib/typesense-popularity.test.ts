@@ -279,6 +279,17 @@ describe('writePopularityScores', () => {
 		expect(importMock).not.toHaveBeenCalled()
 	})
 
+	it('skips a real write on preview', async () => {
+		vi.stubEnv('VERCEL_ENV', 'preview')
+		try {
+			const { client, importMock } = makeMockClient([])
+			await expect(writePopularityScores(client, 'col', [{ id: 'a', popularity_30d: 5 }])).resolves.toEqual({ written: 0, failed: 0, skipped: 0 })
+			expect(importMock).not.toHaveBeenCalled()
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+
 	it('passes scores verbatim to import with action: update', async () => {
 		const { client, importMock, collections } = makeMockClient([
 			{ success: true },

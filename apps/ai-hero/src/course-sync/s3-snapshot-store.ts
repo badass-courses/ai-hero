@@ -1,3 +1,4 @@
+import { requireLiveEffect } from '@/lib/preview-effects'
 import { Readable } from 'node:stream'
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 
@@ -36,6 +37,7 @@ export function createS3CourseSyncSnapshotStore(input: {
 		contentType: string
 		sha256: string
 	}) => {
+		requireLiveEffect('AWS bucket writes')
 		const key = `course-sync/${args.key}`
 		try {
 			await client.send(

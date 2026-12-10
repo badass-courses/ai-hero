@@ -7,7 +7,7 @@ import type { Email } from '@/lib/emails'
 import type { Event } from '@/lib/events'
 import { getEvent, getEventPurchasers } from '@/lib/events-query'
 import { log } from '@/server/logger'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 import { eq, sql } from 'drizzle-orm'
 import { Liquid } from 'liquidjs'
 

@@ -25,6 +25,8 @@ import type { TeamInvoiceAddress } from './schema'
  */
 
 /** The Stripe calls this module makes, narrowed for tests. */
+import { requireLiveEffect } from '@/lib/preview-effects'
+
 export type TeamInvoiceStripe = {
 	customers: Pick<Stripe['customers'], 'list' | 'create'>
 	coupons: Pick<Stripe['coupons'], 'create'>
@@ -164,6 +166,7 @@ export async function findOrCreateTeamCustomer(
 			sameBillingDetails(customer, details),
 	)
 	if (same) return same.id
+	requireLiveEffect('checkout')
 	const created = await stripe.customers.create(
 		{
 			email: input.billingEmail,
@@ -217,6 +220,7 @@ export async function createAndSendTeamInvoice(
 	const discounts = await invoiceDiscounts(stripe, input)
 	const customFields = invoiceCustomFields(input)
 
+	requireLiveEffect('checkout')
 	const invoice = await stripe.invoices.create(
 		{
 			customer: customerId,

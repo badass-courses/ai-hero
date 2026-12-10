@@ -251,6 +251,15 @@ describe('Buy Now on every C5 pricing surface', () => {
 	})
 
 	describe.each(SURFACES)('%s', (_, surface) => {
+		it('hides checkout on preview even for a chargeable decision', async () => {
+			vi.stubEnv('AIH_PREVIEW_BUILD', '1')
+			try {
+				expect(await render(surface)).not.toContain('type="submit"')
+			} finally {
+				vi.unstubAllEnvs()
+			}
+		})
+
 		it('offers checkout for a chargeable decision', async () => {
 			const html = await render(surface)
 			expect(html).not.toContain('data-purchase-gate')

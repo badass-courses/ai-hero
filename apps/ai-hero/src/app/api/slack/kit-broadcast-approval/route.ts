@@ -35,6 +35,8 @@ function getRequiredEnv(name: string) {
 	return value
 }
 
+import { skipPreviewEffect } from '@/lib/preview-effects'
+
 async function updateSlackMessage({
 	responseUrl,
 	text,
@@ -142,6 +144,7 @@ async function approveDrovrAction(
 }
 
 export async function POST(request: NextRequest) {
+	if (skipPreviewEffect('Slack posts')) return new Response(null, { status: 404 })
 	const rawBody = await request.text()
 
 	if (

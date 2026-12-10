@@ -83,7 +83,14 @@ function safeSetStoredAnswer(answer: string) {
 	}
 }
 
-export function CheckoutSurveyBuyButton({
+export function CheckoutSurveyBuyButton(
+	props: React.ComponentProps<typeof CheckoutSurveyBuyButtonLive>,
+) {
+	if (process.env.AIH_PREVIEW_BUILD === '1') return null
+	return <CheckoutSurveyBuyButtonLive {...props} />
+}
+
+function CheckoutSurveyBuyButtonLive({
 	className,
 	children,
 	trailing,

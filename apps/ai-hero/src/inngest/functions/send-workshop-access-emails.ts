@@ -11,7 +11,7 @@ import type { Workshop } from '@/lib/workshops'
 import { getWorkshop } from '@/lib/workshops-query'
 import { assertPostmarkAccepted } from '@/lib/postmark-accepted'
 import { log } from '@/server/logger'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 
 export const sendWorkshopAccessEmails = inngest.createFunction(
 	{

@@ -2,6 +2,10 @@ import { createEnv } from '@t3-oss/env-nextjs'
 import { z } from 'zod'
 import { parseNewsletterExitFlag } from './lib/subscriber-marketing/newsletter-exit-flags.mjs'
 
+import { previewDeploymentOrigin } from './lib/preview-deployment.mjs'
+
+const previewOrigin = typeof window === 'undefined' ? previewDeploymentOrigin() : undefined
+
 const newsletterExitFlag = z.string().optional().transform(value => parseNewsletterExitFlag(value) ? 'true' : 'false')
 
 const integrationTokenKeySchema = z.string().refine((value) => {
@@ -29,9 +33,9 @@ export const env = createEnv({
 			// This makes Vercel deployments not fail if you don't set NEXTAUTH_URL
 			// Since NextAuth.js automatically uses the VERCEL_URL if present.
 			(str) =>
-				process.env.VERCEL_PROJECT_PRODUCTION_URL
+				previewOrigin ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL
 					? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-					: str,
+					: str),
 			// VERCEL_URL doesn't include `https` so it cant be validated as a URL
 			process.env.VERCEL_PROJECT_PRODUCTION_URL ? z.string() : z.string(),
 		),
@@ -57,7 +61,7 @@ export const env = createEnv({
 			// This makes Vercel deployments not fail if you don't set NEXTAUTH_URL
 			// Since NextAuth.js automatically uses the VERCEL_URL if present.
 			(str) =>
-				process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : str,
+				previewOrigin ?? (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : str),
 			// VERCEL_URL doesn't include `https` so it cant be validated as a URL
 			process.env.VERCEL ? z.string() : z.string(),
 		),
@@ -268,12 +272,12 @@ export const env = createEnv({
 		STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
 		STRIPE_SECRET_TOKEN: process.env.STRIPE_SECRET_TOKEN,
 		NEXT_PUBLIC_APP_NAME: process.env.NEXT_PUBLIC_APP_NAME,
-		COURSEBUILDER_URL: process.env.COURSEBUILDER_URL,
+		COURSEBUILDER_URL: previewOrigin ?? process.env.COURSEBUILDER_URL,
 		DATABASE_URL: process.env.DATABASE_URL,
 		NODE_ENV: process.env.NODE_ENV,
 		NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET,
 		PERSONAL_ACCESS_TOKEN_SECRET: process.env.PERSONAL_ACCESS_TOKEN_SECRET,
-		NEXTAUTH_URL: process.env.NEXTAUTH_URL,
+		NEXTAUTH_URL: previewOrigin ?? process.env.NEXTAUTH_URL,
 		REPLICATE_API_KEY: process.env.REPLICATE_API_KEY,
 		ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
 		OPENAI_API_KEY: process.env.OPENAI_API_KEY,
@@ -316,7 +320,7 @@ export const env = createEnv({
 		DEEPGRAM_API_KEY: process.env.DEEPGRAM_API_KEY,
 		UPLOADTHING_URL: process.env.UPLOADTHING_URL,
 		POSTMARK_API_KEY: process.env.POSTMARK_API_KEY,
-		NEXT_PUBLIC_URL: process.env.NEXT_PUBLIC_URL,
+		NEXT_PUBLIC_URL: previewOrigin ?? process.env.NEXT_PUBLIC_URL,
 		POSTMARK_WEBHOOK_SECRET: process.env.POSTMARK_WEBHOOK_SECRET,
 		NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME:
 			process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME,

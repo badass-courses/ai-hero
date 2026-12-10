@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { canUploadMedia } from '@/server/pat-scopes'
+import { withoutPreviewWrites } from '@/lib/preview-effects'
 import { withSkill } from '@/server/with-skill'
 import { getMultipartPartUrl } from '@/video-uploader/multipart-s3'
 
@@ -14,7 +15,7 @@ export const OPTIONS = async () => {
 	return NextResponse.json({}, { headers: corsHeaders })
 }
 
-export const GET = withSkill(async (request: NextRequest) => {
+export const GET = withoutPreviewWrites('AWS bucket writes', withSkill(async (request: NextRequest) => {
 	const { ability, user } = await getUserAbilityForRequest(request)
 
 	if (!canUploadMedia(ability)) {
@@ -50,4 +51,4 @@ export const GET = withSkill(async (request: NextRequest) => {
 			{ status: 500, headers: corsHeaders },
 		)
 	}
-})
+}))

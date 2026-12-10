@@ -1,3 +1,4 @@
+import { requireLiveEffect } from '@/lib/preview-effects'
 import { render } from '@react-email/render'
 import { z } from 'zod'
 
@@ -92,6 +93,7 @@ export function createPostmarkSkillsLessonOneRecoveryProvider(args: {
 			emailContentHash: string
 			email: ReturnType<typeof buildSkillsCourseLessonOneEmail>
 		}): Promise<RecoveryProviderSendResult> {
+			requireLiveEffect('email')
 			const htmlBody = await render(
 				BasicEmail({
 					preview: email.preview,

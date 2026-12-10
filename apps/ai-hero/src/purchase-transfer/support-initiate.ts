@@ -13,7 +13,7 @@ import {
 } from '@/purchase-transfer/transfer-email'
 import { authOptions } from '@/server/auth'
 import { log } from '@/server/logger'
-import { sendServerEmail } from '@coursebuilder/email/send-server-email'
+import { sendServerEmail } from '@/coursebuilder/send-email'
 import type { NextAuthConfig } from 'next-auth'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'

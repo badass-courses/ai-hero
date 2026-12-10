@@ -9,7 +9,7 @@ import {
 } from '@/lib/team-invoice/team-invoice-server'
 import { log } from '@/server/logger'
 import { StripePaymentAdapter } from '@coursebuilder/commerce/stripe-provider'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 
 const stripe = () =>
 	(stripeProvider.options.paymentsAdapter as StripePaymentAdapter).stripe

@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { Icon } from '@/components/brand/icons'
 import { HeroShader } from '@/components/landing/hero-shader'
 import { env } from '@/env.mjs'
+import { useLoginCsrfToken } from '@/hooks/use-login-csrf-token'
 import { authErrorView } from '@/lib/auth-error-view'
 import {
 	INVALID_LOGIN_EMAIL_MESSAGE,
@@ -58,6 +59,7 @@ export async function requestEmailLogin(
 
 export type LoginTemplateProps = {
 	providers: Record<string, Provider> | null
+	previewCsrf?: { initialToken: string | undefined }
 	image?: React.ReactElement
 	title?: string
 	subtitle?: string
@@ -67,6 +69,7 @@ export type LoginTemplateProps = {
 
 export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 	providers = {},
+	previewCsrf,
 	image,
 	title,
 	subtitle,
@@ -124,6 +127,10 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 	const githubProvider = providers?.github
 	const discordProvider = providers?.discord
 	const emailProvider = providers?.postmark
+	const csrf = useLoginCsrfToken(
+		previewCsrf?.initialToken,
+		Boolean(previewCsrf && emailProvider),
+	)
 	const submitEmailSignIn = handleSubmit(async ({ email }) => {
 		if (!emailProvider) return
 		if (!isPlausibleLoginEmail(email)) {
@@ -134,6 +141,9 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 			return
 		}
 
+		// Do not race a cookie set by the hydration GET. Auth.js fetches a
+		// matching pair again on submit, even if hydration did not get one.
+		if (csrf.pending.current) await csrf.pending.current
 		const message = await requestEmailLogin(
 			emailProvider.id,
 			email,
@@ -252,7 +262,18 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 					</div>
 				)}
 				{emailProvider ? (
-					<form data-form="" method="post" onSubmit={submitEmailSignIn}>
+					<form
+						data-form=""
+						method="post"
+						action={csrf.token ? emailProvider.signinUrl : undefined}
+						onSubmit={submitEmailSignIn}
+					>
+						{csrf.token && (
+							<>
+								<input type="hidden" name="csrfToken" value={csrf.token} />
+								<input type="hidden" name="callbackUrl" value={callbackUrl} />
+							</>
+						)}
 						<Label data-label="" htmlFor="email">
 							Email address
 						</Label>
