@@ -40,6 +40,7 @@ vi.mock('next/cache', () => ({
 vi.mock('@/db', () => ({
 	db: mocks.db,
 	courseBuilderAdapter: {},
+	rawCourseBuilderAdapter: {},
 }))
 
 vi.mock('@/server/auth', () => ({

@@ -66,6 +66,10 @@ import { newsletterPurchaseExitProof } from './functions/newsletter-purchase-exi
 import { createPPPCreditCouponsForPurchasers } from './functions/coupon/create-ppp-credit-coupons-for-purchasers'
 import { grantCouponEntitlements } from './functions/coupon/grant-coupon-entitlements'
 import { grantCouponEntitlementsForPurchase } from './functions/coupon/grant-coupon-entitlements-for-purchase'
+import {
+	invalidateDefaultCouponOnExpiry,
+	sweepDefaultCouponExpiries,
+} from './functions/coupon/invalidate-default-coupon-on-expiry'
 import { createUserOrganizations } from './functions/create-user-organization'
 import { syncGithubSourcedPosts } from './functions/sync-github-sourced-posts'
 import { googleAdsConversionUpload } from './functions/google-ads-conversion-upload'
@@ -181,6 +185,8 @@ const allFunctions = [
 	purchaseDisputeClosed,
 	grantCouponEntitlements,
 	grantCouponEntitlementsForPurchase,
+	sweepDefaultCouponExpiries,
+	invalidateDefaultCouponOnExpiry,
 	createPPPCreditCouponsForPurchasers,
 	calendarSync,
 	postEventPurchase,

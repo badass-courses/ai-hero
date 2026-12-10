@@ -21,7 +21,12 @@ import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 
 import { FEATURED_PROMO } from '@/components/navigation/promo-config'
-import proxy, { config, hasSessionCookie, SESSION_COOKIE_PREFIXES } from './proxy'
+import proxy, {
+	config,
+	hasSessionCookie,
+	needsLiveCohortRender,
+	SESSION_COOKIE_PREFIXES,
+} from './proxy'
 import type { OrganizationRole } from './utils/determine-org-access'
 
 const doesProxyMatch = (url: string) =>
@@ -43,6 +48,7 @@ describe('proxy matcher', () => {
 		'/organization-list',
 		'/settings/billing',
 		'/cohorts/ai-coding',
+		'/_cohort-live/ai-coding',
 		'/events/ai-hero-live',
 		'/invoices',
 		'/invoices/charge-123',
@@ -567,4 +573,288 @@ describe('hasSessionCookie matches Auth.js SessionStore', () => {
 		})
 		expect(hasSessionCookie(req)).toBe(false)
 	})
+})
+
+describe('cohort static ISR vs live rewrite', () => {
+	const C5 = '/cohorts/software-factories-for-real-engineers-xdy1m'
+
+	beforeEach(() => authSpy.mockClear())
+
+	it.each([
+		C5,
+		`${C5}?utm_source=twitter&utm_medium=social&gclid=abc123`,
+		'/cohorts/ai-coding-for-real-engineers-m0k0w',
+	])('serves signed-out %s from the static ISR route without rewrite or auth()', async (path) => {
+		const res = await runProxy(new NextRequest(`https://www.aihero.dev${path}`))
+		expect(res.headers.get('x-middleware-next')).toBe('1')
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+		expect(authSpy).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['via', 'alice-gift'],
+		['allowPurchase', 'true'],
+		['code', 'special-code'],
+		['coupon', 'coupon_h8hfc'],
+		['claim', 'evergreen-1'],
+	])('rewrites signed-out cohort page with ?%s=%s to /_cohort-live and preserves query', async (key, value) => {
+		const res = await runProxy(
+			new NextRequest(
+				`https://www.aihero.dev${C5}?${key}=${value}&utm_source=email`,
+			),
+		)
+		expect(res.headers.get('x-middleware-rewrite')).toBe(
+			`https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m?${key}=${value}&utm_source=email`,
+		)
+		expect(authSpy).not.toHaveBeenCalled()
+	})
+
+	it('rewrites signed-out cohort page with gift or early-bird cookie to /_cohort-live', async () => {
+		for (const cookie of ['c5_gift=sealed.sig', 'c5_early_bird_code=coupon_h8hfc']) {
+			const res = await runProxy(
+				new NextRequest(`https://www.aihero.dev${C5}`, {
+					headers: { cookie },
+				}),
+			)
+			expect(res.headers.get('x-middleware-rewrite')).toBe(
+				'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m',
+			)
+		}
+	})
+
+	it('rewrites signed-out cohort page with matching private comp cookie and preserves private headers', async () => {
+		const code = `c5comp_${'a'.repeat(40)}`
+		const res = await runProxy(
+			new NextRequest(`https://www.aihero.dev${C5}`, {
+				headers: { cookie: `aih-c5-comp=${C5}~${code}` },
+			}),
+		)
+		expect(res.headers.get('x-middleware-rewrite')).toBe(
+			'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m',
+		)
+		expect(res.headers.get('cache-control')).toBe('private, no-store')
+		expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+	})
+
+	it('rewrites authenticated users on /cohorts/[slug] to /_cohort-live and preserves org headers', async () => {
+		const req = Object.assign(
+			new NextRequest(`https://www.aihero.dev${C5}`, {
+				headers: { cookie: 'authjs.session-token=valid; organizationId=org-1' },
+			}),
+			{
+				auth: {
+					user: {
+						id: 'buyer-1',
+						roles: [],
+						organizationRoles: [
+							{ name: 'learner', active: true, organizationId: 'org-1' },
+						],
+					},
+				},
+			},
+		)
+		const res = await runProxy(req)
+		expect(res.headers.get('x-middleware-rewrite')).toBe(
+			'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m',
+		)
+		expect(res.headers.get('x-organization-id')).toBe('org-1')
+	})
+
+	it('serves static ISR when a stale session cookie resolves to no user', async () => {
+		const req = Object.assign(
+			new NextRequest(`https://www.aihero.dev${C5}`, {
+				headers: { cookie: 'authjs.session-token=expired' },
+			}),
+			{ auth: null },
+		)
+		const res = await runProxy(req)
+		expect(res.headers.get('x-middleware-next')).toBe('1')
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+	})
+
+	it.each([
+		'/cohorts/new',
+		`${C5}/for-teams`,
+		`${C5}/edit`,
+		`${C5}.md`,
+		'/cohorts/cohort-005-xdy1m',
+		'/cohorts/software-factories-for-real-engineers',
+		'/cohorts/build-your-own-ai-personal-assistant-in-type-script',
+	])('never rewrites %s to /_cohort-live', async (path) => {
+		const req = Object.assign(
+			new NextRequest(`https://www.aihero.dev${path}?via=alice`, {
+				headers: { cookie: 'authjs.session-token=valid; organizationId=org-1' },
+			}),
+			{
+				auth: {
+					user: {
+						id: 'buyer-1',
+						roles: [],
+						organizationRoles: [
+							{ name: 'learner', active: true, organizationId: 'org-1' },
+						],
+					},
+				},
+			},
+		)
+		const res = await runProxy(req)
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+	})
+
+	it('never rewrites negotiated markdown requests on /cohorts/[slug]', async () => {
+		const res = await runProxy(
+			new NextRequest(`https://www.aihero.dev${C5}?via=alice`, {
+				headers: { accept: 'text/markdown' },
+			}),
+		)
+		expect(res.headers.get('x-middleware-next')).toBe('1')
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+	})
+
+	it('permanently redirects direct /_cohort-live/[slug] requests to /cohorts/[slug] with 308 and preserves query', async () => {
+		const res = await runProxy(
+			new NextRequest(
+				'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m?via=alice&utm_source=share',
+				{
+					headers: { cookie: 'authjs.session-token=valid' },
+				},
+			),
+		)
+		expect(res.status).toBe(308)
+		expect(res.headers.get('location')).toBe(
+			'https://www.aihero.dev/cohorts/software-factories-for-real-engineers-xdy1m?via=alice&utm_source=share',
+		)
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+		expect(authSpy).not.toHaveBeenCalled()
+	})
+
+	it('keeps the internal rewrite origin equal to req.nextUrl.origin when Host and x-forwarded-proto differ', async () => {
+		const req = new NextRequest(
+			`http://localhost:3310${C5}?code=ordinary-free`,
+			{
+				headers: {
+					host: '127.0.0.1:3310',
+					'x-forwarded-proto': 'https',
+				},
+			},
+		)
+		const res = await runProxy(req)
+		expect(res.headers.get('x-middleware-rewrite')).toBe(
+			`${req.nextUrl.origin}/_cohort-live/software-factories-for-real-engineers-xdy1m?code=ordinary-free`,
+		)
+	})
+
+	it('still 308 redirects direct /_cohort-live/[slug] requests carrying a forged internal header', async () => {
+		const res = await runProxy(
+			new NextRequest(
+				'http://127.0.0.1:3310/_cohort-live/software-factories-for-real-engineers-xdy1m?code=ordinary-free',
+				{
+					headers: {
+						host: '127.0.0.1:3310',
+						'x-cohort-live-internal': 'forged-token',
+					},
+				},
+			),
+		)
+		expect(res.status).toBe(308)
+		expect(res.headers.get('location')).toBe(
+			'http://127.0.0.1:3310/cohorts/software-factories-for-real-engineers-xdy1m?code=ordinary-free',
+		)
+	})
+
+	it('lets Next loopback proxy re-entry pass through with the per-process internal token and strips it', async () => {
+		const pass1 = await runProxy(
+			new NextRequest(`http://127.0.0.1:3310${C5}?code=ordinary-free`, {
+				headers: { host: '127.0.0.1:3310' },
+			}),
+		)
+		const token = pass1.headers.get(
+			'x-middleware-request-x-cohort-live-internal',
+		)
+		expect(token).toBeTruthy()
+
+		const pass2 = await runProxy(
+			new NextRequest(
+				'http://localhost:3310/_cohort-live/software-factories-for-real-engineers-xdy1m?code=ordinary-free',
+				{
+					headers: {
+						host: 'localhost:3310',
+						'x-cohort-live-internal': token!,
+					},
+				},
+			),
+		)
+		expect(pass2.status).toBe(200)
+		expect(pass2.headers.get('x-middleware-next')).toBe('1')
+		expect(pass2.headers.get('location')).toBeNull()
+		expect(
+			pass2.headers.get('x-middleware-request-x-cohort-live-internal'),
+		).toBeNull()
+		expect(pass2.headers.get('referrer-policy')).toBeNull()
+
+		const code = `c5comp_${'a'.repeat(40)}`
+		const pass2Comp = await runProxy(
+			new NextRequest(
+				'http://localhost:3310/_cohort-live/software-factories-for-real-engineers-xdy1m',
+				{
+					headers: {
+						host: 'localhost:3310',
+						cookie: `aih-c5-comp=${C5}~${code}`,
+						'x-cohort-live-internal': token!,
+					},
+				},
+			),
+		)
+		expect(pass2Comp.status).toBe(200)
+		expect(pass2Comp.headers.get('x-middleware-next')).toBe('1')
+		expect(pass2Comp.headers.get('cache-control')).toBe('private, no-store')
+		expect(pass2Comp.headers.get('referrer-policy')).toBe('no-referrer')
+	})
+
+	it('serves static ISR for signed-out visitors when x-vercel-ip-country is US or missing', async () => {
+		const prevDefault = process.env.DEFAULT_COUNTRY
+		delete process.env.DEFAULT_COUNTRY
+		try {
+			for (const headers of [
+				{} as Record<string, string>,
+				{ 'x-vercel-ip-country': 'US' },
+				{ 'x-vercel-ip-country': 'us' },
+			]) {
+				const req = new NextRequest(`https://www.aihero.dev${C5}`, { headers })
+				expect(needsLiveCohortRender(req)).toBe(false)
+				const res = await runProxy(req)
+				expect(res.headers.get('x-middleware-next')).toBe('1')
+				expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+				expect(authSpy).not.toHaveBeenCalled()
+			}
+		} finally {
+			if (prevDefault !== undefined) process.env.DEFAULT_COUNTRY = prevDefault
+		}
+	})
+
+	it.each([
+		['IN', 'PPP country India'],
+		['BR', 'PPP country Brazil'],
+		['GB', 'non-default non-PPP country UK'],
+		['DE', 'non-default non-PPP country Germany'],
+	])(
+		'rewrites signed-out visitors from %s (%s) to /_cohort-live without calling auth()',
+		async (country) => {
+			const prevDefault = process.env.DEFAULT_COUNTRY
+			delete process.env.DEFAULT_COUNTRY
+			try {
+				const req = new NextRequest(`https://www.aihero.dev${C5}`, {
+					headers: { 'x-vercel-ip-country': country },
+				})
+				expect(needsLiveCohortRender(req)).toBe(true)
+				const res = await runProxy(req)
+				expect(res.headers.get('x-middleware-rewrite')).toBe(
+					'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m',
+				)
+				expect(authSpy).not.toHaveBeenCalled()
+			} finally {
+				if (prevDefault !== undefined) process.env.DEFAULT_COUNTRY = prevDefault
+			}
+		},
+	)
 })

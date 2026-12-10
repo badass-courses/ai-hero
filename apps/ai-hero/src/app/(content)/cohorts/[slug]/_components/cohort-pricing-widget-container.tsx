@@ -28,6 +28,7 @@ import {
 	cohortLessonFeatures,
 	type CohortWorkshopRef,
 } from './cohort-includes'
+import { PricingErrorRetryOnReturn } from './cohort-pricing-retry'
 import { CohortTeamLink } from './cohort-team-link'
 
 export const CohortPricingWidgetContainer: React.FC<
@@ -52,6 +53,12 @@ export const CohortPricingWidgetContainer: React.FC<
 		lessonCount: number
 		/** The cohort's team page, when it has one. */
 		teamOptionsHref?: string
+		/**
+		 * Optional post-expiry error recovery callback. When provided and
+		 * `Pricing.Root` enters `error`, returning to the tab calls this to
+		 * remount and retry `/api/coursebuilder/prices-formatted`.
+		 */
+		onRetryAfterError?: () => void
 	}
 > = ({
 	className,
@@ -63,6 +70,7 @@ export const CohortPricingWidgetContainer: React.FC<
 	workshops,
 	lessonCount,
 	teamOptionsHref,
+	onRetryAfterError,
 	...props
 }) => {
 	const preview = React.useContext(PreviewDeploymentContext)
@@ -290,6 +298,9 @@ export const CohortPricingWidgetContainer: React.FC<
 							// regional-ticket path). Only its dress changes, to the house
 							// CTA.
 							<div className="mt-4 flex w-full flex-col">
+								{onRetryAfterError ? (
+									<PricingErrorRetryOnReturn active onRetry={onRetryAfterError} />
+								) : null}
 								<CheckoutSurveyBuyButton
 									className={cn(WORKSHOP_CTA_BUTTON, 'w-full')}
 								>

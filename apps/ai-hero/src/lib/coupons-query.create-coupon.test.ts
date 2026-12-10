@@ -104,4 +104,17 @@ describe('createCoupon is admin-only and bounded (sec-049)', () => {
 		expect(mocks.inserted[0]).not.toHaveProperty('usedCount')
 		expect(mocks.inserted[0]!.id).not.toBe('attacker-chosen')
 	})
+
+	it('does not emit Inngest expiry events during createCoupon writes', async () => {
+		mocks.ability.can.mockImplementation(admin)
+		const expires = new Date('2026-12-21T08:00:00.000Z')
+		const codes = await createCoupon({
+			...valid,
+			quantity: '1',
+			default: true,
+			expires,
+		})
+		expect(codes).toHaveLength(1)
+		expect(mocks.send).not.toHaveBeenCalled()
+	})
 })

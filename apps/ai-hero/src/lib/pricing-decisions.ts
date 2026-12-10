@@ -77,6 +77,180 @@ export function inlineBuyLabel(input: { isSoldOut: boolean }) {
 	return input.isSoldOut ? 'Sold Out' : 'Buy Now'
 }
 
+/**
+ * Resolves the coupon id `Pricing.Root` sends to `/api/coursebuilder/prices-formatted`.
+ * Prefers an explicit `couponIdFromCoupon`, otherwise falls back to a validated
+ * `couponFromCode.id`.
+ */
+export function resolveCouponIdForPricing(input: {
+	couponIdFromCoupon?: string | null
+	couponFromCode?: { id?: string | null; isValid?: boolean } | null
+	validCoupon?: boolean
+}): string | undefined {
+	const couponFromCodeValid =
+		input.validCoupon ?? Boolean(input.couponFromCode?.isValid)
+	return (
+		input.couponIdFromCoupon ||
+		(couponFromCodeValid ? (input.couponFromCode?.id ?? undefined) : undefined)
+	)
+}
+
+export type PricingLoaderCouponInput = {
+	couponIdFromCoupon?: string | null
+	couponFromCode?: {
+		id?: string | null
+		isValid?: boolean
+		merchantCoupon?: { id?: string | null } | null
+	} | null
+	defaultCoupon?: {
+		id: string
+		merchantCouponId?: string | null
+	} | null
+	lookupCouponById: (couponId: string) => Promise<{
+		id: string
+		merchantCoupon?: { id?: string | null } | null
+		expires?: Date | string | null
+		maxUses?: number | null
+		usedCount?: number | null
+	} | null>
+	now?: Date
+}
+
+export type PricingLoaderCouponSource = 'comp' | 'code' | 'default' | 'none'
+
+export type ResolvedPricingLoaderCoupon = {
+	merchantCouponId: string | undefined
+	usedCouponId: string | undefined
+	source: PricingLoaderCouponSource
+}
+
+function isLookupCouponValid(
+	coupon: {
+		expires?: Date | string | null
+		maxUses?: number | null
+		usedCount?: number | null
+	},
+	now: Date,
+): boolean {
+	if (coupon.expires && new Date(coupon.expires).getTime() <= now.getTime()) {
+		return false
+	}
+	if (
+		typeof coupon.maxUses === 'number' &&
+		coupon.maxUses > 0 &&
+		typeof coupon.usedCount === 'number' &&
+		coupon.usedCount >= coupon.maxUses
+	) {
+		return false
+	}
+	return true
+}
+
+/**
+ * Server sibling to {@link resolveCouponIdForPricing} for seeding
+ * `getPricingData` (`PricingInline` and initial `pricingDataLoader`).
+ *
+ * Precedence:
+ * 1. `couponIdFromCoupon` (via `lookupCouponById`, e.g. comp/coupon id or validated `?code`)
+ * 2. else a valid `couponFromCode` (`isValid === true`) with a `merchantCoupon.id`
+ * 3. else the active `defaultCoupon`
+ *
+ * When a code or comp coupon is invalid or has no `merchantCoupon`, falls back
+ * to the default coupon (or no coupon if none), matching
+ * `@coursebuilder/server`'s `prices-formatted` handler (`getActiveMerchantCoupon`).
+ */
+export async function resolvePricingLoaderCoupon(
+	input: PricingLoaderCouponInput,
+): Promise<ResolvedPricingLoaderCoupon> {
+	const now = input.now ?? new Date()
+	const explicitCouponId = resolveCouponIdForPricing({
+		couponIdFromCoupon: input.couponIdFromCoupon,
+		couponFromCode: input.couponFromCode,
+	})
+
+	if (explicitCouponId) {
+		if (input.couponIdFromCoupon) {
+			const rejectedByProps =
+				input.couponFromCode?.id === input.couponIdFromCoupon &&
+				input.couponFromCode.isValid === false
+			if (!rejectedByProps) {
+				const coupon = await input.lookupCouponById(input.couponIdFromCoupon)
+				if (coupon?.merchantCoupon?.id && isLookupCouponValid(coupon, now)) {
+					const fromValidatedCode =
+						Boolean(input.couponFromCode?.isValid) &&
+						input.couponFromCode?.id === input.couponIdFromCoupon
+					return {
+						merchantCouponId: coupon.merchantCoupon.id,
+						usedCouponId: coupon.id,
+						source: fromValidatedCode ? 'code' : 'comp',
+					}
+				}
+			}
+		} else if (
+			input.couponFromCode?.isValid &&
+			input.couponFromCode.merchantCoupon?.id
+		) {
+			return {
+				merchantCouponId: input.couponFromCode.merchantCoupon.id,
+				usedCouponId: explicitCouponId,
+				source: 'code',
+			}
+		}
+	}
+
+	if (input.defaultCoupon?.merchantCouponId) {
+		return {
+			merchantCouponId: input.defaultCoupon.merchantCouponId,
+			usedCouponId: input.defaultCoupon.id,
+			source: 'default',
+		}
+	}
+
+	return {
+		merchantCouponId: undefined,
+		usedCouponId: undefined,
+		source: 'none',
+	}
+}
+
+/**
+ * Single view-layer gate driven by `loadCohortPageData`'s resolved loader coupon.
+ *
+ * - `'comp'` or `'code'`: disarms default-coupon expiry islands and forwards the
+ *   resolved explicit coupon id so client surfaces request the same coupon.
+ * - `'default'`: arms default-coupon expiry islands and clears any rejected
+ *   explicit coupon props so clients never send a rejected coupon id or suppress
+ *   the expiry flip.
+ * - `'none'`: disarms default-coupon expiry islands and clears any rejected
+ *   explicit coupon props.
+ */
+export function resolveCohortViewCouponGate(input: {
+	resolvedLoaderCoupon?: Pick<
+		ResolvedPricingLoaderCoupon,
+		'usedCouponId' | 'source'
+	> | null
+	defaultCouponExpiresIso: string | null
+}): {
+	activeDefaultCouponExpiresIso: string | null
+	clientCouponId: string | undefined
+	clearExplicitCouponProps: boolean
+} {
+	const source = input.resolvedLoaderCoupon?.source ?? 'none'
+	if (source === 'comp' || source === 'code') {
+		return {
+			activeDefaultCouponExpiresIso: null,
+			clientCouponId: input.resolvedLoaderCoupon?.usedCouponId,
+			clearExplicitCouponProps: false,
+		}
+	}
+	return {
+		activeDefaultCouponExpiresIso:
+			source === 'default' ? input.defaultCouponExpiresIso : null,
+		clientCouponId: undefined,
+		clearExplicitCouponProps: true,
+	}
+}
+
 /** A purchase row, reduced to what the seat count reads. */
 export type SeatRow = {
 	status: string | null | undefined

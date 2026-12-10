@@ -76,11 +76,15 @@ vi.mock('@/components/commerce/checkout-survey-buy-button', () => ({
 	CheckoutSurveyBuyButton: () => null,
 }))
 vi.mock('@/components/contributor', () => ({ Contributor: () => null }))
-vi.mock('@/components/mdx/mdx-components', () => ({
-	DiscountCountdown: () => null,
+vi.mock('@/components/pricing/discount-countdown', () => ({
+	DiscountCountdown: ({ date }: { date: Date }) => (
+		<span data-countdown={date.toISOString()} />
+	),
 }))
 vi.mock('@/components/pricing/discount-deadline', () => ({
-	DiscountDeadline: () => null,
+	DiscountDeadline: ({ expires }: { expires: string | Date | null }) => (
+		<span data-deadline={String(expires)} />
+	),
 }))
 vi.mock('@/components/pricing/has-purchased', () => ({
 	HasPurchased: () => null,
@@ -126,7 +130,7 @@ vi.mock('@/components/office-hours-schedule', () => ({
 	),
 }))
 
-import { CohortPageView } from './page'
+import { CohortPageView } from './_components/cohort-page-view'
 
 const workshop = (id: string, state: string, startsAt?: string) => ({
 	id,
@@ -251,5 +255,51 @@ describe('cohort page viewers', () => {
 		expect(html).not.toContain('youtubeWatchUrl')
 		expect(html).not.toContain('synthetic-private')
 		expect(mocks.compile.mock.calls[0]![1].OfficeHoursSchedule).toBeUndefined()
+	})
+	it('routes personalized HasDiscount, DiscountDeadline, and DiscountCountdown through shared expiry islands with identical pre-deadline SSR', async () => {
+		data.hasAccessToCohort = false
+		data.hasPurchasedCurrentProduct = false
+		data.defaultCoupon = {
+			id: 'coupon-sale-149',
+			amountDiscount: 15000,
+			percentageDiscount: 0,
+			expires: new Date('2026-12-22T07:59:59.000Z'),
+		}
+		await render()
+		const components = mocks.compile.mock.calls[0]![1]
+		const hasDiscountEl = components.HasDiscount({
+			children: <span>Sale live</span>,
+			fallback: <span>Full price</span>,
+		})
+		expect(hasDiscountEl.props).toMatchObject({
+			hasDiscount: true,
+			expiresIso: '2026-12-22T07:59:59.000Z',
+		})
+		expect(renderToStaticMarkup(hasDiscountEl)).toBe('<span>Sale live</span>')
+		expect(renderToStaticMarkup(components.DiscountDeadline({ format: 'short' }))).toContain(
+			'data-deadline="2026-12-22T07:59:59.000Z"',
+		)
+		expect(renderToStaticMarkup(components.DiscountCountdown({}))).toContain(
+			'data-countdown="2026-12-22T07:59:59.000Z"',
+		)
+
+		// When saleData exists without defaultCoupon, its expires is still forwarded.
+		mocks.compile.mockClear()
+		data.defaultCoupon = null
+		data.saleData = {
+			discountType: 'fixed',
+			discountValue: 150,
+			discountFormatted: '$150',
+			expires: '2026-12-23T07:59:59.000Z',
+		}
+		await render()
+		const saleOnlyComponents = mocks.compile.mock.calls[0]![1]
+		expect(
+			saleOnlyComponents.HasDiscount({ children: <span>Banner sale</span> })
+				.props,
+		).toMatchObject({
+			hasDiscount: true,
+			expiresIso: '2026-12-23T07:59:59.000Z',
+		})
 	})
 })

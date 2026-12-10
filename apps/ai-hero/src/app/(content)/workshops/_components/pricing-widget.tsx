@@ -21,6 +21,7 @@ import { useCoupon } from '@coursebuilder/commerce-next/coupons/use-coupon'
 import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
 import {
 	REGIONAL_SINGLE_SEAT_COPY,
+	resolveCouponIdForPricing,
 	showRegionalReason,
 	showRegionalOffer,
 	showRegionalToggle,
@@ -134,9 +135,11 @@ export const PricingWidget = ({
 }: PricingWidgetProps) => {
 	const couponFromCode = commerceProps?.couponFromCode
 	const { validCoupon } = useCoupon(couponFromCode)
-	const couponId =
-		commerceProps?.couponIdFromCoupon ||
-		(validCoupon ? couponFromCode?.id : undefined)
+	const couponId = resolveCouponIdForPricing({
+		couponIdFromCoupon: commerceProps?.couponIdFromCoupon,
+		couponFromCode,
+		validCoupon,
+	})
 
 	return (
 		<Pricing.Root

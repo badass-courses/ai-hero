@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { ParsedUrlQuery } from 'querystring'
 import { notFound } from 'next/navigation'
 
-import { CohortPageView } from '../../../../(content)/cohorts/[slug]/page'
+import { CohortPageView } from '../../../../(content)/cohorts/[slug]/_components/cohort-page-view'
 
 /**
  * Local cohort-body preview: renders the real cohort page with its sales body
