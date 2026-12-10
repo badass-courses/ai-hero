@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
+const replayLiveContactOwnership = vi.hoisted(() => vi.fn(async () => 0))
+vi.mock('./contact-ownership-replay-live', () => ({ replayLiveContactOwnership }))
+
 import {
 	contactEmailWriteValues,
 	emailEquivalenceKey,
@@ -388,6 +391,18 @@ describe('postDrovrSignup (POST /signups)', () => {
 				},
 			}),
 		).rejects.toBeInstanceOf(DrovrSignupRetryableError)
+	})
+
+	it('times out the ownership gate even with a custom fetch and never posts signup', async () => {
+		replayLiveContactOwnership.mockImplementationOnce(() => new Promise(() => undefined))
+		const { fetcher, config: c } = config(200, { status: 'awaiting-confirmation' })
+		await expect(postDrovrSignup(request, { ...c, timeoutMs: 30 }))
+			.rejects.toMatchObject({ name: 'DrovrSignupRetryableError', message: expect.stringContaining('timed out') })
+		expect(fetcher).not.toHaveBeenCalled()
+		expect(replayLiveContactOwnership).toHaveBeenLastCalledWith(request.contactId,
+			expect.objectContaining({ fetcher, signal: expect.objectContaining({ aborted: true }) }),
+			expect.any(Number),
+		)
 	})
 
 	it('times out a 200 whose body stalls, as retryable', async () => {

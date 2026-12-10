@@ -51,6 +51,7 @@ export async function replayStoredContactOwnership(args: {
 	const { database, contactId, config, clampAt } = args
 	return replayContactOwnership(contactId, {
 		async read() {
+			config.signal?.throwIfAborted()
 			const [person] = await database
 				.select({ userId: contact.userId, email: contact.email })
 				.from(contact)
@@ -157,7 +158,10 @@ export async function replayStoredContactOwnership(args: {
 				entitlements: includedEntitlementFacts(grants, now.toISOString()),
 			}
 		},
-		post: (event) => deliverDrovrShadowEvent({ event, config, clampAt }),
+		post: (event) => {
+			config.signal?.throwIfAborted()
+			return deliverDrovrShadowEvent({ event, config, clampAt })
+		},
 		async deliveredKeys(id, keys) {
 			const rows = await database
 				.select({ key: contactEvent.semanticIdempotencyKey })
@@ -172,6 +176,7 @@ export async function replayStoredContactOwnership(args: {
 			return new Set(rows.map(({ key }) => key))
 		},
 		async record(id, fact) {
+			config.signal?.throwIfAborted()
 			const key = eq(
 				contactEvent.semanticIdempotencyKey,
 				fact.semanticIdempotencyKey,
@@ -238,7 +243,16 @@ export async function replayStoredContactOwnership(args: {
 						ownershipReplayCreated: 1,
 					},
 				})
-				.onDuplicateKeyUpdate({ set: { id: sql`${contactEvent.id}` } })
+				.onDuplicateKeyUpdate({
+					set: {
+						// If live capture won since the read, acknowledge its row
+						// without claiming replay created it or touching another owner.
+						identityEvidence: sql`IF(
+							${contactEvent.contactId} = ${id} AND ${contactEvent.semanticIdempotencyKey} = ${fact.semanticIdempotencyKey},
+							JSON_SET(${contactEvent.identityEvidence}, '$.ownershipReplayDelivered', 1),
+							${contactEvent.identityEvidence})`,
+					},
+				})
 		},
 	})
 }

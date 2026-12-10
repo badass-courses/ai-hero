@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+const replayBeforeDrovrBirths = vi.hoisted(() => vi.fn(async () => new Set<string>()))
+vi.mock('./contact-ownership-replay-live', () => ({ replayBeforeDrovrBirths }))
+
 import {
 	batchIngestUrl,
 	batchStepId,
@@ -35,6 +38,26 @@ const atTheBirth = () => {
 
 afterEach(() => {
 	vi.useRealTimers()
+})
+
+describe('ownership admission with a custom transport', () => {
+	const birth = { ...event, tenantId: 'org-aihero' as const }
+
+	it('retries a blocked single birth without sending it', async () => {
+		replayBeforeDrovrBirths.mockResolvedValueOnce(new Set([birth.contactId]))
+		const fetcher = vi.fn()
+		await expect(deliverOrThrow({ event: birth, config, fetcher, clampAt: Date.now() }))
+			.rejects.toMatchObject({ reason: 'contact ownership replay failed before birth' })
+		expect(fetcher).not.toHaveBeenCalled()
+	})
+
+	it('returns a blocked batch birth to the caller without sending it', async () => {
+		replayBeforeDrovrBirths.mockResolvedValueOnce(new Set([birth.contactId]))
+		const fetcher = vi.fn()
+		await expect(deliverBatchOrThrow({ events: [birth], config, fetcher, clampAt: Date.now() }))
+			.resolves.toEqual({ accepted: 0, rejected: 0, deferred: [{ event: birth, reason: 'ownership-replay' }] })
+		expect(fetcher).not.toHaveBeenCalled()
+	})
 })
 
 describe('drovr durable delivery step', () => {

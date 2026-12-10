@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
+const replayBeforeDrovrBirths = vi.hoisted(() => vi.fn(async () => new Set<string>()))
+vi.mock('./contact-ownership-replay-live', () => ({ replayBeforeDrovrBirths }))
+
 import { fanOutOwnedEvents } from './drovr-ownership'
 import type { ContactEventRecord, SideEffectIntent } from './types'
 import {
@@ -712,6 +715,23 @@ describe('retired drovr direct sender', () => {
 			count: 1,
 			deliveryLane: 'direct',
 		})
+	})
+
+	it('returns only blocked births even with a custom fetch', async () => {
+		const healthy = {
+			tenantId: 'org-aihero', journeyId: 'contact-directory',
+			type: 'contact.created', contactId: 'healthy', idempotencyKey: 'healthy-birth',
+			occurredAt: new Date().toISOString(),
+		} as const
+		const blocked = { ...healthy, contactId: 'blocked', idempotencyKey: 'blocked-birth' }
+		replayBeforeDrovrBirths.mockResolvedValueOnce(new Set(['blocked']))
+		const fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+		await expect(emitDrovrShadowEvents([blocked, healthy], {
+			config: { ingestUrl: 'https://drovr.test/events', authorityApiKey: 'fixture' },
+			fetch, readBirthOptOuts: async () => [], rethrow: true,
+		})).resolves.toEqual({ deferred: [blocked] })
+		expect(fetch).toHaveBeenCalledOnce()
+		expect(JSON.parse(fetch.mock.calls[0]![1].body)).toMatchObject({contactId: 'healthy'})
 	})
 
 	it('never posts an authority event about a synthetic principal', async () => {

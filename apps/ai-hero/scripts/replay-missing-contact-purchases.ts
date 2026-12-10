@@ -1,10 +1,12 @@
 /**
  * Counts only; dry run unless --apply. Run from apps/ai-hero with an approved
- * DATABASE_URL. Apply also needs the authority ingest URL and API key.
+ * DATABASE_URL. Apply also needs REPLAY_BACKFILL_TARGET=primary and the
+ * authority ingest URL and API key.
  *   pnpm exec tsx scripts/replay-missing-contact-purchases.ts [--apply]
  */
 import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
+import type { RowDataPacket } from 'mysql2'
 
 import type { DbExecutor } from '../src/db/client'
 import {
@@ -108,6 +110,10 @@ async function contactsOf(db: DbExecutor, userIds: string[]) {
 
 async function main() {
 	if (args.length && !apply) throw new Error('Expected no arguments or --apply')
+	const target = process.env.REPLAY_BACKFILL_TARGET ?? 'replica'
+	if (target !== (apply ? 'primary' : 'replica')) {
+		throw new Error('Backfill target does not match the requested mode')
+	}
 	const ingestUrl = process.env.DROVR_SHADOW_INGEST_URL
 	const apiKey = process.env.DROVR_API_KEY_ORG_AIHERO
 	const config = ingestUrl && apiKey ? { ingestUrl, apiKey } : undefined
@@ -115,6 +121,24 @@ async function main() {
 	const database = await import('../src/db/client')
 	const { db } = database
 	closeDatabasePool = database.closeDatabasePool
+	// Fail closed if the endpoint cannot prove its server mode. This is
+	// intentionally stricter than checking for read-only credentials alone.
+	const connection = await database.acquireDatabaseConnection()
+	try {
+		const [rows] = await connection.query<
+			(RowDataPacket & { readOnly: number; superReadOnly: number })[]
+		>(
+			'SELECT @@global.read_only AS readOnly, @@global.super_read_only AS superReadOnly',
+		)
+		const role = apply ? 0 : 1
+		if (rows[0]?.readOnly !== role || rows[0].superReadOnly !== role) {
+			throw new Error(
+				'Database server mode does not match the requested backfill target',
+			)
+		}
+	} finally {
+		connection.release()
+	}
 	const runtime = apply
 		? await import('../src/lib/subscriber-marketing/contact-ownership-replay-live')
 		: undefined

@@ -79,9 +79,9 @@ describe('drovr-signup-deliver (owns the retry of POST /signups)', () => {
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async () => {
-				expect(mocks.replayOwnership).toHaveBeenCalledWith('contact-1', {
-					ingestUrl: 'https://drovr.test/events', apiKey: 'drovr_key',
-				}, expect.any(Number))
+				expect(mocks.replayOwnership).toHaveBeenCalledWith('contact-1', expect.objectContaining({
+					ingestUrl: 'https://drovr.test/events', apiKey: 'drovr_key', signal: expect.any(AbortSignal),
+				}), expect.any(Number))
 				return Response.json({ status: 'awaiting-confirmation' })
 			}),
 		)

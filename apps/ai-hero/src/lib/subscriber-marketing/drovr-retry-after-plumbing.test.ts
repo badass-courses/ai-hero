@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
+const replayBeforeDrovrBirths = vi.hoisted(() => vi.fn(async () => new Set<string>()))
+vi.mock('./contact-ownership-replay-live', () => ({ replayBeforeDrovrBirths }))
+
 vi.mock('@/env.mjs', () => ({ env: {} }))
 vi.mock('@/server/logger', () => ({
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -82,16 +85,18 @@ describe('drovr status and Retry-After reach the retry decision (row 204)', () =
 						: 200
 			return new Response('{}', { status })
 		}) as never
+		const warn = vi.fn()
 		const unsent = await deliverDrovrShadowEventsDirect(
 			[event('ok'), event('down'), event('bad')],
 			{
 				readBirthOptOuts: async () => [],
 				config: { ingestUrl: config.ingestUrl, authorityApiKey: 'k' },
 				fetch: fetcher,
-				warn: vi.fn(),
+				warn,
 				info: vi.fn(),
 			},
 		)
+		expect(warn.mock.calls).toContainEqual(['drovr.shadow.rejected', expect.objectContaining({ status: 422, idempotencyKey: 'bad' })])
 		// A 4xx is final and warned, never outboxed.
 		expect(unsent.map((sent) => sent.idempotencyKey)).toEqual(['down'])
 	})

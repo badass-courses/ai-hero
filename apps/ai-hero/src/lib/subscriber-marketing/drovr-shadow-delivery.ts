@@ -253,11 +253,9 @@ type DrovrBatchDeliveryArgs = {
 
 export async function deliverBatchOrThrow(args: DrovrBatchDeliveryArgs): Promise<DrovrBatchOutcome> {
 	const beforeBirths = args.events.some(canAdmitDrovrContact)
-		? args.beforeBirths ?? (!args.fetcher
-			? (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths
-			: undefined)
+		? args.beforeBirths ?? (await import('./contact-ownership-replay-live')).replayBeforeDrovrBirths
 		: undefined
-	const blocked = await beforeBirths?.(args)
+	const blocked = await beforeBirths?.({ ...args, config: { ...args.config, fetcher: args.fetcher ?? args.config.fetcher } })
 	if (!blocked?.size) return postBatchOrThrow(args)
 	const deferred: DeferredDrovrEvent[] = []
 	const deliverable = args.events.filter((event) => {
@@ -272,7 +270,7 @@ export async function deliverBatchOrThrow(args: DrovrBatchDeliveryArgs): Promise
 }
 
 async function postBatchOrThrow(args: DrovrBatchDeliveryArgs): Promise<DrovrBatchOutcome> {
-	const fetcher = args.fetcher ?? fetch
+	const fetcher = args.fetcher ?? args.config.fetcher ?? fetch
 	const warn = args.warn ?? log.warn
 	// Items are read back by index, so the clamped copies stand in only for
 	// the body.

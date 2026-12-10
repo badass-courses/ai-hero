@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
+const replayBeforeDrovrBirths = vi.hoisted(() => vi.fn(async () => new Set<string>()))
+vi.mock('./contact-ownership-replay-live', () => ({ replayBeforeDrovrBirths }))
+
 import {
 	drovrOutboxDedupeKey,
 	outboxEntryForEvent,

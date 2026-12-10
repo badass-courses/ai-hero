@@ -368,34 +368,29 @@ export async function postDrovrSignup(
 	},
 ): Promise<DrovrSignupStatus> {
 	requireLiveEffect('email')
-	// Confirmation can birth the directory and its sending journey inside
-	// drovr, without a preceding AI Hero contact.created post.
-	if (!config.fetch) {
-		try {
-			const { replayLiveContactOwnership } = await import(
-				'./contact-ownership-replay-live'
-			)
-			await replayLiveContactOwnership(
-				request.contactId,
-				{ ingestUrl: `${config.baseUrl}/events`, apiKey: config.apiKey },
-				Date.now(),
-			)
-		} catch {
-			throw new DrovrSignupRetryableError('contact ownership replay failed before signup')
-		}
-	}
-	// One deadline covers the whole exchange, body included: a 200 whose
-	// body stalls must not hold a delivery slot forever.
+	// One deadline covers ownership replay, the signup, and its response body.
 	const controller = new AbortController()
 	let timer: ReturnType<typeof setTimeout> | undefined
 	const deadline = new Promise<never>((_, reject) => {
 		timer = setTimeout(() => {
-			controller.abort()
 			reject(new DrovrSignupRetryableError('timed out'))
+			controller.abort()
 		}, config.timeoutMs ?? 10_000)
 	})
-	deadline.catch(() => undefined)
 	try {
+		// Signup can birth the directory without a preceding contact.created.
+		try {
+			const replay = import('./contact-ownership-replay-live').then(({ replayLiveContactOwnership }) =>
+				replayLiveContactOwnership(request.contactId, {
+					ingestUrl: `${config.baseUrl}/events`, apiKey: config.apiKey,
+					fetcher: config.fetch, signal: controller.signal,
+				}, Date.now()),
+			)
+			await Promise.race([replay, deadline])
+		} catch (error) {
+			if (error instanceof DrovrSignupRetryableError) throw error
+			throw new DrovrSignupRetryableError('contact ownership replay failed before signup')
+		}
 		let response: Response
 		try {
 			response = await Promise.race([
