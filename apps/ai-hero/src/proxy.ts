@@ -5,12 +5,18 @@ import {
 } from 'next/server'
 import { hasRole } from './ability/has-role'
 import { invoiceLinkResponse } from './lib/invoice-link-http'
-import { compDeliveryRedirect, protectCompPageResponse } from './lib/coupon-batches/browser-claim'
+import {
+	COMP_COOKIE,
+	compDeliveryRedirect,
+	parseCompCookie,
+	protectCompPageResponse,
+} from './lib/coupon-batches/browser-claim'
 import {
 	EARLY_BIRD_CODE_COOKIE,
 	EARLY_BIRD_CODE_COOKIE_MAX_AGE_SECONDS,
 	earlyBirdCouponId,
 } from './lib/c5-pricing/early-bird-code'
+import { GIFT_COOKIE } from './lib/c5-pricing/gift-cookie'
 
 import {
 	AI_CODING_COHORT_SLUG,
@@ -74,6 +80,98 @@ const COOKIE_OPTIONS = {
 	maxAge: 60 * 60 * 24 * 90,
 	path: '/',
 } as const
+
+const COHORT_PAGE_PATH = /^\/cohorts\/([^/]+)\/?$/
+// Slugs redirected by next.config.mjs to canonical cohort paths. Proxy runs
+// before config redirects, so rewriting these would bypass the redirect.
+const COHORT_REDIRECT_SLUGS = new Set([
+	'cohort-005-xdy1m',
+	'software-factories-for-real-engineers',
+	'build-your-own-ai-personal-assistant-in-type-script',
+])
+const COHORT_LIVE_QUERY_KEYS = [
+	'via',
+	'allowPurchase',
+	'code',
+	'coupon',
+	'claim',
+] as const
+
+export function cohortPageSlug(pathname: string): string | null {
+	const match = COHORT_PAGE_PATH.exec(pathname)
+	const slug = match?.[1]
+	if (!slug || slug === 'new' || slug.endsWith('.md')) return null
+	if (COHORT_REDIRECT_SLUGS.has(slug.toLowerCase())) return null
+	return slug
+}
+
+function isMarkdownAcceptHeader(accept: string | null): boolean {
+	if (!accept) return false
+	const hasMarkdownOrPlain =
+		accept.includes('text/markdown') || accept.includes('text/plain')
+	return hasMarkdownOrPlain && !accept.includes('text/html')
+}
+
+function buildRewriteUrl(req: NextRequest, targetPathname: string): URL {
+	const requestHost = req.headers.get('host') ?? req.nextUrl.host
+	const forwardedProtocol = req.headers
+		.get('x-forwarded-proto')
+		?.split(',')[0]
+		?.trim()
+	const requestProtocol = forwardedProtocol
+		? `${forwardedProtocol.replace(/:$/, '')}:`
+		: requestHost.includes('localhost') || requestHost.startsWith('127.')
+			? 'http:'
+			: req.nextUrl.protocol
+	const rewriteUrl = new URL(
+		req.nextUrl.pathname + req.nextUrl.search,
+		`${requestProtocol}//${requestHost}`,
+	)
+	rewriteUrl.pathname = targetPathname
+	return rewriteUrl
+}
+
+/**
+ * Signed-out cohort requests without gift, comp, coupon, or purchase-override
+ * state hit the static ISR `/cohorts/[slug]` shell directly. Only requests that
+ * need server-resolved personalization or dynamic OG metadata rewrite to
+ * `/_cohort-live/[slug]`.
+ */
+export function needsLiveCohortRender(req: NextRequest): boolean {
+	const slug = cohortPageSlug(req.nextUrl.pathname)
+	if (!slug) return false
+	if (isMarkdownAcceptHeader(req.headers.get('accept'))) return false
+
+	for (const key of COHORT_LIVE_QUERY_KEYS) {
+		if (req.nextUrl.searchParams.has(key)) return true
+	}
+
+	if (req.cookies.has(GIFT_COOKIE)) return true
+	if (req.cookies.has(EARLY_BIRD_CODE_COOKIE)) return true
+
+	const comp = parseCompCookie(req.cookies.get(COMP_COOKIE)?.value)
+	if (comp?.path.toLowerCase() === `/cohorts/${slug.toLowerCase()}`) {
+		return true
+	}
+
+	return false
+}
+
+function rewriteToLiveCohort(
+	req: NextRequest,
+	slug: string,
+	organizationId?: string,
+): NextResponse {
+	const rewriteUrl = buildRewriteUrl(req, `/_cohort-live/${slug}`)
+	if (!organizationId) {
+		return NextResponse.rewrite(rewriteUrl)
+	}
+	const requestHeaders = new Headers(req.headers)
+	requestHeaders.set('x-organization-id', organizationId)
+	return NextResponse.rewrite(rewriteUrl, {
+		request: { headers: requestHeaders },
+	})
+}
 
 // These branches never read the session. Answering them before `auth()` skips
 // the database session lookup, which is a remote round trip for every
@@ -237,19 +335,30 @@ const authedProxy = auth(async function middleware(req) {
 		}
 		return invoiceLinkResponse(req, chargeId)
 	}
-	if (!user) return NextResponse.next()
+	if (!user) {
+		const slug = cohortPageSlug(pathname)
+		if (slug && needsLiveCohortRender(req)) {
+			return rewriteToLiveCohort(req, slug)
+		}
+		return NextResponse.next()
+	}
 
 	const currentOrgId = req.cookies.get('organizationId')?.value
-	const response = NextResponse.next()
-
 	const result = determineOrgAccess(user.organizationRoles, currentOrgId)
 
 	if (result.action === 'REDIRECT_TO_ORG_LIST') {
 		// A buyer without an organization role must be able to reach this page.
 		// Redirecting it to itself traps them in ERR_TOO_MANY_REDIRECTS.
-		if (pathname === '/organization-list') return response
+		if (pathname === '/organization-list') return NextResponse.next()
 		return NextResponse.redirect(new URL('/organization-list', req.url))
 	}
+
+	const cohortSlug = !isMarkdownAcceptHeader(req.headers.get('accept'))
+		? cohortPageSlug(pathname)
+		: null
+	const response = cohortSlug
+		? rewriteToLiveCohort(req, cohortSlug, result.organizationId)
+		: NextResponse.next()
 
 	if (result.action === 'SET_OWNER_ORG' && result.organizationId) {
 		response.cookies.set(
@@ -340,8 +449,17 @@ export default async function proxy(req: NextRequest, event: NextFetchEvent) {
 	if (delivery) return delivery
 	const early = respondWithoutSession(req)
 	if (early) return protectCompPageResponse(req, early)
-	if (isAnonymousPassThrough(req))
-		return protectCompPageResponse(req, rememberEarlyBirdCode(req, NextResponse.next()))
+	if (isAnonymousPassThrough(req)) {
+		const slug = cohortPageSlug(req.nextUrl.pathname)
+		const baseResponse =
+			slug && needsLiveCohortRender(req)
+				? rewriteToLiveCohort(req, slug)
+				: NextResponse.next()
+		return protectCompPageResponse(
+			req,
+			rememberEarlyBirdCode(req, baseResponse),
+		)
+	}
 	// `auth()` types its context as a route-handler context; middleware passes a
 	// NextFetchEvent, so the casts are required by Next's types. The context
 	// defers an expired Discord token refresh until after the response.
