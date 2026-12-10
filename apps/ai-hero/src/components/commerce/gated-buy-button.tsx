@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { TYPE } from '@/components/landing/type'
@@ -128,7 +129,7 @@ export function GatedBuyButton({
 	asChild?: boolean
 }) {
 	const gate = usePurchaseGate()
-	if (process.env.AIH_PREVIEW_BUILD === '1') return null
+	if (React.useContext(PreviewDeploymentContext)) return null
 	if (gate.kind === 'support')
 		return <RegionalUpgradeSupport className={className} label={gate.label} />
 	if (gate.kind === 'blocked') {

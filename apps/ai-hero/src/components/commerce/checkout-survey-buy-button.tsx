@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import { purchaseGate } from '@/lib/c5-pricing/purchasability'
 import { api } from '@/trpc/react'
 import { useMachine } from '@xstate/react'
@@ -86,7 +87,7 @@ function safeSetStoredAnswer(answer: string) {
 export function CheckoutSurveyBuyButton(
 	props: React.ComponentProps<typeof CheckoutSurveyBuyButtonLive>,
 ) {
-	if (process.env.AIH_PREVIEW_BUILD === '1') return null
+	if (React.useContext(PreviewDeploymentContext)) return null
 	return <CheckoutSurveyBuyButtonLive {...props} />
 }
 

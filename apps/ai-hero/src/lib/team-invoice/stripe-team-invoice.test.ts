@@ -51,6 +51,25 @@ const input: CreateTeamInvoiceInput = {
 }
 
 describe('createAndSendTeamInvoice', () => {
+	it('makes no Stripe calls for an amount-off invoice on preview', async () => {
+		vi.stubEnv('VERCEL_ENV', 'preview')
+		try {
+			const stripe = fakeStripe()
+			await expect(
+				createAndSendTeamInvoice(stripe, {
+					...input,
+					discount: { kind: 'amount-off', amountOff: 10_000 },
+				}),
+			).rejects.toThrow('Unavailable on preview')
+			for (const transport of Object.values(stripe)) {
+				for (const call of Object.values(transport))
+					expect(call).not.toHaveBeenCalled()
+			}
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+
 	it('makes the generic invoice shape: one price line × quantity, discount, metadata', async () => {
 		const stripe = fakeStripe()
 		const result = await createAndSendTeamInvoice(stripe, input)
@@ -60,7 +79,9 @@ describe('createAndSendTeamInvoice', () => {
 				email: 'billing@example.test',
 				name: 'Example Co',
 				address: expect.objectContaining({ line1: '1 Test St', country: 'DE' }),
-				metadata: expect.objectContaining({ source: SELF_SERVE_CUSTOMER_SOURCE }),
+				metadata: expect.objectContaining({
+					source: SELF_SERVE_CUSTOMER_SOURCE,
+				}),
 			}),
 			{ idempotencyKey: 'team-invoice-abc:customer' },
 		)
@@ -189,9 +210,9 @@ describe('createAndSendTeamInvoice', () => {
 
 	it('voids instead of sending when the total is not the priced amount', async () => {
 		const stripe = fakeStripe({ total: 50_000 })
-		await expect(createAndSendTeamInvoice(stripe, input)).rejects.toBeInstanceOf(
-			TeamInvoiceTotalMismatch,
-		)
+		await expect(
+			createAndSendTeamInvoice(stripe, input),
+		).rejects.toBeInstanceOf(TeamInvoiceTotalMismatch)
 		expect(stripe.invoices.voidInvoice).toHaveBeenCalledWith(
 			'in_1',
 			undefined,

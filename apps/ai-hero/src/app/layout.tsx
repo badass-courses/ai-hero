@@ -13,6 +13,7 @@ import { MAGIC_LINK_FRAGMENT_BOOTSTRAP } from '@/server/magic-link-fragment'
 import { courseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
 import { getProduct } from '@/lib/products-query'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { getNextOfferSafe } from '@/lib/next-offer'
 import { SiteStructuredData } from '@/lib/structured-data'
 import { NavCtaProvider } from '@/components/navigation/nav-cta-context'
@@ -78,7 +79,7 @@ export default async function RootLayout({
 	const cohortOffer = getNextOfferSafe()
 
 	return (
-		<Providers>
+		<Providers preview={isPreviewDeployment()}>
 			<html lang="en" suppressHydrationWarning>
 				<head>
 					{/* Deliberately synchronous and first: scrub login secrets before

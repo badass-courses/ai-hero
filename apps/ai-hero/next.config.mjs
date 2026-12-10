@@ -12,19 +12,12 @@ import {
 } from './markdown-route-config.mjs'
 import { env } from './src/env.mjs'
 
-import { previewDeploymentOrigin } from './src/lib/preview-deployment.mjs'
-
-const previewOrigin = previewDeploymentOrigin()
-
 const withMDX = createMDX({
 	options: {},
 })
 
 /** @type {import("next").NextConfig} */
 const config = {
-	...(previewOrigin && {
-		env: { NEXT_PUBLIC_URL: previewOrigin, AIH_PREVIEW_BUILD: '1' },
-	}),
 	experimental: {
 		mdxRs: true,
 		turbopackFileSystemCacheForDev: true,

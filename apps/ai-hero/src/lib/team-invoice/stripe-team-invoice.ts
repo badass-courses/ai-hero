@@ -216,11 +216,11 @@ export async function createAndSendTeamInvoice(
 	stripe: TeamInvoiceStripe,
 	input: CreateTeamInvoiceInput,
 ): Promise<CreatedTeamInvoice> {
+	requireLiveEffect('checkout')
 	const customerId = await findOrCreateTeamCustomer(stripe, input)
 	const discounts = await invoiceDiscounts(stripe, input)
 	const customFields = invoiceCustomFields(input)
 
-	requireLiveEffect('checkout')
 	const invoice = await stripe.invoices.create(
 		{
 			customer: customerId,
