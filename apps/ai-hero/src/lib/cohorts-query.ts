@@ -18,7 +18,7 @@ import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { getCachedDefaultCoupon } from '@/lib/default-coupon'
-import { withTrustedPricingCountry } from '@/lib/c5-pricing/trusted-country'
+import { withAnonymousPricingContext } from '@/lib/c5-pricing/anonymous-pricing-context'
 import { COMP_COOKIE, parseCompCookie } from '@/lib/coupon-batches/browser-claim'
 import { PRODUCT as COMP_PRODUCT } from '@/lib/coupon-batches/namespace'
 import { getPurchaseCount } from '@/lib/purchase-count'
@@ -247,48 +247,48 @@ export type PublicCohortPageData = {
 	workshops: Workshop[]
 }
 
-export const PUBLIC_COHORT_PRICING_REVALIDATE_SECONDS = 300
+export const PUBLIC_COHORT_PRICING_REVALIDATE_SECONDS = 30
 
 const getCachedPublicCohortPricing = unstable_cache(
 	async (productId: string) => {
 		const countryCode = process.env.DEFAULT_COUNTRY || 'US'
-		const product = await courseBuilderAdapter.getProduct(productId)
-		if (!product) return null
+		return withAnonymousPricingContext(countryCode, async () => {
+			const product = await courseBuilderAdapter.getProduct(productId)
+			if (!product) return null
 
-		const couponResult = await courseBuilderAdapter.getDefaultCoupon([
-			product.id,
-		])
-		const defaultCoupon = couponResult?.defaultCoupon ?? null
-		const merchantCouponId = defaultCoupon?.merchantCouponId ?? undefined
-		const usedCouponId = merchantCouponId ? defaultCoupon?.id : undefined
+			const couponResult = await courseBuilderAdapter.getDefaultCoupon([
+				product.id,
+			])
+			const defaultCoupon = couponResult?.defaultCoupon ?? null
+			const merchantCouponId = defaultCoupon?.merchantCouponId ?? undefined
+			const usedCouponId = merchantCouponId ? defaultCoupon?.id : undefined
 
-		const [pricingData, commerceProps, saleData] = await Promise.all([
-			withTrustedPricingCountry(countryCode, () =>
+			const [pricingData, commerceProps, saleData] = await Promise.all([
 				getPricingData({
 					productId: product.id,
 					merchantCouponId,
 					usedCouponId,
 				}),
-			),
-			propsForCommerce(
-				{
-					query: {},
-					userId: undefined,
-					products: [product],
-					countryCode,
-				},
-				courseBuilderAdapter,
-			),
-			defaultCoupon ? getSaleBannerData(defaultCoupon) : Promise.resolve(null),
-		])
+				propsForCommerce(
+					{
+						query: {},
+						userId: undefined,
+						products: [product],
+						countryCode,
+					},
+					courseBuilderAdapter,
+				),
+				defaultCoupon ? getSaleBannerData(defaultCoupon) : Promise.resolve(null),
+			])
 
-		return {
-			pricingData,
-			commerceProps,
-			defaultCoupon,
-			saleData,
-			productQuantityAvailable: product.quantityAvailable ?? -1,
-		}
+			return {
+				pricingData,
+				commerceProps,
+				defaultCoupon,
+				saleData,
+				productQuantityAvailable: product.quantityAvailable ?? -1,
+			}
+		})
 	},
 	['public-cohort-pricing-v1'],
 	{
@@ -313,14 +313,16 @@ export async function loadPublicCohortPageData(
 	const countryCode = process.env.DEFAULT_COUNTRY || 'US'
 
 	if (!product) {
-		const commerceProps = await propsForCommerce(
-			{
-				query: {},
-				userId: undefined,
-				products: [],
-				countryCode,
-			},
-			courseBuilderAdapter,
+		const commerceProps = await withAnonymousPricingContext(countryCode, () =>
+			propsForCommerce(
+				{
+					query: {},
+					userId: undefined,
+					products: [],
+					countryCode,
+				},
+				courseBuilderAdapter,
+			),
 		)
 		commerceProps.products = []
 
@@ -362,19 +364,41 @@ export async function loadPublicCohortPageData(
 		purchaseToUpgrade: null,
 		quantityAvailable: -1,
 	}
+	let baseCommerceProps = cachedPricing?.commerceProps
 
-	// Never serve an expired default coupon from a cached ISR entry.
-	if (defaultCoupon?.expires && defaultCoupon.expires <= new Date()) {
+	// Never serve an expired default coupon from a cached ISR/data entry, and
+	// recompute + strip coupon fields from commerceProps so an expired coupon
+	// can never reach checkout.
+	const couponExpired = Boolean(
+		defaultCoupon?.expires && defaultCoupon.expires <= new Date(),
+	)
+	if (couponExpired) {
 		defaultCoupon = null
 		saleData = null
-		pricingData = await withTrustedPricingCountry(countryCode, () =>
-			getPricingData({ productId: product.id }),
-		)
-	}
-
-	const commerceProps: Awaited<ReturnType<typeof propsForCommerce>> = {
-		...(cachedPricing?.commerceProps ??
-			(await propsForCommerce(
+		const [freshPricingData, freshCommerceProps] =
+			await withAnonymousPricingContext(countryCode, () =>
+				Promise.all([
+					getPricingData({ productId: product.id }),
+					propsForCommerce(
+						{
+							query: {},
+							userId: undefined,
+							products: [product],
+							countryCode,
+						},
+						courseBuilderAdapter,
+					),
+				]),
+			)
+		pricingData = freshPricingData
+		baseCommerceProps = {
+			...freshCommerceProps,
+			couponFromCode: undefined,
+			couponIdFromCoupon: undefined,
+		}
+	} else if (!baseCommerceProps) {
+		baseCommerceProps = await withAnonymousPricingContext(countryCode, () =>
+			propsForCommerce(
 				{
 					query: {},
 					userId: undefined,
@@ -382,7 +406,12 @@ export async function loadPublicCohortPageData(
 					countryCode,
 				},
 				courseBuilderAdapter,
-			))),
+			),
+		)
+	}
+
+	const commerceProps: Awaited<ReturnType<typeof propsForCommerce>> = {
+		...baseCommerceProps,
 		products: [product],
 	}
 

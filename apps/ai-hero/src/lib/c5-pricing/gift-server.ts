@@ -5,6 +5,7 @@ import { env } from "@/env.mjs";
 import { GIFT_COOKIE, openGiftCookie } from "./gift-cookie";
 import { C5_PRODUCT_ID } from "./products";
 import { noGift, readGiftCode, type GiftFact } from "./gift-slots";
+import { isAnonymousPricingContext } from "./anonymous-pricing-context";
 import { frontDeskData } from "./front-desk-client";
 import { giftCheckoutOpen } from "./gift-window";
 import { c5BuyerOpening } from "./buyer-opening";
@@ -32,6 +33,7 @@ export async function signedGiftFact(
   productId = C5_PRODUCT_ID,
 ): Promise<GiftFact> {
   if (productId !== C5_PRODUCT_ID) return noGift();
+  if (isAnonymousPricingContext()) return noGift();
   let value: string | undefined;
   try {
     value = (await cookies()).get(GIFT_COOKIE)?.value;

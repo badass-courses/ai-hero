@@ -190,17 +190,34 @@ describe('loadPublicCohortPageData', () => {
 		})
 	})
 
-	it('drops an expired default coupon and reprices without it', async () => {
+	it('drops an expired default coupon, reprices, and strips expired coupon fields from commerceProps', async () => {
+		const expiredCoupon = {
+			id: 'coupon-expired',
+			merchantCouponId: 'mc-expired',
+			amountDiscount: 15000,
+			percentageDiscount: 0,
+			expires: new Date('2026-12-09T00:00:00Z'),
+			createdAt: new Date('2026-12-01T00:00:00Z'),
+		}
 		mocks.getDefaultCoupon.mockResolvedValue({
-			defaultCoupon: {
-				id: 'coupon-expired',
-				merchantCouponId: 'mc-expired',
-				amountDiscount: 15000,
-				percentageDiscount: 0,
-				expires: new Date('2026-12-09T00:00:00Z'),
-				createdAt: new Date('2026-12-01T00:00:00Z'),
-			},
+			defaultCoupon: expiredCoupon,
 		})
+		// Simulate cached commerceProps that still carried the expired coupon
+		mocks.propsForCommerce
+			.mockResolvedValueOnce({
+				country: 'US',
+				allowPurchase: true,
+				products: [baseCohortRow.resourceProducts[0]!.product],
+				couponIdFromCoupon: 'coupon-expired',
+				couponFromCode: expiredCoupon,
+			})
+			.mockResolvedValueOnce({
+				country: 'US',
+				allowPurchase: true,
+				products: [baseCohortRow.resourceProducts[0]!.product],
+				couponIdFromCoupon: 'coupon-expired',
+				couponFromCode: expiredCoupon,
+			})
 		mocks.getPricingData
 			.mockResolvedValueOnce({
 				formattedPrice: { unitPrice: 299, calculatedPrice: 149 },
@@ -222,8 +239,14 @@ describe('loadPublicCohortPageData', () => {
 		expect(mocks.getPricingData).toHaveBeenLastCalledWith({
 			productId: 'product-s00zs',
 		})
-		expect((await data!.pricingDataLoader).formattedPrice?.calculatedPrice).toBe(
-			299,
+		expect(mocks.propsForCommerce).toHaveBeenCalledTimes(2)
+		// Neither commerceProps nor pricingData may carry the expired coupon to checkout
+		expect(data!.commerceProps.couponIdFromCoupon).toBeUndefined()
+		expect(data!.commerceProps.couponFromCode).toBeUndefined()
+		const resolvedPrice = await data!.pricingDataLoader
+		expect(resolvedPrice.formattedPrice?.calculatedPrice).toBe(299)
+		expect(JSON.stringify({ commerceProps: data!.commerceProps, resolvedPrice })).not.toContain(
+			'coupon-expired',
 		)
 	})
 })

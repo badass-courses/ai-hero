@@ -9,6 +9,7 @@ import {
 	earlyBirdCouponId,
 	type EarlyBirdCodeRow,
 } from './early-bird-code'
+import { isAnonymousPricingContext } from './anonymous-pricing-context'
 
 /**
  * The early-bird code this browser presented, with its coupon row read fresh.
@@ -17,6 +18,7 @@ import {
  * price that ignores a code the buyer was promised.
  */
 export async function presentedEarlyBirdCode(): Promise<EarlyBirdCodeRow> {
+	if (isAnonymousPricingContext()) return { couponId: null }
 	let value: string | undefined
 	try {
 		value = (await cookies()).get(EARLY_BIRD_CODE_COOKIE)?.value
