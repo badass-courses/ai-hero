@@ -143,6 +143,8 @@ describe('certificate learner name', () => {
 	it.each([
 		['plain', 'learner@example.test', true],
 		['quoted local part', '"Riley Castine"@example.test', true],
+		['quoted local part with escaped quotes', '"Riley \\"Ace\\" Castine"@example.test', true],
+		['quoted local part with escaped backslash', '"a\\\\b"@example.test', true],
 		['padded', '  learner@example.test  ', true],
 		['IPv6 literal', 'learner@[IPv6:2001:db8::1]', true],
 		['IPv4 literal', 'learner@[192.0.2.1]', true],

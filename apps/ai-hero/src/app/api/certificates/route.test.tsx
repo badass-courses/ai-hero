@@ -310,7 +310,9 @@ describe('the unauthenticated route never renders an email', () => {
 
 	it.each([
 		['quoted local part', '"Riley Castine"@example.test'],
-		['address literal', 'learner@[IPv6:2001:db8::1]'],
+		['quoted local part with escaped quotes', '"Riley \\"Ace\\" Castine"@example.test'],
+		['IPv6 address literal', 'learner@[IPv6:2001:db8::1]'],
+		['IPv4 address literal', 'learner@[192.0.2.1]'],
 		['padded', '  other@example.test  '],
 	])(
 		'value-path certificate never renders an email-valued learner name (%s)',
@@ -334,6 +336,31 @@ describe('the unauthenticated route never renders an email', () => {
 			const rendered = JSON.stringify(mocks.imageResponse.mock.calls.at(-1)?.[0])
 			expect(rendered).not.toContain(learnerName.trim())
 			expect(rendered).not.toContain('learner@example.test')
+		},
+	)
+
+	it.each(['Riley @Acme.com', 'Riley@ Acme.com', 'Riley @ Acme'])(
+		'value-path certificate keeps the spaced-@ display name %s',
+		async (learnerName) => {
+			mocks.checkSkillsWorkflowValuePathCertificateEligibility.mockResolvedValue(
+				{
+					eligible: true,
+					resourceIdOrSlug: 'value-path:ai-hero-skills-workflow',
+					contactId: 'test-contact',
+					learnerName,
+					learnerEmail: 'learner@example.test',
+					completedAt: new Date('2026-07-18T12:00:00Z'),
+				},
+			)
+			const response = await GET(
+				new Request(
+					'https://www.aihero.dev/api/certificates?resource=value-path%3Aai-hero-skills-workflow&user=test-contact',
+				),
+			)
+			expect(response.status).toBe(200)
+			expect(
+				JSON.stringify(mocks.imageResponse.mock.calls.at(-1)?.[0]),
+			).toContain(JSON.stringify(learnerName).slice(1, -1))
 		},
 	)
 

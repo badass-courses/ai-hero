@@ -132,7 +132,8 @@ async function readCertificateLessonDelivery(
  */
 /**
  * A whole email address, not a name that merely contains `@`. The local part
- * is either quoted (`"Riley Castine"@example.test`) or has no whitespace; the
+ * is either quoted, with backslash escapes allowed inside
+ * (`"Riley \"Ace\" Castine"@example.test`), or has no whitespace; the
  * domain is `domain.tld` or an `[address literal]` such as
  * `[IPv6:2001:db8::1]`. Names with a space around the `@` (`Riley @ Acme`,
  * `Riley @Acme.com`) are not addresses and are kept.
@@ -140,7 +141,7 @@ async function readCertificateLessonDelivery(
 export function isEmailAddress(value: string | null | undefined) {
 	return (
 		!!value &&
-		/^(?:"[^"]+"|[^\s@"]+)@(?:\[[^\]\s]+\]|[^\s@]+\.[^\s@]+)$/.test(
+		/^(?:"(?:[^"\\]|\\.)+"|[^\s@"]+)@(?:\[[^\]\s]+\]|[^\s@]+\.[^\s@]+)$/.test(
 			value.trim(),
 		)
 	)
