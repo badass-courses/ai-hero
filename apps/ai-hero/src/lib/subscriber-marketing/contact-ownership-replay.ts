@@ -95,6 +95,9 @@ export async function replayContactOwnership(
 					at: event.occurredAt,
 					// Historical ownership is not a conversion of the current offer.
 					sameOffer: false,
+					...('via' in event.payload && event.payload.via
+						? { via: event.payload.via }
+						: {}),
 				},
 			}
 		}

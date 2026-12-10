@@ -161,6 +161,20 @@ export function purchaseRecordedBuyerSemanticKey(purchaseId: string) {
 	return `${purchaseRecordedSemanticKey(purchaseId)}:buyer`
 }
 
+/**
+ * The record of a purchase on its current owner's contact after the purchase
+ * changed hands. One per (purchase, owner), so a second run for the same owner
+ * writes nothing and a later move to a third owner gets its own record. The
+ * checkout-time record is never retracted: ContactEvents are append-only, and
+ * the person who paid did buy.
+ */
+export function purchaseRecordedOwnerSemanticKey(
+	purchaseId: string,
+	ownerUserId: string,
+) {
+	return `${purchaseRecordedSemanticKey(purchaseId)}:owner:${ownerUserId}`.toLowerCase()
+}
+
 export function entitlementRecordedSemanticKey(
 	change: EntitlementRecordedSource['change'],
 	entitlementId: string,
@@ -201,14 +215,22 @@ export function buildPurchaseRecordedEvent(
 		/** Set only on the offer contact's record, never on the buyer copy. */
 		evergreenOffer?: PurchaseRecordedEvergreenOfferPayload
 		buyerCopy?: boolean
+		/** The record for the owner a purchase moved to; wins over buyerCopy. */
+		ownerUserId?: string
 	} = {},
 ): NormalizedContactEvent {
-	const suffix = options.buyerCopy ? ':buyer' : ''
+	const suffix = options.ownerUserId
+		? `:owner:${options.ownerUserId}`
+		: options.buyerCopy
+			? ':buyer'
+			: ''
 	const domainPayload = {
 		...(source.deadlineTimeZone
 			? { deadlineTimeZone: source.deadlineTimeZone }
 			: {}),
 		...(options.evergreenOffer ? { evergreenOffer: options.evergreenOffer } : {}),
+		// The owner a purchase moved to never signed up: no newsletter birth.
+		...(options.ownerUserId ? { via: 'transfer' as const } : {}),
 	}
 	return {
 		provider: 'ai-hero',
@@ -216,9 +238,11 @@ export function buildPurchaseRecordedEvent(
 		providerReference: `ai-hero:purchase:${source.purchaseId}`,
 		eventType: 'purchase.recorded',
 		occurredAt: source.purchasedAt,
-		semanticIdempotencyKey: options.buyerCopy
-			? purchaseRecordedBuyerSemanticKey(source.purchaseId)
-			: purchaseRecordedSemanticKey(source.purchaseId),
+		semanticIdempotencyKey: options.ownerUserId
+			? purchaseRecordedOwnerSemanticKey(source.purchaseId, options.ownerUserId)
+			: options.buyerCopy
+				? purchaseRecordedBuyerSemanticKey(source.purchaseId)
+				: purchaseRecordedSemanticKey(source.purchaseId),
 		privacyLevel: 'internal',
 		identityEvidence: evidence,
 		payloadSummary: {
@@ -685,6 +709,222 @@ async function previewPurchaseRecordedDecisions(
 	return decisions
 }
 
+/**
+ * The ONE order for finding a purchase owner's contact on the re-home path,
+ * mirrored by the reconciler's SQL (purchase-owner-misses.ts):
+ *   1. the contact with the owner's user id;
+ *   2. else the contact with the owner's email, only if its userId is NULL
+ *      (or the owner's): a contact owned by a DIFFERENT user is never taken;
+ *   3. else none: the caller ensures a new contact for the owner.
+ * There is deliberately NO provider-identity step: the reconciler's SQL does
+ * not model one, so a fact on a contact reachable only that way must read as
+ * "not recorded" to both. The checkout writer's provider-identity-first,
+ * unguarded order is not used here.
+ */
+async function resolveOwnerRehomeIdentity(
+	repository: ContactEventPreviewRepository,
+	input: { userId: string; email?: string | null; name?: string | null },
+): Promise<LifecycleIdentityResolution> {
+	const email = normalizeEmail(input.email)
+	const evidenceFor = (
+		contact: ContactRecord,
+		providerIdentity: { provider: 'ai-hero' | 'kit'; externalId: string },
+	): ContactIdentityEvidence => ({
+		email: contact.email ?? email,
+		name: contact.name ?? input.name ?? undefined,
+		userId: contact.userId ?? input.userId,
+		providerIdentity,
+		source: providerIdentity.provider,
+		strength: 'strong',
+	})
+	const ownedByOwnerOrNobody = (contact: ContactRecord) =>
+		!contact.userId || contact.userId === input.userId
+	let contact = await repository.findContactByUserId(input.userId)
+	if (!contact && email) {
+		const byEmail = await repository.findContactByEmail(email)
+		if (byEmail && ownedByOwnerOrNobody(byEmail)) contact = byEmail
+	}
+	if (!contact) {
+		return {
+			status: 'skipped',
+			reason: 'no-existing-contact',
+			detail: 'No contact for this owner by user id or an email no other user owns.',
+		}
+	}
+	return linkExistingContact(repository, {
+		contact,
+		firstKey: input.userId,
+		path: 'owner-rehome-contact',
+		evidenceFor,
+	})
+}
+
+/** Like ensureBuyerContact, but with the re-home resolution order above. */
+export async function ensureOwnerContact(args: {
+	repository: ContactEventWriteRepository &
+		Pick<CaptureMarketingRepository, 'createContactAndProviderIdentity'>
+	owner: { userId: string; email?: string | null; name?: string | null }
+	now?: string
+	warn?: (event: string, fields: Record<string, unknown>) => unknown
+}) {
+	const resolved = await resolveOwnerRehomeIdentity(args.repository, args.owner)
+	if (resolved.status === 'resolved') return resolved.contact
+	if (resolved.status === 'skipped' && resolved.reason !== 'no-existing-contact') {
+		await args.warn?.('owner_contact.identity_conflict_skipped', {
+			reason: resolved.reason,
+		})
+		return undefined
+	}
+	const email = normalizeEmail(args.owner.email)
+	const now = args.now ?? new Date().toISOString()
+	const externalId = args.owner.userId
+	// (ai-hero, userId) is unique. When it already points at a contact the
+	// resolver refused (another user's, or one with no userId or email we
+	// share), create the owner's contact WITHOUT an identity: the writer then
+	// links it by its own id (linkExistingContact's fallback key).
+	if (await args.repository.findProviderIdentity('ai-hero', externalId)) {
+		try {
+			return await args.repository.createContact({
+				userId: args.owner.userId,
+				email: email ?? null,
+				name: args.owner.name ?? null,
+				lifecycle: 'new',
+				isProvisional: true,
+				createdAt: now,
+				updatedAt: now,
+			})
+		} catch (cause) {
+			// A concurrent ensure may have created it: re-read, never create twice.
+			const again = await resolveOwnerRehomeIdentity(args.repository, args.owner)
+			if (again.status === 'resolved') return again.contact
+			throw cause
+		}
+	}
+	const evidence: ContactIdentityEvidence = {
+		userId: args.owner.userId,
+		email,
+		name: args.owner.name ?? undefined,
+		providerIdentity: { provider: 'ai-hero', externalId },
+		source: 'ai-hero',
+		strength: 'strong',
+	}
+	const result = await args.repository.createContactAndProviderIdentity(
+		{
+			userId: args.owner.userId,
+			email: email ?? null,
+			name: args.owner.name ?? null,
+			lifecycle: 'new',
+			isProvisional: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{ provider: 'ai-hero', externalId, evidence, createdAt: now, updatedAt: now },
+	)
+	return result.contact
+}
+
+/**
+ * "Already recorded" for an owner, the one test the reconciler's SQL also
+ * applies (purchase-owner-misses.ts): the owner-keyed event exists on ANY
+ * contact, or the checkout record (or its buyer copy) sits on a contact whose
+ * userId is the owner, or (no userId contact) sits on the owner's email-only
+ * contact. Which contact the writer would pick is not part of it.
+ */
+export async function purchaseOwnerFactCovered(
+	repository: ContactEventPreviewRepository,
+	purchaseId: string,
+	ownerUserId: string,
+	ownerEmail?: string | null,
+): Promise<boolean> {
+	if (
+		await repository.findContactEventBySemanticKey(
+			purchaseRecordedOwnerSemanticKey(purchaseId, ownerUserId),
+		)
+	) {
+		return true
+	}
+	for (const key of [
+		purchaseRecordedSemanticKey(purchaseId),
+		purchaseRecordedBuyerSemanticKey(purchaseId),
+	]) {
+		const prior = await repository.findContactEventBySemanticKey(key)
+		if (!prior) continue
+		const holder = await repository.findContactById(prior.contactId)
+		if (holder?.userId === ownerUserId) return true
+		// (c) With no userId contact, the owner's email-only contact is where
+		// the writer would write; a checkout fact there counts.
+		const email = normalizeEmail(ownerEmail)
+		if (
+			email &&
+			holder &&
+			!holder.userId &&
+			normalizeEmail(holder.email) === email &&
+			!(await repository.findContactByUserId(ownerUserId))
+		) {
+			return true
+		}
+	}
+	return false
+}
+
+/**
+ * A purchase that changed owner is recorded on the new owner's contact. The
+ * contact may already hold the purchase (the owner is the checkout contact, or
+ * an earlier record of either kind landed there), in which case nothing is
+ * written. The owner is `row.userId`, the purchase's current owner.
+ */
+async function previewPurchaseOwnerRehomeDecisions(
+	repository: ContactEventPreviewRepository,
+	row: PurchaseRecordedSource,
+): Promise<LifecycleContactEventDecision[]> {
+	const ownerUserId = row.userId
+	if (!ownerUserId) {
+		return [
+			{
+				status: 'skipped',
+				source: 'purchase-recorded',
+				sourceId: `${row.purchaseId}:owner`,
+				reason: 'no-identity-evidence',
+				detail: `Purchase ${row.purchaseId} has no owner to record it on.`,
+			},
+		]
+	}
+	if (await purchaseOwnerFactCovered(repository, row.purchaseId, ownerUserId, row.email)) {
+		return [
+			{
+				status: 'skipped',
+				source: 'purchase-recorded',
+				sourceId: `${row.purchaseId}:owner`,
+				reason: 'duplicate-semantic-key',
+				detail: `The owner already has a record for ${row.purchaseId}.`,
+			},
+		]
+	}
+	const resolved = await resolveOwnerRehomeIdentity(repository, {
+		userId: ownerUserId,
+		email: row.email,
+		name: row.name,
+	})
+	return [
+		await decideLifecycleContactEvent({
+			repository,
+			source: 'purchase-recorded',
+			sourceId: `${row.purchaseId}:owner`,
+			resolved,
+			build: async (evidence, contactId) => {
+				const deadlineTimeZone =
+					row.deadlineTimeZone ??
+					(await findContactDeadlineTimeZone(repository, contactId))
+				return buildPurchaseRecordedEvent(
+					deadlineTimeZone ? { ...row, deadlineTimeZone } : row,
+					evidence,
+					{ ownerUserId },
+				)
+			},
+		}),
+	]
+}
+
 async function previewContactUnsubscribedDecision(
 	repository: ContactEventPreviewRepository,
 	row: ContactUnsubscribedSource,
@@ -877,6 +1117,39 @@ export async function writePurchaseRecordedContactEvents(args: {
 		await redispatchDuplicatePurchases(args.repository, decisions)
 	}
 	return summarize('write', decisions, written, createdProviderIdentities)
+}
+
+/**
+ * Record purchases that changed owner on each current owner's existing
+ * contact (see purchaseRecordedOwnerSemanticKey). Ensure the contact first
+ * with ensureBuyerContact; this writer never creates one.
+ */
+export async function writePurchaseOwnerRehomeContactEvents(args: {
+	repository: ContactEventWriteRepository
+	rows: PurchaseRecordedSource[]
+	now?: string
+}): Promise<LifecycleContactEventSummary> {
+	const now = args.now ?? new Date().toISOString()
+	const decisions = await previewPurchaseOwnerRehomeContactEvents(args)
+	const { written, createdProviderIdentities } = await writeLifecycleDecisions({
+		repository: args.repository,
+		decisions,
+		now,
+	})
+	return summarize('write', decisions, written, createdProviderIdentities)
+}
+
+export async function previewPurchaseOwnerRehomeContactEvents(args: {
+	repository: ContactEventPreviewRepository
+	rows: PurchaseRecordedSource[]
+}): Promise<LifecycleContactEventDecision[]> {
+	const decisions: LifecycleContactEventDecision[] = []
+	for (const row of args.rows) {
+		decisions.push(
+			...(await previewPurchaseOwnerRehomeDecisions(args.repository, row)),
+		)
+	}
+	return decisions
 }
 
 /**

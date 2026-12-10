@@ -112,6 +112,11 @@ import { emailCourseShadowAnswer } from './functions/email-course-shadow-answer'
 import { captureContactUnsubscribed } from './functions/capture-contact-unsubscribed'
 import { applyEmailPreferenceChangeFunction } from './functions/apply-email-preference-change'
 import { capturePurchaseContactEvent } from './functions/capture-purchase-contact-event'
+import {
+	rehomePurchaseContactEvent,
+	performPurchaseRehome,
+	reconcilePurchaseOwnerFacts,
+} from './functions/rehome-purchase-contact-event'
 import { captureTeamSeatContactEvent } from './functions/capture-team-seat-contact-event'
 import { workshopInterestSync } from './functions/workshop-interest-sync'
 import { interestFactRecord } from './functions/interest-fact-record'
@@ -239,6 +244,9 @@ const allFunctions = [
 	skillsCourseLessonOneRecovery,
 	emailCourseShadowAnswer,
 	capturePurchaseContactEvent,
+	rehomePurchaseContactEvent,
+	performPurchaseRehome,
+	reconcilePurchaseOwnerFacts,
 	captureTeamSeatContactEvent,
 	captureContactUnsubscribed,
 	applyEmailPreferenceChangeFunction,
