@@ -19,12 +19,13 @@ import { ThemeToggle } from './theme-toggle'
 import { useNavLinks } from './use-nav-links'
 
 /**
- * Machine-readable entry points. Every one of these resolves through
- * `markdown-route-config.mjs` (`/skills.md` rewrites to `/md/skills`), so all
- * four are live routes rather than aspirational ones.
+ * Machine-readable entry points. Every one of these must resolve to a live
+ * route (`/skills.md` rewrites to `/md/skills` through
+ * `markdown-route-config.mjs`). `/developers` was linked here from the start but
+ * has never had a route, so it 404'd from every page's footer; don't re-add it
+ * without a page behind it.
  */
 const agentLinks = [
-	{ href: '/developers', label: 'developers' },
 	{ href: '/api', label: 'api' },
 	{ href: '/sitemap.md', label: 'sitemap.md' },
 	{ href: '/llms.txt', label: 'llms.txt' },
@@ -310,7 +311,7 @@ function AgentsColumn() {
 						<Link
 							href={link.href}
 							// Raw documents and API responses have no page payload to warm.
-							prefetch={link.href === '/developers' ? undefined : false}
+							prefetch={false}
 							className={monoLinkClass}
 							target="_blank"
 							rel="noopener"
