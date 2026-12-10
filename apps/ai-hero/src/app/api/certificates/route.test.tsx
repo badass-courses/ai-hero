@@ -42,7 +42,13 @@ vi.mock('@/lib/certificates', () => ({
 	checkCertificateEligibility: mocks.checkCertificateEligibility,
 	checkCohortCertificateEligibility: mocks.checkCohortCertificateEligibility,
 }))
-vi.mock('@/lib/subscriber-marketing/value-path-certificates', () => ({
+vi.mock('@/lib/subscriber-marketing/value-path-certificates', async () => ({
+	// The real detector, so route tests can't drift from production.
+	isEmailAddress: (
+		await vi.importActual<
+			typeof import('@/lib/subscriber-marketing/value-path-certificates')
+		>('@/lib/subscriber-marketing/value-path-certificates')
+	).isEmailAddress,
 	checkSkillsWorkflowValuePathCertificateEligibility:
 		mocks.checkSkillsWorkflowValuePathCertificateEligibility,
 	isSkillsWorkflowCertificateResource: (resource: string) =>
@@ -119,6 +125,47 @@ describe('value-path certificate PNG', () => {
 			)
 		},
 	)
+	it.each([
+		['a real name containing @', 'Riley @ Acme', null, 'Riley @ Acme'],
+		['an email-valued account name', 'Riley', 'other@example.test', 'Riley'],
+	])('renders %s correctly', async (_, contactName, accountName, shown) => {
+		await useRealResolver()
+		mocks.contactFindFirst.mockResolvedValue({
+			id: 'test-contact',
+			userId: accountName ? 'test-user' : null,
+			name: contactName,
+			email: 'learner@example.test',
+		})
+		mocks.userFindFirst.mockResolvedValue(
+			accountName ? { name: accountName } : undefined,
+		)
+		mocks.delivery.mockResolvedValue({
+			status: 'completed',
+			completedAt: new Date('2026-07-18T12:00:00Z'),
+		})
+		const response = await GET(request())
+		expect(response.status).toBe(200)
+		const rendered = JSON.stringify(mocks.imageResponse.mock.calls[0]?.[0])
+		expect(rendered).toContain(shown)
+		expect(rendered).not.toContain('@example.test')
+	})
+	it('never renders the email when the contact has no name', async () => {
+		await useRealResolver()
+		mocks.contactFindFirst.mockResolvedValue({
+			id: 'test-contact',
+			name: null,
+			email: 'learner@example.test',
+		})
+		mocks.delivery.mockResolvedValue({
+			status: 'completed',
+			completedAt: new Date('2026-07-18T12:00:00Z'),
+		})
+		const response = await GET(request())
+		expect(response.status).toBe(200)
+		expect(
+			JSON.stringify(mocks.imageResponse.mock.calls[0]?.[0]),
+		).not.toContain('learner@example.test')
+	})
 	it.each([
 		['value-path-not-complete', 422],
 		['completion-evidence-unavailable', 503],
@@ -261,6 +308,74 @@ describe('the unauthenticated route never renders an email', () => {
 		},
 	)
 
+	it.each([
+		['quoted local part', '"Riley Castine"@example.test'],
+		['quoted local part with escaped quotes', '"Riley \\"Ace\\" Castine"@example.test'],
+		['IPv6 address literal', 'learner@[IPv6:2001:db8::1]'],
+		['IPv4 address literal', 'learner@[192.0.2.1]'],
+		['padded', '  other@example.test  '],
+	])(
+		'value-path certificate never renders an email-valued learner name (%s)',
+		async (_, learnerName) => {
+			mocks.checkSkillsWorkflowValuePathCertificateEligibility.mockResolvedValue(
+				{
+					eligible: true,
+					resourceIdOrSlug: 'value-path:ai-hero-skills-workflow',
+					contactId: 'test-contact',
+					learnerName,
+					learnerEmail: 'learner@example.test',
+					completedAt: new Date('2026-07-18T12:00:00Z'),
+				},
+			)
+			const response = await GET(
+				new Request(
+					'https://www.aihero.dev/api/certificates?resource=value-path%3Aai-hero-skills-workflow&user=test-contact',
+				),
+			)
+			expect(response.status).toBe(200)
+			const rendered = JSON.stringify(mocks.imageResponse.mock.calls.at(-1)?.[0])
+			// Search for the JSON-escaped form: a quoted address serialises with
+			// escaped quotes, so the raw string would never match even if rendered.
+			const escaped = JSON.stringify(learnerName.trim()).slice(1, -1)
+			expect(rendered).not.toContain(escaped)
+			expect(rendered).not.toContain(learnerName.trim().split('@').at(-1))
+			expect(rendered).not.toContain('learner@example.test')
+		},
+	)
+
+	it.each(['Riley @Acme.com', 'Riley@ Acme.com', 'Riley @ Acme'])(
+		'value-path certificate keeps the spaced-@ display name %s',
+		async (learnerName) => {
+			mocks.checkSkillsWorkflowValuePathCertificateEligibility.mockResolvedValue(
+				{
+					eligible: true,
+					resourceIdOrSlug: 'value-path:ai-hero-skills-workflow',
+					contactId: 'test-contact',
+					learnerName,
+					learnerEmail: 'learner@example.test',
+					completedAt: new Date('2026-07-18T12:00:00Z'),
+				},
+			)
+			const response = await GET(
+				new Request(
+					'https://www.aihero.dev/api/certificates?resource=value-path%3Aai-hero-skills-workflow&user=test-contact',
+				),
+			)
+			expect(response.status).toBe(200)
+			expect(
+				JSON.stringify(mocks.imageResponse.mock.calls.at(-1)?.[0]),
+			).toContain(JSON.stringify(learnerName).slice(1, -1))
+		},
+	)
+
+	it('the escaped search would catch a rendered quoted address', async () => {
+		// Control for the suppression tests above: the same search finds a
+		// quoted address when it is rendered as plain text.
+		const name = '"Riley \\"Ace\\" Castine"@example.test'
+		const rendered = JSON.stringify({ props: { children: name } })
+		expect(rendered).toContain(JSON.stringify(name).slice(1, -1))
+	})
+
 	it('value-path certificate for a contact with no name shows no address', async () => {
 		mocks.checkSkillsWorkflowValuePathCertificateEligibility.mockResolvedValue({
 			eligible: true,
@@ -276,8 +391,11 @@ describe('the unauthenticated route never renders an email', () => {
 			),
 		)
 		expect(response.status).toBe(200)
-		expect(
-			JSON.stringify(mocks.imageResponse.mock.calls[0]?.[0]),
-		).not.toContain('learner@example.test')
+		const rendered = JSON.stringify(mocks.imageResponse.mock.calls[0]?.[0])
+		// A real certificate rendered (title present), with the name slot empty
+		// rather than the address.
+		expect(rendered).toContain('AI Hero Skills Workflow')
+		expect(rendered).not.toContain('learner@example.test')
+		expect(rendered).not.toContain('example.test')
 	})
 })

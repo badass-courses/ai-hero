@@ -1,5 +1,5 @@
 import { db } from '@/db'
-import { contact, providerIdentity, sideEffectIntent } from '@/db/schema'
+import { contact, providerIdentity, sideEffectIntent, users } from '@/db/schema'
 import { and, eq } from 'drizzle-orm'
 
 import {
@@ -73,7 +73,11 @@ export async function checkSkillsWorkflowValuePathCertificateEligibility(input: 
 	const learner = {
 		resourceIdOrSlug: SKILLS_WORKFLOW_CERTIFICATE_RESOURCE,
 		contactId: resolvedContact.id,
-		learnerName: resolvedContact.name || resolvedContact.email,
+		learnerName:
+			firstPersonName(
+				await linkedAccountName(resolvedContact.userId),
+				resolvedContact.name,
+			) || resolvedContact.email,
 		learnerEmail: resolvedContact.email,
 	} as const
 	if (completedTerminalIntent) {
@@ -119,6 +123,46 @@ async function readCertificateLessonDelivery(
 		'ai-hero-skills-team-workflow.team-email-6',
 	)
 	return team.status === 'completed' ? team : individual
+}
+
+/**
+ * A learner's own account name beats the marketing contact name, which is
+ * often a first name from a signup form (support thread cnv_1ooa5mlh). Name
+ * only: this certificate route is unauthenticated.
+ */
+/**
+ * A whole email address, not a name that merely contains `@`. The local part
+ * is either quoted, with backslash escapes allowed inside
+ * (`"Riley \"Ace\" Castine"@example.test`), or has no whitespace; the
+ * domain is `domain.tld` or an `[address literal]` such as
+ * `[IPv6:2001:db8::1]`. Names with a space around the `@` (`Riley @ Acme`,
+ * `Riley @Acme.com`) are not addresses and are kept.
+ */
+export function isEmailAddress(value: string | null | undefined) {
+	return (
+		!!value &&
+		/^(?:"(?:[^"\\]|\\.)+"|[^\s@"]+)@(?:\[[^\]\s]+\]|[^\s@]+\.[^\s@]+)$/.test(
+			value.trim(),
+		)
+	)
+}
+
+/** The first trimmed, non-empty candidate that is a name rather than an email. */
+function firstPersonName(...candidates: Array<string | null | undefined>) {
+	for (const candidate of candidates) {
+		const name = candidate?.trim()
+		if (name && !isEmailAddress(name)) return name
+	}
+	return null
+}
+
+async function linkedAccountName(userId: string | null | undefined) {
+	if (!userId) return null
+	const user = await db.query.users.findFirst({
+		where: eq(users.id, userId),
+		columns: { name: true },
+	})
+	return user?.name?.trim() || null
 }
 
 export function isSkillsWorkflowCertificateResource(resourceIdOrSlug: string) {

@@ -14,6 +14,7 @@ import { certificateTitleFor } from '@/lib/certificate-title'
 import { workshopAwardsCertificate } from '@/lib/workshops'
 import {
 	checkSkillsWorkflowValuePathCertificateEligibility,
+	isEmailAddress,
 	isSkillsWorkflowCertificateResource,
 } from '@/lib/subscriber-marketing/value-path-certificates'
 import { getPublicSkillsWorkflowCertificateShare } from '@/lib/subscriber-marketing/value-path-certificate-shares'
@@ -112,7 +113,13 @@ export async function GET(request: Request) {
 			certificateKind = 'Course'
 			// Name only, never the email: this route is unauthenticated, and the
 			// emailed link carries only the contact id (security desk, 2026-11-20).
-			certificateName = eligibility.learnerName
+			// The resolver falls back to the email when no name exists, so drop it.
+			certificateName =
+				eligibility.learnerName &&
+				eligibility.learnerName !== eligibility.learnerEmail &&
+				!isEmailAddress(eligibility.learnerName)
+					? eligibility.learnerName
+					: undefined
 		} else if (!publicShare && resource?.type === 'cohort' && userId) {
 			const { hasCompletedCohort, date } =
 				await checkCohortCertificateEligibility(resource.id, userId)
