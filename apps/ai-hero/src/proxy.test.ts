@@ -568,3 +568,140 @@ describe('hasSessionCookie matches Auth.js SessionStore', () => {
 		expect(hasSessionCookie(req)).toBe(false)
 	})
 })
+
+describe('cohort static ISR vs live rewrite', () => {
+	const C5 = '/cohorts/software-factories-for-real-engineers-xdy1m'
+
+	beforeEach(() => authSpy.mockClear())
+
+	it.each([
+		C5,
+		`${C5}?utm_source=twitter&utm_medium=social&gclid=abc123`,
+		'/cohorts/ai-coding-for-real-engineers-m0k0w',
+	])('serves signed-out %s from the static ISR route without rewrite or auth()', async (path) => {
+		const res = await runProxy(new NextRequest(`https://www.aihero.dev${path}`))
+		expect(res.headers.get('x-middleware-next')).toBe('1')
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+		expect(authSpy).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['via', 'alice-gift'],
+		['allowPurchase', 'true'],
+		['code', 'special-code'],
+		['coupon', 'coupon_h8hfc'],
+		['claim', 'evergreen-1'],
+	])('rewrites signed-out cohort page with ?%s=%s to /_cohort-live and preserves query', async (key, value) => {
+		const res = await runProxy(
+			new NextRequest(
+				`https://www.aihero.dev${C5}?${key}=${value}&utm_source=email`,
+			),
+		)
+		expect(res.headers.get('x-middleware-rewrite')).toBe(
+			`https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m?${key}=${value}&utm_source=email`,
+		)
+		expect(authSpy).not.toHaveBeenCalled()
+	})
+
+	it('rewrites signed-out cohort page with gift or early-bird cookie to /_cohort-live', async () => {
+		for (const cookie of ['c5_gift=sealed.sig', 'c5_early_bird_code=coupon_h8hfc']) {
+			const res = await runProxy(
+				new NextRequest(`https://www.aihero.dev${C5}`, {
+					headers: { cookie },
+				}),
+			)
+			expect(res.headers.get('x-middleware-rewrite')).toBe(
+				'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m',
+			)
+		}
+	})
+
+	it('rewrites signed-out cohort page with matching private comp cookie and preserves private headers', async () => {
+		const code = `c5comp_${'a'.repeat(40)}`
+		const res = await runProxy(
+			new NextRequest(`https://www.aihero.dev${C5}`, {
+				headers: { cookie: `aih-c5-comp=${C5}~${code}` },
+			}),
+		)
+		expect(res.headers.get('x-middleware-rewrite')).toBe(
+			'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m',
+		)
+		expect(res.headers.get('cache-control')).toBe('private, no-store')
+		expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+	})
+
+	it('rewrites authenticated users on /cohorts/[slug] to /_cohort-live and preserves org headers', async () => {
+		const req = Object.assign(
+			new NextRequest(`https://www.aihero.dev${C5}`, {
+				headers: { cookie: 'authjs.session-token=valid; organizationId=org-1' },
+			}),
+			{
+				auth: {
+					user: {
+						id: 'buyer-1',
+						roles: [],
+						organizationRoles: [
+							{ name: 'learner', active: true, organizationId: 'org-1' },
+						],
+					},
+				},
+			},
+		)
+		const res = await runProxy(req)
+		expect(res.headers.get('x-middleware-rewrite')).toBe(
+			'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m',
+		)
+		expect(res.headers.get('x-organization-id')).toBe('org-1')
+	})
+
+	it('serves static ISR when a stale session cookie resolves to no user', async () => {
+		const req = Object.assign(
+			new NextRequest(`https://www.aihero.dev${C5}`, {
+				headers: { cookie: 'authjs.session-token=expired' },
+			}),
+			{ auth: null },
+		)
+		const res = await runProxy(req)
+		expect(res.headers.get('x-middleware-next')).toBe('1')
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+	})
+
+	it.each([
+		'/cohorts/new',
+		`${C5}/for-teams`,
+		`${C5}/edit`,
+		`${C5}.md`,
+		'/cohorts/cohort-005-xdy1m',
+		'/cohorts/software-factories-for-real-engineers',
+		'/cohorts/build-your-own-ai-personal-assistant-in-type-script',
+	])('never rewrites %s to /_cohort-live', async (path) => {
+		const req = Object.assign(
+			new NextRequest(`https://www.aihero.dev${path}?via=alice`, {
+				headers: { cookie: 'authjs.session-token=valid; organizationId=org-1' },
+			}),
+			{
+				auth: {
+					user: {
+						id: 'buyer-1',
+						roles: [],
+						organizationRoles: [
+							{ name: 'learner', active: true, organizationId: 'org-1' },
+						],
+					},
+				},
+			},
+		)
+		const res = await runProxy(req)
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+	})
+
+	it('never rewrites negotiated markdown requests on /cohorts/[slug]', async () => {
+		const res = await runProxy(
+			new NextRequest(`https://www.aihero.dev${C5}?via=alice`, {
+				headers: { accept: 'text/markdown' },
+			}),
+		)
+		expect(res.headers.get('x-middleware-next')).toBe('1')
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+	})
+})
