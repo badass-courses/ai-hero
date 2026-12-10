@@ -5,6 +5,8 @@ import {
 	getSandcastleDocsPage,
 	getSandcastleRedirect,
 } from '@/lib/sandcastle-docs'
+import { sandcastleBreadcrumbs } from '@/lib/sandcastle-breadcrumbs'
+import { BreadcrumbStructuredData } from '@/lib/structured-data'
 
 import { DocsArticle } from '../_components/docs-article'
 import { SandcastleShell } from '../_components/docs-shell'
@@ -58,6 +60,7 @@ export default async function SandcastleDocsPage({ params }: Props) {
 
 	return (
 		<SandcastleShell docs={docs} current={page.slug}>
+			<BreadcrumbStructuredData items={sandcastleBreadcrumbs(page)} />
 			<DocsArticle page={page} previous={previous} next={next} />
 		</SandcastleShell>
 	)
