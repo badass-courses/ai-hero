@@ -9,6 +9,7 @@ import {
 	purchaseUserTransfer as purchaseUserTransferTable,
 } from '@/db/schema'
 import { env } from '@/env.mjs'
+import { requireLiveEffect } from '@/lib/preview-effects'
 import { findOrCreateUserWithPersonalOrg } from '@/lib/find-or-create-user'
 import {
 	evaluateAccept,
@@ -116,6 +117,7 @@ async function sendPurchaseTransferredEvent(params: {
 export async function cancelPurchaseTransfer(input: {
 	purchaseUserTransferId: string
 }) {
+	requireLiveEffect('purchase transfers')
 	const { session } = await getServerAuthSession()
 	const actorUserId = session?.user?.id ?? null
 
@@ -308,6 +310,7 @@ async function logAcceptWithoutUser(context: {
 export async function acceptPurchaseTransfer(input: {
 	purchaseUserTransferId: string
 }) {
+	requireLiveEffect('purchase transfers')
 	const token = await getServerAuthSession()
 	const { getPurchaseUserTransferById, getUserById } = courseBuilderAdapter
 	const purchaseUserTransfer = await getPurchaseUserTransferById({
@@ -458,6 +461,7 @@ export async function initiatePurchaseTransfer(input: {
 	purchaseUserTransferId: string
 	email: string
 }): Promise<InitiateTransferResult<unknown>> {
+	requireLiveEffect('purchase transfers')
 	const { session } = await getServerAuthSession()
 	const actorUserId = session?.user?.id ?? null
 	const actorEmail = session?.user?.email ?? null

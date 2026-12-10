@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/db'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { deviceAccessToken, deviceVerifications } from '@/db/schema'
 import { LEARNER_TOKEN_TTL_MS } from '@/lib/learner-agent/identity'
 import { exchangeAuthorizationCode } from '@/lib/learner-agent/oauth/grant'
@@ -15,6 +16,7 @@ import { DEVICE_LOGIN_EXPIRED_MESSAGE } from '@/server/device-access-token'
 import { and, eq, gt, isNotNull } from 'drizzle-orm'
 
 export async function POST(request: Request) {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const formData = await request.formData().catch(() => null)
 	if (!formData)
 		return oauthError(
@@ -32,7 +34,10 @@ export async function POST(request: Request) {
 	)
 }
 
-export const OPTIONS = corsPreflight
+export function OPTIONS() {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
+	return corsPreflight()
+}
 
 async function deviceCodeGrant(formData: FormData) {
 	const deviceCode = formData.get('device_code')

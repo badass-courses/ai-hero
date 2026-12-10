@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { db } from '@/db'
 import { deviceVerifications } from '@/db/schema'
 import { eq } from 'drizzle-orm'
@@ -15,7 +16,10 @@ import {
 } from '@/lib/learner-agent/retirement'
 import { readLearnerAgentStage } from '@/lib/learner-agent/retirement.server'
 
+export { postPreflight as OPTIONS } from '../../preflight'
+
 export async function POST(request: Request) {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const form = await request.formData().catch(() => null)
 	const grant = requestedDeviceGrant(form?.get('client_id'), form?.get('scope'))
 	if (!grant)

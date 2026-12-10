@@ -208,6 +208,21 @@ beforeEach(() => {
 	process.env.INNGEST_EVENT_KEY = 'test-key'
 })
 
+it('blocks self-service transfer mutations before auth on preview', async () => {
+	vi.stubEnv('VERCEL_ENV', 'preview')
+	try {
+		const input = { purchaseUserTransferId: 'put_1', email: 'target@example.test' }
+		for (const action of [initiatePurchaseTransfer, acceptPurchaseTransfer, cancelPurchaseTransfer]) {
+			await expect(action(input)).rejects.toThrow('Unavailable on preview')
+		}
+		expect(mocks.getServerAuthSession).not.toHaveBeenCalled()
+		expect(mocks.sendServerEmail).not.toHaveBeenCalled()
+		expect(mocks.dbState.updates).toEqual([])
+	} finally {
+		vi.unstubAllEnvs()
+	}
+})
+
 describe('included-product team transfer policy before side effects', () => {
 	it.each(['bulkCouponId', 'redeemedBulkCouponId'])(
 		'rejects initiate for %s before writes or user creation',

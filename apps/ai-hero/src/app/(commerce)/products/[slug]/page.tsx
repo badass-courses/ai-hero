@@ -12,6 +12,8 @@ import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-cou
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import { getPricingData } from '@/lib/pricing-query'
 import { getProduct } from '@/lib/products-query'
+import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { ProductStructuredData } from '@/lib/structured-data'
 import { getServerAuthSession } from '@/server/auth'
 import { getOGImageUrlForResource } from '@/utils/get-og-image-url-for-resource'
@@ -229,7 +231,7 @@ async function ProductCommerce({
 						isLiveEvent: product.type === 'live',
 						isCohort: product.type === 'cohort',
 						isPPPEnabled: !['live', 'cohort'].includes(product.type as string),
-						cancelUrl: `${process.env.NEXT_PUBLIC_URL || ''}/products/${product.fields?.slug || product.id}`,
+						cancelUrl: checkoutCancelUrl(process.env.NEXT_PUBLIC_URL || '', `/products/${product.fields?.slug || product.id}`, isPreviewDeployment()),
 						allowTeamPurchase: product.type !== 'membership',
 						teamQuantityLimit:
 							product.type === 'live'

@@ -13,6 +13,8 @@ import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
 import { WAITLIST_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { TYPE } from '@/components/landing/type'
 import { env } from '@/env.mjs'
+import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import type { CohortPageProps } from '@/lib/cohort'
 import { track } from '@/utils/analytics'
 import { formatCohortDateRange } from '@/utils/format-cohort-date'
@@ -63,6 +65,7 @@ export const CohortPricingWidgetContainer: React.FC<
 	teamOptionsHref,
 	...props
 }) => {
+	const preview = React.useContext(PreviewDeploymentContext)
 	const { status: sessionStatus } = useSession()
 	const [waitlistResult, setWaitlistResult] = React.useState<
 		'joined' | 'confirmation-required' | null
@@ -154,6 +157,11 @@ export const CohortPricingWidgetContainer: React.FC<
 	}
 
 	const enrollmentState = getEnrollmentState()
+	const cancelUrl = checkoutCancelUrl(
+		env.NEXT_PUBLIC_URL,
+		`/cohorts/${cohort.fields.slug}`,
+		preview,
+	)
 
 	// Shared components
 	const renderImage = () => {
@@ -293,13 +301,14 @@ export const CohortPricingWidgetContainer: React.FC<
 							</div>
 						}
 						pricingWidgetOptions={{
-							cancelUrl: `${env.NEXT_PUBLIC_URL}/cohorts/${cohort.fields.slug}`,
+							cancelUrl,
 							isCohort: true,
 							isLiveEvent: true,
 							withImage: false,
 							// The cover above the card already carries the title.
 							withTitle: false,
 							...pricingWidgetOptions,
+							...(preview ? { cancelUrl } : {}),
 						}}
 					/>
 				</div>

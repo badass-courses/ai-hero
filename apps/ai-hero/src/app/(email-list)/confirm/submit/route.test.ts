@@ -24,9 +24,10 @@ let fetcher: ReturnType<
 const submit = (
 	fields: Record<string, string>,
 	headers: Record<string, string> = { origin: 'https://www.aihero.dev' },
+	requestOrigin = 'https://www.aihero.dev',
 ) =>
 	POST(
-		new NextRequest('https://www.aihero.dev/confirm/submit', {
+		new NextRequest(`${requestOrigin}/confirm/submit`, {
 			method: 'POST',
 			headers: {
 				'content-type': 'application/x-www-form-urlencoded',
@@ -86,6 +87,24 @@ describe('POST /confirm/submit: the only place a double opt-in is confirmed', ()
 		expect((await submit({ t: token })).headers.get('location')).toContain(
 			'result=suppressed',
 		)
+	})
+
+	it.each(['preview', 'production', undefined])('restricts confirmation origins on %s', async (deployment) => {
+		vi.stubEnv('VERCEL_ENV', deployment ?? '')
+		if (deployment === undefined) delete process.env.VERCEL_ENV
+		vi.stubEnv('VERCEL_URL', 'deployment.example.test')
+		const canonicalOrigin = 'https://www.aihero.dev'
+		const previewOrigin = 'https://deployment.example.test'
+		const preview = deployment === 'preview'
+		try {
+			for (const origin of [canonicalOrigin, 'https://aihero.dev', previewOrigin]) {
+				const response = await submit({ t: token }, { origin }, preview ? previewOrigin : canonicalOrigin)
+				expect(response.status).toBe((preview ? origin === previewOrigin : origin !== previewOrigin) ? 303 : 403)
+			}
+			expect(fetcher).toHaveBeenCalledTimes(preview ? 1 : 2)
+		} finally {
+			vi.unstubAllEnvs()
+		}
 	})
 
 	it.each([

@@ -11,6 +11,8 @@ import { TeamInvoiceForm } from '@/components/team-invoice/team-invoice-form'
 import { C5TeamCheckout } from '@/components/for-teams/c5-team-checkout'
 import { CcCreditNotice } from '@/components/for-teams/cc-credit-notice'
 import { env } from '@/env.mjs'
+import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { AI_CODING_COHORT_SLUG } from '@/lib/campaign-landings'
 import { getCachedCohort } from '@/lib/cohorts-query'
 import { C5SaleCta } from '@/components/c5-sale-cta'
@@ -345,7 +347,7 @@ export default async function TeamPage() {
 								</tbody>
 							</table>
 							<C5TeamCheckout
-								cancelUrl={`${env.NEXT_PUBLIC_URL}/for-your-team`}
+								cancelUrl={checkoutCancelUrl(env.NEXT_PUBLIC_URL, '/for-your-team', isPreviewDeployment())}
 							/>
 							<div
 								className={cn(TYPE.meta, 'mt-5 flex flex-wrap gap-x-6 gap-y-3')}

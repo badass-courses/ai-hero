@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { TeamSeatRedemptionDataSource } from '@/lib/team-seat-redemption'
 
@@ -24,7 +24,7 @@ vi.mock('@/lib/team-manager-invitations-drizzle', () => ({}))
 
 import { createFakeSeatDataSource } from '@/lib/team-seat-redemption.fixtures'
 
-import { addTeamSeatsByEmailAction } from './actions'
+import { addTeamSeatsByEmailAction, inviteBillingAdminAction, removeBillingAdminAction, revokeBillingAdminInvitationAction } from './actions'
 
 const idle = { status: 'idle' as const, message: '', results: [] }
 
@@ -40,7 +40,21 @@ beforeEach(() => {
 	mocks.auth.mockResolvedValue({ session: { user: { id: 'user-owner' } } })
 })
 
+it('blocks team invites and seat changes before auth on preview', async () => {
+	vi.stubEnv('VERCEL_ENV', 'preview')
+	try {
+		for (const action of [inviteBillingAdminAction, addTeamSeatsByEmailAction, removeBillingAdminAction, revokeBillingAdminInvitationAction]) {
+			expect((await action(idle, form('a@example.com'))).status).toBe('error')
+		}
+		expect(mocks.auth).not.toHaveBeenCalled()
+		expect(mocks.revalidate).not.toHaveBeenCalled()
+	} finally {
+		vi.unstubAllEnvs()
+	}
+})
+
 describe('addTeamSeatsByEmailAction', () => {
+	afterEach(() => { vi.unstubAllEnvs() })
 	it('refuses a signed-in non-manager server-side', async () => {
 		const { dataSource } = createFakeSeatDataSource({
 			seats: 5,
@@ -71,7 +85,9 @@ describe('addTeamSeatsByEmailAction', () => {
 		expect(dataSource.loadPurchase).not.toHaveBeenCalled()
 	})
 
-	it('adds until seats run out and logs counts without emails', async () => {
+	it.each(['production', undefined])('adds until seats run out and logs counts on %s', async (deployment) => {
+		vi.stubEnv('VERCEL_ENV', deployment ?? '')
+		if (deployment === undefined) delete process.env.VERCEL_ENV
 		const { dataSource } = createFakeSeatDataSource({ seats: 2 })
 		mocks.dataSource.current = dataSource
 

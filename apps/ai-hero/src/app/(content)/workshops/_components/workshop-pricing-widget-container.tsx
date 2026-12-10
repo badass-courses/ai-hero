@@ -7,6 +7,8 @@ import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
 import { WAITLIST_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { BADGE_NEUTRAL, TYPE } from '@/components/landing/type'
 import { env } from '@/env.mjs'
+import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import { track } from '@/utils/analytics'
 import { formatInTimeZone } from 'date-fns-tz'
 import { CheckCircle } from 'lucide-react'
@@ -61,6 +63,7 @@ export const WorkshopPricingWidgetContainer: React.FC<
 	// their identity itself. `onNotIdentified` drops back to the form when the
 	// session turns out stale on the server.
 	const { status: sessionStatus } = useSession()
+	const preview = React.useContext(PreviewDeploymentContext)
 	const [waitlistResult, setWaitlistResult] = React.useState<
 		'joined' | 'confirmation-required' | null
 	>(null)
@@ -302,7 +305,7 @@ export const WorkshopPricingWidgetContainer: React.FC<
 		return null
 	}
 
-	const cancelUrl = pathname ? `${env.NEXT_PUBLIC_URL}${pathname}` : ''
+	const cancelUrl = pathname ? checkoutCancelUrl(env.NEXT_PUBLIC_URL, pathname, preview) : ''
 
 	// "/workshops/<slug>" → "/boss/<slug>": the shareable approval letter for
 	// this workshop. The route falls back to the generic letter for slugs
@@ -336,6 +339,7 @@ export const WorkshopPricingWidgetContainer: React.FC<
 							isPPPEnabled: true,
 							cancelUrl,
 							...pricingWidgetOptions,
+							...(preview ? { cancelUrl } : {}),
 						}}
 					/>
 				</div>

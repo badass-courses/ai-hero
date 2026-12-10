@@ -3,6 +3,7 @@ import {
 	corsPreflight,
 	METADATA_HEADERS,
 } from '@/lib/learner-agent/oauth/metadata'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,9 +13,13 @@ export const dynamic = 'force-dynamic'
  * clients written against the 2025-03-26 MCP spec, which look there first.
  */
 export function GET() {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	return Response.json(authorizationServerMetadata(), {
 		headers: METADATA_HEADERS,
 	})
 }
 
-export const OPTIONS = corsPreflight
+export function OPTIONS() {
+	if (isPreviewDeployment()) return new Response(null, { status: 404 })
+	return corsPreflight()
+}

@@ -1,3 +1,5 @@
+import { previewDeploymentOrigin } from '@/lib/preview-deployment.mjs'
+
 const SITE_ORIGINS = ['https://www.aihero.dev', 'https://aihero.dev']
 
 /**
@@ -14,6 +16,9 @@ export function isSameOriginPost(
 ): boolean {
 	const origin = request.headers.get('origin')
 	if (origin) {
+		// Preview replaces the allowlist; adding its host would still trust production.
+		const previewOrigin = previewDeploymentOrigin()
+		if (previewOrigin) return origin === previewOrigin
 		const allowed = new Set(SITE_ORIGINS)
 		if (canonicalUrl) {
 			try {

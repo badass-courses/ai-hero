@@ -87,6 +87,18 @@ describe('support purchase transfer invitation', () => {
 		expect(mocks.directTransfer).not.toHaveBeenCalled()
 	})
 
+	it('blocks preview before reading or setting up the transfer', async () => {
+		vi.stubEnv('VERCEL_ENV', 'preview')
+		try {
+			await expect(initiateSupportPurchaseTransfer(input)).rejects.toThrow('Unavailable on preview')
+			expect(mocks.getPurchase).not.toHaveBeenCalled()
+			expect(mocks.findOrCreate).not.toHaveBeenCalled()
+			expect(mocks.sendEmail).not.toHaveBeenCalled()
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+
 	it('preflights read-only before provisioning a target', async () => {
 		const result = await inspectSupportPurchaseTransfer(input)
 		expect(result).toEqual({ state: 'ready', transferId: 'transfer-1', expiresAt: available.expiresAt, targetEmail: 'learner@example.com' })

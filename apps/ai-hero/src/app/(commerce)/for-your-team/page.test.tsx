@@ -107,6 +107,20 @@ describe('team hub C5 card', () => {
 		expect(html).toContain('That credit is handled manually.')
 	})
 
+	it.each(['preview', 'production', undefined])('renders the checkout cancel URL for %s', async (deployment) => {
+		vi.stubEnv('VERCEL_ENV', deployment ?? '')
+		if (deployment === undefined) delete process.env.VERCEL_ENV
+		try {
+			const html = await render()
+			const path = '/for-your-team'
+			const expected = deployment === 'preview' ? path : `http://localhost${path}`
+			expect(html).toContain(`cancelUrl=${encodeURIComponent(expected)}`)
+			if (deployment === 'preview') expect(html).not.toContain('cancelUrl=http')
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+
 	it('redirects the short team address to the existing hub', async () => {
 		const config = await readFile(
 			new URL('../../../../next.config.mjs', import.meta.url),

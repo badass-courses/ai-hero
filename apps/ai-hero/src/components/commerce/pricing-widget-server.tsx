@@ -7,6 +7,8 @@ import { courseBuilderAdapter, db } from '@/db'
 import { products } from '@/db/schema'
 import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-count'
 import { env } from '@/env.mjs'
+import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { getCohort } from '@/lib/cohorts-query'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
 import { getPricingData } from '@/lib/pricing-query'
@@ -193,7 +195,7 @@ export async function PricingWidgetServer({
 						isCohort: false,
 
 						isPPPEnabled: true,
-						cancelUrl: env.NEXT_PUBLIC_URL,
+						cancelUrl: checkoutCancelUrl(env.NEXT_PUBLIC_URL, '', isPreviewDeployment()),
 					}}
 					{...commerceProps}
 				/>

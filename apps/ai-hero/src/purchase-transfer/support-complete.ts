@@ -6,6 +6,7 @@ import {
 	purchaseUserTransfer,
 } from '@/db/schema'
 import { env } from '@/env.mjs'
+import { requireLiveEffect } from '@/lib/preview-effects'
 import {
 	getUnpublishedTransferOutboxEvents,
 	publishTransferOutboxEvent,
@@ -351,6 +352,7 @@ export async function inspectSupportPurchaseTransferCompletion(
 export async function completeSupportPurchaseTransfer(
 	input: SupportCompleteInput,
 ): Promise<SupportCompleteResult> {
+	requireLiveEffect('purchase transfers')
 	const context = await loadGuardedContext(input)
 	if (!context.ok) return { state: 'blocked', reason: context.reason }
 	if (context.transfer.transferState === 'COMPLETED') {
