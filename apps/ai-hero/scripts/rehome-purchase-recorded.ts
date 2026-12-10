@@ -16,32 +16,15 @@ import { readFileSync } from 'node:fs'
 
 import type { RowDataPacket } from 'mysql2'
 
-let apply = false
-const counts = {
-	requested: 0,
-	wouldWrite: 0,
-	written: 0,
-	skippedAlreadyRecorded: 0,
-	skippedNoContact: 0,
-	skippedOther: 0,
-	errors: 0,
-}
-let closeDatabasePool: (() => Promise<unknown>) | undefined
+import {
+	emptyRehomeCounts,
+	parseIds,
+	runRehomeBatch,
+} from '../src/lib/subscriber-marketing/purchase-owner-rehome-batch'
 
-export function parseIds(text: string): string[] {
-	const ids = new Set<string>()
-	for (const raw of text.split('\n')) {
-		const line = raw.trim()
-		if (!line) continue
-		if (line.startsWith('{')) {
-			const id = (JSON.parse(line) as { purchaseId?: unknown }).purchaseId
-			if (typeof id === 'string' && id) ids.add(id)
-		} else {
-			ids.add(line)
-		}
-	}
-	return [...ids]
-}
+let apply = false
+let counts = emptyRehomeCounts()
+let closeDatabasePool: (() => Promise<unknown>) | undefined
 
 async function main() {
 	const args = process.argv.slice(2)
@@ -85,24 +68,14 @@ async function main() {
 			import('../src/lib/subscriber-marketing/purchase-owner-rehome-source'),
 		])
 	const repository = new DrizzleCaptureMarketingRepository(db)
-	for (const purchaseId of ids) {
-		try {
-			const outcome = await rehomePurchaseRecordedToOwner({
-				repository,
-				source: await loadPurchaseOwnerSource(db, purchaseId),
-				dryRun: !apply,
-			})
-			if (outcome.status === 'would-write') counts.wouldWrite++
-			else if (outcome.status === 'written') counts.written++
-			else if (outcome.reason === 'already-recorded')
-				counts.skippedAlreadyRecorded++
-			else if (outcome.reason === 'no-contact') counts.skippedNoContact++
-			else counts.skippedOther++
-		} catch {
-			counts.errors++
-			process.exitCode = 1
-		}
-	}
+	counts = await runRehomeBatch(ids, async (purchaseId) =>
+		rehomePurchaseRecordedToOwner({
+			repository,
+			source: await loadPurchaseOwnerSource(db, purchaseId),
+			dryRun: !apply,
+		}),
+	)
+	if (counts.errors > 0) process.exitCode = 1
 }
 
 main()

@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/mysql2'
 import mysql from 'mysql2/promise'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { DbExecutor } from '@/db/client'
 import { preserveQueryResultShape } from '@/db/mysql-query-client'
@@ -11,8 +12,16 @@ import {
 	createDisposableDatabaseName,
 	validateMySqlIntegrationServerUrl,
 } from '../team-purchase-mysql-test-guard'
+import { DrizzleCaptureMarketingRepository } from './drizzle-capture-repository'
+import { rehomePurchaseRecordedToOwner } from './purchase-owner-rehome'
+import { loadPurchaseOwnerSource } from './purchase-owner-rehome-source'
 import { buildPurchaseRecordedEvent } from './lifecycle-contact-events'
 import { findPurchasesMissingOwnerFact } from './purchase-owner-misses'
+
+vi.mock('./drovr-shadow-dispatch', () => ({
+	dispatchDrovrShadowFactAwaited: vi.fn(async () => undefined),
+	dispatchDrovrShadowFactSafely: vi.fn(async () => undefined),
+}))
 
 const serverUrl = process.env.AIH_EVERGREEN_JOURNEY_MYSQL_TEST_SERVER_URL
 const makeDb = (pool: mysql.Pool) =>
@@ -200,5 +209,79 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
 
 		expect(found).toContain('wild_1')
+	})
+
+	it('treats % and ! in an id as plain characters (and finds the record under them)', async () => {
+		const mk = async (id: string, key: string | null, tag: string) => {
+			const userId = `user-${tag}`
+			await db.insert(schema.users).values({ id: userId, email: `${tag}@example.test` })
+			await db.insert(schema.contact).values({ id: `owner-${tag}`, userId, email: `${tag}@example.test` })
+			await db.insert(schema.purchases).values({
+				id, productId: 'fixture-product', userId, status: 'Valid',
+				totalAmount: '10', createdAt: daysAgo(2),
+			})
+			if (key) await recordOn(`owner-${tag}`, key, tag)
+		}
+		// An unescaped 'wild%1:%' would match the other purchase's record.
+		await mk('wild%1', null, 'pct')
+		await mk('wildzzz1', 'ai-hero:purchase.recorded:purchase:wildzzz1:owner:user-zzz', 'zzz')
+		// '!' is the ESCAPE character: its own record must still be found.
+		await mk('bang!1', 'ai-hero:purchase.recorded:purchase:bang!1:owner:user-bang', 'bang')
+
+		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+
+		expect(found).toContain('wild%1')
+		expect(found).not.toContain('bang!1')
+	})
+
+	it('after the writer runs, the reconciler lists nothing for those purchases (no starvation)', async () => {
+		const repository = new DrizzleCaptureMarketingRepository(db)
+		const a = await seed('cycle-a', { createdAt: daysAgo(2), match: 'userId', recordedOn: 'someone-else' })
+		const b = await seed('cycle-b', { createdAt: daysAgo(2), match: 'email', recordedOn: 'someone-else' })
+		const run1 = async (id: string) =>
+			rehomePurchaseRecordedToOwner({ repository, source: await loadPurchaseOwnerSource(db as unknown as DbExecutor, id) })
+		expect(await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })).toEqual(expect.arrayContaining([a, b]))
+
+		await run1(a)
+		await run1(b)
+
+		const again = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		expect(again).not.toContain(a)
+		expect(again).not.toContain(b)
+	})
+
+	it('never writes onto a contact owned by another user, and the owner gets their own', async () => {
+		const repository = new DrizzleCaptureMarketingRepository(db)
+		const userId = 'user-guard'
+		await db.insert(schema.users).values({ id: userId, email: 'guard@example.test' })
+		await db.insert(schema.contact).values({ id: 'stranger-guard', userId: 'user-stranger', email: 'guard@example.test' })
+		await db.insert(schema.purchases).values({
+			id: 'purchase-guard', productId: 'fixture-product', userId, status: 'Valid',
+			totalAmount: '10', createdAt: daysAgo(2),
+		})
+
+		await rehomePurchaseRecordedToOwner({
+			repository,
+			source: await loadPurchaseOwnerSource(db as unknown as DbExecutor, 'purchase-guard'),
+		})
+
+		const onStranger = await db.select().from(schema.contactEvent).where(eq(schema.contactEvent.contactId, 'stranger-guard'))
+		expect(onStranger).toHaveLength(0)
+		const owner = await db.select().from(schema.contact).where(eq(schema.contact.userId, userId))
+		expect(owner).toHaveLength(1)
+	})
+
+	it('two parallel writers for the same (purchase, owner) leave exactly one fact', async () => {
+		const repository = new DrizzleCaptureMarketingRepository(db)
+		const id = await seed('parallel', { createdAt: daysAgo(2), match: 'userId', recordedOn: 'someone-else' })
+		const attempt = async () =>
+			rehomePurchaseRecordedToOwner({ repository, source: await loadPurchaseOwnerSource(db as unknown as DbExecutor, id) })
+
+		await Promise.all([attempt(), attempt()])
+
+		const rows = await db.select().from(schema.contactEvent).where(
+			eq(schema.contactEvent.semanticIdempotencyKey, `ai-hero:purchase.recorded:purchase:${id}:owner:user-parallel`),
+		)
+		expect(rows).toHaveLength(1)
 	})
 })

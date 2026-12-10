@@ -710,6 +710,115 @@ async function previewPurchaseRecordedDecisions(
 }
 
 /**
+ * The ONE order for finding a purchase owner's contact on the re-home path,
+ * mirrored by the reconciler's SQL (purchase-owner-misses.ts):
+ *   1. the contact with the owner's user id;
+ *   2. else the contact with the owner's email, only if its userId is NULL
+ *      (or the owner's): a contact owned by a DIFFERENT user is never taken;
+ *   3. else the contact behind the owner's ai-hero provider identity, under
+ *      the same userId guard (the SQL does not read this step);
+ *   4. else none: the caller ensures a new contact for the owner.
+ * The checkout writer's provider-identity-first, unguarded order is not used.
+ */
+async function resolveOwnerRehomeIdentity(
+	repository: ContactEventPreviewRepository,
+	input: { userId: string; email?: string | null; name?: string | null },
+): Promise<LifecycleIdentityResolution> {
+	const email = normalizeEmail(input.email)
+	const evidenceFor = (
+		contact: ContactRecord,
+		providerIdentity: { provider: 'ai-hero' | 'kit'; externalId: string },
+	): ContactIdentityEvidence => ({
+		email: contact.email ?? email,
+		name: contact.name ?? input.name ?? undefined,
+		userId: contact.userId ?? input.userId,
+		providerIdentity,
+		source: providerIdentity.provider,
+		strength: 'strong',
+	})
+	const ownedByOwnerOrNobody = (contact: ContactRecord) =>
+		!contact.userId || contact.userId === input.userId
+	let contact = await repository.findContactByUserId(input.userId)
+	if (!contact && email) {
+		const byEmail = await repository.findContactByEmail(email)
+		if (byEmail && ownedByOwnerOrNobody(byEmail)) contact = byEmail
+	}
+	if (!contact) {
+		const identity = await repository.findProviderIdentity(
+			'ai-hero',
+			input.userId,
+		)
+		if (identity) {
+			const behind = await repository.findContactById(identity.contactId)
+			if (!behind || !ownedByOwnerOrNobody(behind)) {
+				return {
+					status: 'skipped',
+					reason: 'dangling-provider-identity',
+					detail:
+						'The owner\'s AI Hero provider identity points at a missing contact or one owned by another user; do not create or relink it.',
+				}
+			}
+			contact = behind
+		}
+	}
+	if (!contact) {
+		return {
+			status: 'skipped',
+			reason: 'no-existing-contact',
+			detail: 'No contact for this owner by user id, free email or identity.',
+		}
+	}
+	return linkExistingContact(repository, {
+		contact,
+		firstKey: input.userId,
+		path: 'owner-rehome-contact',
+		evidenceFor,
+	})
+}
+
+/** Like ensureBuyerContact, but with the re-home resolution order above. */
+export async function ensureOwnerContact(args: {
+	repository: ContactEventWriteRepository &
+		Pick<CaptureMarketingRepository, 'createContactAndProviderIdentity'>
+	owner: { userId: string; email?: string | null; name?: string | null }
+	now?: string
+	warn?: (event: string, fields: Record<string, unknown>) => unknown
+}) {
+	const resolved = await resolveOwnerRehomeIdentity(args.repository, args.owner)
+	if (resolved.status === 'resolved') return resolved.contact
+	if (resolved.reason !== 'no-existing-contact') {
+		await args.warn?.('owner_contact.identity_conflict_skipped', {
+			reason: resolved.reason,
+		})
+		return undefined
+	}
+	const email = normalizeEmail(args.owner.email)
+	const now = args.now ?? new Date().toISOString()
+	const externalId = args.owner.userId
+	const evidence: ContactIdentityEvidence = {
+		userId: args.owner.userId,
+		email,
+		name: args.owner.name ?? undefined,
+		providerIdentity: { provider: 'ai-hero', externalId },
+		source: 'ai-hero',
+		strength: 'strong',
+	}
+	const result = await args.repository.createContactAndProviderIdentity(
+		{
+			userId: args.owner.userId,
+			email: email ?? null,
+			name: args.owner.name ?? null,
+			lifecycle: 'new',
+			isProvisional: true,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{ provider: 'ai-hero', externalId, evidence, createdAt: now, updatedAt: now },
+	)
+	return result.contact
+}
+
+/**
  * A purchase that changed owner is recorded on the new owner's contact. The
  * contact may already hold the purchase (the owner is the checkout contact, or
  * an earlier record of either kind landed there), in which case nothing is
@@ -731,7 +840,7 @@ async function previewPurchaseOwnerRehomeDecisions(
 			},
 		]
 	}
-	const resolved = await resolveLifecycleIdentity(repository, {
+	const resolved = await resolveOwnerRehomeIdentity(repository, {
 		userId: ownerUserId,
 		email: row.email,
 		name: row.name,

@@ -274,3 +274,75 @@ describe('transfer recipients are not newsletter signups', () => {
 		expect(events.some(isBirth) || events.length > purchase.length).toBe(true)
 	})
 })
+
+describe('the owner guard: a contact owned by another user is never written', () => {
+	it('skips an email contact carrying a different userId and ensures the owner their own', async () => {
+		const { repository } = await checkoutRecorded()
+		const stranger = seedContact(repository, {
+			email: 'owner@example.test',
+			userId: 'user-someone-else',
+		})
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test'),
+			now: NOW,
+		})
+
+		expect(outcome.status).toBe('written')
+		expect(factsOn(repository, stranger.id)).toHaveLength(0)
+		const owner = await repository.findContactByUserId('user-owner')
+		expect(owner).toBeDefined()
+		expect(owner!.id).not.toBe(stranger.id)
+		expect(factsOn(repository, owner!.id)).toHaveLength(1)
+	})
+
+	it('dry run also never lists the other user\'s contact', async () => {
+		const { repository } = await checkoutRecorded()
+		const stranger = seedContact(repository, {
+			email: 'owner@example.test',
+			userId: 'user-someone-else',
+		})
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test'),
+			dryRun: true,
+			now: NOW,
+		})
+
+		expect(outcome).toEqual({ status: 'skipped', reason: 'no-contact' })
+		expect(factsOn(repository, stranger.id)).toHaveLength(0)
+	})
+
+	it('still takes an email contact with no userId', async () => {
+		const { repository } = await checkoutRecorded()
+		const free = seedContact(repository, { email: 'owner@example.test' })
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test'),
+			now: NOW,
+		})
+
+		expect(outcome).toMatchObject({ status: 'written', contactIds: [free.id] })
+	})
+
+	it('prefers the userId contact over an email-only contact (the order the SQL mirrors)', async () => {
+		const { repository } = await checkoutRecorded()
+		const byUser = seedContact(repository, {
+			email: 'other-address@example.test',
+			userId: 'user-owner',
+		})
+		const byEmail = seedContact(repository, { email: 'owner@example.test' })
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test'),
+			now: NOW,
+		})
+
+		expect(outcome).toMatchObject({ status: 'written', contactIds: [byUser.id] })
+		expect(factsOn(repository, byEmail.id)).toHaveLength(0)
+	})
+})

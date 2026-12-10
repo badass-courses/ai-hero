@@ -1,0 +1,72 @@
+import { execFile } from 'node:child_process'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { describe, expect, it } from 'vitest'
+
+import { parseIds, runRehomeBatch } from './purchase-owner-rehome-batch'
+
+const run = promisify(execFile)
+
+describe('runRehomeBatch', () => {
+	it('counts every outcome and a thrown failure, never rethrows', async () => {
+		const outcomes: Record<string, () => Promise<any>> = {
+			a: async () => ({ status: 'written', contactIds: ['c'], summary: {} }),
+			b: async () => ({ status: 'would-write', contactIds: ['c'] }),
+			c: async () => ({ status: 'skipped', reason: 'already-recorded' }),
+			d: async () => ({ status: 'skipped', reason: 'no-contact' }),
+			e: async () => ({ status: 'skipped', reason: 'no-owner' }),
+			f: async () => {
+				throw new Error('boom')
+			},
+		}
+		const counts = await runRehomeBatch(Object.keys(outcomes), (id) => outcomes[id]!())
+		expect(counts).toEqual({
+			requested: 6,
+			written: 1,
+			wouldWrite: 1,
+			skippedAlreadyRecorded: 1,
+			skippedNoContact: 1,
+			skippedOther: 1,
+			errors: 1,
+		})
+	})
+
+	it('parses plain and jsonl ids, deduplicated', () => {
+		expect(parseIds('p1\n{"purchaseId":"p2"}\n\np1\n')).toEqual(['p1', 'p2'])
+	})
+})
+
+describe('scripts/rehome-purchase-recorded.ts', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'rehome-script-'))
+	const idsFile = join(dir, 'ids.txt')
+	writeFileSync(idsFile, 'secret-purchase-id-1\nsecret-purchase-id-2\n')
+	const exec = (args: string[], env: Record<string, string>) =>
+		run('pnpm', ['exec', 'tsx', 'scripts/rehome-purchase-recorded.ts', ...args], <object>{
+			env: { PATH: process.env.PATH!, HOME: process.env.HOME!, ...env },
+		}).then(
+			(r) => ({ code: 0, out: r.stdout }),
+			(e: { code?: number; stdout?: string }) => ({ code: e.code ?? 1, out: e.stdout ?? '' }),
+		)
+
+	it('refuses a primary target on a dry run, exits nonzero, prints counts only', async () => {
+		const r = await exec([`--ids-file=${idsFile}`], { REPLAY_BACKFILL_TARGET: 'primary' })
+		expect(r.code).not.toBe(0)
+		expect(r.out).not.toContain('secret-purchase-id')
+		expect(JSON.parse(r.out.trim().split('\n').pop()!)).toMatchObject({ apply: 0, errors: 1 })
+	}, 60_000)
+
+	it('refuses --apply against a replica target', async () => {
+		const r = await exec([`--ids-file=${idsFile}`, '--apply'], { REPLAY_BACKFILL_TARGET: 'replica' })
+		expect(r.code).not.toBe(0)
+		expect(JSON.parse(r.out.trim().split('\n').pop()!)).toMatchObject({ apply: 1, errors: 1 })
+	}, 60_000)
+
+	it('defaults to a dry run: --apply is required to write', async () => {
+		const r = await exec([`--ids-file=${idsFile}`], {})
+		// No database is configured here: it fails closed, still as a dry run.
+		expect(JSON.parse(r.out.trim().split('\n').pop()!)).toMatchObject({ apply: 0 })
+		expect(r.out).not.toContain('secret-purchase-id')
+	}, 60_000)
+})

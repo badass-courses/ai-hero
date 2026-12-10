@@ -2,7 +2,7 @@ import type { CaptureMarketingRepository } from './capture-contact-event'
 import type { ContactEventWriteRepository } from './contact-event-normalizer-preview'
 import { REPLAY_PURCHASE_STATUSES } from './contact-ownership-statuses'
 import {
-	ensureBuyerContact,
+	ensureOwnerContact,
 	previewPurchaseOwnerRehomeContactEvents,
 	writePurchaseOwnerRehomeContactEvents,
 	type LifecycleContactEventSummary,
@@ -16,7 +16,7 @@ import {
  * purchase later moves to someone else (a completed transfer, a support
  * correction, a direct database move), that contact is not the owner's, and
  * drovr treated the real owner as a prospect. This writes the fact onto the
- * current owner's contact, matched by user id, else by email, else created.
+ * current owner's contact, matched by user id, else by an email contact that no OTHER user owns, else created (see resolveOwnerRehomeIdentity).
  *
  * It reads the purchase's CURRENT owner, so it does not matter which path moved
  * the purchase: a transfer event, the adapter's direct transfer, the
@@ -72,18 +72,18 @@ export async function rehomePurchaseRecordedToOwner(args: {
 				),
 			}
 		}
-		const noContact = decisions.some(
-			(d) => d.status === 'skipped' && d.reason === 'no-existing-contact',
+		const recorded = decisions.some(
+			(d) => d.status === 'skipped' && d.reason === 'duplicate-semantic-key',
 		)
 		return {
 			status: 'skipped',
-			reason: noContact ? 'no-contact' : 'already-recorded',
+			reason: recorded ? 'already-recorded' : 'no-contact',
 		}
 	}
 
-	await ensureBuyerContact({
+	await ensureOwnerContact({
 		repository,
-		buyer: source,
+		owner: { userId: source.userId, email: source.email, name: source.name },
 		now: args.now,
 		warn: args.warn,
 	})
@@ -99,10 +99,10 @@ export async function rehomePurchaseRecordedToOwner(args: {
 			summary,
 		}
 	}
-	const noContact = summary.counts.skippedByReason['no-existing-contact']
+	const recorded = summary.counts.skippedByReason['duplicate-semantic-key']
 	return {
 		status: 'skipped',
-		reason: noContact ? 'no-contact' : 'already-recorded',
+		reason: recorded ? 'already-recorded' : 'no-contact',
 		summary,
 	}
 }
