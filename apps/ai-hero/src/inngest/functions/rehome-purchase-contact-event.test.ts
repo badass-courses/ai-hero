@@ -19,6 +19,7 @@ vi.mock('@/inngest/inngest.server', () => ({
 vi.mock('@/db', () => ({ db: {} }))
 vi.mock('@/lib/subscriber-marketing/purchase-owner-misses', () => ({
 	findPurchasesMissingOwnerFact: mocks.select,
+	REHOME_RECONCILE_LIMIT: 3,
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {},
@@ -106,6 +107,17 @@ describe('re-home trigger coverage', () => {
 })
 
 describe('reconciler', () => {
+	it('warns when the batch reaches the limit', async () => {
+		mocks.select.mockResolvedValue(['p-1', 'p-2', 'p-3'])
+
+		await reconcileFn.handler({ step })
+
+		expect(mocks.log.warn).toHaveBeenCalledWith(
+			'contact_event.purchase_rehome_batch_saturated',
+			{ found: 3, limit: 3 },
+		)
+	})
+
 	it('spends no step on purchases that are fine', async () => {
 		mocks.select.mockResolvedValue([])
 

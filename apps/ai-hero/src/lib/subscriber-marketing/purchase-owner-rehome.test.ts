@@ -345,4 +345,26 @@ describe('the owner guard: a contact owned by another user is never written', ()
 		expect(outcome).toMatchObject({ status: 'written', contactIds: [byUser.id] })
 		expect(factsOn(repository, byEmail.id)).toHaveLength(0)
 	})
+
+	it('ignores a contact reachable only by provider identity: the owner gets their own, so reconciler and writer agree', async () => {
+		const { repository } = await checkoutRecorded()
+		const owned = { ...checkout, purchaseId: 'purchase-synthetic-prov', userId: 'user-owner', email: 'owner@example.test' }
+		await ensureBuyerContact({ repository, buyer: owned, now: NOW })
+		const providerOnly = await repository.findContactByUserId('user-owner')
+		// Make it provider-only: no userId, different email, the identity stays.
+		Object.assign(providerOnly!, { userId: null, email: 'elsewhere@example.test' })
+		await writePurchaseRecordedContactEvents({ repository, rows: [owned], now: NOW })
+		expect(factsOn(repository, providerOnly!.id)).toHaveLength(1)
+
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: movedTo('user-owner', 'owner@example.test', { purchaseId: owned.purchaseId }),
+			now: NOW,
+		})
+
+		expect(outcome.status).toBe('written')
+		const fresh = await repository.findContactByUserId('user-owner')
+		expect(fresh!.id).not.toBe(providerOnly!.id)
+		expect(factsOn(repository, fresh!.id)).toHaveLength(1)
+	})
 })

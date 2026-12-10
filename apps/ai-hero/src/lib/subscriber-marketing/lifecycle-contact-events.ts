@@ -715,10 +715,11 @@ async function previewPurchaseRecordedDecisions(
  *   1. the contact with the owner's user id;
  *   2. else the contact with the owner's email, only if its userId is NULL
  *      (or the owner's): a contact owned by a DIFFERENT user is never taken;
- *   3. else the contact behind the owner's ai-hero provider identity, under
- *      the same userId guard (the SQL does not read this step);
- *   4. else none: the caller ensures a new contact for the owner.
- * The checkout writer's provider-identity-first, unguarded order is not used.
+ *   3. else none: the caller ensures a new contact for the owner.
+ * There is deliberately NO provider-identity step: the reconciler's SQL does
+ * not model one, so a fact on a contact reachable only that way must read as
+ * "not recorded" to both. The checkout writer's provider-identity-first,
+ * unguarded order is not used here.
  */
 async function resolveOwnerRehomeIdentity(
 	repository: ContactEventPreviewRepository,
@@ -744,28 +745,10 @@ async function resolveOwnerRehomeIdentity(
 		if (byEmail && ownedByOwnerOrNobody(byEmail)) contact = byEmail
 	}
 	if (!contact) {
-		const identity = await repository.findProviderIdentity(
-			'ai-hero',
-			input.userId,
-		)
-		if (identity) {
-			const behind = await repository.findContactById(identity.contactId)
-			if (!behind || !ownedByOwnerOrNobody(behind)) {
-				return {
-					status: 'skipped',
-					reason: 'dangling-provider-identity',
-					detail:
-						'The owner\'s AI Hero provider identity points at a missing contact or one owned by another user; do not create or relink it.',
-				}
-			}
-			contact = behind
-		}
-	}
-	if (!contact) {
 		return {
 			status: 'skipped',
 			reason: 'no-existing-contact',
-			detail: 'No contact for this owner by user id, free email or identity.',
+			detail: 'No contact for this owner by user id or an email no other user owns.',
 		}
 	}
 	return linkExistingContact(repository, {
@@ -786,7 +769,7 @@ export async function ensureOwnerContact(args: {
 }) {
 	const resolved = await resolveOwnerRehomeIdentity(args.repository, args.owner)
 	if (resolved.status === 'resolved') return resolved.contact
-	if (resolved.reason !== 'no-existing-contact') {
+	if (resolved.status === 'skipped' && resolved.reason !== 'no-existing-contact') {
 		await args.warn?.('owner_contact.identity_conflict_skipped', {
 			reason: resolved.reason,
 		})
@@ -795,6 +778,21 @@ export async function ensureOwnerContact(args: {
 	const email = normalizeEmail(args.owner.email)
 	const now = args.now ?? new Date().toISOString()
 	const externalId = args.owner.userId
+	// (ai-hero, userId) is unique. When it already points at a contact the
+	// resolver refused (another user's, or one with no userId or email we
+	// share), create the owner's contact WITHOUT an identity: the writer then
+	// links it by its own id (linkExistingContact's fallback key).
+	if (await args.repository.findProviderIdentity('ai-hero', externalId)) {
+		return args.repository.createContact({
+			userId: args.owner.userId,
+			email: email ?? null,
+			name: args.owner.name ?? null,
+			lifecycle: 'new',
+			isProvisional: true,
+			createdAt: now,
+			updatedAt: now,
+		})
+	}
 	const evidence: ContactIdentityEvidence = {
 		userId: args.owner.userId,
 		email,

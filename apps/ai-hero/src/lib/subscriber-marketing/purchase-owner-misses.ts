@@ -15,7 +15,8 @@ import { purchaseRecordedSemanticKey } from './lifecycle-contact-events'
  * that capture. */
 export const REHOME_RECONCILE_WINDOW_DAYS = 14
 export const REHOME_RECONCILE_MIN_AGE_MINUTES = 30
-export const REHOME_RECONCILE_LIMIT = 200
+/** Well above the window (26 rows at the time of writing; 70 ms), so a batch cannot saturate. Hitting it warns. */
+export const REHOME_RECONCILE_LIMIT = 2000
 
 /**
  * Recent purchases whose CURRENT owner's contact holds no `purchase.recorded`

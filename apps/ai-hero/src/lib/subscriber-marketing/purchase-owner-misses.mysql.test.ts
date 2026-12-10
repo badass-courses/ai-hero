@@ -211,43 +211,68 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 		expect(found).toContain('wild_1')
 	})
 
-	it('treats % and ! in an id as plain characters (and finds the record under them)', async () => {
-		const mk = async (id: string, key: string | null, tag: string) => {
-			const userId = `user-${tag}`
-			await db.insert(schema.users).values({ id: userId, email: `${tag}@example.test` })
-			await db.insert(schema.contact).values({ id: `owner-${tag}`, userId, email: `${tag}@example.test` })
+	it('treats % in an id as a plain character: a wildcard match on the SAME contact must not hide a miss', async () => {
+		const userId = 'user-pct'
+		await db.insert(schema.users).values({ id: userId, email: 'pct@example.test' })
+		await db.insert(schema.contact).values({ id: 'owner-pct', userId, email: 'pct@example.test' })
+		for (const id of ['wild%1', 'wildzzz1']) {
 			await db.insert(schema.purchases).values({
 				id, productId: 'fixture-product', userId, status: 'Valid',
 				totalAmount: '10', createdAt: daysAgo(2),
 			})
-			if (key) await recordOn(`owner-${tag}`, key, tag)
 		}
-		// An unescaped 'wild%1:%' would match the other purchase's record.
-		await mk('wild%1', null, 'pct')
-		await mk('wildzzz1', 'ai-hero:purchase.recorded:purchase:wildzzz1:owner:user-zzz', 'zzz')
-		// '!' is the ESCAPE character: its own record must still be found.
-		await mk('bang!1', 'ai-hero:purchase.recorded:purchase:bang!1:owner:user-bang', 'bang')
+		// Only 'wildzzz1' is recorded, on the owner's contact. Unescaped, the
+		// pattern 'wild%1:%' matches that key and hides 'wild%1'.
+		await recordOn('owner-pct', 'ai-hero:purchase.recorded:purchase:wildzzz1:owner:user-pct', 'pct')
 
 		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
 
 		expect(found).toContain('wild%1')
+		expect(found).not.toContain('wildzzz1')
+	})
+
+	it('treats ! (the ESCAPE character) in an id as itself', async () => {
+		const userId = 'user-bang'
+		await db.insert(schema.users).values({ id: userId, email: 'bang@example.test' })
+		await db.insert(schema.contact).values({ id: 'owner-bang', userId, email: 'bang@example.test' })
+		await db.insert(schema.purchases).values({
+			id: 'bang!1', productId: 'fixture-product', userId, status: 'Valid',
+			totalAmount: '10', createdAt: daysAgo(2),
+		})
+		await recordOn('owner-bang', 'ai-hero:purchase.recorded:purchase:bang!1:owner:user-bang', 'bang')
+
+		const found = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+
 		expect(found).not.toContain('bang!1')
 	})
 
-	it('after the writer runs, the reconciler lists nothing for those purchases (no starvation)', async () => {
+	it('a fact held only by a provider-identity contact is a miss to the reconciler AND the writer', async () => {
 		const repository = new DrizzleCaptureMarketingRepository(db)
-		const a = await seed('cycle-a', { createdAt: daysAgo(2), match: 'userId', recordedOn: 'someone-else' })
-		const b = await seed('cycle-b', { createdAt: daysAgo(2), match: 'email', recordedOn: 'someone-else' })
-		const run1 = async (id: string) =>
-			rehomePurchaseRecordedToOwner({ repository, source: await loadPurchaseOwnerSource(db as unknown as DbExecutor, id) })
-		expect(await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })).toEqual(expect.arrayContaining([a, b]))
+		const userId = 'user-provonly'
+		await db.insert(schema.users).values({ id: userId, email: 'provonly@example.test' })
+		// The owner is reachable only via an ai-hero identity on a contact with
+		// no userId and a different email.
+		await db.insert(schema.contact).values({ id: 'prov-contact', userId: null, email: 'elsewhere@example.test' })
+		await db.insert(schema.providerIdentity).values({
+			id: 'prov-identity', contactId: 'prov-contact', provider: 'ai-hero', externalId: userId, evidence: {},
+		})
+		await db.insert(schema.purchases).values({
+			id: 'purchase-provonly', productId: 'fixture-product', userId, status: 'Valid',
+			totalAmount: '10', createdAt: daysAgo(2),
+		})
+		await recordOn('prov-contact', 'ai-hero:purchase.recorded:purchase:purchase-provonly', 'provonly')
+		expect(await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })).toContain('purchase-provonly')
 
-		await run1(a)
-		await run1(b)
+		const outcome = await rehomePurchaseRecordedToOwner({
+			repository,
+			source: await loadPurchaseOwnerSource(db as unknown as DbExecutor, 'purchase-provonly'),
+		})
 
-		const again = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
-		expect(again).not.toContain(a)
-		expect(again).not.toContain(b)
+		expect(outcome.status).toBe('written')
+		expect(await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })).not.toContain('purchase-provonly')
+		const owned = await db.select().from(schema.contact).where(eq(schema.contact.userId, userId))
+		expect(owned).toHaveLength(1)
+		expect(owned[0]!.id).not.toBe('prov-contact')
 	})
 
 	it('never writes onto a contact owned by another user, and the owner gets their own', async () => {
@@ -283,5 +308,45 @@ describe.skipIf(!serverUrl)('purchases missing the owner fact, on MySQL', () => 
 			eq(schema.contactEvent.semanticIdempotencyKey, `ai-hero:purchase.recorded:purchase:${id}:owner:user-parallel`),
 		)
 		expect(rows).toHaveLength(1)
+	})
+
+	it('two writers racing to ensure a contact that does not exist leave one contact and one fact', async () => {
+		const repository = new DrizzleCaptureMarketingRepository(db)
+		const userId = 'user-race'
+		await db.insert(schema.users).values({ id: userId, email: 'race@example.test' })
+		await db.insert(schema.purchases).values({
+			id: 'purchase-race', productId: 'fixture-product', userId, status: 'Valid',
+			totalAmount: '10', createdAt: daysAgo(2),
+		})
+		const attempt = async () =>
+			rehomePurchaseRecordedToOwner({
+				repository,
+				source: await loadPurchaseOwnerSource(db as unknown as DbExecutor, 'purchase-race'),
+			})
+
+		await Promise.allSettled([attempt(), attempt()])
+
+		const contacts = await db.select().from(schema.contact).where(eq(schema.contact.userId, userId))
+		expect(contacts).toHaveLength(1)
+		const facts = await db.select().from(schema.contactEvent).where(
+			eq(schema.contactEvent.semanticIdempotencyKey, 'ai-hero:purchase.recorded:purchase:purchase-race:owner:user-race'),
+		)
+		expect(facts).toHaveLength(1)
+	})
+
+	it('a run that repairs everything is followed by a run that returns nothing', async () => {
+		const repository = new DrizzleCaptureMarketingRepository(db)
+		const first = await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })
+		expect(first.length).toBeGreaterThan(0)
+
+		for (const id of first) {
+			const outcome = await rehomePurchaseRecordedToOwner({
+				repository,
+				source: await loadPurchaseOwnerSource(db as unknown as DbExecutor, id),
+			})
+			expect(outcome.status).toBe('written')
+		}
+
+		expect(await findPurchasesMissingOwnerFact(db as unknown as DbExecutor, { now: NOW })).toEqual([])
 	})
 })

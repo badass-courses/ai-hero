@@ -12,10 +12,13 @@ The re-home path no longer uses the checkout writer's `resolveLifecycleIdentity`
 1. the contact with the owner's user id;
 2. else the contact with the owner's email, only if its `userId` is NULL (or
    the owner's). A contact owned by another user is never taken;
-3. else the contact behind the owner's ai-hero provider identity, under the
-   same guard (the SQL does not read this step: a purchase reachable only that
-   way is listed each run and skipped by the writer as already recorded);
-4. else `ensureOwnerContact` creates the owner's own contact.
+3. else `ensureOwnerContact` creates the owner's own contact.
+
+There is NO provider-identity step (removed in r3). The reconciler's SQL does
+not model one, so a fact held only by a provider-identity contact reads as "not
+recorded" to both the writer and the reconciler. MySQL test "a fact held only by
+a provider-identity contact" shows it listed, written onto the owner's own
+contact, then gone from the list.
 
 The guard in step 2:
 
@@ -30,6 +33,29 @@ if (!contact && email) {
 
 The pre-existing checkout writer (`resolveLifecycleIdentity`) is unchanged and
 still has the unguarded email fallback; the re-home never calls it.
+
+## Contact creation and the unique constraints it relies on
+
+`ensureOwnerContact` (lifecycle-contact-events.ts) calls
+`createContactAndProviderIdentity` when `(ai-hero, userId)` has no provider
+identity, else `createContact` with no identity (so it can never collide with
+an identity pointing at a contact the guard refused). Afterwards the writer's
+`linkExistingContact` links the contact under `userId`, or under its own id
+when `userId` is claimed by another contact.
+
+Constraint: `ProviderIdentity_provider_externalId_uq` (db/schema.ts, unique on
+`(provider, externalId)`). `createContactAndProviderIdentity` runs both inserts
+in one transaction; on a duplicate-entry error it rolls back its contact and
+returns the existing identity's contact. Two racing ensures therefore leave one
+contact; MySQL test "two writers racing to ensure a contact that does not exist"
+asserts one contact and one fact. `Contact` has no unique on userId or email, so
+the guard is in code, not the schema.
+
+## Batch limit
+
+`REHOME_RECONCILE_LIMIT` is 2000 (window was 26 rows, 70 ms). A run that reaches
+it logs `contact_event.purchase_rehome_batch_saturated` with the count (unit
+tested). A repair run is followed by an empty run (MySQL test).
 
 Tests: purchase-owner-rehome.test.ts "the owner guard" (a contact with the
 owner's email and another userId is never written, dry run included; userId
@@ -63,5 +89,8 @@ const role = apply ? 0 : 1   // dry run needs a read-only server; apply a writab
 
 A mismatch on either check throws before any purchase is read. Any
 per-purchase failure is counted by `runRehomeBatch` and sets `process.exitCode = 1`.
-Tests: purchase-owner-rehome-batch.test.ts (outcome counting, subprocess refusals,
-nonzero exit, counts-only output with no ids).
+The decision flow lives in purchase-owner-rehome-cli.ts (injected database);
+tests in purchase-owner-rehome-batch.test.ts cover a writable server on a dry run,
+a read-only server on --apply, an unprovable mode, default dry run, and nonzero
+exit after a forced per-purchase failure, plus subprocess runs of the real script
+for target refusals and counts-only output.

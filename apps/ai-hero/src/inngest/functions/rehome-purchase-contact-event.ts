@@ -3,7 +3,10 @@ import { PURCHASE_OWNER_CHANGED_EVENT } from '@/inngest/events/purchase-owner'
 import { inngest } from '@/inngest/inngest.server'
 import { requestBuyerProfileSync } from '@/lib/subscriber-marketing/buyer-profile-sync'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
-import { findPurchasesMissingOwnerFact } from '@/lib/subscriber-marketing/purchase-owner-misses'
+import {
+	findPurchasesMissingOwnerFact,
+	REHOME_RECONCILE_LIMIT,
+} from '@/lib/subscriber-marketing/purchase-owner-misses'
 import { rehomePurchaseRecordedToOwner } from '@/lib/subscriber-marketing/purchase-owner-rehome'
 import { loadPurchaseOwnerSource } from '@/lib/subscriber-marketing/purchase-owner-rehome-source'
 import { log } from '@/server/logger'
@@ -81,6 +84,12 @@ export const reconcilePurchaseOwnerFacts = inngest.createFunction(
 		const purchaseIds = await step.run('find purchases missing the owner fact', () =>
 			findPurchasesMissingOwnerFact(db),
 		)
+		if (purchaseIds.length >= REHOME_RECONCILE_LIMIT) {
+			await log.warn('contact_event.purchase_rehome_batch_saturated', {
+				found: purchaseIds.length,
+				limit: REHOME_RECONCILE_LIMIT,
+			})
+		}
 		const written: string[] = []
 		for (const purchaseId of purchaseIds) {
 			const result = await step.run(`re-home ${purchaseId}`, () =>

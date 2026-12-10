@@ -3,9 +3,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { parseIds, runRehomeBatch } from './purchase-owner-rehome-batch'
+import { runRehomeCli, type RehomeCliDatabase } from './purchase-owner-rehome-cli'
 
 const run = promisify(execFile)
 
@@ -69,4 +70,70 @@ describe('scripts/rehome-purchase-recorded.ts', () => {
 		expect(JSON.parse(r.out.trim().split('\n').pop()!)).toMatchObject({ apply: 0 })
 		expect(r.out).not.toContain('secret-purchase-id')
 	}, 60_000)
+})
+
+describe('runRehomeCli guards (injected database)', () => {
+	const written = { status: 'written', contactIds: ['c'], summary: {} } as never
+	const open = (over: Partial<RehomeCliDatabase> = {}) => {
+		const rehome = vi.fn(async () => written)
+		const db: RehomeCliDatabase = {
+			serverMode: async () => ({ readOnly: 1, superReadOnly: 1 }),
+			rehome,
+			close: async () => undefined,
+			...over,
+		}
+		return { db, rehome }
+	}
+	const run = (argv: string[], env: Record<string, string>, db: RehomeCliDatabase) =>
+		runRehomeCli({
+			argv: ['--ids-file=ids', ...argv],
+			env,
+			readFile: () => 'a\nb\n',
+			openDatabase: async () => db,
+		})
+
+	it('rejects a writable server on a dry run, before reading any purchase', async () => {
+		const { db, rehome } = open({ serverMode: async () => ({ readOnly: 0, superReadOnly: 0 }) })
+		const r = await run([], {}, db)
+		expect(r.exitCode).toBe(1)
+		expect(rehome).not.toHaveBeenCalled()
+	})
+
+	it('rejects a read-only server on --apply', async () => {
+		const { db, rehome } = open()
+		const r = await run(['--apply'], { REPLAY_BACKFILL_TARGET: 'primary' }, db)
+		expect(r.exitCode).toBe(1)
+		expect(rehome).not.toHaveBeenCalled()
+	})
+
+	it('rejects a server that cannot prove its mode', async () => {
+		const { db, rehome } = open({ serverMode: async () => undefined })
+		expect((await run([], {}, db)).exitCode).toBe(1)
+		expect(rehome).not.toHaveBeenCalled()
+	})
+
+	it('runs as a dry run by default and passes dryRun true', async () => {
+		const { db, rehome } = open()
+		const r = await run([], {}, db)
+		expect(r).toMatchObject({ apply: 0, exitCode: 0 })
+		expect(rehome).toHaveBeenCalledWith('a', true)
+	})
+
+	it('writes only with --apply on a primary', async () => {
+		const { db, rehome } = open({ serverMode: async () => ({ readOnly: 0, superReadOnly: 0 }) })
+		const r = await run(['--apply'], { REPLAY_BACKFILL_TARGET: 'primary' }, db)
+		expect(r).toMatchObject({ apply: 1, exitCode: 0 })
+		expect(rehome).toHaveBeenCalledWith('a', false)
+	})
+
+	it('exits nonzero after a forced per-purchase failure, still processing the rest', async () => {
+		const rehome = vi.fn(async (id: string) => {
+			if (id === 'a') throw new Error('forced')
+			return written
+		})
+		const { db } = open({ rehome })
+		const r = await run([], {}, db)
+		expect(r.exitCode).toBe(1)
+		expect(r.counts).toMatchObject({ requested: 2, errors: 1, written: 1 })
+	})
 })

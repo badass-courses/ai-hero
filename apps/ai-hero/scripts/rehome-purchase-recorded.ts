@@ -17,50 +17,13 @@ import { readFileSync } from 'node:fs'
 import type { RowDataPacket } from 'mysql2'
 
 import {
-	emptyRehomeCounts,
-	parseIds,
-	runRehomeBatch,
-} from '../src/lib/subscriber-marketing/purchase-owner-rehome-batch'
+	runRehomeCli,
+	type RehomeCliDatabase,
+} from '../src/lib/subscriber-marketing/purchase-owner-rehome-cli'
 
-let apply = false
-let counts = emptyRehomeCounts()
-let closeDatabasePool: (() => Promise<unknown>) | undefined
-
-async function main() {
-	const args = process.argv.slice(2)
-	apply = args.includes('--apply')
-	const idsFile = args
-		.find((arg) => arg.startsWith('--ids-file='))
-		?.slice('--ids-file='.length)
-	if (!idsFile) throw new Error('--ids-file=<path> is required')
-	const target = process.env.REPLAY_BACKFILL_TARGET ?? 'replica'
-	if (target !== (apply ? 'primary' : 'replica')) {
-		throw new Error('Backfill target does not match the requested mode')
-	}
-	const ids = parseIds(readFileSync(idsFile, 'utf8'))
-	counts.requested = ids.length
-
+async function openDatabase(): Promise<RehomeCliDatabase> {
 	const database = await import('../src/db/client')
 	const { db } = database
-	closeDatabasePool = database.closeDatabasePool
-	// Fail closed if the endpoint cannot prove its server mode.
-	const connection = await database.acquireDatabaseConnection()
-	try {
-		const [rows] = await connection.query<
-			(RowDataPacket & { readOnly: number; superReadOnly: number })[]
-		>(
-			'SELECT @@global.read_only AS readOnly, @@global.super_read_only AS superReadOnly',
-		)
-		const role = apply ? 0 : 1
-		if (rows[0]?.readOnly !== role || rows[0].superReadOnly !== role) {
-			throw new Error(
-				'Database server mode does not match the requested backfill target',
-			)
-		}
-	} finally {
-		connection.release()
-	}
-
 	const [{ DrizzleCaptureMarketingRepository }, { rehomePurchaseRecordedToOwner }, { loadPurchaseOwnerSource }] =
 		await Promise.all([
 			import('../src/lib/subscriber-marketing/drizzle-capture-repository'),
@@ -68,25 +31,37 @@ async function main() {
 			import('../src/lib/subscriber-marketing/purchase-owner-rehome-source'),
 		])
 	const repository = new DrizzleCaptureMarketingRepository(db)
-	counts = await runRehomeBatch(ids, async (purchaseId) =>
-		rehomePurchaseRecordedToOwner({
-			repository,
-			source: await loadPurchaseOwnerSource(db, purchaseId),
-			dryRun: !apply,
-		}),
-	)
-	if (counts.errors > 0) process.exitCode = 1
+	return {
+		async serverMode() {
+			const connection = await database.acquireDatabaseConnection()
+			try {
+				const [rows] = await connection.query<
+					(RowDataPacket & { readOnly: number; superReadOnly: number })[]
+				>(
+					'SELECT @@global.read_only AS readOnly, @@global.super_read_only AS superReadOnly',
+				)
+				return rows[0]
+			} finally {
+				connection.release()
+			}
+		},
+		async rehome(purchaseId, dryRun) {
+			return rehomePurchaseRecordedToOwner({
+				repository,
+				source: await loadPurchaseOwnerSource(db, purchaseId),
+				dryRun,
+			})
+		},
+		close: () => database.closeDatabasePool(),
+	}
 }
 
-main()
-	.catch(() => {
-		counts.errors++
-		process.exitCode = 1
-	})
-	.finally(async () => {
-		await closeDatabasePool?.().catch(() => {
-			counts.errors++
-			process.exitCode = 1
-		})
-		console.log(JSON.stringify({ apply: Number(apply), ...counts }))
-	})
+runRehomeCli({
+	argv: process.argv.slice(2),
+	env: process.env,
+	readFile: (path) => readFileSync(path, 'utf8'),
+	openDatabase,
+}).then(({ apply, counts, exitCode }) => {
+	process.exitCode = exitCode
+	console.log(JSON.stringify({ apply, ...counts }))
+})
