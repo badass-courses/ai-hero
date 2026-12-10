@@ -43,6 +43,7 @@ describe('proxy matcher', () => {
 		'/organization-list',
 		'/settings/billing',
 		'/cohorts/ai-coding',
+		'/_cohort-live/ai-coding',
 		'/events/ai-hero-live',
 		'/invoices',
 		'/invoices/charge-123',
@@ -703,5 +704,22 @@ describe('cohort static ISR vs live rewrite', () => {
 		)
 		expect(res.headers.get('x-middleware-next')).toBe('1')
 		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+	})
+
+	it('permanently redirects direct /_cohort-live/[slug] requests to /cohorts/[slug] with 308 and preserves query', async () => {
+		const res = await runProxy(
+			new NextRequest(
+				'https://www.aihero.dev/_cohort-live/software-factories-for-real-engineers-xdy1m?via=alice&utm_source=share',
+				{
+					headers: { cookie: 'authjs.session-token=valid' },
+				},
+			),
+		)
+		expect(res.status).toBe(308)
+		expect(res.headers.get('location')).toBe(
+			'https://www.aihero.dev/cohorts/software-factories-for-real-engineers-xdy1m?via=alice&utm_source=share',
+		)
+		expect(res.headers.get('x-middleware-rewrite')).toBeNull()
+		expect(authSpy).not.toHaveBeenCalled()
 	})
 })

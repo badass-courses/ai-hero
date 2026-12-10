@@ -182,6 +182,19 @@ function rewriteToLiveCohort(
 function respondWithoutSession(req: NextRequest): NextResponse | undefined {
 	const pathname = req.nextUrl.pathname
 
+	// `/_cohort-live/<slug>` is an internal rewrite target for dynamic cohort
+	// views. Any request arriving at proxy with that pathname is external,
+	// because Next executes rewrites after proxy. Permanently redirect it to
+	// the canonical `/cohorts/<slug>` URL so it can never be indexed or used
+	// directly as a duplicate route.
+	const directCohortLiveMatch = pathname.match(/^\/_cohort-live(?:\/(.+?))?\/?$/)
+	if (directCohortLiveMatch) {
+		const targetPath = directCohortLiveMatch[1]
+			? `/cohorts/${directCohortLiveMatch[1]}`
+			: '/cohorts'
+		return NextResponse.redirect(buildRewriteUrl(req, targetPath), 308)
+	}
+
 	if (isStaticRouteHandlerPath(pathname)) {
 		return req.method === 'OPTIONS'
 			? staticRouteHandlerOptionsResponse()
@@ -483,6 +496,7 @@ export const config = {
 		'/organization-list',
 		'/settings/:path*',
 		'/cohorts/:path*',
+		'/_cohort-live/:path*',
 		'/events/:path*',
 		'/invoices/:path*',
 		'/team/:path*',
