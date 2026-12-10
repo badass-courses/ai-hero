@@ -1,3 +1,4 @@
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { requireLiveEffect } from '@/lib/preview-effects'
 import { rawCourseBuilderAdapter as courseBuilderAdapter } from '@/db'
 import { cloneAdapter } from '@/lib/paid-coupon-pricing-view'
@@ -201,10 +202,34 @@ export const emailProvider = Postmark({
 	},
 })
 
+const sendLoginVerificationRequest: typeof emailProvider.sendVerificationRequest =
+	async (params) => {
+		if (isPreviewDeployment()) {
+			const domain =
+				/^[^@\s]+@((?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63})$/i.exec(
+					params.identifier,
+				)?.[1]
+			console.info(
+				'preview: verification email sink',
+				domain?.toLowerCase() ?? null,
+			)
+			return
+		}
+		const send =
+			emailProvider.options?.sendVerificationRequest ??
+			emailProvider.sendVerificationRequest
+		return send(params)
+	}
+
 // Auth.js resolves provider.options over the provider defaults. Set both so
-// direct consumers and Auth.js agree on the self-requested login lifetime.
+// direct consumers and Auth.js agree on the login lifetime and sender.
 export const loginEmailProvider = {
 	...emailProvider,
 	maxAge: 3600,
-	options: { ...emailProvider.options, maxAge: 3600 },
+	sendVerificationRequest: sendLoginVerificationRequest,
+	options: {
+		...emailProvider.options,
+		maxAge: 3600,
+		sendVerificationRequest: sendLoginVerificationRequest,
+	},
 }

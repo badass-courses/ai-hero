@@ -254,14 +254,73 @@ describe('email validation gate', () => {
 	)
 })
 
+describe('preview login verification sink', () => {
+	const params: Parameters<
+		typeof loginEmailProvider.sendVerificationRequest
+	>[0] = {
+		identifier: 'qa@example.test',
+		url: 'https://preview.example.test/api/auth/callback/postmark?token=fixture-token&email=qa%40example.test',
+		token: 'fixture-token',
+		expires: new Date(0),
+		provider: loginEmailProvider,
+		theme: {},
+		request: new Request(
+			'https://preview.example.test/api/auth/signin/postmark',
+		),
+	}
+
+	it('returns success without delivery, identity lookup, or secrets in the log', async () => {
+		vi.stubEnv('VERCEL_ENV', 'preview')
+		mocks.env.AIH_EMAIL_VALIDATION_ENABLED = 'true'
+		const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+		try {
+			await expect(
+				loginEmailProvider.options.sendVerificationRequest(params),
+			).resolves.toBeUndefined()
+			expect(info.mock.calls).toEqual([
+				['preview: verification email sink', 'example.test'],
+			])
+			expect(mocks.sendVerificationRequest).not.toHaveBeenCalled()
+			expect(mocks.getUserByEmail).not.toHaveBeenCalled()
+			expect(mocks.validate).not.toHaveBeenCalled()
+			expect(mocks.info).not.toHaveBeenCalled()
+			await expect(
+				emailProvider.options?.sendVerificationRequest?.(params),
+			).rejects.toThrow('Unavailable on preview')
+			expect(mocks.sendVerificationRequest).not.toHaveBeenCalled()
+		} finally {
+			info.mockRestore()
+			vi.unstubAllEnvs()
+		}
+	})
+
+	it.each(['production', undefined])(
+		'keeps existing delivery on %s',
+		async (deployment) => {
+			vi.stubEnv('VERCEL_ENV', deployment ?? '')
+			if (deployment === undefined) delete process.env.VERCEL_ENV
+			try {
+				await loginEmailProvider.options.sendVerificationRequest(params)
+				expect(mocks.sendVerificationRequest).toHaveBeenCalledOnce()
+				expect(mocks.sendVerificationRequest).toHaveBeenCalledWith(
+					expect.objectContaining({
+						identifier: params.identifier,
+						url: expect.stringContaining('/login/verify#'),
+					}),
+					magicLinkIdentity,
+				)
+			} finally {
+				vi.unstubAllEnvs()
+			}
+		},
+	)
+})
+
 describe('magic-link identity port', () => {
 	it('limits requested login links to one hour without shortening buyer emails', () => {
 		expect(loginEmailProvider.maxAge).toBe(3600)
 		expect(loginEmailProvider.options.maxAge).toBe(3600)
 		expect(emailProvider.options?.maxAge).toBe(86400)
-		expect(loginEmailProvider.options.sendVerificationRequest).toBe(
-			emailProvider.options?.sendVerificationRequest,
-		)
 	})
 
 	it('mints first-time recipients through the personal-org boundary', async () => {
