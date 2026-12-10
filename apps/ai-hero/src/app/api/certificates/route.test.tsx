@@ -119,6 +119,23 @@ describe('value-path certificate PNG', () => {
 			)
 		},
 	)
+	it('never renders the email when the contact has no name', async () => {
+		await useRealResolver()
+		mocks.contactFindFirst.mockResolvedValue({
+			id: 'test-contact',
+			name: null,
+			email: 'learner@example.test',
+		})
+		mocks.delivery.mockResolvedValue({
+			status: 'completed',
+			completedAt: new Date('2026-07-18T12:00:00Z'),
+		})
+		const response = await GET(request())
+		expect(response.status).toBe(200)
+		expect(
+			JSON.stringify(mocks.imageResponse.mock.calls[0]?.[0]),
+		).not.toContain('learner@example.test')
+	})
 	it.each([
 		['value-path-not-complete', 422],
 		['completion-evidence-unavailable', 503],
