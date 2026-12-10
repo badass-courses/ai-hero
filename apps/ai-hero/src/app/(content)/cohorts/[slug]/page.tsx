@@ -8,10 +8,7 @@ import { Contributor } from '@/components/contributor'
 import LayoutClient from '@/components/layout-client'
 import { TYPE } from '@/components/landing/type'
 import { formatOpensIn } from '@/lib/cohort-opening'
-import { DiscountCountdown } from '@/components/mdx/mdx-components'
 import { PROSE_MEASURE } from '@/components/mdx/prose'
-import { DiscountDeadline } from '@/components/pricing/discount-deadline'
-import { PricingInline } from '@/components/pricing/pricing-inline'
 import { env } from '@/env.mjs'
 import { CohortPageProps, type Cohort } from '@/lib/cohort'
 import { toClientCohortPageProps } from '@/lib/cohort-client-shape'
@@ -44,10 +41,19 @@ import { CohortEnrollPrice } from './_components/cohort-enroll-price'
 import { CohortFactStrip } from './_components/cohort-fact-strip'
 import { CohortIncludes } from './_components/cohort-includes'
 import {
+	CohortStaticBottomContents,
+	CohortStaticCanEnroll,
 	CohortStaticComingSoonWaitlist,
-	CohortStaticInlineWaitlist,
+	CohortStaticDiscountCountdown,
+	CohortStaticDiscountDeadline,
+	CohortStaticEnroll,
+	CohortStaticHasDiscount,
+	CohortStaticInlineContentList,
+	CohortStaticMetadataSwitch,
+	CohortStaticPricingInline,
 	CohortStaticPricingRail,
 	CohortStaticSidebar,
+	CohortStaticWaitlistOnly,
 } from './_components/cohort-static-client'
 import { CohortTeamLink } from './_components/cohort-team-link'
 import { metaDescription } from '@/lib/meta-description'
@@ -56,11 +62,12 @@ type Props = {
 	params: Promise<{ slug: string }>
 }
 
-// Revalidate every 5 minutes as a backstop for enrollment open/close windows
-// and natural coupon expiry. Content, product, price, coupon, and C5 switch
-// mutations also revalidate immediately via tags ('cohort', 'products',
-// 'pricing', 'default-coupon'), and the pricing widget fetches live prices
-// from /api/coursebuilder/prices-formatted on hydration.
+// Revalidate every 5 minutes as a backstop; content, product, price, coupon,
+// and C5 switch writes invalidate immediately via tags ('cohort', 'products',
+// 'pricing', 'default-coupon'). All time-sensitive surfaces (pricing widget,
+// inline prices, discount guards/deadlines, mobile CTA, enrollment CTAs, and
+// JSON-LD offers) also evaluate live client time / live pricing so an ISR
+// entry never advertises an expired sale or a closed window.
 export const revalidate = 300
 export const dynamicParams = true
 export const dynamic = 'force-static'
@@ -151,32 +158,38 @@ export default async function CohortPage(props: Props) {
 	const PT = fields.timezone || 'America/Los_Angeles'
 
 	const ALLOW_PURCHASE = cohortProps?.product?.fields.state === 'published'
+	const productState = cohortProps?.product?.fields?.state
+	const hasActiveProduct = cohortProps.product?.status === 1
 
-	const openEnrollment = cohortProps?.product?.fields?.openEnrollment
-	const closeEnrollment = cohortProps?.product?.fields?.closeEnrollment
-	const openEnrollmentDate = openEnrollment
-		? new Date(openEnrollment as string)
-		: null
+	const openEnrollment = cohortProps?.product?.fields?.openEnrollment as
+		| string
+		| undefined
+	const closeEnrollment = cohortProps?.product?.fields?.closeEnrollment as
+		| string
+		| undefined
+	const openEnrollmentDate = openEnrollment ? new Date(openEnrollment) : null
 	const enrollmentPhase = cohortEnrollmentPhase({
 		now: new Date(),
-		openEnrollment: openEnrollment as string | undefined,
-		closeEnrollment: closeEnrollment as string | undefined,
+		openEnrollment,
+		closeEnrollment,
 	})
-	const { isComingSoon, mobileCta, offerInJsonLd, curriculumAnnounced } =
-		cohortCallsToAction({
-			phase: enrollmentPhase,
-			productState: cohortProps?.product?.fields?.state,
-			allowPurchase: undefined,
-			hasCohortAccess: false,
-			isOnWaitlist: false,
-			hasActiveProduct: cohortProps.product?.status === 1,
-			bypassSoldOut: false,
-		})
+	const { isComingSoon } = cohortCallsToAction({
+		phase: enrollmentPhase,
+		productState,
+		allowPurchase: undefined,
+		hasCohortAccess: false,
+		isOnWaitlist: false,
+		hasActiveProduct,
+		bypassSoldOut: false,
+	})
 
-	const enrollmentOpensLater = enrollmentPhase === 'before-open'
 	const enrollmentOpenDateString = openEnrollmentDate
 		? formatOpensIn(openEnrollmentDate, PT, new Date())
 		: null
+
+	const defaultCouponExpiresIso = defaultCoupon?.expires
+		? new Date(defaultCoupon.expires).toISOString()
+		: (saleData?.expires ?? null)
 
 	const lessonCount = 0
 	const alumniLabel = formatAlumniCount(alumniCount)
@@ -221,14 +234,9 @@ export default async function CohortPage(props: Props) {
 	const clientCohortProps = toClientCohortPageProps(cohortProps)
 	const clientCohort = clientCohortProps.cohort
 
-	const showsInlineContentList =
-		mobileCta === 'enroll' &&
-		/<CohortContentList[\s/>]/.test(
-			mdxSource.replace(
-				/```[\s\S]*?```|`[^`\n]*`|\{\/\*[\s\S]*?\*\/\}/g,
-				'',
-			),
-		)
+	const hasInlineContentListTag = /<CohortContentList[\s/>]/.test(
+		mdxSource.replace(/```[\s\S]*?```|`[^`\n]*`|\{\/\*[\s\S]*?\*\/\}/g, ''),
+	)
 
 	const { content } = await compileMDX(
 		mdxSource,
@@ -241,59 +249,81 @@ export default async function CohortPage(props: Props) {
 			Enroll: ({ children = 'Enroll Now' }) => {
 				if (!clientCohortProps.product) return null
 
-				if (mobileCta === 'waitlist' || mobileCta === 'on-waitlist') {
-					return (
-						<CohortStaticInlineWaitlist
-							productName={clientCohortProps.product.name}
-							enrollmentOpensLater={enrollmentOpensLater}
-							enrollmentOpenDateString={enrollmentOpenDateString}
-						/>
-					)
-				}
-
-				if (mobileCta !== 'enroll') return null
-
 				return (
-					<Pricing.Root
-						{...clientCohortProps}
-						product={clientCohortProps.product}
-						country={cohortProps.country}
-						options={{
-							withTitle: false,
-							withImage: false,
-						}}
-						userId={undefined}
-						pricingDataLoader={clientCohortProps.pricingDataLoader}
-						className="not-prose my-8 items-center justify-center"
-					>
-						<Pricing.Product>
-							<CheckoutSurveyBuyButton
-								className="bg-primary text-primary-foreground hover:bg-primary/90 relative h-auto w-full cursor-pointer rounded-lg px-8 font-semibold sm:h-14 sm:w-auto md:px-16"
-								trailing={<CohortEnrollPrice />}
+					<CohortStaticEnroll
+						productName={clientCohortProps.product.name}
+						productState={productState}
+						hasActiveProduct={hasActiveProduct}
+						openEnrollment={openEnrollment}
+						closeEnrollment={closeEnrollment}
+						timezone={PT}
+						initialPhase={enrollmentPhase}
+						initialOpenDateString={enrollmentOpenDateString}
+						enrollButton={
+							<Pricing.Root
+								{...clientCohortProps}
+								product={clientCohortProps.product}
+								country={cohortProps.country}
+								options={{
+									withTitle: false,
+									withImage: false,
+								}}
+								userId={undefined}
+								pricingDataLoader={clientCohortProps.pricingDataLoader}
+								className="not-prose my-8 items-center justify-center"
 							>
-								<span className="relative z-10 sm:hidden">Enroll</span>
-								<span className="relative z-10 hidden sm:inline">
-									{children}
-								</span>
-								<div
-									style={{
-										backgroundSize: '200% 100%',
-									}}
-									className="animate-shine pointer-events-none absolute inset-0 rounded-[inherit] bg-[linear-gradient(120deg,rgba(255,255,255,0)40%,rgba(255,255,255,1)50%,rgba(255,255,255,0)60%)] opacity-10 dark:opacity-20"
-								/>
-							</CheckoutSurveyBuyButton>
-						</Pricing.Product>
-					</Pricing.Root>
+								<Pricing.Product>
+									<CheckoutSurveyBuyButton
+										className="bg-primary text-primary-foreground hover:bg-primary/90 relative h-auto w-full cursor-pointer rounded-lg px-8 font-semibold sm:h-14 sm:w-auto md:px-16"
+										trailing={<CohortEnrollPrice />}
+									>
+										<span className="relative z-10 sm:hidden">Enroll</span>
+										<span className="relative z-10 hidden sm:inline">
+											{children}
+										</span>
+										<div
+											style={{
+												backgroundSize: '200% 100%',
+											}}
+											className="animate-shine pointer-events-none absolute inset-0 rounded-[inherit] bg-[linear-gradient(120deg,rgba(255,255,255,0)40%,rgba(255,255,255,1)50%,rgba(255,255,255,0)60%)] opacity-10 dark:opacity-20"
+										/>
+									</CheckoutSurveyBuyButton>
+								</Pricing.Product>
+							</Pricing.Root>
+						}
+					/>
 				)
 			},
-			CanEnroll: ({ children }: { children: React.ReactNode }) =>
-				mobileCta === 'enroll' ? <>{children}</> : null,
-			WaitlistOnly: ({ children }: { children: React.ReactNode }) =>
-				mobileCta === 'waitlist' || mobileCta === 'on-waitlist' ? (
-					<>{children}</>
-				) : null,
-			CohortContentList: () =>
-				mobileCta === 'enroll' ? (
+			CanEnroll: ({ children }: { children: React.ReactNode }) => (
+				<CohortStaticCanEnroll
+					productState={productState}
+					hasActiveProduct={hasActiveProduct}
+					openEnrollment={openEnrollment}
+					closeEnrollment={closeEnrollment}
+					initialPhase={enrollmentPhase}
+				>
+					{children}
+				</CohortStaticCanEnroll>
+			),
+			WaitlistOnly: ({ children }: { children: React.ReactNode }) => (
+				<CohortStaticWaitlistOnly
+					productState={productState}
+					hasActiveProduct={hasActiveProduct}
+					openEnrollment={openEnrollment}
+					closeEnrollment={closeEnrollment}
+					initialPhase={enrollmentPhase}
+				>
+					{children}
+				</CohortStaticWaitlistOnly>
+			),
+			CohortContentList: () => (
+				<CohortStaticInlineContentList
+					productState={productState}
+					hasActiveProduct={hasActiveProduct}
+					openEnrollment={openEnrollment}
+					closeEnrollment={closeEnrollment}
+					initialPhase={enrollmentPhase}
+				>
 					<CohortContents
 						className="not-prose border-border my-8 overflow-hidden rounded-md border"
 						variant="inline"
@@ -301,36 +331,38 @@ export default async function CohortPage(props: Props) {
 						workshopProgressMap={workshopProgressMap}
 						timezone={PT}
 					/>
-				) : null,
+				</CohortStaticInlineContentList>
+			),
 			HasDiscount: ({
 				children,
 				fallback,
 			}: {
 				children: React.ReactNode
 				fallback?: React.ReactNode
-			}) => {
-				const hasDefaultCoupon = saleData || defaultCoupon
-				return hasDefaultCoupon ? (
-					<>{children}</>
-				) : fallback ? (
-					<>{fallback}</>
-				) : null
-			},
-			DiscountCountdown: () => {
-				return defaultCoupon?.expires ? (
-					<DiscountCountdown date={new Date(defaultCoupon?.expires)} />
-				) : null
-			},
+			}) => (
+				<CohortStaticHasDiscount
+					hasDiscount={Boolean(saleData || defaultCoupon)}
+					expiresIso={defaultCouponExpiresIso}
+					fallback={fallback}
+				>
+					{children}
+				</CohortStaticHasDiscount>
+			),
+			DiscountCountdown: () => (
+				<CohortStaticDiscountCountdown expiresIso={defaultCouponExpiresIso} />
+			),
 			PricingInline: ({ type }: { type: 'original' | 'discounted' }) => (
-				<PricingInline
+				<CohortStaticPricingInline
 					type={type}
+					productId={clientCohortProps.product?.id}
 					pricingDataLoader={clientCohortProps.pricingDataLoader}
+					defaultCouponExpiresIso={defaultCouponExpiresIso}
 				/>
 			),
 			DiscountDeadline: ({ format }: { format?: 'short' | 'long' }) => (
-				<DiscountDeadline
+				<CohortStaticDiscountDeadline
 					format={format}
-					expires={defaultCoupon?.expires ?? null}
+					expiresIso={defaultCouponExpiresIso}
 				/>
 			),
 			// Signed-out visitors own nothing; signed-in users are routed to
@@ -372,17 +404,44 @@ export default async function CohortPage(props: Props) {
 		},
 	)
 
+	const publicOfferSeed = clientCohortProps.product
+		? {
+				title: fields.title,
+				description: fields.description,
+				url: `${env.NEXT_PUBLIC_URL}/cohorts/${fields.slug}`,
+				startsAt: fields.startsAt,
+				endsAt: fields.endsAt,
+				unitAmount: clientCohortProps.product.price?.unitAmount ?? null,
+				quantityAvailable,
+				openEnrollment,
+				closeEnrollment,
+			}
+		: null
+
 	return (
 		<LayoutClient withContainer>
 			<main className="relative">
 				<C5PastCohortCallout slug={fields.slug ?? cohort.id} />
-				<React.Suspense fallback={null}>
-					<ResolvedCohortMetadata
-						cohort={displayCohort}
-						product={offerInJsonLd ? cohortProps.product : undefined}
-						pricingDataLoader={pricingDataLoader}
-					/>
-				</React.Suspense>
+				<CohortStaticMetadataSwitch
+					productState={productState}
+					hasActiveProduct={hasActiveProduct}
+					openEnrollment={openEnrollment}
+					closeEnrollment={closeEnrollment}
+					initialPhase={enrollmentPhase}
+					publicOfferSeed={publicOfferSeed}
+					withOffer={
+						<React.Suspense fallback={null}>
+							<ResolvedCohortMetadata
+								cohort={displayCohort}
+								product={cohortProps.product}
+								pricingDataLoader={pricingDataLoader}
+							/>
+						</React.Suspense>
+					}
+					withoutOffer={
+						<CohortMetadata cohort={displayCohort} product={undefined} />
+					}
+				/>
 				<React.Suspense fallback={null}>
 					<EditWorkshopButton
 						className=""
@@ -446,7 +505,14 @@ export default async function CohortPage(props: Props) {
 							</article>
 						</div>
 
-						{!curriculumAnnounced || showsInlineContentList ? null : (
+						<CohortStaticBottomContents
+							hasInlineContentListTag={hasInlineContentListTag}
+							productState={productState}
+							hasActiveProduct={hasActiveProduct}
+							openEnrollment={openEnrollment}
+							closeEnrollment={closeEnrollment}
+							initialPhase={enrollmentPhase}
+						>
 							<CohortContents
 								className="py-8"
 								variant="full"
@@ -454,12 +520,16 @@ export default async function CohortPage(props: Props) {
 								workshopProgressMap={workshopProgressMap}
 								timezone={PT}
 							/>
-						)}
+						</CohortStaticBottomContents>
 					</div>
 					<CohortStaticSidebar
 						cohort={clientCohort}
-						mobileCta={mobileCta}
 						productName={clientCohortProps.product?.name}
+						productState={productState}
+						hasActiveProduct={hasActiveProduct}
+						openEnrollment={openEnrollment}
+						closeEnrollment={closeEnrollment}
+						initialPhase={enrollmentPhase}
 					>
 						{fields?.image && (
 							<CldImage
@@ -477,6 +547,10 @@ export default async function CohortPage(props: Props) {
 								cohort={clientCohort}
 								giftEnrollmentOpen={false}
 								enrollmentOpenDateString={enrollmentOpenDateString}
+								openEnrollment={openEnrollment}
+								closeEnrollment={closeEnrollment}
+								initialPhase={enrollmentPhase}
+								timezone={PT}
 								workshops={railWorkshops}
 								lessonCount={lessonCount}
 								teamOptionsHref={teamOptionsHref}

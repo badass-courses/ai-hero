@@ -208,7 +208,7 @@ import CohortPage, {
 import { generateDynamicCohortMetadata } from './_components/cohort-page-view'
 import {
 	CohortStaticComingSoonWaitlist,
-	CohortStaticInlineWaitlist,
+	CohortStaticEnroll,
 	CohortStaticPricingRail,
 	CohortStaticSidebar,
 } from './_components/cohort-static-client'
@@ -434,8 +434,10 @@ describe('static ISR /cohorts/[slug] route', () => {
 		const sidebarHtml = renderToStaticMarkup(
 			<CohortStaticSidebar
 				cohort={makeCohort() as any}
-				mobileCta="waitlist"
 				productName="Upcoming Cohort"
+				productState="draft"
+				hasActiveProduct
+				initialPhase="before-open"
 			>
 				<div />
 			</CohortStaticSidebar>,
@@ -449,6 +451,8 @@ describe('static ISR /cohorts/[slug] route', () => {
 					product: { name: 'Upcoming Cohort' },
 					workshops: [],
 					lessonCount: 0,
+					initialPhase: 'before-open',
+					timezone: 'America/Los_Angeles',
 				} as any)}
 			/>,
 		)
@@ -461,10 +465,14 @@ describe('static ISR /cohorts/[slug] route', () => {
 		expect(comingSoonHtml).toContain('You are on the waitlist')
 
 		const inlineHtml = renderToStaticMarkup(
-			<CohortStaticInlineWaitlist
+			<CohortStaticEnroll
 				productName="Upcoming Cohort"
-				enrollmentOpensLater
-				enrollmentOpenDateString="December 15"
+				productState="draft"
+				hasActiveProduct
+				timezone="America/Los_Angeles"
+				initialPhase="before-open"
+				initialOpenDateString="December 15"
+				enrollButton={<button>Enroll</button>}
 			/>,
 		)
 		expect(inlineHtml).toContain('You are on the waitlist')
