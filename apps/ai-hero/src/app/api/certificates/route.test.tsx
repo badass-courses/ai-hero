@@ -391,8 +391,11 @@ describe('the unauthenticated route never renders an email', () => {
 			),
 		)
 		expect(response.status).toBe(200)
-		expect(
-			JSON.stringify(mocks.imageResponse.mock.calls[0]?.[0]),
-		).not.toContain('learner@example.test')
+		const rendered = JSON.stringify(mocks.imageResponse.mock.calls[0]?.[0])
+		// A real certificate rendered (title present), with the name slot empty
+		// rather than the address.
+		expect(rendered).toContain('AI Hero Skills Workflow')
+		expect(rendered).not.toContain('learner@example.test')
+		expect(rendered).not.toContain('example.test')
 	})
 })

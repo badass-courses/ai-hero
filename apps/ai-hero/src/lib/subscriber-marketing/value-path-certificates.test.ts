@@ -55,6 +55,7 @@ describe('certificate learner name', () => {
 			eligible: true,
 			learnerName: 'J. Riley Castine',
 		})
+		expect(mocks.user).toHaveBeenCalledTimes(1)
 		expect(mocks.user).toHaveBeenCalledWith(
 			expect.objectContaining({ columns: { name: true } }),
 		)
