@@ -12,8 +12,6 @@ import {
 } from './markdown-route-config.mjs'
 import { env } from './src/env.mjs'
 
-await import('./src/env.mjs')
-
 const withMDX = createMDX({
 	options: {},
 })

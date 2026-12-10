@@ -1,3 +1,4 @@
+import { requireLiveEffect } from '@/lib/preview-effects'
 import { createReadStream } from 'node:fs'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, resolve, sep } from 'node:path'
@@ -301,6 +302,7 @@ async function sync(opts: {
 }
 
 async function uploadToS3(videoSourcePath: string, videoResourceId: string) {
+	requireLiveEffect('AWS bucket writes')
 	const bucket = process.env.AWS_VIDEO_UPLOAD_BUCKET
 	const region = process.env.AWS_VIDEO_UPLOAD_REGION
 	if (!bucket || !region) throw new Error('Missing AWS video upload bucket env')

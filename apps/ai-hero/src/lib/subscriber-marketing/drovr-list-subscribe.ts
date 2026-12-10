@@ -65,6 +65,8 @@ export const DOUBLE_OPT_IN_KIT_FORM_IDS: ReadonlySet<number> = new Set([
 	9376133,
 ])
 
+import { requireLiveEffect } from '@/lib/preview-effects'
+
 export const KIT_SUBSCRIBE_RETRY_MS = 60_000
 export const KIT_SUBSCRIBE_UNCONFIGURED_RETRY_MS = 15 * 60_000
 /** Four Kit requests at 10s each; an abandoned claim is recoverable after this. */
@@ -133,6 +135,7 @@ export function createKitFormSubscriber(options: {
 		path: string,
 		body?: unknown,
 	) => {
+		if (method !== 'GET') requireLiveEffect('Kit')
 		const controller = new AbortController()
 		const timer = setTimeout(
 			() => controller.abort(),

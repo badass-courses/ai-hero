@@ -18,6 +18,8 @@ import {
  * sequence can never be "sent".
  */
 
+import { requireLiveEffect } from '@/lib/preview-effects'
+
 export const SEND_EVERGREEN_EMAIL_INTENT_TYPE = 'send-evergreen-email' as const
 export const SUBSCRIBE_EVERGREEN_LIST_INTENT_TYPE =
 	'subscribe-evergreen-list' as const
@@ -278,6 +280,7 @@ export async function addSubscriberToKitSequence(options: {
 	 * at headers. Other callers retain their existing body/error semantics. */
 	newsletter429?: boolean
 }): Promise<KitSequenceAddOutcome> {
+	requireLiveEffect('Kit')
 	const apiKey = options.apiKey?.trim()
 	if (!apiKey) throw new Error('Kit v4 API key is not configured')
 	const controller = new AbortController()
@@ -335,6 +338,7 @@ export async function updateKitSubscriberFields(options: {
 	fields: Record<string, string>
 	timeoutMs?: number
 }): Promise<void> {
+	requireLiveEffect('Kit')
 	const apiKey = options.apiKey?.trim()
 	if (!apiKey) throw new Error('Kit v4 API key is not configured')
 	const controller = new AbortController()
@@ -440,6 +444,7 @@ export async function addSubscriberToKitTag(options: {
 	email: string
 	timeoutMs?: number
 }): Promise<'added' | 'already-added'> {
+	requireLiveEffect('Kit')
 	const apiKey = options.apiKey?.trim()
 	if (!apiKey) throw new Error('Kit v4 API key is not configured')
 	const controller = new AbortController()

@@ -38,7 +38,7 @@ import { v4 } from 'uuid'
 import { z } from 'zod'
 
 import { PURCHASE_TRANSFERRED_EVENT } from '@coursebuilder/core/events/purchase-transfer'
-import { sendServerEmail } from '@coursebuilder/email/send-server-email'
+import { sendServerEmail } from '@/coursebuilder/send-email'
 import { purchaseUserTransferSchema } from '@coursebuilder/core/schemas'
 import {
 	transferEmailHtml,

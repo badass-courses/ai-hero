@@ -1,3 +1,4 @@
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { log } from '@/server/logger'
 import { TYPESENSE_COLLECTION_NAME } from '@/utils/typesense-instantsearch-adapter'
 import Typesense from 'typesense'
@@ -112,6 +113,7 @@ export async function indexAiCodingDictionaryToTypesense({
 }: {
 	deleteFirst?: boolean
 } = {}) {
+	if (skipPreviewEffect('Typesense writes')) return { documentCount: 0, skipped: true }
 	const client = createTypesenseWriteClient()
 
 	if (!client) {

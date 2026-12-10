@@ -1,5 +1,6 @@
 'use server'
 
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { db } from '@/db'
 import { resourceProgress } from '@/db/schema'
 import { getServerAuthSession } from '@/server/auth'
@@ -119,7 +120,7 @@ export type TypesenseUpsertResult =
 	| { ok: true }
 	| {
 			ok: false
-			reason: 'config-missing' | 'invalid-resource' | 'write-failed'
+			reason: 'config-missing' | 'invalid-resource' | 'write-failed' | 'preview'
 	  }
 
 export async function upsertPostToTypeSense(
@@ -131,6 +132,7 @@ export async function upsertPostToTypeSense(
 	 */
 	precomputed?: { videoFacts: VideoFacts | null },
 ): Promise<TypesenseUpsertResult> {
+	if (skipPreviewEffect('Typesense writes')) return { ok: false, reason: 'preview' }
 	try {
 		void log.debug('typesense.upsert.init', {
 			host: process.env.NEXT_PUBLIC_TYPESENSE_HOST,
@@ -351,6 +353,7 @@ export async function upsertPostToTypeSense(
 }
 
 export async function deletePostInTypeSense(postId: string) {
+	if (skipPreviewEffect('Typesense writes')) return
 	try {
 		void log.debug('typesense.delete.init', {
 			host: process.env.NEXT_PUBLIC_TYPESENSE_HOST,
@@ -417,6 +420,7 @@ export async function indexAllContentToTypeSense(
 	resources: ContentResource[],
 	deleteFirst = false,
 ) {
+	if (skipPreviewEffect('Typesense writes')) return
 	let typesenseWriteClient = new Typesense.Client({
 		nodes: [
 			{

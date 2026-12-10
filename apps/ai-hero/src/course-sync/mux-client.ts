@@ -1,3 +1,4 @@
+import { requireLiveEffect } from '@/lib/preview-effects'
 import { CourseSyncError } from './errors'
 import type {
 	CourseSyncMuxAsset,
@@ -118,6 +119,7 @@ export function createCourseSyncMuxClient(input: {
 			return payload ? muxAsset(payload) : null
 		},
 		async createAsset(assetInput) {
+			requireLiveEffect('Mux uploads')
 			const payload = await request('/video/v1/assets', {
 				method: 'POST',
 				body: JSON.stringify(buildMuxCourseSyncAssetInput(assetInput)),

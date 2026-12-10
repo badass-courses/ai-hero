@@ -4,7 +4,6 @@ export const guardedEventActions = ['onEventSave', 'triggerCalendarSync'] as con
 // Baseline only. These existing actions are outside the lesson-read move.
 // Key by source path and export name so a new export never inherits an exception.
 export const existingReadActions = {
-	'app/(user)/login/actions.ts#getCsrf': 'Login form requests a CSRF token.',
 	'app/discord/roles/actions.ts#getDiscordRoleState': 'Discord account UI requests role state.',
 	'lib/ai-chat-query.ts#getChatResource': 'Existing chat resource lookup.',
 	'lib/cms/calendar-attendees-actions.ts#listEventCalendarAttendees': 'CMS calendar attendee list.',

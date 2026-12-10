@@ -4,6 +4,7 @@ import {
 	gatedAsksOffKitEnabled,
 	readGatedAskForEmailFresh,
 } from '@/lib/gated-asks-off-kit'
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { kitMirrorWritesEnabled } from '@/lib/kit-mirror-writes'
 import { log } from '@/server/logger'
 
@@ -151,6 +152,7 @@ async function routeReturningUnsubscriberOffKit(
 }
 
 async function removeAiHeroUnsubscribeTag(email: string) {
+	if (skipPreviewEffect('Kit')) return
 	const response = await fetch(
 		`https://api.convertkit.com/v3/tags/${AI_HERO_UNSUBSCRIBED_TAG_ID}/unsubscribe`,
 		{

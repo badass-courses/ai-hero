@@ -3,9 +3,10 @@ import { type NextRequest } from 'next/server'
 import { POSTMARK_WEBHOOK_EVENT } from '@/inngest/events/postmark-webhook'
 import { sendWithRetry } from '@/inngest/send-with-retry'
 import { log } from '@/server/logger'
+import { withoutPreviewWrites } from '@/lib/preview-effects'
 import { withSkill } from '@/server/with-skill'
 
-export const POST = withSkill(async (req: NextRequest) => {
+export const POST = withoutPreviewWrites('email', withSkill(async (req: NextRequest) => {
 	const body = await req.json()
 
 	if (
@@ -42,4 +43,4 @@ export const POST = withSkill(async (req: NextRequest) => {
 	return new Response('ok', {
 		status: 200,
 	})
-})
+}))

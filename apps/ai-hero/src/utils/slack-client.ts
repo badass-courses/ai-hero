@@ -1,3 +1,4 @@
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { env } from '@/env.mjs'
 import { NonRetriableError } from 'inngest'
 
@@ -31,6 +32,7 @@ export async function slackCall(
 	body: Record<string, unknown>,
 	options: SlackCallOptions = {},
 ): Promise<SlackApiResponse> {
+	if (skipPreviewEffect('Slack posts')) return { ok: false, error: 'preview' }
 	const { nonRetriableOnMissingToken = true } = options
 	const botToken = env.SLACK_CONTENT_BOT_TOKEN
 	if (!botToken) {

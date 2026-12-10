@@ -1,3 +1,4 @@
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { kitMirrorWritesEnabled } from '@/lib/kit-mirror-writes'
 import { AI_CODING_CRASH_COURSE_PURCHASER_TAG_ID } from '@/lib/crash-course-purchaser-tag'
 
@@ -27,7 +28,7 @@ export function createCrashCoursePurchaserTagger({
 	fetcher?: KitV4Fetcher
 }): CrashCoursePurchaserTagger {
 	return async (subscriberId) => {
-		if (!kitMirrorWritesEnabled()) return { subscriberId }
+		if (skipPreviewEffect('Kit') || !kitMirrorWritesEnabled()) return { subscriberId }
 		const response = await fetcher(
 			`${KIT_V4_BASE_URL}/tags/${AI_CODING_CRASH_COURSE_PURCHASER_TAG_ID}/subscribers/${encodeURIComponent(subscriberId)}`,
 			{

@@ -49,6 +49,7 @@ import {
 import { kitMirrorWritesEnabled } from '@/lib/kit-mirror-writes'
 import { SubscriberSchema, type Subscriber } from '@/schemas/subscriber'
 import { log } from '@/server/logger'
+import { withoutPreviewWrites } from '@/lib/preview-effects'
 import { withSkill } from '@/server/with-skill'
 
 /**
@@ -609,4 +610,4 @@ async function doiSignup(
 	return pendingSubscribeResponse({ email, name })
 }
 
-export const POST = withSkill(subscribeWithAttribution)
+export const POST = withoutPreviewWrites('Kit', withSkill(subscribeWithAttribution))

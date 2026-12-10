@@ -13,7 +13,7 @@ import {
 	FULL_PRICE_COUPON_REDEEMED_EVENT,
 	TEAM_SEAT_REDEMPTION_CREATED_EVENT,
 } from '@coursebuilder/core/events/commerce'
-import { sendServerEmail } from '@coursebuilder/email/send-server-email'
+import { sendServerEmail } from '@/coursebuilder/send-email'
 
 const OWNED_PURCHASE_STATES = ['Valid', 'Restricted']
 

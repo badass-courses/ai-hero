@@ -1,4 +1,5 @@
 import { env } from '@/env.mjs'
+import { requireLiveEffect } from '@/lib/preview-effects'
 import { scheduleCheckoutProductEvents } from '@/lib/subscriber-marketing/product-events-live'
 
 import StripeProvider, {
@@ -7,6 +8,7 @@ import StripeProvider, {
 
 class GiftPaymentAdapter extends StripePaymentAdapter {
 	async createCheckoutSession(...[params, options]: Parameters<StripePaymentAdapter['createCheckoutSession']>) {
+		requireLiveEffect('checkout')
 		const { createGiftCheckout } = await import('@/lib/c5-pricing/gift-checkout')
 		const session = await createGiftCheckout({
 			params,

@@ -5,7 +5,9 @@
 			"dependsOn": ["^build"],
 			"inputs": ["$TURBO_DEFAULT$", ".env*", ".env.*local"],
 			"outputs": [".next/**", "!.next/cache/**"],
+			"passThroughEnv": ["VERCEL_URL"],
 			"env": [
+				"VERCEL_ENV",
 				"AI_CODING_DICTIONARY_WEBHOOK_SECRET",
 				"DEEPGRAM_API_KEY",
 				"DISCORD_PURCHASER_ROLE_ID",

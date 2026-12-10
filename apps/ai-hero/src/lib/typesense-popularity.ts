@@ -1,5 +1,6 @@
 import { contentResource } from '@/db/schema'
 import { and, eq, inArray, sql } from 'drizzle-orm'
+import { skipPreviewEffect } from '@/lib/preview-effects'
 import { Errors, type Client as TypesenseClient } from 'typesense'
 
 import type { ContentResource } from '@coursebuilder/core/schemas'
@@ -157,7 +158,7 @@ export async function writePopularityScores(
 	collection: string,
 	scores: ReadonlyArray<PopularityScore>,
 ): Promise<{ written: number; failed: number; skipped: number }> {
-	if (scores.length === 0) {
+	if (skipPreviewEffect('Typesense writes') || scores.length === 0) {
 		return { written: 0, failed: 0, skipped: 0 }
 	}
 

@@ -1,4 +1,5 @@
 import 'server-only'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { acquireDatabaseConnection } from '@/db/client'
 import type { RowDataPacket } from 'mysql2/promise'
 import Stripe from 'stripe'
@@ -9,19 +10,17 @@ import { readSourcePayments } from './stripe'
 /** Off until historical invoices are reviewed/backfilled. Previews share prod DB. */
 export function creditEnabled() {
 	return (
-		process.env.AIH_CC_CREDIT_ENABLED === '1' &&
-		process.env.VERCEL_ENV !== 'preview'
+		process.env.AIH_CC_CREDIT_ENABLED === '1' && !isPreviewDeployment()
 	)
 }
 /** Separate, temporary permission for owner-approved historical imports only. */
 export function creditImportEnabled() {
 	return (
-		process.env.AIH_CC_CREDIT_IMPORT_ENABLED === '1' &&
-		process.env.VERCEL_ENV !== 'preview'
+		process.env.AIH_CC_CREDIT_IMPORT_ENABLED === '1' && !isPreviewDeployment()
 	)
 }
 export function assertCreditWritesAllowed(stripeKey: string) {
-	if (process.env.VERCEL_ENV === 'preview')
+	if (isPreviewDeployment())
 		throw new CreditRefusal('credit_writes_refused_on_preview')
 	if (process.env.VERCEL_ENV === 'production') return
 	let loopback = false

@@ -2,6 +2,7 @@ import BasicEmail from '@/emails/basic-email'
 
 import { render } from '@react-email/render'
 
+import { requireLiveEffect } from '@/lib/preview-effects'
 const POSTMARK_EMAIL_URL = 'https://api.postmarkapp.com/email'
 const POSTMARK_OUTBOUND_URL = 'https://api.postmarkapp.com/messages/outbound'
 const RECOVERY_METADATA_KEY = 'recovery_request_id'
@@ -41,6 +42,7 @@ export async function sendSkillsCourseRecoveryDelivery(args: {
 	postmarkToken: string
 	fetchImpl?: typeof fetch
 }) {
+	requireLiveEffect('email')
 	const HtmlBody = await render(
 		BasicEmail({
 			preview: args.preview,

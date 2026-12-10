@@ -1,4 +1,5 @@
 import 'server-only'
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 
 import {
 	normalizeResolveEmail,
@@ -24,7 +25,7 @@ export type ProductFact =
 export function productEventsEnabled(env: Record<string, string | undefined>) {
 	return (
 		env.AIH_DROVR_PRODUCT_EVENTS_ENABLED === 'true' &&
-		env.VERCEL_ENV !== 'preview'
+		!isPreviewDeployment(env)
 	)
 }
 

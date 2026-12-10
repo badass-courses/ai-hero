@@ -9,7 +9,7 @@ import {
 	reconcileArchivePurchaseEntitlements,
 } from '@/lib/archive-products'
 import { log } from '@/server/logger'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 
 export const archivePurchaseReconciliation = inngest.createFunction(
 	{

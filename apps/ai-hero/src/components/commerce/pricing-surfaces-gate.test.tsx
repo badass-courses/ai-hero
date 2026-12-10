@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import { couponSchema } from '@coursebuilder/core/schemas'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -245,12 +246,21 @@ const render = async (
 	surface: () => Promise<React.ReactNode> | React.ReactNode,
 ) => renderToStaticMarkup(<>{await surface()}</>)
 
+async function surfaceInPreview(surface: () => Promise<React.ReactNode> | React.ReactNode) {
+	return <PreviewDeploymentContext.Provider value>{await surface()}</PreviewDeploymentContext.Provider>
+}
+
 describe('Buy Now on every C5 pricing surface', () => {
 	beforeEach(() => {
 		mocks.pricing = decisionWith('priced')
 	})
 
 	describe.each(SURFACES)('%s', (_, surface) => {
+		it('hides checkout on preview even for a chargeable decision', async () => {
+			const html = await render(() => surfaceInPreview(surface))
+			expect(html).not.toContain('type="submit"')
+		})
+
 		it('offers checkout for a chargeable decision', async () => {
 			const html = await render(surface)
 			expect(html).not.toContain('data-purchase-gate')

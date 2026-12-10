@@ -34,6 +34,7 @@ import { getValuePathAnswerPages } from '@/lib/subscriber-marketing/value-path-a
 import { buildValuePathEmailPersonalization } from '@/lib/subscriber-marketing/value-path-email-executor'
 import { verifySupportSignature } from '@/lib/support-signature'
 import { log } from '@/server/logger'
+import { withoutPreviewWrites } from '@/lib/preview-effects'
 import { withSkill } from '@/server/with-skill'
 
 const identitySchema = z
@@ -135,7 +136,7 @@ const productionHandler = createSkillsLessonOneRecoveryPostHandler({
 	webhookSecret: env.SUPPORT_WEBHOOK_SECRET,
 })
 
-export const POST = withSkill(productionHandler)
+export const POST = withoutPreviewWrites('email', withSkill(productionHandler))
 
 /**
  * Off-Kit standing (family 8): the directory, local course entry and local

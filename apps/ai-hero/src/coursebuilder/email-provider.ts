@@ -1,3 +1,4 @@
+import { requireLiveEffect } from '@/lib/preview-effects'
 import { rawCourseBuilderAdapter as courseBuilderAdapter } from '@/db'
 import { cloneAdapter } from '@/lib/paid-coupon-pricing-view'
 import { env } from '@/env.mjs'
@@ -152,6 +153,7 @@ export const emailProvider = Postmark({
 	apiKey: env.POSTMARK_API_KEY,
 	from: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 	sendVerificationRequest: async (params) => {
+		requireLiveEffect('email')
 		try {
 			if (
 				env.AIH_EMAIL_VALIDATION_ENABLED === 'true' &&

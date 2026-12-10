@@ -1,0 +1,20 @@
+/**
+ * Vercel's deployment class, not NODE_ENV (preview builds are production builds).
+ * @param {Record<string, string | undefined>} env
+ */
+export function isPreviewDeployment(env = process.env) {
+	return env.VERCEL_ENV === 'preview'
+}
+
+/**
+ * Only Vercel's deployment hostname may supply the preview origin.
+ * @param {Record<string, string | undefined>} env
+ */
+export function previewDeploymentOrigin(env = process.env) {
+	if (!isPreviewDeployment(env)) return undefined
+	const host = env.VERCEL_URL
+	if (!host || !/^[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(host)) {
+		throw new Error('Vercel Preview requires a valid VERCEL_URL hostname')
+	}
+	return `https://${host}`
+}

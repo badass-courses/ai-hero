@@ -24,7 +24,7 @@ import {
 } from '@/lib/purchase-benefit-telemetry'
 import { updatePurchaseFields } from '@/lib/purchase-fields-write'
 import { log } from '@/server/logger'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 import { getResourcePath } from '@coursebuilder/utils/resource-paths'
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 

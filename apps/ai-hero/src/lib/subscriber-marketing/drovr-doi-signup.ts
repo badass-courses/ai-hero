@@ -1,3 +1,4 @@
+import { requireLiveEffect } from '@/lib/preview-effects'
 import { z } from 'zod'
 
 import {
@@ -366,6 +367,7 @@ export async function postDrovrSignup(
 		timeoutMs?: number
 	},
 ): Promise<DrovrSignupStatus> {
+	requireLiveEffect('email')
 	// One deadline covers the whole exchange, body included: a 200 whose
 	// body stalls must not hold a delivery slot forever.
 	const controller = new AbortController()

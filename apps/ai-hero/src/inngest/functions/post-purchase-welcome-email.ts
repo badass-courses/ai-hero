@@ -5,7 +5,7 @@ import WelcomeCohortEmail from '@/emails/welcome-cohort-email'
 import WelcomeWorkshopEmail from '@/emails/welcome-workshop-email'
 import { env } from '@/env.mjs'
 import { log } from '@/server/logger'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 import { ContentResourceSchema } from '@coursebuilder/core/schemas'
 
 import { getResourcePath } from '@coursebuilder/utils/resource-paths'

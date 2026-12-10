@@ -9,7 +9,7 @@ import {
 import { getAllWorkshopsInCohort } from '@/lib/cohorts-query'
 import { type Email } from '@/lib/emails'
 import { log } from '@/server/logger'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 import { Liquid } from 'liquidjs'
 
 const SEND_TO_SUPPORT_EMAIL_ENABLED = true

@@ -4,6 +4,7 @@ import { getAbility, UserSchema } from '@/ability'
 import { loginEmailProvider } from '@/coursebuilder/email-provider'
 import { courseBuilderAdapter, db } from '@/db'
 import { env } from '@/env.mjs'
+import { previewDeploymentOrigin } from '@/lib/preview-deployment.mjs'
 import { withLoginEmailGuard } from '@/lib/login-email'
 import { clearLegacyOAuthLinkCookies } from '@/lib/oauth-link-cookie'
 import {
@@ -309,6 +310,16 @@ export const authOptions: NextAuthConfig = {
 		error: '/error',
 		verifyRequest: '/check-your-email',
 	},
+}
+
+// Auth.js reads these directly for both route handlers and server actions.
+// Pin the origin before initialization; never use incoming Host headers.
+const previewOrigin = previewDeploymentOrigin()
+if (previewOrigin) {
+	process.env.AUTH_URL = previewOrigin
+	process.env.NEXTAUTH_URL = previewOrigin
+	// No inherited production OAuth redirect proxy on a preview.
+	authOptions.redirectProxyUrl = ''
 }
 
 const nextAuth = NextAuth(authOptions)

@@ -18,7 +18,7 @@ import { c5PricingClosed } from '@/lib/c5-pricing/switch-server'
 import { readCapacityPurchaseCount } from '@/lib/purchase-count'
 import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
-import { sendAnEmail } from '@coursebuilder/utils/send-an-email'
+import { sendAnEmail } from '@/coursebuilder/send-email'
 import { Ratelimit } from '@upstash/ratelimit'
 import { Effect } from 'effect'
 
