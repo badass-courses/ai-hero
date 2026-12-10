@@ -140,7 +140,18 @@ export default async function CohortPage(props: Props) {
 		workshops,
 	} = pageData
 
+	// Explicitly pick only anonymous public commerce fields so no per-user
+	// identity, purchases, or email can ever cross into the cached client tree.
+	const publicCommerceProps = {
+		country: commerceProps.country,
+		allowPurchase: commerceProps.allowPurchase,
+		products: commerceProps.products,
+		couponFromCode: commerceProps.couponFromCode,
+		couponIdFromCoupon: commerceProps.couponIdFromCoupon,
+	}
+
 	const cohortProps: CohortPageProps = {
+		...publicCommerceProps,
 		cohort,
 		availableBonuses: [],
 		purchaseCount,
@@ -150,7 +161,8 @@ export default async function CohortPage(props: Props) {
 		pricingDataLoader,
 		hasPurchasedCurrentProduct: false,
 		existingPurchase: null,
-		...commerceProps,
+		purchases: undefined,
+		userId: undefined,
 		organizationId: null,
 	}
 
@@ -196,8 +208,19 @@ export default async function CohortPage(props: Props) {
 	const mdxSource = cohort.fields.body ?? ''
 	const workshopProgressMap = new Map<string, Promise<any>>()
 
+	// Keep only public listing fields on workshops so no workshop/lesson body or
+	// solution ever crosses into client components like WorkshopLessonList.
 	const displayWorkshops = workshops.map((workshop) => ({
-		...workshop,
+		id: workshop.id,
+		type: workshop.type,
+		fields: {
+			title: workshop.fields.title,
+			slug: workshop.fields.slug,
+			state: workshop.fields.state,
+			visibility: workshop.fields.visibility,
+			startsAt: workshop.fields.startsAt,
+			timezone: workshop.fields.timezone,
+		},
 		resources: (workshop.resources ?? []).map((resourceItem) => ({
 			...resourceItem,
 			resource: {
@@ -220,19 +243,16 @@ export default async function CohortPage(props: Props) {
 	const teamOptionsHref = fields.forTeamsBody
 		? `/cohorts/${fields.slug}/for-teams`
 		: undefined
-	const displayCohort = {
-		...cohort,
-		resources: (cohort.resources ?? []).map((resourceItem) => ({
-			...resourceItem,
-			resource: {
-				...resourceItem.resource,
-				resources: [],
-			},
-		})),
-	}
 
 	const clientCohortProps = toClientCohortPageProps(cohortProps)
 	const clientCohort = clientCohortProps.cohort
+	const displayCohort: Cohort = {
+		...clientCohort,
+		fields: {
+			...clientCohort.fields,
+			...(fields.socialImage ? { socialImage: fields.socialImage } : {}),
+		},
+	}
 
 	const hasInlineContentListTag = /<CohortContentList[\s/>]/.test(
 		mdxSource.replace(/```[\s\S]*?```|`[^`\n]*`|\{\/\*[\s\S]*?\*\/\}/g, ''),
@@ -433,8 +453,8 @@ export default async function CohortPage(props: Props) {
 						<React.Suspense fallback={null}>
 							<ResolvedCohortMetadata
 								cohort={displayCohort}
-								product={cohortProps.product}
-								pricingDataLoader={pricingDataLoader}
+								product={clientCohortProps.product}
+								pricingDataLoader={clientCohortProps.pricingDataLoader}
 							/>
 						</React.Suspense>
 					}
