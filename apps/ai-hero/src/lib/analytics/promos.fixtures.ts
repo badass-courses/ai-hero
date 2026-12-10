@@ -169,6 +169,40 @@ export const promoCases: PromoCase[] = [
 			facts: {},
 			kind: status === 'Restricted' ? 'regional' : 'full-price',
 		},
+		...(
+			[
+				['decision', { decisionRestriction: 'region' }, {}],
+				['backfill', {}, { restrictionAtPurchase: 'region' }],
+			] as const
+		).flatMap(([source, regionFacts, regionPurchase]): PromoCase[] => [
+			{
+				name: `${status} ${source} region loses to evergreen`,
+				purchase: { ...paid, ...coupon, status, ...regionPurchase },
+				facts: {
+					siteCouponFound: true,
+					fields: { evergreenOffer: {} },
+					...regionFacts,
+				},
+				kind: 'evergreen',
+			},
+			{
+				name: `${status} ${source} region loses to zero`,
+				purchase: { ...paid, status, totalAmount: '0.00', ...regionPurchase },
+				facts: { ...regionFacts },
+				kind: 'seat-or-zero',
+			},
+			{
+				name: `${status} ${source} region loses to redeemed seat`,
+				purchase: {
+					...paid,
+					status,
+					redeemedBulkCouponId: 'synthetic-team',
+					...regionPurchase,
+				},
+				facts: { ...regionFacts },
+				kind: 'seat-or-zero',
+			},
+		]),
 		{
 			name: `${status} checkout decision none`,
 			purchase: { ...paid, status },
