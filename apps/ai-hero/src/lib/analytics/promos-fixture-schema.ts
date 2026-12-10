@@ -19,6 +19,10 @@ export const PROMO_FIXTURE_TABLES = {
 		merchantCouponId: 'varchar(191)',
 	},
 	AI_MerchantCoupon: { id: 'varchar(191)', type: 'varchar(191)' },
+	AI_PurchaseDecision: {
+		purchaseId: 'varchar(191)',
+		restriction: 'varchar(16)',
+	},
 } as const
 
 export const promoFixtureDdl = Object.entries(PROMO_FIXTURE_TABLES).map(

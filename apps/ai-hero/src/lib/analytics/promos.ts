@@ -22,6 +22,12 @@ export type CouponFacts = {
 	fields?: Record<string, unknown> | null
 	merchantCouponFound?: boolean
 	merchantCouponType?: string | null
+	/**
+	 * Checkout's insert-only PurchaseDecision.restriction. A refund rewrites
+	 * Purchase.status, so this is the only regional marker that survives one.
+	 * Recorded since 2026-10-10; older refunded PPP purchases have no marker.
+	 */
+	decisionRestriction?: string | null
 }
 
 /** Schema status is an open varchar, not an enum. Fail closed on new statuses. */
@@ -49,7 +55,11 @@ export function promoKindOf(
 		Object.prototype.hasOwnProperty.call(facts.fields ?? {}, 'evergreenOffer')
 	)
 		return 'evergreen'
-	if (purchase.status === 'Restricted' || facts.merchantCouponType === 'ppp')
+	if (
+		purchase.status === 'Restricted' ||
+		facts.merchantCouponType === 'ppp' ||
+		facts.decisionRestriction === 'region'
+	)
 		return 'regional'
 	if (hasCoupon && !facts.siteCouponFound && !facts.merchantCouponFound)
 		return 'unclassified'

@@ -50,6 +50,12 @@ describe.skipIf(!url)('promo SQL parity (synthetic MySQL)', () => {
 			await connection.query('DELETE FROM AI_Purchase')
 			await connection.query('DELETE FROM AI_Coupon')
 			await connection.query('DELETE FROM AI_MerchantCoupon')
+			await connection.query('DELETE FROM AI_PurchaseDecision')
+			if (facts.decisionRestriction)
+				await connection.query(
+					'INSERT INTO AI_PurchaseDecision VALUES (?, ?)',
+					['synthetic-row', facts.decisionRestriction],
+				)
 			const merchantId = facts.merchantCouponFound
 				? (purchase.couponId ?? 'synthetic-merchant')
 				: null

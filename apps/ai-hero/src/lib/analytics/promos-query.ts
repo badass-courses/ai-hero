@@ -10,7 +10,7 @@ export function promoRevenueSql(
 		WHEN p.totalAmount = 0 OR p.redeemedBulkCouponId IS NOT NULL THEN 'seat-or-zero'
 		WHEN p.totalAmount IS NULL OR p.totalAmount < 0 OR p.status IS NULL OR BINARY p.status NOT IN ('Valid', 'Restricted', 'Refunded') THEN 'unclassified'
 		WHEN c.id IS NOT NULL AND JSON_CONTAINS_PATH(c.fields, 'one', '$.evergreenOffer') = 1 THEN 'evergreen'
-		WHEN BINARY p.status = 'Restricted' OR BINARY m.type = 'ppp' OR BINARY bm.type = 'ppp' THEN 'regional'
+		WHEN BINARY p.status = 'Restricted' OR BINARY m.type = 'ppp' OR BINARY bm.type = 'ppp' OR BINARY d.restriction = 'region' THEN 'regional'
 		WHEN p.couponId IS NOT NULL AND c.id IS NULL AND m.id IS NULL THEN 'unclassified'
 		WHEN p.couponId IS NOT NULL OR bm.id IS NOT NULL THEN 'other-coupon'
 		ELSE 'full-price' END`
@@ -28,6 +28,7 @@ export function promoRevenueSql(
 		LEFT JOIN AI_MerchantCoupon m ON m.id = COALESCE(c.merchantCouponId, p.couponId)
 		LEFT JOIN AI_Coupon bc ON bc.id = p.bulkCouponId
 		LEFT JOIN AI_MerchantCoupon bm ON bm.id = bc.merchantCouponId
+		LEFT JOIN AI_PurchaseDecision d ON d.purchaseId = p.id
 		WHERE p.createdAt < FROM_UNIXTIME(${Date.parse(window.to)} / 1000)
 		${window.from ? sql`AND p.createdAt >= FROM_UNIXTIME(${Date.parse(window.from)} / 1000)` : sql``}
 		${options.productId ? sql`AND p.productId = ${options.productId}` : sql``}

@@ -152,6 +152,18 @@ export const promoCases: PromoCase[] = [
 			kind: 'regional',
 		},
 		{
+			name: `${status} checkout decision region`,
+			purchase: { ...paid, status },
+			facts: { decisionRestriction: 'region' },
+			kind: 'regional',
+		},
+		{
+			name: `${status} checkout decision none`,
+			purchase: { ...paid, status },
+			facts: { decisionRestriction: 'none' },
+			kind: status === 'Restricted' ? 'regional' : 'full-price',
+		},
+		{
 			name: `${status} zero`,
 			purchase: { ...paid, status, totalAmount: '0.00' },
 			facts: {},

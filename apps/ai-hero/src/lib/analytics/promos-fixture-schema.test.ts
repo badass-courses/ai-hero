@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { getTableConfig } from 'drizzle-orm/mysql-core'
-import { purchases, coupon, merchantCoupon } from '@/db/schema'
+import { purchases, coupon, merchantCoupon, purchaseDecision } from '@/db/schema'
 import { PROMO_FIXTURE_TABLES, promoFixtureDdl } from './promos-fixture-schema'
 
 describe('promo fixture matches Drizzle commerce schema', () => {
-	it.each([purchases, coupon, merchantCoupon])(
+	it.each([purchases, coupon, merchantCoupon, purchaseDecision])(
 		'checks the table and projected column SQL types',
 		(table) => {
 			const config = getTableConfig(table)
