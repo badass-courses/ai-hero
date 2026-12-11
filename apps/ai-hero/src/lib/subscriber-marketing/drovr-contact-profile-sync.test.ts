@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { DROVR_CONTACT_PROFILE_SYNC_EVENT } from '@/inngest/events/drovr'
 
+import { PURCHASE_CONSENT_RECEIVER_PROVED } from './contact-consent'
 import {
 	buildContactProfileEvents,
 	hasUnrevokedBuyerFact,
@@ -503,10 +504,12 @@ describe('contact profile sync: one contact snapshot', () => {
 			state?: ContactState
 			unsubscribed?: number
 			coupon?: SideEffectIntent
+			contact?: ContactRecord
 		} = {},
 	): DrovrPersonalizeRepository {
+		const current = overrides.contact ?? contact
 		return {
-			findContactById: (id) => (id === contact.id ? contact : undefined),
+			findContactById: (id) => (id === current.id ? current : undefined),
 			findCurrentContactState: () => overrides.state ?? state,
 			findContactEventsByType: (_, type) =>
 				type === 'contact.unsubscribed'
@@ -587,6 +590,173 @@ describe('contact profile sync: one contact snapshot', () => {
 		// A suppression is drovr's own row, not a hold; it still issues nothing.
 		expect(unsubscribed?.profile.holds).toEqual([])
 		expect(unsubscribed?.links).toEqual([])
+	})
+
+	describe('purchase consent basis on the profile (ruling 3n3ql6tzzof5s)', () => {
+		const PURCHASE = 'stale-state-init:3n3ql6tzzof5s:purchase'
+		const buyer = { ...contact, userId: 'user-1' }
+		const purchaseState = (changed: Partial<ContactRecord> = {}) =>
+			repository({
+				contact: { ...buyer, ...changed },
+				state: {
+					...state,
+					lifecycle: 'customer',
+					lastEventId: PURCHASE,
+				} as ContactState,
+			})
+		const record = {
+			id: 'consent-1',
+			contactId: 'contact-1',
+			basis: 'purchase' as const,
+			source: 'purchase' as const,
+			productId: 'product-s00zs',
+			purchaseId: 'purchase-1',
+			purchasedAt: '2026-11-04T10:00:00.000Z',
+			userId: 'user-1',
+			email: 'ada@example.test',
+			stateEventId: PURCHASE,
+			recordedAt: now,
+		}
+		const readWith = (
+			repo: DrovrPersonalizeRepository,
+			extra: {
+				readPurchaseConsent?: (
+					id: string,
+				) => Promise<
+					typeof record | undefined | { refusal: 'consent-schema-missing' }
+				>
+				purchaseConsentReceiverProved?: boolean
+			},
+		) =>
+			readContactProfileSnapshot({
+				repository: repo,
+				contactId: 'contact-1',
+				kitIdentity: { kitSubscriberId: 'kit-1', identityConflict: false },
+				answerPages,
+				baseUrl: 'https://www.aihero.dev',
+				pathTokenSecret: 'test-secret',
+				linkAnchors: createMemoryValuePathLinkAnchorStore(),
+				now,
+				...extra,
+			})
+
+		it('carries the basis with provenance, and stays held until the receiver is proved', async () => {
+			const read = vi.fn(async () => record)
+			const held = await readWith(purchaseState(), { readPurchaseConsent: read })
+			expect(read).toHaveBeenCalledWith('contact-1')
+			expect(held?.profile).toMatchObject({
+				holds: ['purchase-consent-unproved'],
+				consent: {
+					basis: 'purchase',
+					source: 'purchase',
+					productId: 'product-s00zs',
+					purchaseId: 'purchase-1',
+					purchasedAt: '2026-11-04T10:00:00.000Z',
+				},
+			})
+			const released = await readWith(purchaseState(), {
+				readPurchaseConsent: read,
+				purchaseConsentReceiverProved: true,
+			})
+			expect(released?.profile.holds).toEqual([])
+			expect(released?.profile.consent?.basis).toBe('purchase')
+		})
+
+		it.each([
+			['no reader wired', undefined],
+			['no consent row', async (): Promise<typeof record | undefined> => undefined],
+			[
+				'a row for another init',
+				async (): Promise<typeof record | undefined> => ({
+					...record,
+					stateEventId: 'stale-state-init:other1:purchase',
+				}),
+			],
+		] as const)('fails closed with %s', async (_, readPurchaseConsent) => {
+			const snapshot = await readWith(purchaseState(), {
+				readPurchaseConsent,
+				purchaseConsentReceiverProved: true,
+			})
+			expect(snapshot?.profile.holds).toEqual(['consent-record-missing'])
+			expect(snapshot?.profile.consent).toBeUndefined()
+		})
+
+		it.each([
+			['the contact now has another address', { email: 'bob@example.test' }],
+			['the contact is now linked to another user', { userId: 'user-2' }],
+			['the contact lost its user link', { userId: null }],
+		] as const)(
+			'never attaches or releases the basis when %s',
+			async (_, changed) => {
+				const snapshot = await readWith(purchaseState(changed), {
+					readPurchaseConsent: async () => record,
+					purchaseConsentReceiverProved: true,
+				})
+				expect(snapshot?.profile.holds).toEqual(['consent-identity-changed'])
+				expect(snapshot?.profile.consent).toBeUndefined()
+			},
+		)
+
+		it('holds with a structured reason when the consent table is not deployed', async () => {
+			const snapshot = await readWith(purchaseState(), {
+				readPurchaseConsent: async () => ({
+					refusal: 'consent-schema-missing' as const,
+				}),
+				purchaseConsentReceiverProved: true,
+			})
+			expect(snapshot?.profile.holds).toEqual(['consent-schema-missing'])
+			expect(snapshot?.profile.consent).toBeUndefined()
+		})
+
+		it('production wiring keeps the hold: release is a reviewed constant, off', async () => {
+			const snapshot = await readWith(purchaseState(), {
+				readPurchaseConsent: async () => record,
+				purchaseConsentReceiverProved: PURCHASE_CONSENT_RECEIVER_PROVED,
+			})
+			expect(snapshot?.profile.holds).toEqual(['purchase-consent-unproved'])
+		})
+
+		it('never reads consent, or changes the profile, for any other state', async () => {
+			const read = vi.fn(async () => record)
+			const kitInit = await readWith(
+				repository({
+					state: {
+						...state,
+						lastEventId: 'stale-state-init:3n3qidvgjksdl:kit-only',
+					} as ContactState,
+				}),
+				{ readPurchaseConsent: read, purchaseConsentReceiverProved: true },
+			)
+			const ordinary = await readWith(repository(), { readPurchaseConsent: read })
+			expect(read).not.toHaveBeenCalled()
+			for (const snapshot of [kitInit, ordinary]) {
+				// The pre-#845 profile shape, so its content hash is unchanged.
+				expect(Object.keys(snapshot!.profile).sort()).toEqual([
+					'email',
+					'firstName',
+					'holds',
+				])
+				expect(snapshot?.profile.holds).toEqual([])
+			}
+		})
+	})
+
+	it('marks a contact with no ContactState as never classified, but not a stale one', async () => {
+		const stateless: DrovrPersonalizeRepository = {
+			...repository(),
+			findCurrentContactState: () => undefined,
+		}
+		const missing = await read(stateless)
+		expect(missing?.profile.holds).toEqual(['stale-state'])
+		expect(missing?.noMarketingState).toBe(true)
+		const stale = await read(
+			repository({
+				state: { ...state, lifecycle: 'stale' } as ContactState,
+			}),
+		)
+		expect(stale?.profile.holds).toEqual(['stale-state'])
+		expect(stale?.noMarketingState).toBeUndefined()
+		expect((await read(repository()))?.noMarketingState).toBeUndefined()
 	})
 
 	it('carries the issued evergreen offer with the fields live personalize answers', async () => {
