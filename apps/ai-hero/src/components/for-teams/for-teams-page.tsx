@@ -59,6 +59,23 @@ export type ForTeamsPageProps = {
 	location: string
 	/** Names the product in the inquiry email, e.g. a slug. */
 	source: string
+	/**
+	 * A flat per-seat sale, verified by the caller against the live coupon.
+	 * Puts the terms by the first buttons and drops the volume-pricing claim,
+	 * which would send buyers hunting for a discount the sale does not stack.
+	 */
+	sale?: ForTeamsSale | null
+}
+
+export type ForTeamsSale = {
+	/** "$149" */
+	perSeat: string
+	/** "$745" */
+	fiveSeats: string
+	/** The last day, "December 21". */
+	lastDay: string
+	/** When an invoice request must arrive, "11:59pm PT on December 21". */
+	requestBy: string
 }
 
 /**
@@ -87,7 +104,12 @@ export function ForTeamsPage({
 	quoteHref,
 	location,
 	source,
+	sale,
 }: ForTeamsPageProps) {
+	const seatFacts = sale
+		? SEAT_FACTS.filter(({ icon }) => icon !== Percent)
+		: SEAT_FACTS
+	const invoiceHref = invoice ? '#invoice' : null
 	return (
 		<LayoutClient withContainer>
 			<main className="flex min-h-screen w-full flex-col">
@@ -146,12 +168,57 @@ export function ForTeamsPage({
 									Get a quote for your team
 								</a>
 							</div>
+							{sale ? (
+								<p
+									data-sale-terms=""
+									className={cn(TYPE.meta, 'mt-4 max-w-[60ch]')}
+								>
+									<strong>
+										{sale.perSeat} USD per seat through {sale.lastDay}.
+									</strong>{' '}
+									Five seats cost {sale.fiveSeats}.{' '}
+									{quoteHref ? (
+										<>
+											<a
+												href={quoteHref}
+												className="font-semibold underline underline-offset-4"
+											>
+												Get a printable quote
+											</a>{' '}
+											without an email address
+										</>
+									) : (
+										<>
+											<a
+												href="#contact"
+												className="font-semibold underline underline-offset-4"
+											>
+												Ask for a quote
+											</a>
+										</>
+									)}
+									{invoiceHref ? (
+										<>
+											, or{' '}
+											<a
+												href={invoiceHref}
+												className="font-semibold underline underline-offset-4"
+											>
+												request an invoice
+											</a>{' '}
+											for 2–100 seats.
+										</>
+									) : (
+										'.'
+									)}
+								</p>
+							) : null}
 							<p className={cn(TYPE.metaSm, 'text-muted-foreground mt-4')}>
 								{heroNote}
 							</p>
 							{quoteHref ? (
 								<p className={cn(TYPE.meta, 'mt-2')}>
-									Larger team or custom terms?{' '}
+									{sale ? 'Over 100 seats or custom terms?' : 'Larger team or custom terms?'}{' '}
 									<a href="#contact" className="font-semibold underline underline-offset-4">Talk to us</a>
 								</p>
 							) : null}
@@ -228,7 +295,7 @@ export function ForTeamsPage({
 									whenever you are ready.
 								</p>
 								<ul className="mt-8 flex max-w-[52ch] flex-col">
-									{SEAT_FACTS.map(({ icon: Icon, text }) => (
+									{seatFacts.map(({ icon: Icon, text }) => (
 										<li
 											key={text}
 											className={cn(
@@ -291,6 +358,18 @@ export function ForTeamsPage({
 											? 'Tell us who to bill and how many seats. We email the billing address a link to confirm, then Stripe sends the invoice at the team price, ready for your finance team. Once it is paid, you assign the seats from your account.'
 											: 'Tell us who to bill and how many seats, and we will send the invoice at the team price.')}
 								</p>
+								{sale && invoice.mode === 'invoice' ? (
+									<p
+										data-sale-invoice-terms=""
+										className={cn(TYPE.meta, 'mt-4 max-w-[40ch]')}
+									>
+										Send the request by {sale.requestBy} to get{' '}
+										{sale.perSeat} USD per seat. Your billing contact
+										confirms it by email, and seats are ready to assign once
+										the invoice is paid. A quote alone does not request an
+										invoice.
+									</p>
+								) : null}
 								<p className={cn(TYPE.metaSm, 'text-muted-foreground mt-4')}>
 									From 2 to 100 seats. Due on receipt, or Net 30
 									{backHref.startsWith('/cohorts/')

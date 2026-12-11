@@ -11,6 +11,11 @@ const mocks = vi.hoisted(() => ({
 	workshop: null as any,
 	product: null as any,
 	pricingClosed: false,
+	readCrashCourseOffer: vi.fn(async (_event: string): Promise<any> => null),
+}))
+
+vi.mock('@/lib/crash-course-pricing', () => ({
+	readCrashCourseOffer: mocks.readCrashCourseOffer,
 }))
 
 vi.mock('@/lib/c5-pricing/switch-server', () => ({
@@ -116,6 +121,50 @@ describe('/workshops/[module]/for-teams', () => {
 		expect(props.quoteHref).toBe('/team-quote')
 		mocks.product = product({ id: 'product-ma254', fields: { state: 'draft' } })
 		expect((await render()).quoteHref).toBeUndefined()
+	})
+
+	it('passes the verified Crash Course sale terms to the page', async () => {
+		mocks.workshop = workshop('## Team story')
+		mocks.product = product({ id: 'product-ma254' })
+		mocks.readCrashCourseOffer.mockResolvedValueOnce({
+			standardPrice: null,
+			listPrice: '$299',
+			sale: {
+				price: '$149',
+				listPrice: '$299',
+				checkoutBy: '11:59pm PT on December 21',
+				letterDeadline: 'December 21 at 11:59 pm Pacific',
+				lastDay: 'December 21',
+				fiveSeats: '$745',
+				endsAt: '2026-12-22T08:00:00.000Z',
+			},
+		})
+		const props = await render()
+		expect(mocks.readCrashCourseOffer).toHaveBeenCalledWith(
+			'for_teams.crash_course.pricing_read_failed',
+		)
+		expect(props.sale).toEqual({
+			perSeat: '$149',
+			fiveSeats: '$745',
+			lastDay: 'December 21',
+			requestBy: '11:59pm PT on December 21',
+		})
+	})
+
+	it.each([
+		['no verified price', null],
+		['no active sale', { standardPrice: '$299', listPrice: '$299', sale: null }],
+	])('prints no sale terms with %s', async (_label, offer) => {
+		mocks.workshop = workshop('## Team story')
+		mocks.product = product({ id: 'product-ma254' })
+		mocks.readCrashCourseOffer.mockResolvedValueOnce(offer)
+		expect((await render()).sale).toBeNull()
+	})
+
+	it('reads no Crash Course pricing for other products', async () => {
+		mocks.workshop = workshop('## Team story')
+		expect((await render()).sale).toBeNull()
+		expect(mocks.readCrashCourseOffer).not.toHaveBeenCalled()
 	})
 
 	it('offers no seats or invoice for a product that is not self-paced', async () => {

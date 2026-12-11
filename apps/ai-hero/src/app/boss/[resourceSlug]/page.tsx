@@ -1,17 +1,17 @@
 import type { Metadata, ResolvingMetadata } from 'next'
 import { metaDescription } from '@/lib/meta-description'
-import { notFound, unstable_rethrow } from 'next/navigation'
+import { notFound } from 'next/navigation'
 import { connection } from 'next/server'
+import { TYPE } from '@/components/landing/type'
 import LayoutClient from '@/components/layout-client'
 import { DiscountCountdown } from '@/components/mdx/mdx-components'
 import { DiscountDeadline } from '@/components/pricing/discount-deadline'
-import { courseBuilderAdapter } from '@/db'
 import { getCachedDefaultCoupon } from '@/lib/default-coupon'
 import { env } from '@/env.mjs'
 import { getCachedCohort } from '@/lib/cohorts-query'
+import { readCrashCoursePricing } from '@/lib/crash-course-pricing'
 import { getPage } from '@/lib/pages-query'
 import { getCachedWorkshopProduct } from '@/lib/workshops-query'
-import { log } from '@/server/logger'
 import { compileMDX } from '@/utils/compile-mdx'
 import { formatDiscount } from '@/utils/discount-formatter'
 import { formatInTimeZone } from 'date-fns-tz'
@@ -19,10 +19,11 @@ import { formatInTimeZone } from 'date-fns-tz'
 import BossLetterArticle from './components/boss-letter-article'
 import { CrashCourseManager } from './components/crash-course-manager'
 import {
-	CRASH_COURSE_PRODUCT_ID,
 	CRASH_COURSE_SLUG,
+	crashCourseSoloLetter,
 	getCrashCourseOfferCopy,
 } from './components/crash-course-offer'
+import { SoloLetter } from './components/solo-letter'
 
 const GENERIC_SLUG = 'boss-letter'
 
@@ -44,35 +45,6 @@ async function getDiscountData(resourceSlug: string) {
 
 	const couponResult = await getCachedDefaultCoupon([productId])
 	return couponResult?.defaultCoupon ?? null
-}
-
-async function getCrashCoursePricing() {
-	// Bypass the shared coupon cache so activation is visible on the next request.
-	try {
-		const [result, product] = await Promise.all([
-			courseBuilderAdapter.getDefaultCoupon([CRASH_COURSE_PRODUCT_ID]),
-			courseBuilderAdapter.getProduct(CRASH_COURSE_PRODUCT_ID, false),
-		])
-		// A missing or unparseable product leaves the price unverified.
-		if (!product) return [null, null] as const
-
-		const coupon = result?.defaultCoupon
-		// The adapter query includes equality at expiry. Checkout's close is exclusive.
-		const activeCoupon =
-			coupon?.status === 1 &&
-			(!coupon.expires || new Date(coupon.expires).getTime() > Date.now())
-				? coupon
-				: null
-		return [activeCoupon, product] as const
-	} catch (error) {
-		unstable_rethrow(error)
-		try {
-			await log.warn('boss.crash_course.pricing_read_failed')
-		} catch {
-			// Logging must not put the letter back on the failure path.
-		}
-		return [null, null] as const
-	}
 }
 
 function bossDisplayDeadline(expires: Date | string | null | undefined) {
@@ -125,7 +97,7 @@ export default async function BossPage(props: {
 	// Only the Crash Course needs the dynamic, uncached pricing read.
 	if (isCrashCourse) await connection()
 	const [defaultCoupon, product] = isCrashCourse
-		? await getCrashCoursePricing()
+		? await readCrashCoursePricing('boss.crash_course.pricing_read_failed')
 		: [await getDiscountData(params.resourceSlug), null]
 	const offer = isCrashCourse
 		? getCrashCourseOfferCopy({
@@ -133,6 +105,7 @@ export default async function BossPage(props: {
 				listPriceUsd: product?.price?.unitAmount,
 			})
 		: null
+	const soloLetter = offer ? crashCourseSoloLetter(offer) : null
 	const displayDeadline = bossDisplayDeadline(defaultCoupon?.expires)
 
 	const discountFormatted = defaultCoupon ? formatDiscount(defaultCoupon) : null
@@ -189,6 +162,21 @@ export default async function BossPage(props: {
 						Copy and paste this letter and send it to your boss.
 					</h2>
 				</div>
+				{soloLetter ? (
+					<>
+						<SoloLetter
+							sale={soloLetter.sale}
+							standard={soloLetter.standard}
+							saleEndsAt={offer?.sale?.endsAt ?? null}
+						/>
+						<h3
+							id="team-letter-heading"
+							className={`${TYPE.subhead} mx-auto mb-4 mt-12 w-full max-w-3xl`}
+						>
+							Asking for your team
+						</h3>
+					</>
+				) : null}
 				<BossLetterArticle>{content}</BossLetterArticle>
 				{offer && <CrashCourseManager offer={offer} />}
 			</main>

@@ -23,6 +23,10 @@ export type DefaultCoupon = {
 }
 
 export function isCampaignCoupon(coupon: DefaultCoupon | null) {
+	// Production stores the last eligible millisecond. Some adapters use
+	// the exclusive close instead. Both describe the same Pacific deadline.
+	const close = Date.parse(offer.endsAt)
+	const expires = coupon?.expires ? new Date(coupon.expires).getTime() : NaN
 	return Boolean(
 		coupon?.expires &&
 		coupon.restrictedToProductId === offer.productId &&
@@ -32,7 +36,7 @@ export function isCampaignCoupon(coupon: DefaultCoupon | null) {
 		coupon.amountDiscount === offer.amountOffCents &&
 		// The DB row has NULL; couponSchema coerces it to numeric zero.
 		(coupon.percentageDiscount === null || coupon.percentageDiscount === 0) &&
-		new Date(coupon.expires).getTime() === Date.parse(offer.endsAt),
+		(expires === close - 1 || expires === close),
 	)
 }
 
@@ -65,17 +69,112 @@ export function getCrashCourseOfferCopy({
 			maximumFractionDigits: 2,
 		}).format(usd)
 
+	const listPrice =
+		listPriceCents !== null ? formatPrice(listPriceCents / 100) : null
+
 	return {
 		// If any other coupon is shown in the letter, leave its price to the letter.
-		standardPrice:
-			!coupon && listPriceCents !== null
-				? formatPrice(listPriceCents / 100)
+		standardPrice: !coupon ? listPrice : null,
+		/** The catalog price, whatever coupon is showing. */
+		listPrice,
+		sale:
+			active && listPrice
+				? {
+						price: formatPrice(offer.teamPriceUsd),
+						listPrice,
+						checkoutBy: `${format(lastCheckoutInstant, 'h:mmaaa')} PT on ${format(lastCheckoutInstant, 'MMMM d')}`,
+						/** "December 21 at 11:59 pm Pacific", for a letter a manager reads. */
+						letterDeadline: `${format(lastCheckoutInstant, 'MMMM d')} at ${format(lastCheckoutInstant, 'h:mm aaa')} Pacific`,
+						/** The last day of the sale, e.g. "December 21". */
+						lastDay: format(lastCheckoutInstant, 'MMMM d'),
+						fiveSeats: formatPrice(offer.teamPriceUsd * 5),
+						/** Checkout's exclusive close, for clients that outlive the render. */
+						endsAt: endsAt.toISOString(),
+					}
 				: null,
-		sale: active
-			? {
-					price: formatPrice(offer.teamPriceUsd),
-					checkoutBy: `${format(lastCheckoutInstant, 'h:mmaaa')} PT on ${format(lastCheckoutInstant, 'MMMM d')}`,
-				}
-			: null,
 	}
+}
+
+export type CrashCourseOfferCopy = ReturnType<typeof getCrashCourseOfferCopy>
+
+export const CRASH_COURSE_URL = `https://www.aihero.dev/workshops/${CRASH_COURSE_SLUG}`
+
+/** One paragraph of a copyable letter. Only the closing link carries a URL. */
+export type LetterBlock =
+	| { kind: 'text'; text: string }
+	| { kind: 'link'; label: string; href: string }
+
+const SOLO_PITCH =
+	'It’s self-paced. I’ll use it to break our next feature into small tasks and review the agent’s changes against acceptance criteria. I can share the workflow with the team afterward.'
+
+/**
+ * The one-seat request a developer forwards to their manager. The sale
+ * version names the price and deadline. The standard version is what a stale
+ * tab falls back to once the sale closes.
+ */
+export function crashCourseSoloLetter(offer: CrashCourseOfferCopy): {
+	sale: LetterBlock[] | null
+	standard: LetterBlock[]
+} {
+	const link: LetterBlock = {
+		kind: 'link',
+		label: 'Course details',
+		href: CRASH_COURSE_URL,
+	}
+	const ask = (amount: string | null) =>
+		amount
+			? `Could I use ${amount} of my training budget for Matt Pocock’s AI Coding Crash Course?`
+			: 'Could I use some of my training budget for Matt Pocock’s AI Coding Crash Course?'
+	const { sale, listPrice, standardPrice } = offer
+	// After the sale the list price returns. Under any other coupon the letter
+	// names no amount rather than one checkout would not charge.
+	const standardAmount = sale ? listPrice : standardPrice
+
+	return {
+		sale: sale
+			? [
+					{ kind: 'text', text: `${ask(sale.price)} ${SOLO_PITCH}` },
+					{
+						kind: 'text',
+						text: `The standard price is ${sale.listPrice}. To get the ${sale.price} US price, I need to start checkout by ${sale.letterDeadline}. I can download a company invoice after paying by card.`,
+					},
+					link,
+				]
+			: null,
+		standard: [
+			{ kind: 'text', text: `${ask(standardAmount)} ${SOLO_PITCH}` },
+			{
+				kind: 'text',
+				text: 'I can pay by card and download a company invoice afterward.',
+			},
+			link,
+		],
+	}
+}
+
+const escapeHtml = (value: string) =>
+	value
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+
+/** Plain text spells out the URL so it survives any paste target. */
+export function letterPlainText(blocks: LetterBlock[]) {
+	return blocks
+		.map((block) =>
+			block.kind === 'text' ? block.text : `${block.label}: ${block.href}`,
+		)
+		.join('\n\n')
+}
+
+/** Rich text for mail clients and docs that accept an HTML paste. */
+export function letterHtml(blocks: LetterBlock[]) {
+	return blocks
+		.map((block) =>
+			block.kind === 'text'
+				? `<p>${escapeHtml(block.text)}</p>`
+				: `<p>${escapeHtml(block.label)}: <a href="${escapeHtml(block.href)}">${escapeHtml(block.href)}</a></p>`,
+		)
+		.join('')
 }

@@ -12,6 +12,7 @@ import { CohortTeamCta } from '@/components/for-teams/cohort-team-cta'
 import { teamInvoiceBand } from '@/components/for-teams/team-invoice-band'
 import { TYPE } from '@/components/landing/type'
 import { env } from '@/env.mjs'
+import { readCrashCourseOffer } from '@/lib/crash-course-pricing'
 import { AI_CODING_CRASH_COURSE_PRODUCT_ID } from '@/lib/crash-course-purchaser-tag'
 import {
 	getCachedMinimalWorkshop,
@@ -100,6 +101,21 @@ export default async function WorkshopForTeamsPage(props: Props) {
 		invoice.productId === AI_CODING_CRASH_COURSE_PRODUCT_ID
 			? '/team-quote'
 			: undefined
+	// The same fresh coupon read the boss letter trusts. Any doubt about the
+	// price prints no sale terms and keeps the standard page.
+	const crashCourseSale =
+		sellsSeats && product?.id === AI_CODING_CRASH_COURSE_PRODUCT_ID
+			? (await readCrashCourseOffer('for_teams.crash_course.pricing_read_failed'))
+					?.sale
+			: null
+	const sale = crashCourseSale
+		? {
+				perSeat: crashCourseSale.price,
+				fiveSeats: crashCourseSale.fiveSeats,
+				lastDay: crashCourseSale.lastDay,
+				requestBy: crashCourseSale.checkoutBy,
+			}
+		: null
 	const workshopHref = `/workshops/${params.module}`
 	const location = `${workshopHref}/for-teams`
 
@@ -177,6 +193,7 @@ export default async function WorkshopForTeamsPage(props: Props) {
 			quoteHref={quoteHref}
 			location={location}
 			source={params.module}
+			sale={sale}
 		/>
 	)
 }
