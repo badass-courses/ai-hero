@@ -19,6 +19,7 @@ import {
 	getWorkshopResourceHref,
 	type CourseResource,
 } from '@/lib/course-resume-navigation'
+import { publicWorkshopLessonIds } from '@/lib/workshop-access-tree'
 import { formatCohortDateRange } from '@/utils/format-cohort-date'
 import type { RawRuleOf } from '@casl/ability'
 
@@ -42,28 +43,11 @@ type Props = {
 	defaultAllClosed?: boolean
 }
 
-const freeLessonTypes = new Set(['lesson', 'exercise', 'post'])
-
-/** Recreates only the public `tier: free` rules from the cached nav tree. */
+/** Recreates the public tier and preview rules from the cached nav tree. */
 export function getAnonymousWorkshopAbilityRules(
 	workshopNavigation: ResourceNavigation | null,
 ): RawRuleOf<AppAbility>[] {
-	const freeResourceIds: string[] = []
-
-	for (const wrapper of workshopNavigation?.resources ?? []) {
-		if (wrapper.metadata?.tier !== 'free') continue
-
-		if (wrapper.resource.type === 'section') {
-			for (const child of wrapper.resource.resources ?? []) {
-				if (freeLessonTypes.has(child.resource.type)) {
-					freeResourceIds.push(child.resource.id)
-				}
-			}
-		} else if (freeLessonTypes.has(wrapper.resource.type)) {
-			freeResourceIds.push(wrapper.resource.id)
-		}
-	}
-
+	const freeResourceIds = publicWorkshopLessonIds(workshopNavigation)
 	return freeResourceIds.length
 		? [
 				{

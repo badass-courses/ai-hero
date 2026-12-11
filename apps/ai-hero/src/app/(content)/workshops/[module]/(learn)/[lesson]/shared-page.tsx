@@ -1,3 +1,9 @@
+import Link from 'next/link'
+import {
+	CRASH_COURSE_PREVIEW,
+	isCrashCoursePreview,
+} from '@/lib/crash-course-preview'
+import { TYPE } from '@/components/landing/type'
 import { Suspense, type ReactNode } from 'react'
 import { notFound, redirect } from 'next/navigation'
 import { LessonControls } from '@/app/(content)/_components/lesson-controls'
@@ -32,6 +38,7 @@ import { Skeleton } from '@coursebuilder/ui'
 import { cn } from '@coursebuilder/utils/cn'
 
 import { LessonBody } from '../../../_components/lesson-body'
+import { WORKSHOP_CTA_BUTTON } from '../../../_components/workshop-cta-button'
 
 const accessTimingParts = ['wrapperTotal', 'ability', 'session'] as const
 const renderTimingParts = [
@@ -102,6 +109,15 @@ export async function LessonPage({
 		)
 	}
 
+	const preview =
+		!ability.canViewWorkshop &&
+		isCrashCoursePreview(workshop?.id, problem ?? lesson)
+	// Solution routes authorize the parent lesson. Only its approved walkthrough
+	// belongs to the preview, even if a later sync changes the child relation.
+	if (preview && problem && lesson.id !== CRASH_COURSE_PREVIEW.solutionId)
+		notFound()
+	const endOfPreview = preview && Boolean(problem)
+
 	// Compile the lesson body only after the viewer is confirmed allowed to open
 	// the lesson. Compilation can resolve embedded video playback IDs server-side
 	// (see compile-mdx.tsx), so it must never run for an unauthorized viewer.
@@ -169,6 +185,7 @@ export async function LessonPage({
 			    the player's height, a layout shift on every load. */}
 			<LessonVideoRegistration
 				workshopId={workshop?.id}
+				endOfPreview={endOfPreview}
 				lesson={lesson}
 				params={params}
 				lessonType={lessonType}
@@ -187,6 +204,9 @@ export async function LessonPage({
 					abilityLoader={abilityLoader}
 					lesson={lesson}
 					problem={problem}
+					previewCourseHref={
+						preview ? CRASH_COURSE_PREVIEW.courseHref : undefined
+					}
 					moduleSlug={params.module}
 				/>
 				{/* Centred: the lesson column is uncapped, wider than this. */}
@@ -229,13 +249,37 @@ export async function LessonPage({
 						</article>
 					</div>
 				</div>
-				<Suspense fallback={null}>
-					<UpNext
-						className="rounded-none border-x-0 border-t border-b-0"
-						currentResourceId={lesson?.id}
-						abilityLoader={abilityLoader}
-					/>
-				</Suspense>
+				{endOfPreview ? (
+					<section className="bg-card mt-8 border-t">
+						<div className="mx-auto flex max-w-prose flex-col items-start gap-4 px-[18px] py-12 sm:px-11">
+							<h2 className={TYPE.panelTitle}>
+								Ready to build a bigger feature?
+							</h2>
+							<p className={TYPE.body}>
+								In the full AI Coding Crash Course, you’ll turn a plan into
+								small tickets, work through them with your agent and hand off to
+								a fresh session without losing track of the goal.
+							</p>
+							<Link
+								href={CRASH_COURSE_PREVIEW.courseHref}
+								className={cn(
+									WORKSHOP_CTA_BUTTON,
+									'inline-flex items-center focus-visible:ring-ring focus-visible:ring-2 focus-visible:ring-offset-2',
+								)}
+							>
+								Get the full Crash Course
+							</Link>
+						</div>
+					</section>
+				) : (
+					<Suspense fallback={null}>
+						<UpNext
+							className="rounded-none border-x-0 border-t border-b-0"
+							currentResourceId={lesson?.id}
+							abilityLoader={abilityLoader}
+						/>
+					</Suspense>
+				)}
 			</main>
 		</ActiveHeadingProvider>
 	)
@@ -285,9 +329,11 @@ async function LessonVideoRegistration({
 	lessonType,
 	params,
 	workshopId,
+	endOfPreview,
 	timings,
 }: {
 	workshopId?: string
+	endOfPreview: boolean
 	lesson: Lesson
 	lessonType: 'lesson' | 'exercise' | 'solution'
 	params: { module: string; lesson: string }
@@ -345,6 +391,9 @@ async function LessonVideoRegistration({
 				muxPlaybackId
 					? {
 							resource: lesson,
+							...(endOfPreview
+								? { previewCourseHref: CRASH_COURSE_PREVIEW.courseHref }
+								: {}),
 							muxPlaybackId,
 							tokens: playback?.tokens,
 							chapters: videoPlaybackResource?.chapters ?? null,

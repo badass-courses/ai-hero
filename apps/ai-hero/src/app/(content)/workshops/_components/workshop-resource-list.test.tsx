@@ -1,3 +1,4 @@
+import { CRASH_COURSE_PREVIEW as preview } from '@/lib/crash-course-preview'
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type {
@@ -223,6 +224,26 @@ describe('anonymous workshop ability', () => {
 				__caslSubjectType__: 'Content',
 			} as any),
 		).toBe(false)
+	})
+
+	it('links just the sample inside the paid Fundamentals section', () => {
+		const rules = getAnonymousWorkshopAbilityRules({
+			id: preview.workshopId,
+			type: 'workshop',
+			fields: {},
+			resources: [
+				{
+					resource: {
+						id: 'fundamentals',
+						type: 'section',
+						resources: ['before', preview.lessonId, 'after'].map((id) => ({
+							resource: { id, type: 'lesson', fields: {} },
+						})),
+					},
+				},
+			],
+		} as any)
+		expect(rules[0]?.conditions).toEqual({ id: { $in: [preview.lessonId] } })
 	})
 
 	it('grants every lesson in a free section', () => {

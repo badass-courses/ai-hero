@@ -1,3 +1,4 @@
+import { CRASH_COURSE_PREVIEW as preview } from '@/lib/crash-course-preview'
 import { isValidElement, type ReactNode } from 'react'
 import type { Lesson } from '@/lib/lessons'
 import type { MinimalWorkshop } from '@/lib/workshops'
@@ -213,6 +214,60 @@ describe('LessonPage office-hours authorization context', () => {
 		mocks.getSignedLessonPlayback.mockResolvedValue({ muxPlaybackId: 'playback-1' })
 		mocks.source.mockReturnValue(null)
 		mocks.controls.mockReturnValue(null)
+	})
+
+	it.each([
+		['problem', false, false],
+		['solution', false, true],
+		['solution', true, false],
+	] as const)(
+		'plays the preview %s with owner=%s and the right exit',
+		async (step, owner, exit) => {
+			mocks.getAbilityForResource.mockResolvedValue({
+				...baseAbility,
+				canViewWorkshop: owner,
+			})
+			const exercise = { ...lesson, id: preview.lessonId }
+			const solution = { ...lesson, type: 'solution', id: preview.solutionId }
+			await resolveServerTree(
+				await LessonPage({
+					workshop: { ...workshop, id: preview.workshopId },
+					lesson: step === 'solution' ? solution : exercise,
+					problem: step === 'solution' ? exercise : undefined,
+					params: {
+						module: 'ai-coding-crash-course',
+						lesson: 'the-grill-execute-clear-loop-fac85414',
+					},
+					searchParams: {},
+				}),
+			)
+			expect(mocks.controls.mock.calls[0]![0].previewCourseHref).toBe(
+				owner ? undefined : preview.courseHref,
+			)
+			expect(mocks.source.mock.calls[0]![0].video.previewCourseHref).toBe(
+				exit ? preview.courseHref : undefined,
+			)
+			expect(mocks.getLessonVideoPlaybackResource).toHaveBeenCalledWith(
+				step === 'solution' ? preview.solutionId : preview.lessonId,
+			)
+		},
+	)
+
+	it('does not substitute another solution for the approved walkthrough', async () => {
+		mocks.getAbilityForResource.mockResolvedValue(baseAbility)
+		await expect(
+			LessonPage({
+				workshop: { ...workshop, id: preview.workshopId },
+				lesson: { ...lesson, type: 'solution', id: 'other' },
+				problem: { ...lesson, id: preview.lessonId },
+				params: {
+					module: 'ai-coding-crash-course',
+					lesson: 'the-grill-execute-clear-loop-fac85414',
+				},
+				searchParams: {},
+			}),
+		).rejects.toThrow('NEXT_NOT_FOUND')
+		expect(mocks.getLessonVideoPlaybackResource).not.toHaveBeenCalled()
 	})
 
 	it('keeps personalized rule seeding on a force-dynamic page', () => {
