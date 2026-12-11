@@ -28,6 +28,7 @@ import VideoPlayerOverlay from './video-player-overlay'
 /** What a lesson page hands the player, after its own access check. */
 export type LessonVideo = {
 	resource: ContentResource
+	previewCourseHref?: string
 	muxPlaybackId: string
 	tokens?: PlaybackTokens
 	chapters: VideoChapter[] | null
@@ -267,6 +268,7 @@ export function LessonPlayerHost({ children }: { children: React.ReactNode }) {
 							tokens={video.tokens}
 							resource={video.resource}
 							videoChapters={video.chapters}
+							endOfPreview={Boolean(video.previewCourseHref)}
 							savedPosition={video.savedPosition}
 							sessionPositions={sessionPositions}
 							moduleSlug={video.moduleSlug}
@@ -277,6 +279,7 @@ export function LessonPlayerHost({ children }: { children: React.ReactNode }) {
 							// card only ever shows completion.
 							overlay={
 								<VideoPlayerOverlay
+									previewCourseHref={video.previewCourseHref}
 									resource={video.resource}
 									moduleType="workshop"
 									moduleSlug={video.moduleSlug}

@@ -23,6 +23,7 @@ import { ModuleLessonProgressToggle } from './module-lesson-progress-toggle'
 export const LessonControls = async ({
 	lesson,
 	problem,
+	previewCourseHref,
 	className,
 	moduleType = 'workshop',
 	abilityLoader,
@@ -30,6 +31,7 @@ export const LessonControls = async ({
 }: {
 	lesson: Lesson | null
 	problem?: Lesson | null
+	previewCourseHref?: string
 	className?: string
 	moduleType?: 'tutorial' | 'workshop'
 	moduleSlug: string
@@ -73,6 +75,7 @@ export const LessonControls = async ({
 			<div className="flex grow items-center max-sm:[&:has([data-get-access])>*:last-child]:border-r-0">
 				<React.Suspense fallback={null}>
 					<GetAccessButton
+						previewCourseHref={previewCourseHref}
 						// A CTA fill: gold in both themes (bg-primary is the text accent,
 						// ink in light, which drew a black block here).
 						className="border-r-border bg-accent-fill text-accent-fill-foreground hover:bg-accent-fill/90 h-10 grow justify-center rounded-none border-0 border-r px-5 text-sm font-semibold sm:h-12 sm:grow-0"
@@ -137,7 +140,7 @@ export const LessonControls = async ({
 						/>
 					) : null}
 				</React.Suspense>
-				{!isProblemLesson && (
+				{!isProblemLesson && !previewCourseHref && (
 					<NextLessonToolbarButton
 						lessonId={lesson.id}
 						moduleSlug={moduleSlug}

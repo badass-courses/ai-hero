@@ -230,6 +230,29 @@ describe('VideoPlayerOverlay', () => {
 		},
 	)
 
+	it('offers replay and the course instead of counting down into paid material', async () => {
+		const play = vi.fn()
+		mocks.overlay.mockReturnValue({
+			state: { action: nextLessonAction({ current: { play } }, true) },
+			dispatch: vi.fn(),
+		})
+		await act(async () => {
+			root.render(
+				<VideoPlayerOverlay
+					resource={resource}
+					moduleType="workshop"
+					previewCourseHref="/workshops/ai-coding-crash-course#buy"
+				/>,
+			)
+		})
+		expect(container.textContent).toContain('Get the full Crash Course')
+		expect(container.textContent).not.toContain('Next lesson')
+		expect(container.textContent).not.toContain('Play now')
+		await act(async () => button('Replay').click())
+		expect(play).toHaveBeenCalledOnce()
+		expect(mocks.push).not.toHaveBeenCalled()
+	})
+
 	it.each(['member', 'signed out'])(
 		'shows the next lesson card to a %s viewer',
 		async (kind) => {

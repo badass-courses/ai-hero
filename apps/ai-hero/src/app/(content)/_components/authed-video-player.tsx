@@ -72,6 +72,7 @@ export function AuthedVideoPlayer({
 	moduleSlug,
 	moduleType,
 	overlay,
+	endOfPreview = false,
 	...props
 }: {
 	muxPlaybackId: string
@@ -90,6 +91,7 @@ export function AuthedVideoPlayer({
 	moduleType?: 'workshop' | 'tutorial'
 	/** Drawn over the video inside the fullscreen element (the end card). */
 	overlay?: React.ReactNode
+	endOfPreview?: boolean
 } & MuxPlayerProps) {
 	const { data: session } = useSession()
 	const utils = api.useUtils()
@@ -155,7 +157,7 @@ export function AuthedVideoPlayer({
 	// over to it without waiting.
 	const prefetchedHrefRef = React.useRef<string | null>(null)
 	const prefetchNext = () => {
-		if (!next || prefetchedHrefRef.current === next.href) return
+		if (endOfPreview || !next || prefetchedHrefRef.current === next.href) return
 		prefetchedHrefRef.current = next.href
 		router.prefetch(next.href, { kind: PrefetchKind.FULL })
 		if (next.thumbnailUrl) preload(next.thumbnailUrl, { as: 'image' })

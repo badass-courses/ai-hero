@@ -523,6 +523,7 @@ export const CompletedModuleOverlay: React.FC<{
 }
 
 type VideoPlayerOverlayProps = {
+	previewCourseHref?: string
 	resource: ContentResource
 	moduleType?: 'workshop' | 'tutorial'
 	moduleSlug?: string
@@ -534,6 +535,7 @@ type VideoPlayerOverlayProps = {
  * cannot view the lesson. Completion is therefore the only state left to draw.
  */
 const VideoPlayerOverlay: React.FC<VideoPlayerOverlayProps> = ({
+	previewCourseHref,
 	resource,
 	moduleType = 'tutorial',
 	moduleSlug,
@@ -545,16 +547,36 @@ const VideoPlayerOverlay: React.FC<VideoPlayerOverlayProps> = ({
 
 	return (
 		<AnimatePresence>
-			{action && (
-				<CompletedLessonOverlay
-					key="end-card"
-					action={action}
-					// The card is for the lesson that ended. Once the host has
-					// swapped, it is only held up until the next poster shows.
-					held={action.resource.id !== resource.id}
-					moduleType={moduleType}
-					moduleSlug={moduleSlug}
-				/>
+			{action && previewCourseHref && action.resource.id === resource.id ? (
+				<EndCard key="preview">
+					<EndCardItem className="flex flex-wrap items-center justify-center gap-3">
+						<Button
+							type="button"
+							variant="ghost"
+							className={END_CARD_SECONDARY}
+							onClick={() => action.playerRef.current?.play()}
+						>
+							Replay
+						</Button>
+						<Button asChild className={END_CARD_PRIMARY}>
+							<Link href={previewCourseHref} data-end-card-primary="">
+								Get the full Crash Course
+							</Link>
+						</Button>
+					</EndCardItem>
+				</EndCard>
+			) : (
+				action && (
+					<CompletedLessonOverlay
+						key="end-card"
+						action={action}
+						// The card is for the lesson that ended. Once the host has
+						// swapped, it is only held up until the next poster shows.
+						held={action.resource.id !== resource.id}
+						moduleType={moduleType}
+						moduleSlug={moduleSlug}
+					/>
+				)
 			)}
 		</AnimatePresence>
 	)
