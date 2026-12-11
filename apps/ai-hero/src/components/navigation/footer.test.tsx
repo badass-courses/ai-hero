@@ -64,6 +64,16 @@ it('renders anonymous account links when the session context is unavailable', as
 	expect(footer.querySelector('a[href="/profile#my-courses"]')).toBeNull()
 })
 
+it('links signed-out readers to AI Hero reviews from the footer', async () => {
+	useSession.mockReturnValue({ data: null, status: 'unauthenticated' })
+	const footer = await renderFooter()
+
+	const reviews = footer.querySelector(
+		'nav[aria-label="Footer"] a[href="https://aiheroreviews.com/"]',
+	)
+	expect(reviews?.textContent).toBe('Reviews')
+})
+
 describe('footer link prefetch', () => {
 	it('skips cohort renders, login, the signup funnel and markdown but keeps static page defaults', async () => {
 		useSession.mockReturnValue({ data: null, status: 'unauthenticated' })
