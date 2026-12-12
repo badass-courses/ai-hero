@@ -6,7 +6,11 @@ import { Prose } from '@/components/landing/prose'
 import { courseBuilderAdapter } from '@/db'
 import { compileMDX } from '@/utils/compile-mdx'
 
-import { CrashCourseArt, CrashCourseCta } from './crash-course-cta'
+import {
+	CrashCourseArt,
+	CrashCourseCta,
+	CrashCourseClose,
+} from './crash-course-cta'
 import { TeamVideo } from './team-video'
 import {
 	LearnItem,
@@ -107,7 +111,11 @@ export async function ForYourTeamBody({
 		// than authored in the body: the page knows which product it promotes.
 		TeamClose: (props: React.ComponentProps<typeof TeamClose>) => (
 			<C5SaleSwitch
-				fallback={<TeamClose {...props} media={<CrashCourseArt />} />}
+				fallback={
+					<CrashCourseClose>
+						<TeamClose {...props} media={<CrashCourseArt />} />
+					</CrashCourseClose>
+				}
 			>
 				<C5SaleCta forTeams />
 			</C5SaleSwitch>

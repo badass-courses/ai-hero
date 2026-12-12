@@ -196,7 +196,7 @@ export const FLAGSHIP_FACTS = [
 
 export const FLAGSHIP_TEAM = {
 	heading: 'Bringing your team?',
-	body: 'Team seats, bulk discounts, invoicing and procurement: all handled. Start with a single seat if you need to convince your engineering director first.',
+	body: 'Compare team options, print a Crash Course quote or request an invoice for your company.',
 	linkLabel: 'See team options',
 	href: '/for-your-team',
 } as const
@@ -275,7 +275,8 @@ export const COURSES_FEATURED_WORKSHOP = {
 	bossLetterLabel: 'Letter for your boss',
 	imageLinkLabel: 'See the course',
 	/** Interpolated with the formatted discount, e.g. "$100" or "30%". */
-	saleClaim: (formatted: string) => `Save ${formatted} on this course right now.`,
+	saleClaim: (formatted: string) =>
+		`Save ${formatted} on this course right now.`,
 } as const
 
 /**

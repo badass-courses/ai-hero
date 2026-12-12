@@ -136,7 +136,7 @@ export function crashCourseSoloLetter(offer: CrashCourseOfferCopy): {
 					{ kind: 'text', text: `${ask(sale.price)} ${SOLO_PITCH}` },
 					{
 						kind: 'text',
-						text: `The standard price is ${sale.listPrice}. To get the ${sale.price} US price, I need to start checkout by ${sale.letterDeadline}. I can download a company invoice after paying by card.`,
+						text: `The standard price is ${sale.listPrice}. The US sale ends ${sale.letterDeadline}. I can download a company invoice after paying by card.`,
 					},
 					link,
 				]

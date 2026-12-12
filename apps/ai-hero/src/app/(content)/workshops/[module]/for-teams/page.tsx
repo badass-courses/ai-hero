@@ -12,6 +12,10 @@ import { CohortTeamCta } from '@/components/for-teams/cohort-team-cta'
 import { teamInvoiceBand } from '@/components/for-teams/team-invoice-band'
 import { TYPE } from '@/components/landing/type'
 import { env } from '@/env.mjs'
+import {
+	TEAM_INVOICE_MIN_SEATS,
+	TEAM_INVOICE_MAX_SEATS,
+} from '@/lib/team-invoice/schema'
 import { readCrashCourseOffer } from '@/lib/crash-course-pricing'
 import { AI_CODING_CRASH_COURSE_PRODUCT_ID } from '@/lib/crash-course-purchaser-tag'
 import {
@@ -31,6 +35,7 @@ import { PublicWorkshopPricing } from '../../_components/workshop-public-pricing
 
 type Props = {
 	params: Promise<{ module: string }>
+	searchParams?: Promise<{ quoteSeats?: string | string[] }>
 }
 
 // Evaluate the C5 sale gate per request; cached HTML must not outlive enrollment.
@@ -56,7 +61,7 @@ export async function generateMetadata(
 	const title = `${workshop.fields.title} for your team`
 	const description = metaDescription(
 		workshop.fields.description ??
-		'Team seats, invoicing and a shared way to build with AI.',
+			'Team seats, invoicing and a shared way to build with AI.',
 	)
 
 	return {
@@ -102,12 +107,15 @@ export default async function WorkshopForTeamsPage(props: Props) {
 			? '/team-quote'
 			: undefined
 	// The same fresh coupon read the boss letter trusts. Any doubt about the
-	// price prints no sale terms and keeps the standard page.
-	const crashCourseSale =
-		sellsSeats && product?.id === AI_CODING_CRASH_COURSE_PRODUCT_ID
-			? (await readCrashCourseOffer('for_teams.crash_course.pricing_read_failed'))
-					?.sale
+	// price hides both sale terms and volume discount claims.
+	const offer =
+		sellsSeats &&
+		product?.id === AI_CODING_CRASH_COURSE_PRODUCT_ID &&
+		product.fields.state === 'published' &&
+		product.fields.visibility === 'public'
+			? await readCrashCourseOffer('for_teams.crash_course.pricing_read_failed')
 			: null
+	const crashCourseSale = offer?.sale
 	const sale = crashCourseSale
 		? {
 				perSeat: crashCourseSale.price,
@@ -116,10 +124,26 @@ export default async function WorkshopForTeamsPage(props: Props) {
 				requestBy: crashCourseSale.checkoutBy,
 			}
 		: null
+	// Only the count travels with a public quote. Contact and billing
+	// details stay out of URLs. The invoice action revalidates the input.
+	const raw = quoteHref ? (await props.searchParams)?.quoteSeats : undefined
+	const count = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : 0
+	const invoiceSeats =
+		count >= TEAM_INVOICE_MIN_SEATS && count <= TEAM_INVOICE_MAX_SEATS
+			? count
+			: undefined
 	const workshopHref = `/workshops/${params.module}`
 	const location = `${workshopHref}/for-teams`
 
-	const { content: story } = await compileMDX(workshop.fields.forTeamsBody)
+	// The older CMS FAQ refers buyers to the assisted inquiry even when
+	// the product has a self-service invoice form on this very page.
+	const storySource = quoteHref
+		? workshop.fields.forTeamsBody.replace(
+				'ask about team access below and we will arrange it.',
+				'[request an invoice for 2 to 100 seats](#invoice).',
+			)
+		: workshop.fields.forTeamsBody
+	const { content: story } = await compileMDX(storySource)
 
 	return (
 		<ForTeamsPage
@@ -190,10 +214,15 @@ export default async function WorkshopForTeamsPage(props: Props) {
 				) : null
 			}
 			invoice={invoice}
+			invoiceSeats={invoiceSeats}
 			quoteHref={quoteHref}
 			location={location}
 			source={params.module}
 			sale={sale}
+			showVolumePricing={
+				product?.id !== AI_CODING_CRASH_COURSE_PRODUCT_ID ||
+				Boolean(offer?.standardPrice)
+			}
 		/>
 	)
 }

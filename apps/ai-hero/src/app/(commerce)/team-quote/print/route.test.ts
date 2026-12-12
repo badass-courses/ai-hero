@@ -90,6 +90,14 @@ describe('printable public team quote', () => {
 		]) {
 			expect(html).toContain(text)
 		}
+		const printed = html.split('<div class="actions">')[0]!
+		expect(printed).toContain(
+			'https://www.aihero.dev/workshops/ai-coding-crash-course/for-teams',
+		)
+		expect(printed).toContain('A quote alone does not hold the price')
+		expect(html).toContain('for-teams#seats')
+		expect(html).toContain('for-teams?quoteSeats=5#invoice')
+		expect(html).not.toMatch(/href="[^"]*Parks/)
 		expect(deps.price).toHaveBeenCalledWith({
 			productId: 'product-ma254',
 			quantity: 5,
@@ -122,7 +130,9 @@ describe('printable public team quote', () => {
 		expect(response.status).toBe(200)
 		const html = await response.text()
 		expect(html).toContain('Get a quote for a larger team')
-		expect(html).toContain('/workshops/ai-coding-crash-course/for-teams#contact')
+		expect(html).toContain(
+			'/workshops/ai-coding-crash-course/for-teams#contact',
+		)
 		expect(deps.loadProduct).not.toHaveBeenCalled()
 	})
 

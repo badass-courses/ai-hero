@@ -153,16 +153,16 @@ describe('Crash Course CMS boss letter', () => {
 		expect(html).toContain('<span data-discount-amount="">$150</span>')
 		expect(html).toContain(expires)
 		expect(html).toContain('December 21, 2026 (PT)')
-		expect(html).toContain('start checkout by 11:59pm PT on December 21')
-		expect(html).toContain('team orders of two or more seats')
+		expect(html).toContain('The sale ends December 21 at 11:59 pm Pacific.')
+		expect(html).toContain('or $745 for five')
 		expect(html).toMatch(
 			/<input[^>]*id="invoiceSeatCount"[^>]*min="2"[^>]*max="1000"[^>]*required=""/,
 		)
 		expect(html).not.toContain('id="teamSize"')
 		expect(html).toContain('Request team invoice')
-		expect(html.match(/\$149 USD/g)).toHaveLength(2)
+		expect(html.match(/\$149 USD/g)).toHaveLength(1)
 		expect(html).toContain(
-			'Send your team invoice request by 11:59pm PT on December 21 to get the $149 price.',
+			'Request an invoice by then to keep the sale price even if your company pays later.',
 		)
 		expect(html.indexOf('</article>')).toBeLessThan(
 			html.indexOf('For managers'),
@@ -172,18 +172,23 @@ describe('Crash Course CMS boss letter', () => {
 		expect(html).not.toContain('—')
 	})
 
-	it('puts the primary self-serve CTA directly above the assisted form, outside the copied letter', async () => {
+	it('puts the primary self-serve CTA before the custom-terms form, outside the copied letter', async () => {
 		const container = document.createElement('div')
 		container.innerHTML = await render()
-		const manager = container.querySelector('section[aria-labelledby="manager-heading"]')
-		const cta = manager?.querySelector<HTMLAnchorElement>(
-			'a[href="/workshops/ai-coding-crash-course/for-teams"]',
+		const manager = container.querySelector(
+			'section[aria-labelledby="manager-heading"]',
 		)
-		expect(cta?.textContent).toBe('Get an instant team quote or invoice')
+		const cta = manager?.querySelector<HTMLAnchorElement>(
+			'a[href="/workshops/ai-coding-crash-course/for-teams#invoice"]',
+		)
+		expect(cta?.textContent).toBe('Request an invoice for 2–100 seats')
 		expect(cta?.classList.contains('bg-accent-fill')).toBe(true)
-		expect(cta?.nextElementSibling?.tagName).toBe('FORM')
+		expect(cta?.nextElementSibling?.textContent).toContain('custom terms')
+		expect(manager?.querySelector('a[href="/team-quote"]')).toBeTruthy()
+		expect(manager?.querySelector('a[href$="#seats"]')).toBeTruthy()
+		expect(container.querySelector('a[href="#manager-heading"]')).toBeTruthy()
 		expect(container.querySelector('article')?.textContent).not.toContain(
-			'Get an instant team quote or invoice',
+			'Request an invoice for 2–100 seats',
 		)
 	})
 
@@ -446,7 +451,7 @@ describe('Crash Course CMS boss letter', () => {
 const courseUrl = 'https://www.aihero.dev/workshops/ai-coding-crash-course'
 const salePlain = [
 	'Could I use $149 of my training budget for Matt Pocock’s AI Coding Crash Course? It’s self-paced. I’ll use it to break our next feature into small tasks and review the agent’s changes against acceptance criteria. I can share the workflow with the team afterward.',
-	'The standard price is $299. To get the $149 US price, I need to start checkout by December 21 at 11:59 pm Pacific. I can download a company invoice after paying by card.',
+	'The standard price is $299. The US sale ends December 21 at 11:59 pm Pacific. I can download a company invoice after paying by card.',
 	`Course details: ${courseUrl}`,
 ].join('\n\n')
 
@@ -454,7 +459,9 @@ function soloParagraphs(html: string) {
 	const container = document.createElement('div')
 	container.innerHTML = html
 	return Array.from(
-		container.querySelectorAll('article[data-solo-letter] [data-letter-body] p'),
+		container.querySelectorAll(
+			'article[data-solo-letter] [data-letter-body] p',
+		),
 	).map((p) => p.textContent)
 }
 
@@ -563,7 +570,7 @@ describe('Crash Course one-seat letter', () => {
 					`<p>Course details: <a href="${courseUrl}">${courseUrl}</a></p>`,
 				)
 				expect(html).toContain(
-					'start checkout by December 21 at 11:59 pm Pacific.',
+					'The US sale ends December 21 at 11:59 pm Pacific.',
 				)
 			} finally {
 				await unmount()
@@ -584,14 +591,18 @@ describe('Crash Course one-seat letter', () => {
 		})
 
 		it('offers manual copying if clipboard permissions are denied', async () => {
-			vi.mocked(navigator.clipboard.write).mockRejectedValueOnce(new Error('denied'))
-			vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('denied'))
+			vi.mocked(navigator.clipboard.write).mockRejectedValueOnce(
+				new Error('denied'),
+			)
+			vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(
+				new Error('denied'),
+			)
 			const { container, click, unmount } = await mount()
 			try {
 				await click('Copy letter')
-				expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-					'copy it manually',
-				)
+				expect(
+					container.querySelector('[role="alert"]')?.textContent,
+				).toContain('copy it manually')
 			} finally {
 				await unmount()
 			}

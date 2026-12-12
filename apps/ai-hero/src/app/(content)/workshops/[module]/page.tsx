@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { PurchaseAnchor } from '@/components/for-teams/purchase-anchor'
 import { Suspense } from 'react'
 import type { Metadata, ResolvingMetadata } from 'next'
 import { notFound } from 'next/navigation'
@@ -359,6 +360,38 @@ export default async function ModulePage(props: Props) {
 							<div className="mt-5 flex items-center gap-2 sm:mt-10">
 								<Contributor />
 							</div>
+							{!isPreLaunch &&
+								params.module === 'ai-coding-crash-course' &&
+								product?.id === 'product-ma254' && (
+									<nav
+										aria-label="Crash Course options"
+										className={cn(
+											TYPE.meta,
+											'mt-5 flex flex-wrap justify-center gap-x-5 gap-y-3 md:justify-start',
+										)}
+									>
+										<a
+											href="/workshops/ai-coding-crash-course/the-grill-execute-clear-loop-fac85414"
+											className="underline underline-offset-4"
+										>
+											Watch a free lesson
+										</a>
+										<a
+											href="/boss/ai-coding-crash-course"
+											className="underline underline-offset-4"
+										>
+											Ask your manager
+										</a>
+										{teamOptionsHref && (
+											<a
+												href={teamOptionsHref}
+												className="underline underline-offset-4"
+											>
+												Team pricing
+											</a>
+										)}
+									</nav>
+								)}
 						</div>
 						<div className="relative col-span-2 w-full">
 							{workshop.fields?.coverImage?.url && (
@@ -405,27 +438,27 @@ export default async function ModulePage(props: Props) {
 									</article>
 								) : null}
 								{hasSelfPacedProduct &&
-								hasContent &&
-								!bodyHasInlineContentList && (
-									<div className="">
-										<hr className="border-border mb-6 mt-8 w-full" />
-										<h3
-											className={cn(
-												TYPE.subhead,
-												'mb-3 mt-5 px-5 sm:px-8 lg:px-10',
-											)}
-										>
-											Content
-										</h3>
-										<WorkshopResourceList
-											isCollapsible={false}
-											className="border-r-0! [&_button]:rounded-none! [&_button]:bg-card! [&_button]:hover:text-primary [&_button]:hover:bg-card w-full max-w-none [&_button]:cursor-pointer [&_ol>li]:last-of-type:[&_button]:border-b-0"
-											withHeader={false}
-											maxHeight="h-auto"
-											wrapperClassName="overflow-hidden pb-0 border-t border-border"
-										/>
-									</div>
-								)}
+									hasContent &&
+									!bodyHasInlineContentList && (
+										<div className="">
+											<hr className="border-border mb-6 mt-8 w-full" />
+											<h3
+												className={cn(
+													TYPE.subhead,
+													'mb-3 mt-5 px-5 sm:px-8 lg:px-10',
+												)}
+											>
+												Content
+											</h3>
+											<WorkshopResourceList
+												isCollapsible={false}
+												className="border-r-0! [&_button]:rounded-none! [&_button]:bg-card! [&_button]:hover:text-primary [&_button]:hover:bg-card w-full max-w-none [&_button]:cursor-pointer [&_ol>li]:last-of-type:[&_button]:border-b-0"
+												withHeader={false}
+												maxHeight="h-auto"
+												wrapperClassName="overflow-hidden pb-0 border-t border-border"
+											/>
+										</div>
+									)}
 							</div>
 						</div>
 						<div className="bg-background relative z-20 col-span-2 flex h-full flex-col md:border-l">
@@ -501,6 +534,10 @@ export default async function ModulePage(props: Props) {
 													interestCapture={showInterestCapture}
 													teamOptionsHref={teamOptionsHref}
 												>
+													{pricingProps.allowPurchase &&
+														product?.id === 'product-ma254' && (
+															<PurchaseAnchor page="course" />
+														)}
 													{pricingProps.allowPurchase ? (
 														pricingWidget
 													) : showInterestCapture ? (

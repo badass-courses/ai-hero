@@ -27,6 +27,7 @@ vi.mock('@/components/layout-client', () => ({
 vi.mock('@/components/landing/company-logo-grid', () => ({
 	CompanyLogoGrid: () => null,
 }))
+vi.mock('@/components/cld-image', () => ({ CldImage: () => null }))
 vi.mock('@/components/landing/hero-shader', () => ({ HeroShader: () => null }))
 vi.mock('@/components/pricing/pricing-inline', () => ({
 	PricingInline: () => null,
@@ -41,12 +42,29 @@ vi.mock('@/components/team-invoice/team-invoice-form', () => ({
 }))
 vi.mock('@/lib/cohorts-query', () => ({ getCachedCohort: async () => null }))
 vi.mock('@/lib/workshops-query', () => ({
-	getCachedMinimalWorkshop: async () => null,
+	getCachedMinimalWorkshop: async () => ({
+		fields: { forTeamsBody: 'Team story' },
+	}),
 }))
 vi.mock('@/env.mjs', () => ({ env: { NEXT_PUBLIC_URL: 'http://localhost' } }))
 vi.mock(
 	'../../(content)/workshops/_components/workshop-public-pricing-server',
-	() => ({ PublicWorkshopPricing: () => null }),
+	() => ({
+		PublicWorkshopPricing: ({ children }: any) =>
+			children({
+				allowPurchase: true,
+				product: { price: { unitAmount: 299 } },
+				defaultCoupon: {
+					status: 1,
+					restrictedToProductId: 'product-ma254',
+					default: true,
+					maxUses: -1,
+					amountDiscount: 15000,
+					percentageDiscount: null,
+					expires: '2026-12-22T07:59:59.999Z',
+				},
+			}),
+	}),
 )
 
 import TeamPage, { dynamic, revalidate } from './page'
@@ -67,12 +85,12 @@ describe('team hub C5 card', () => {
 		)
 		expect(html).toContain('Join with your team')
 	})
-	it('shows the approved ladder and its validity, without replacing the older offers', async () => {
+	it('keeps organizational pricing available after enrollment, without replacing the older offers', async () => {
 		const html = await render()
 		expect(html).toContain('AI Coding Crash Course')
 		expect(html).toContain('AI Coding for Real Engineers')
 		expect(html).toContain('Software Factories for Real Engineers')
-		expect(html).toContain('November 9, 2026')
+		expect(html).not.toContain('November 9, 2026')
 		for (const text of [
 			'1 to 4',
 			'$1,295.00',
@@ -95,6 +113,19 @@ describe('team hub C5 card', () => {
 		expect(html).not.toContain('—')
 	})
 
+	it('links directly to Crash Course procurement without promising a second discount', async () => {
+		const html = await render()
+		expect(html).not.toMatch(/volume pricing/i)
+		expect(html).toContain('through December 21. Five seats cost $745.')
+		expect(html).toContain('href="/team-quote"')
+		expect(html).toContain(
+			'href="/workshops/ai-coding-crash-course/for-teams#invoice"',
+		)
+		expect(html.indexOf('href="/team-quote"')).toBeLessThan(
+			html.indexOf('id="offer-c5"'),
+		)
+	})
+
 	it('connects C5 seats, the existing invoice form, email, quote form and manual team credit', async () => {
 		const html = await render()
 		expect(html).toContain('productId=product-s00zs')
@@ -107,19 +138,24 @@ describe('team hub C5 card', () => {
 		expect(html).toContain('That credit is handled manually.')
 	})
 
-	it.each(['preview', 'production', undefined])('renders the checkout cancel URL for %s', async (deployment) => {
-		vi.stubEnv('VERCEL_ENV', deployment ?? '')
-		if (deployment === undefined) delete process.env.VERCEL_ENV
-		try {
-			const html = await render()
-			const path = '/for-your-team'
-			const expected = deployment === 'preview' ? path : `http://localhost${path}`
-			expect(html).toContain(`cancelUrl=${encodeURIComponent(expected)}`)
-			if (deployment === 'preview') expect(html).not.toContain('cancelUrl=http')
-		} finally {
-			vi.unstubAllEnvs()
-		}
-	})
+	it.each(['preview', 'production', undefined])(
+		'renders the checkout cancel URL for %s',
+		async (deployment) => {
+			vi.stubEnv('VERCEL_ENV', deployment ?? '')
+			if (deployment === undefined) delete process.env.VERCEL_ENV
+			try {
+				const html = await render()
+				const path = '/for-your-team'
+				const expected =
+					deployment === 'preview' ? path : `http://localhost${path}`
+				expect(html).toContain(`cancelUrl=${encodeURIComponent(expected)}`)
+				if (deployment === 'preview')
+					expect(html).not.toContain('cancelUrl=http')
+			} finally {
+				vi.unstubAllEnvs()
+			}
+		},
+	)
 
 	it('redirects the short team address to the existing hub', async () => {
 		const config = await readFile(

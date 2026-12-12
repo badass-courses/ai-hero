@@ -27,7 +27,7 @@ export default function TeamQuotePage() {
 					<div className="mx-auto flex max-w-xl flex-col gap-4 px-[18px] py-12 sm:px-11 md:py-[52px]">
 						<Link
 							className={cn(TYPE.meta, 'underline underline-offset-4')}
-							href="/workshops/ai-coding-crash-course/for-teams#invoice"
+							href="/workshops/ai-coding-crash-course/for-teams"
 						>
 							Back to Crash Course for teams
 						</Link>
@@ -74,6 +74,32 @@ export default function TeamQuotePage() {
 								Generate quote
 							</button>
 						</form>
+						<p className={cn(TYPE.meta, 'border-t pt-4')}>
+							A quote alone doesn’t hold the price. To pay later,{' '}
+							<Link
+								href="/workshops/ai-coding-crash-course/for-teams#invoice"
+								className="underline underline-offset-4"
+							>
+								request an invoice
+							</Link>{' '}
+							by the deadline on your quote.
+						</p>
+						<p className={cn(TYPE.meta, 'text-muted-foreground')}>
+							<Link
+								href="/workshops/ai-coding-crash-course#buy"
+								className="underline underline-offset-4"
+							>
+								Buying one seat?
+							</Link>{' '}
+							Or{' '}
+							<Link
+								href="/workshops/ai-coding-crash-course/for-teams#contact"
+								className="underline underline-offset-4"
+							>
+								ask about more than 100 seats
+							</Link>
+							.
+						</p>
 					</div>
 				</section>
 			</main>

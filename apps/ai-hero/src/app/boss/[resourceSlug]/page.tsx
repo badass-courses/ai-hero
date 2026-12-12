@@ -155,11 +155,31 @@ export default async function BossPage(props: {
 		<LayoutClient withContainer>
 			<main className="py-10 sm:py-16">
 				<div className="mb-10 flex flex-col items-center justify-center gap-2">
-					<h1 className="font-heading w-full text-center text-3xl font-bold lg:text-4xl">
+					<h1 className={`${TYPE.heading} px-[18px] text-center text-balance`}>
 						{page.fields.title}
 					</h1>
-					<h2 className="font-heading text-primary w-full text-center text-lg font-medium lg:text-xl">
-						Copy and paste this letter and send it to your boss.
+					<h2 className={`${TYPE.body} px-[18px] text-center text-balance`}>
+						{soloLetter ? (
+							<>
+								Copy the request for one seat or{' '}
+								<a
+									href="#team-letter-heading"
+									className="underline underline-offset-4"
+								>
+									the team letter
+								</a>
+								. Already approved?{' '}
+								<a
+									href="#manager-heading"
+									className="underline underline-offset-4"
+								>
+									See payment options
+								</a>
+								.
+							</>
+						) : (
+							'Copy and paste this letter and send it to your boss.'
+						)}
 					</h2>
 				</div>
 				{soloLetter ? (
@@ -171,7 +191,7 @@ export default async function BossPage(props: {
 						/>
 						<h3
 							id="team-letter-heading"
-							className={`${TYPE.subhead} mx-auto mb-4 mt-12 w-full max-w-3xl`}
+							className={`${TYPE.subhead} mx-auto mb-4 mt-12 w-full max-w-3xl scroll-mt-(--nav-height) px-[18px]`}
 						>
 							Asking for your team
 						</h3>
