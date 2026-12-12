@@ -1,3 +1,4 @@
+import { CRASH_COURSE_PREVIEW as preview } from '@/lib/crash-course-preview'
 import { createAppAbility } from '@/ability'
 import { subject } from '@casl/ability'
 import { MySqlDialect } from 'drizzle-orm/mysql-core'
@@ -25,6 +26,8 @@ const mocks = vi.hoisted(() => ({
 	getPurchases: vi.fn(),
 	getHeaders: vi.fn(),
 }))
+// Keep fulfillment workflows out of these read-only entitlement checks.
+vi.mock('@/inngest/config/product-types', () => ({ PRODUCT_TYPE_CONFIG: {} }))
 vi.mock('@/db', () => ({
 	db: {
 		query: {
@@ -148,6 +151,32 @@ describe('loaded cohort entitlement scope', () => {
 		expect(dialect.sqlToQuery(membershipQuery).params).toEqual([
 			'synthetic-viewer',
 		])
+	})
+
+	it('lets a signed-out reader open the Crash Course preview without granting workshop access', async () => {
+		const fixture = cohortAbilityFixture({ layout: 'section' })
+		const lesson = { ...fixture.lesson, id: preview.lessonId }
+		mocks.getSession.mockResolvedValue({ session: null })
+		mocks.getWorkshop.mockResolvedValue({
+			...fixture.module,
+			id: preview.workshopId,
+			resources: [
+				{
+					resourceId: fixture.section.id,
+					resource: {
+						...fixture.section,
+						resources: [{ resourceId: lesson.id, resource: lesson }],
+					},
+				},
+			],
+		})
+		mocks.getLesson.mockResolvedValue(lesson)
+		await expect(
+			getAbilityForResource(lesson.id, preview.workshopId),
+		).resolves.toMatchObject({
+			canViewLesson: true,
+			canViewWorkshop: false,
+		})
 	})
 
 	it('does not let all active organization entitlements grant an unrelated direct lesson', async () => {
