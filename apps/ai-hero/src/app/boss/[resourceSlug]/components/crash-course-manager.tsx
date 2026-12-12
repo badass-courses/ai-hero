@@ -23,7 +23,10 @@ export function CrashCourseManager({
 			className="mx-auto max-w-3xl space-y-10 px-[18px] pt-12 sm:px-8 md:pt-[52px]"
 		>
 			<div className="space-y-5">
-				<h2 id="manager-heading" className={TYPE.heading}>
+				<h2
+					id="manager-heading"
+					className={cn(TYPE.heading, 'scroll-mt-(--nav-height)')}
+				>
 					For managers
 				</h2>
 				<dl className={cn(TYPE.body, 'space-y-5')}>
@@ -40,11 +43,10 @@ export function CrashCourseManager({
 							<dt className={TYPE.cardTitle}>Price and timing</dt>
 							{sale ? (
 								<dd>
-									The course is {sale.price} USD per seat. For a card purchase,
-									start checkout by {sale.checkoutBy}. On a company invoice,
-									team orders of two or more seats are {sale.price} USD per
-									seat. Send your team invoice request by {sale.checkoutBy} to
-									get the {sale.price} price.
+									The sale ends {sale.letterDeadline}. Each seat costs{' '}
+									{sale.price} USD, or {sale.fiveSeats} for five. Request an
+									invoice by then to keep the sale price even if your company
+									pays later.
 								</dd>
 							) : (
 								<dd>
@@ -93,18 +95,32 @@ export function CrashCourseManager({
 					Request a team invoice
 				</h2>
 				<p className={cn(TYPE.body, 'text-muted-foreground')}>
-					For two or more seats. In the message, include your billing contact
-					and any payment deadline or paperwork you need.
+					For 2 to 100 seats,{' '}
+					<a href="/team-quote" className="underline underline-offset-4">
+						print a quote
+					</a>{' '}
+					to get approval or{' '}
+					<a
+						href={`/workshops/${CRASH_COURSE_SLUG}/for-teams#seats`}
+						className="underline underline-offset-4"
+					>
+						pay by card
+					</a>
+					. A quote alone won’t hold the price.
 				</p>
 				<a
-					href={`/workshops/${CRASH_COURSE_SLUG}/for-teams`}
+					href={`/workshops/${CRASH_COURSE_SLUG}/for-teams#invoice`}
 					className={cn(
 						WORKSHOP_CTA_BUTTON,
 						'focus-visible:ring-ring inline-flex h-auto min-h-[46px] items-center py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2',
 					)}
 				>
-					Get an instant team quote or invoice
+					Request an invoice for 2–100 seats
 				</a>
+				<h3 className={TYPE.subhead}>More than 100 seats or custom terms?</h3>
+				<p className={TYPE.body}>
+					Tell us who to bill and what your purchasing team needs.
+				</p>
 				<TeamInquiryForm
 					location={`/boss/${CRASH_COURSE_SLUG}`}
 					source={CRASH_COURSE_TEAM_INVOICE_SOURCE}

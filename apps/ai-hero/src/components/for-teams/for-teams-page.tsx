@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { PurchaseAnchor } from '@/components/for-teams/purchase-anchor'
 import Link from 'next/link'
 import { CompanyLogoGrid } from '@/components/landing/company-logo-grid'
 import { BADGE_NEUTRAL, TYPE } from '@/components/landing/type'
@@ -12,8 +13,14 @@ import { cn } from '@coursebuilder/ui/utils/cn'
 
 /** What a seat is, for the person deciding how many to buy. */
 export const SEAT_FACTS = [
-	{ icon: User, text: 'One licence per engineer, yours to assign from your account' },
-	{ icon: Percent, text: 'Volume pricing from five seats, applied in the cart' },
+	{
+		icon: User,
+		text: 'One licence per engineer, yours to assign from your account',
+	},
+	{
+		icon: Percent,
+		text: 'Volume pricing from five seats, applied in the cart',
+	},
 	{
 		icon: Receipt,
 		text: 'Pay by card, or by invoice with your company details and tax ID',
@@ -53,12 +60,31 @@ export type ForTeamsPageProps = {
 	seats: React.ReactNode | null
 	/** "Pay by invoice". Null hides the band. */
 	invoice: ForTeamsInvoice | null
+	invoiceSeats?: number
 	/** Self-serve quote form. Other products keep the assisted quote link. */
 	quoteHref?: string
 	/** The page path, for the inquiry and invoice context. */
 	location: string
 	/** Names the product in the inquiry email, e.g. a slug. */
 	source: string
+	/**
+	 * A flat per-seat sale, verified by the caller against the live coupon.
+	 * Puts the terms by the first buttons and drops the volume-pricing claim,
+	 * which would send buyers hunting for a discount the sale does not stack.
+	 */
+	sale?: ForTeamsSale | null
+	showVolumePricing?: boolean
+}
+
+export type ForTeamsSale = {
+	/** "$149" */
+	perSeat: string
+	/** "$745" */
+	fiveSeats: string
+	/** The last day, "December 21". */
+	lastDay: string
+	/** When an invoice request must arrive, "11:59pm PT on December 21". */
+	requestBy: string
 }
 
 /**
@@ -84,13 +110,22 @@ export function ForTeamsPage({
 	promotion,
 	seats,
 	invoice,
+	invoiceSeats,
 	quoteHref,
 	location,
 	source,
+	sale,
+	showVolumePricing = true,
 }: ForTeamsPageProps) {
+	const seatFacts =
+		sale || !showVolumePricing
+			? SEAT_FACTS.filter(({ icon }) => icon !== Percent)
+			: SEAT_FACTS
+	const invoiceHref = invoice ? '#invoice' : null
 	return (
 		<LayoutClient withContainer>
 			<main className="flex min-h-screen w-full flex-col">
+				{quoteHref && <PurchaseAnchor page="teams" />}
 				{/* Hero: a balanced editorial split (DESIGN rule 4), the cover at
 				    its own 16:9 on the right. The cover is a card with the title
 				    drawn into it, so it is never cropped: it sits on the column's
@@ -124,18 +159,32 @@ export function ForTeamsPage({
 									{description}
 								</p>
 							)}
-							<div className="mt-8 flex flex-wrap items-center gap-3">
+							{sale ? (
+								<p data-sale-terms="" className={cn(TYPE.body, 'mt-5')}>
+									<strong>
+										{sale.perSeat} USD per seat through {sale.lastDay}.
+									</strong>{' '}
+									Five seats cost {sale.fiveSeats}.
+								</p>
+							) : null}
+							<div className="mt-6 flex flex-wrap items-center gap-3">
 								{seats ? (
 									<a
 										href="#seats"
-										className={cn(WORKSHOP_CTA_BUTTON, 'inline-flex items-center')}
+										className={cn(
+											WORKSHOP_CTA_BUTTON,
+											'inline-flex items-center',
+										)}
 									>
 										Buy team seats
 									</a>
 								) : invoice ? (
 									<a
 										href="#invoice"
-										className={cn(WORKSHOP_CTA_BUTTON, 'inline-flex items-center')}
+										className={cn(
+											WORKSHOP_CTA_BUTTON,
+											'inline-flex items-center',
+										)}
 									>
 										{invoice.mode === 'invoice'
 											? 'Pay by invoice'
@@ -143,18 +192,36 @@ export function ForTeamsPage({
 									</a>
 								) : null}
 								<a href={quoteHref ?? '#contact'} className={OUTLINE_BUTTON}>
-									Get a quote for your team
+									{quoteHref ? 'Print a quote' : 'Get a quote for your team'}
 								</a>
 							</div>
-							<p className={cn(TYPE.metaSm, 'text-muted-foreground mt-4')}>
-								{heroNote}
-							</p>
-							{quoteHref ? (
-								<p className={cn(TYPE.meta, 'mt-2')}>
-									Larger team or custom terms?{' '}
-									<a href="#contact" className="font-semibold underline underline-offset-4">Talk to us</a>
+							{quoteHref && invoiceHref ? (
+								<p className={cn(TYPE.meta, 'mt-4 max-w-[52ch]')}>
+									No email needed for a quote. If finance needs to pay later,{' '}
+									<a
+										href={invoiceHref}
+										className="font-semibold underline underline-offset-4"
+									>
+										request an invoice
+									</a>{' '}
+									for 2–100 seats.
 								</p>
 							) : null}
+							<p className={cn(TYPE.metaSm, 'text-muted-foreground mt-4')}>
+								{heroNote}
+								{quoteHref ? (
+									<>
+										{' '}
+										Over 100 seats or custom terms?{' '}
+										<a
+											href="#contact"
+											className="font-semibold underline underline-offset-4"
+										>
+											Talk to us
+										</a>
+									</>
+								) : null}
+							</p>
 						</div>
 						{cover && (
 							<div className="flex items-center px-[18px] pb-2 pt-8 sm:px-11 md:border-l md:py-[52px]">
@@ -214,7 +281,10 @@ export function ForTeamsPage({
 								)}
 							>
 								<p className={cn(TYPE.groupLabel, 'mb-4')}>Self-serve</p>
-								<h2 id="seats-title" className={cn(TYPE.heading, 'max-w-[20ch]')}>
+								<h2
+									id="seats-title"
+									className={cn(TYPE.heading, 'max-w-[20ch]')}
+								>
 									Bring the course to your team.
 								</h2>
 								<p
@@ -223,12 +293,12 @@ export function ForTeamsPage({
 										'text-foreground/80 mt-5 max-w-[52ch]',
 									)}
 								>
-									Choose how many seats you need and buy online. Every seat
-									is a full licence, and you assign them from your account
-									whenever you are ready.
+									Choose how many seats you need and buy online. Every seat is a
+									full licence, and you assign them from your account whenever
+									you are ready.
 								</p>
 								<ul className="mt-8 flex max-w-[52ch] flex-col">
-									{SEAT_FACTS.map(({ icon: Icon, text }) => (
+									{seatFacts.map(({ icon: Icon, text }) => (
 										<li
 											key={text}
 											className={cn(
@@ -288,9 +358,19 @@ export function ForTeamsPage({
 								>
 									{invoice.lead ??
 										(invoice.mode === 'invoice'
-											? 'Tell us who to bill and how many seats. We email the billing address a link to confirm, then Stripe sends the invoice at the team price, ready for your finance team. Once it is paid, you assign the seats from your account.'
+											? 'We’ll email your billing contact a link to confirm the order. Stripe then sends the invoice. You can assign seats once it’s paid.'
 											: 'Tell us who to bill and how many seats, and we will send the invoice at the team price.')}
 								</p>
+								{sale && invoice.mode === 'invoice' ? (
+									<p
+										data-sale-invoice-terms=""
+										className={cn(TYPE.meta, 'mt-4 max-w-[40ch]')}
+									>
+										Request an invoice by {sale.requestBy} to keep the{' '}
+										{sale.perSeat} price per seat even if your company pays
+										later. A quote alone won’t hold the price.
+									</p>
+								) : null}
 								<p className={cn(TYPE.metaSm, 'text-muted-foreground mt-4')}>
 									From 2 to 100 seats. Due on receipt, or Net 30
 									{backHref.startsWith('/cohorts/')
@@ -312,6 +392,7 @@ export function ForTeamsPage({
 								)}
 							>
 								<TeamInvoiceForm
+									defaultSeats={invoiceSeats}
 									productId={invoice.productId}
 									location={location}
 									mode={invoice.mode}
@@ -332,7 +413,9 @@ export function ForTeamsPage({
 						<div className={cn('col-span-3 lg:col-span-2', INNER)}>
 							<p className={cn(TYPE.groupLabel, 'mb-4')}>Team pricing</p>
 							<h2 id="contact-title" className={cn(TYPE.heading)}>
-								Get a quote for your team
+								{quoteHref
+									? 'Larger teams and custom terms'
+									: 'Get a quote for your team'}
 							</h2>
 							<p
 								className={cn(

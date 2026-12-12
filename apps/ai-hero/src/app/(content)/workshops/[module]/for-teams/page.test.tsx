@@ -11,6 +11,11 @@ const mocks = vi.hoisted(() => ({
 	workshop: null as any,
 	product: null as any,
 	pricingClosed: false,
+	readCrashCourseOffer: vi.fn(async (_event: string): Promise<any> => null),
+}))
+
+vi.mock('@/lib/crash-course-pricing', () => ({
+	readCrashCourseOffer: mocks.readCrashCourseOffer,
 }))
 
 vi.mock('@/lib/c5-pricing/switch-server', () => ({
@@ -104,7 +109,10 @@ describe('/workshops/[module]/for-teams', () => {
 		expect(props.source).toBe('test-workshop')
 		expect(props.story).toBe('## Team story')
 		expect(props.seats).not.toBeNull()
-		expect(props.invoice).toEqual({ productId: 'product-test', mode: 'invoice' })
+		expect(props.invoice).toEqual({
+			productId: 'product-test',
+			mode: 'invoice',
+		})
 		expect(props.quoteHref).toBeUndefined()
 	})
 
@@ -112,10 +120,92 @@ describe('/workshops/[module]/for-teams', () => {
 		mocks.workshop = workshop('## Team story')
 		mocks.product = product({ id: 'product-ma254' })
 		const props = await render()
-		expect(props.invoice).toEqual({ productId: 'product-ma254', mode: 'invoice' })
+		expect(props.invoice).toEqual({
+			productId: 'product-ma254',
+			mode: 'invoice',
+		})
 		expect(props.quoteHref).toBe('/team-quote')
-		mocks.product = product({ id: 'product-ma254', fields: { state: 'draft' } })
+		mocks.product = product({
+			id: 'product-ma254',
+			fields: { state: 'draft' },
+		})
 		expect((await render()).quoteHref).toBeUndefined()
+	})
+
+	it.each([
+		['2', 2],
+		['17', 17],
+		['100', 100],
+		['101', undefined],
+		['1', undefined],
+		['3.5', undefined],
+		[['3', '5'], undefined],
+	] as const)(
+		'uses only a valid quoted quantity %j for self-service invoicing',
+		async (quoteSeats, expected) => {
+			mocks.workshop = workshop(
+				'If your company has to be invoiced before payment, ask about team access below and we will arrange it.',
+			)
+			mocks.product = product({ id: 'product-ma254' })
+			const page = await WorkshopForTeamsPage({
+				params: Promise.resolve({ module: 'ai-coding-crash-course' }),
+				searchParams: Promise.resolve({
+					quoteSeats:
+						typeof quoteSeats === 'string' ? quoteSeats : [...quoteSeats],
+				}),
+			})
+			expect(page.props.invoiceSeats).toBe(expected)
+			expect(page.props.story).toContain('](#invoice)')
+		},
+	)
+
+	it('passes the verified Crash Course sale terms to the page', async () => {
+		mocks.workshop = workshop('## Team story')
+		mocks.product = product({ id: 'product-ma254' })
+		mocks.readCrashCourseOffer.mockResolvedValueOnce({
+			standardPrice: null,
+			listPrice: '$299',
+			sale: {
+				price: '$149',
+				listPrice: '$299',
+				checkoutBy: '11:59pm PT on December 21',
+				letterDeadline: 'December 21 at 11:59 pm Pacific',
+				lastDay: 'December 21',
+				fiveSeats: '$745',
+				endsAt: '2026-12-22T08:00:00.000Z',
+			},
+		})
+		const props = await render()
+		expect(mocks.readCrashCourseOffer).toHaveBeenCalledWith(
+			'for_teams.crash_course.pricing_read_failed',
+		)
+		expect(props.sale).toEqual({
+			perSeat: '$149',
+			fiveSeats: '$745',
+			lastDay: 'December 21',
+			requestBy: '11:59pm PT on December 21',
+		})
+	})
+
+	it.each([
+		['no verified price', null],
+		[
+			'no active sale',
+			{ standardPrice: '$299', listPrice: '$299', sale: null },
+		],
+	])('prints no sale terms with %s', async (_label, offer) => {
+		mocks.workshop = workshop('## Team story')
+		mocks.product = product({ id: 'product-ma254' })
+		mocks.readCrashCourseOffer.mockResolvedValueOnce(offer)
+		const props = await render()
+		expect(props.sale).toBeNull()
+		expect(props.showVolumePricing).toBe(Boolean(offer?.standardPrice))
+	})
+
+	it('reads no Crash Course pricing for other products', async () => {
+		mocks.workshop = workshop('## Team story')
+		expect((await render()).sale).toBeNull()
+		expect(mocks.readCrashCourseOffer).not.toHaveBeenCalled()
 	})
 
 	it('offers no seats or invoice for a product that is not self-paced', async () => {
@@ -133,28 +223,31 @@ describe('/workshops/[module]/for-teams', () => {
 		['2026-11-01T12:00:00.000Z', true, false],
 		['2026-11-10T07:59:59.000Z', false, false],
 		['2026-11-11T12:00:00.000Z', false, false],
-	])('renders the promotion at %s with pricing closed=%s: %s', async (instant, closed, active) => {
-		vi.useFakeTimers()
-		vi.setSystemTime(new Date(instant))
-		mocks.pricingClosed = closed
-		mocks.workshop = workshop('## Team story')
-		const page = await WorkshopForTeamsPage({
-			params: Promise.resolve({ module: 'ai-coding-crash-course' }),
-		})
-		const html = renderToStaticMarkup(
-			<QueryClientProvider client={new QueryClient()}>
-				{page.props.promotion}
-			</QueryClientProvider>,
-		)
-		if (active) {
-			expect(html).toContain('Take your team further')
-			expect(html).toContain('href="/s/c5-site-cta"')
-			expect(html).toContain('href="#contact"')
-			expect(html).toContain('one seat for each cohort seat')
-		} else {
-			expect(html).toBe('')
-		}
-	})
+	])(
+		'renders the promotion at %s with pricing closed=%s: %s',
+		async (instant, closed, active) => {
+			vi.useFakeTimers()
+			vi.setSystemTime(new Date(instant))
+			mocks.pricingClosed = closed
+			mocks.workshop = workshop('## Team story')
+			const page = await WorkshopForTeamsPage({
+				params: Promise.resolve({ module: 'ai-coding-crash-course' }),
+			})
+			const html = renderToStaticMarkup(
+				<QueryClientProvider client={new QueryClient()}>
+					{page.props.promotion}
+				</QueryClientProvider>,
+			)
+			if (active) {
+				expect(html).toContain('Take your team further')
+				expect(html).toContain('href="/s/c5-site-cta"')
+				expect(html).toContain('href="#contact"')
+				expect(html).toContain('one seat for each cohort seat')
+			} else {
+				expect(html).toBe('')
+			}
+		},
+	)
 
 	it('does not load or promote C5 on other workshop team pages', async () => {
 		mocks.workshop = workshop('## Team story')
@@ -169,7 +262,9 @@ describe('/workshops/[module]/for-teams', () => {
 
 	it('takes an invoice request while the product is unpublished', async () => {
 		mocks.workshop = workshop('## Team story')
-		mocks.product = product({ fields: { state: 'draft', visibility: 'public' } })
+		mocks.product = product({
+			fields: { state: 'draft', visibility: 'public' },
+		})
 		const props = await render()
 		expect(props.invoice).toMatchObject({ mode: 'request' })
 	})

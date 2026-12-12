@@ -153,16 +153,16 @@ describe('Crash Course CMS boss letter', () => {
 		expect(html).toContain('<span data-discount-amount="">$150</span>')
 		expect(html).toContain(expires)
 		expect(html).toContain('December 21, 2026 (PT)')
-		expect(html).toContain('start checkout by 11:59pm PT on December 21')
-		expect(html).toContain('team orders of two or more seats')
+		expect(html).toContain('The sale ends December 21 at 11:59 pm Pacific.')
+		expect(html).toContain('or $745 for five')
 		expect(html).toMatch(
 			/<input[^>]*id="invoiceSeatCount"[^>]*min="2"[^>]*max="1000"[^>]*required=""/,
 		)
 		expect(html).not.toContain('id="teamSize"')
 		expect(html).toContain('Request team invoice')
-		expect(html.match(/\$149 USD/g)).toHaveLength(2)
+		expect(html.match(/\$149 USD/g)).toHaveLength(1)
 		expect(html).toContain(
-			'Send your team invoice request by 11:59pm PT on December 21 to get the $149 price.',
+			'Request an invoice by then to keep the sale price even if your company pays later.',
 		)
 		expect(html.indexOf('</article>')).toBeLessThan(
 			html.indexOf('For managers'),
@@ -172,18 +172,23 @@ describe('Crash Course CMS boss letter', () => {
 		expect(html).not.toContain('—')
 	})
 
-	it('puts the primary self-serve CTA directly above the assisted form, outside the copied letter', async () => {
+	it('puts the primary self-serve CTA before the custom-terms form, outside the copied letter', async () => {
 		const container = document.createElement('div')
 		container.innerHTML = await render()
-		const manager = container.querySelector('section[aria-labelledby="manager-heading"]')
-		const cta = manager?.querySelector<HTMLAnchorElement>(
-			'a[href="/workshops/ai-coding-crash-course/for-teams"]',
+		const manager = container.querySelector(
+			'section[aria-labelledby="manager-heading"]',
 		)
-		expect(cta?.textContent).toBe('Get an instant team quote or invoice')
+		const cta = manager?.querySelector<HTMLAnchorElement>(
+			'a[href="/workshops/ai-coding-crash-course/for-teams#invoice"]',
+		)
+		expect(cta?.textContent).toBe('Request an invoice for 2–100 seats')
 		expect(cta?.classList.contains('bg-accent-fill')).toBe(true)
-		expect(cta?.nextElementSibling?.tagName).toBe('FORM')
+		expect(cta?.nextElementSibling?.textContent).toContain('custom terms')
+		expect(manager?.querySelector('a[href="/team-quote"]')).toBeTruthy()
+		expect(manager?.querySelector('a[href$="#seats"]')).toBeTruthy()
+		expect(container.querySelector('a[href="#manager-heading"]')).toBeTruthy()
 		expect(container.querySelector('article')?.textContent).not.toContain(
-			'Get an instant team quote or invoice',
+			'Request an invoice for 2–100 seats',
 		)
 	})
 
@@ -250,7 +255,7 @@ describe('Crash Course CMS boss letter', () => {
 		).toBe(true)
 	})
 
-	it.each([expires, '2026-12-22T08:00:00Z'])(
+	it.each([expires, '2026-12-22T08:00:00Z', '2026-12-22T07:59:59.999Z'])(
 		'matches the raw fixed-amount coupon with expiry %s',
 		async (serializedExpiry) => {
 			mocks.getDefaultCoupon.mockResolvedValueOnce({
@@ -440,5 +445,195 @@ describe('Crash Course CMS boss letter', () => {
 			await act(async () => root.unmount())
 			container.remove()
 		}
+	})
+})
+
+const courseUrl = 'https://www.aihero.dev/workshops/ai-coding-crash-course'
+const salePlain = [
+	'Could I use $149 of my training budget for Matt Pocock’s AI Coding Crash Course? It’s self-paced. I’ll use it to break our next feature into small tasks and review the agent’s changes against acceptance criteria. I can share the workflow with the team afterward.',
+	'The standard price is $299. The US sale ends December 21 at 11:59 pm Pacific. I can download a company invoice after paying by card.',
+	`Course details: ${courseUrl}`,
+].join('\n\n')
+
+function soloParagraphs(html: string) {
+	const container = document.createElement('div')
+	container.innerHTML = html
+	return Array.from(
+		container.querySelectorAll(
+			'article[data-solo-letter] [data-letter-body] p',
+		),
+	).map((p) => p.textContent)
+}
+
+describe('Crash Course one-seat letter', () => {
+	it('leads with a one-seat letter naming the sale price, deadline and course, then keeps the team letter', async () => {
+		const html = await render()
+		const solo = html.indexOf('data-solo-letter')
+		expect(solo).toBeGreaterThan(-1)
+		expect(solo).toBeLessThan(html.indexOf('Asking for your team'))
+		expect(html.indexOf('Asking for your team')).toBeLessThan(
+			html.indexOf(`CMS letter: boss-${slug}`),
+		)
+		expect(soloParagraphs(html)).toEqual([
+			...salePlain.split('\n\n').slice(0, 2),
+			'Course details',
+		])
+		expect(html).toMatch(
+			new RegExp(`<a href="${courseUrl}">Course details</a>`),
+		)
+		expect(html).not.toContain('—')
+	})
+
+	it('names the list price after the sale and no amount under another coupon', async () => {
+		vi.setSystemTime(new Date(expires))
+		mocks.getProduct.mockResolvedValueOnce({ price: { unitAmount: 319.5 } })
+		const after = soloParagraphs(await render())
+		expect(after[0]).toMatch(/^Could I use \$319\.50 of my training budget/)
+		expect(after[1]).toBe(
+			'I can pay by card and download a company invoice afterward.',
+		)
+		expect(after.join(' ')).not.toMatch(/\$149|December 21/)
+
+		vi.setSystemTime(new Date(starts))
+		mocks.getDefaultCoupon.mockResolvedValueOnce({
+			defaultCoupon: { ...parsedCoupon, amountDiscount: 10000 },
+		})
+		const otherCoupon = soloParagraphs(await render())
+		expect(otherCoupon[0]).toMatch(/^Could I use some of my training budget/)
+		expect(otherCoupon.join(' ')).not.toMatch(/\$\d/)
+	})
+
+	it('still offers the letter, without a price, when pricing cannot be read', async () => {
+		mocks.getProduct.mockRejectedValueOnce(new Error('db unavailable'))
+		const paragraphs = soloParagraphs(await render())
+		expect(paragraphs[0]).toMatch(/^Could I use some of my training budget/)
+		expect(paragraphs.join(' ')).not.toMatch(/\$\d/)
+	})
+
+	describe('copying', () => {
+		let written: Record<string, Blob>[] = []
+		let writtenText: string[] = []
+
+		beforeEach(() => {
+			written = []
+			writtenText = []
+			vi.stubGlobal(
+				'ClipboardItem',
+				class {
+					constructor(items: Record<string, Blob>) {
+						written.push(items)
+					}
+				},
+			)
+			Object.defineProperty(navigator, 'clipboard', {
+				configurable: true,
+				value: {
+					write: vi.fn(async () => undefined),
+					writeText: vi.fn(async (value: string) => {
+						writtenText.push(value)
+					}),
+				},
+			})
+		})
+
+		async function mount() {
+			vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+			const container = document.createElement('div')
+			document.body.append(container)
+			const root = createRoot(container)
+			const page = await renderPage()
+			await act(async () => root.render(page))
+			const click = async (label: string) => {
+				const button = Array.from(container.querySelectorAll('button')).find(
+					(b) => b.textContent === label,
+				)!
+				expect(button).toBeDefined()
+				await act(async () => {
+					button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+				})
+			}
+			const unmount = async () => {
+				await act(async () => root.unmount())
+				container.remove()
+			}
+			return { container, click, unmount }
+		}
+
+		it('puts plain text with the full URL and a rich version on the clipboard', async () => {
+			const { click, unmount } = await mount()
+			try {
+				await click('Copy letter')
+				expect(written).toHaveLength(1)
+				expect(await written[0]!['text/plain']!.text()).toBe(salePlain)
+				const html = await written[0]!['text/html']!.text()
+				expect(html).toContain(
+					`<p>Course details: <a href="${courseUrl}">${courseUrl}</a></p>`,
+				)
+				expect(html).toContain(
+					'The US sale ends December 21 at 11:59 pm Pacific.',
+				)
+			} finally {
+				await unmount()
+			}
+		})
+
+		it('falls back to plain text when the browser refuses rich text', async () => {
+			vi.mocked(navigator.clipboard.write).mockRejectedValueOnce(
+				new Error('NotAllowedError'),
+			)
+			const { click, unmount } = await mount()
+			try {
+				await click('Copy letter')
+				expect(writtenText).toEqual([salePlain])
+			} finally {
+				await unmount()
+			}
+		})
+
+		it('offers manual copying if clipboard permissions are denied', async () => {
+			vi.mocked(navigator.clipboard.write).mockRejectedValueOnce(
+				new Error('denied'),
+			)
+			vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(
+				new Error('denied'),
+			)
+			const { container, click, unmount } = await mount()
+			try {
+				await click('Copy letter')
+				expect(
+					container.querySelector('[role="alert"]')?.textContent,
+				).toContain('copy it manually')
+			} finally {
+				await unmount()
+			}
+		})
+
+		it('copies the standard wording from a tab left open past the sale close', async () => {
+			vi.setSystemTime(new Date('2026-12-22T07:59:59.000Z'))
+			const { click, unmount } = await mount()
+			try {
+				vi.setSystemTime(new Date(expires))
+				await click('Copy letter')
+				const plain = await written[0]!['text/plain']!.text()
+				expect(plain).toMatch(/^Could I use \$299 of my training budget/)
+				expect(plain).not.toMatch(/\$149|December 21/)
+				expect(plain).toContain(courseUrl)
+			} finally {
+				await unmount()
+			}
+		})
+
+		it('copies the team letter without the button label', async () => {
+			const { click, unmount } = await mount()
+			try {
+				await click('Copy')
+				const plain = await written[0]!['text/plain']!.text()
+				expect(plain).toContain(`CMS letter: boss-${slug}`)
+				expect(plain).not.toMatch(/^Copy/)
+				expect(plain).not.toContain('Copy letter')
+			} finally {
+				await unmount()
+			}
+		})
 	})
 })

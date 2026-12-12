@@ -97,6 +97,24 @@ export function CrashCourseCta(
 	)
 }
 
+// The authored closing paragraph is a waitlist pitch. Once published,
+// use the same live card as the video overlay instead of showing both.
+export async function CrashCourseClose({ children }: React.PropsWithChildren) {
+	const workshop = await getCachedMinimalWorkshop(CRASH_COURSE_SLUG).catch(
+		() => null,
+	)
+	if (!workshop || !isPublicCourse(workshop.fields)) return children
+	return (
+		<section className="bg-muted px-[18px] py-12 sm:px-11 md:py-[52px]">
+			<LiveCourseCard workshop={workshop} />
+		</section>
+	)
+}
+
+function isPublicCourse(fields: { state?: string; visibility?: string }) {
+	return fields.state === 'published' && fields.visibility === 'public'
+}
+
 async function CrashCourseCtaFallback({
 	confirmInPlace = false,
 	waitlistBody,
@@ -118,16 +136,7 @@ async function CrashCourseCtaFallback({
 	// Published AND public. A published-but-unlisted workshop is a rehearsal,
 	// not a launch, and sending readers at it would be sending them at a page
 	// the site is not ready to show.
-	const isLive =
-		workshop?.fields.state === 'published' &&
-		workshop.fields.visibility === 'public'
-
-	const courseTitle = workshop?.fields.title ?? 'The AI Coding Crash Course'
-	const image = workshop?.fields.coverImage?.url
-	// An empty `alt` announces the image as decorative. This one is a title card
-	// carrying the product's name, which is the opposite of decorative, so the
-	// title stands in when the CMS field is blank.
-	const imageAlt = workshop?.fields.coverImage?.alt || courseTitle
+	const isLive = workshop && isPublicCourse(workshop.fields)
 
 	if (!isLive) {
 		// Art, then the ask, both sitting directly on the band. No card: the
@@ -153,6 +162,34 @@ async function CrashCourseCtaFallback({
 	}
 
 	return (
+		<LiveCourseCard
+			workshop={workshop}
+			buyHeading={buyHeading}
+			buyBody={buyBody}
+			buyLabel={buyLabel}
+		/>
+	)
+}
+
+function LiveCourseCard({
+	workshop,
+	buyHeading,
+	buyBody,
+	buyLabel = 'Get the crash course',
+}: {
+	workshop: NonNullable<Awaited<ReturnType<typeof getCachedMinimalWorkshop>>>
+	buyHeading?: string
+	buyBody?: string
+	buyLabel?: string
+}) {
+	const courseTitle = workshop?.fields.title ?? 'The AI Coding Crash Course'
+	const image = workshop?.fields.coverImage?.url
+	// An empty `alt` announces the image as decorative. This one is a title card
+	// carrying the product's name, which is the opposite of decorative, so the
+	// title stands in when the CMS field is blank.
+	const imageAlt = workshop?.fields.coverImage?.alt || courseTitle
+
+	return (
 		<div className="border-input bg-card flex flex-col gap-6 rounded-xl border p-6 sm:p-8 md:flex-row md:items-center md:gap-10">
 			{image && (
 				<CourseArt
@@ -167,9 +204,7 @@ async function CrashCourseCtaFallback({
 					<span className={cn(TYPE.groupLabel, 'text-primary')}>
 						AI Hero · Out now
 					</span>
-					<h3
-						className={cn(TYPE.panelTitle, 'text-balance font-sans')}
-					>
+					<h3 className={cn(TYPE.panelTitle, 'text-balance font-sans')}>
 						{buyHeading ?? 'The AI Coding Crash Course is out'}
 					</h3>
 					<p className={cn(TYPE.lead, 'text-foreground/80')}>
@@ -187,6 +222,14 @@ async function CrashCourseCtaFallback({
 					{buyLabel}
 					<ArrowRight className="h-4 w-4" aria-hidden />
 				</Link>
+				{workshop?.fields.forTeamsBody && (
+					<Link
+						href={CRASH_COURSE_HREF + '/for-teams'}
+						className={cn(TYPE.meta, 'underline underline-offset-4')}
+					>
+						Team seats, quotes and invoices
+					</Link>
+				)}
 			</div>
 		</div>
 	)

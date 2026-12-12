@@ -37,7 +37,8 @@ dt, th, tfoot { font-weight: 700; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: .55rem 0; border-bottom: 1px solid; text-align: end; }
 th:first-child, td:first-child { text-align: start; }
-.quote-note, .actions { margin-top: 2rem; }
+.quote-note, .actions { margin-top: 1rem; }
+.next { overflow-wrap: anywhere; break-inside: avoid; }
 button { font: inherit; padding: .5rem 1rem; cursor: pointer; }
 @media print {
   :root { color-scheme: light; }
@@ -113,8 +114,10 @@ export function printTeamQuote(result: TeamQuoteResult): Response {
 <tfoot><tr><th scope="row" colspan="2">Total</th><td>${money.format(quote.total / 100)}</td></tr></tfoot>
 </table>
 <p class="quote-note">Price valid through <time datetime="${quote.validThrough.toISOString()}">${pacificDate.format(quote.validThrough)} at ${pacificTime.format(quote.validThrough)}</time> Pacific. This quote is not an invoice.</p>
-<div class="actions"><button type="button" id="print" hidden>Print / Save as PDF</button>
-<p><a href="/workshops/ai-coding-crash-course/for-teams#invoice">Back to team invoicing</a></p></div>
+<p class="next">A quote alone does not hold the price. To pay by card or request an invoice, visit
+<a href="https://www.aihero.dev/workshops/ai-coding-crash-course/for-teams">www.aihero.dev/workshops/ai-coding-crash-course/for-teams</a>.</p>
+<div class="actions"><p><a href="/workshops/ai-coding-crash-course/for-teams#seats">Buy team seats</a> · <a href="/workshops/ai-coding-crash-course/for-teams?quoteSeats=${quote.seats}#invoice">Request an invoice for ${quote.seats} seats</a> · <a href="/team-quote">Change quote</a></p>
+<button type="button" id="print" hidden>Print / Save as PDF</button></div>
 <script>${printScript}</script>`
 	return document('AI Hero team training quote', body, 200)
 }

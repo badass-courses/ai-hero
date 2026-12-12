@@ -1,4 +1,6 @@
 import type { Metadata } from 'next'
+import { getCrashCourseOfferCopy } from '@/app/boss/[resourceSlug]/components/crash-course-offer'
+import { isC5OnSale } from '@/lib/c5-pricing/c5-on-sale'
 import { ProductPageView } from '@/components/product-page-view'
 import Link from 'next/link'
 import { CompanyLogoGrid } from '@/components/landing/company-logo-grid'
@@ -23,7 +25,7 @@ import {
 	ArrowRight,
 	ArrowUpRight,
 	CalendarOff,
-	Percent,
+	FileText,
 	PlayCircle,
 	Receipt,
 	User,
@@ -40,7 +42,7 @@ export const dynamic = 'force-static'
 
 const TITLE = 'AI Hero for your team'
 const DESCRIPTION =
-	'Team seats, bulk discounts, invoicing and procurement: all handled. Bring Matt Pocock’s AI coding training to your engineers.'
+	'Compare courses, get a printable Crash Course quote or request an invoice for your team.'
 
 export const metadata: Metadata = {
 	title: TITLE,
@@ -53,7 +55,7 @@ export const metadata: Metadata = {
 const TEAM_FACTS = [
 	{ icon: User, text: 'One licence per engineer, assigned from your account' },
 	{ icon: Receipt, text: 'An invoice with your company details and tax ID' },
-	{ icon: Percent, text: 'Volume pricing from five seats' },
+	{ icon: FileText, text: 'Printable quotes for 2 to 100 Crash Course seats' },
 	{ icon: CalendarOff, text: 'Self-paced, so nobody waits for a cohort date' },
 ] as const
 
@@ -117,10 +119,12 @@ export default async function TeamPage() {
 									'text-foreground/80 mt-5 max-w-[58ch] text-balance',
 								)}
 							>
-								Give your engineers a shared way to build with AI. Seats,
-								invoicing and procurement are all handled, and you can start
-								with a single seat if you need to convince your engineering
-								director first.
+								Give your engineers a shared way to plan, build and review
+								features with AI. Choose a course below or{' '}
+								<Link href="#contact" className="underline underline-offset-4">
+									ask about custom terms
+								</Link>
+								.
 							</p>
 						</div>
 						<div className="flex items-center px-[18px] pb-12 sm:px-11 md:border-l md:py-[52px]">
@@ -189,7 +193,10 @@ export default async function TeamPage() {
 				{/* The offers, in a hairline grid (DESIGN rule 2). Each cell is
 				    the same shape: what kind of thing, its name, what a team gets,
 				    and the one way in. */}
-				<section aria-label="Ways to bring AI Hero to your team" className="border-b">
+				<section
+					aria-label="Ways to bring AI Hero to your team"
+					className="border-b"
+				>
 					<div className="border-border bg-border grid grid-cols-1 gap-px md:grid-cols-2">
 						<article
 							className={cn('bg-background flex flex-col', INNER)}
@@ -209,8 +216,13 @@ export default async function TeamPage() {
 							    question a champion has before they click. Streams from the
 							    same cached pricing the workshop page uses. */}
 							<PublicWorkshopPricing moduleSlug={AI_CODING_CRASH_COURSE_SLUG}>
-								{(pricing) =>
-									pricing.allowPurchase ? (
+								{(pricing) => {
+									if (!pricing.allowPurchase) return null
+									const { sale } = getCrashCourseOfferCopy({
+										coupon: pricing.defaultCoupon ?? null,
+										listPriceUsd: pricing.product?.price?.unitAmount,
+									})
+									return (
 										<p className={cn(TYPE.meta, 'text-muted-foreground mt-3')}>
 											<span className={cn(TYPE.statSm, 'text-foreground')}>
 												<PricingInline
@@ -218,10 +230,14 @@ export default async function TeamPage() {
 													pricingDataLoader={pricing.pricingDataLoader}
 												/>
 											</span>{' '}
-											per seat · volume pricing from five seats
+											per seat
+											{sale
+												? ` through ${sale.lastDay}. Five seats cost ${sale.fiveSeats}.`
+												: !pricing.defaultCoupon &&
+													' · volume pricing from five seats'}
 										</p>
-									) : null
-								}
+									)
+								}}
 							</PublicWorkshopPricing>
 							<p
 								className={cn(
@@ -242,12 +258,33 @@ export default async function TeamPage() {
 									'group mt-8 inline-flex w-fit items-center gap-2 md:mt-auto',
 								)}
 							>
-								See team options
+								Crash Course team seats
 								<ArrowUpRight
 									className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
 									aria-hidden="true"
 								/>
 							</Link>
+							{crashCourse?.fields.forTeamsBody && (
+								<p
+									className={cn(
+										TYPE.meta,
+										'mt-4 flex flex-wrap gap-x-5 gap-y-2',
+									)}
+								>
+									<Link
+										href="/team-quote"
+										className="underline underline-offset-4"
+									>
+										Print a quote
+									</Link>
+									<Link
+										href={crashCourseHref + '#invoice'}
+										className="underline underline-offset-4"
+									>
+										Request an invoice
+									</Link>
+								</p>
+							)}
 						</article>
 						<article
 							className={cn('bg-background flex flex-col', INNER)}
@@ -284,7 +321,10 @@ export default async function TeamPage() {
 									What the cohort covered
 								</Link>
 							</p>
-							<a href="#contact" className={cn(TYPE.meta, OFFER_LINK, 'h-[46px]')}>
+							<a
+								href="#contact"
+								className={cn(TYPE.meta, OFFER_LINK, 'h-[46px]')}
+							>
 								Get a quote for your team
 								<ArrowRight
 									className="ease-out-quart size-4 transition-transform duration-300 group-hover:translate-x-1 motion-reduce:transform-none"
@@ -292,116 +332,133 @@ export default async function TeamPage() {
 								/>
 							</a>
 						</article>
-						<article
-							className={cn('bg-background flex flex-col md:col-span-2', INNER)}
-							aria-labelledby="offer-c5"
-						>
-							<div className="mb-4 flex flex-wrap items-center gap-3">
-								<p className={cn(TYPE.groupLabel)}>03 / Live cohort</p>
-							</div>
-							<h2 id="offer-c5" className={cn(TYPE.heading, 'text-balance')}>
-								Software Factories for Real Engineers
-							</h2>
-							<p className={cn(TYPE.meta, 'text-muted-foreground mt-3')}>
-								$1,295 list price. Team pricing through November 9, 2026.
-							</p>
-							<table
-								className={cn(TYPE.meta, 'mt-6 w-full max-w-2xl text-left')}
-							>
-								<caption className="sr-only">
-									Software Factories team pricing through November 9, 2026
-								</caption>
-								<thead>
-									<tr className="border-b border-[color:var(--ah-line-soft)]">
-										<th scope="col" className="pb-3 pr-3">
-											Seats
-										</th>
-										<th scope="col" className="pb-3 pr-3">
-											Discount
-										</th>
-										<th scope="col" className="pb-3">
-											Per seat
-										</th>
-									</tr>
-								</thead>
-								<tbody>
-									{[
-										// Standard bands from the live policy (teamBands.standard). The
-										// early 30/35/40/45 ladder ended 2026-11-03 08:00Z.
-										['1 to 4', 'List', '$1,295.00'],
-										['5 to 9', '15%', '$1,100.75'],
-										['10 to 29', '25%', '$971.25'],
-										['30+', '35%', '$841.75'],
-									].map(([seats, discount, price]) => (
-										<tr
-											key={seats}
-											className="border-b border-[color:var(--ah-line-soft)]"
-										>
-											<th scope="row" className="py-3 pr-3 font-normal">
-												{seats}
-											</th>
-											<td className="py-3 pr-3">{discount}</td>
-											<td className="py-3 font-mono">{price}</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-							<C5TeamCheckout
-								cancelUrl={checkoutCancelUrl(env.NEXT_PUBLIC_URL, '/for-your-team', isPreviewDeployment())}
-							/>
-							<div
-								className={cn(TYPE.meta, 'mt-5 flex flex-wrap gap-x-6 gap-y-3')}
-							>
-								<a
-									href="#c5-team-invoice"
-									className="underline underline-offset-4"
-								>
-									Need an invoice?
-								</a>
-								<a
-									href="mailto:team@aihero.dev"
-									className="underline underline-offset-4"
-								>
-									team@aihero.dev
-								</a>
-								<a href="#contact" className="underline underline-offset-4">
-									Get a quote for your team
-								</a>
-							</div>
-							<p
-								className={cn(
-									TYPE.meta,
-									'text-muted-foreground mt-5 max-w-[65ch]',
-								)}
-							>
-								Already bought Crash Course team seats for your organization?{' '}
-								<a
-									href="mailto:team@aihero.dev"
-									className="text-foreground underline underline-offset-4"
-								>
-									Email us for a quote
-								</a>
-								. That credit is handled manually.
-							</p>
-						</article>
 					</div>
 				</section>
 
-				<section
-					id="c5-team-invoice"
-					aria-labelledby="c5-invoice-title"
-					className="scroll-mt-(--nav-height) border-b"
-				>
-					<div className={INNER}>
-						<h2 id="c5-invoice-title" className={cn(TYPE.heading, 'mb-6')}>
-							Software Factories team invoice
+				{/* Organizations can still purchase after individual enrollment closes.
+				    Keep both paths together, separate from Crash Course billing. */}
+				<details open={isC5OnSale()} className="border-b">
+					<summary
+						className={cn(
+							TYPE.subhead,
+							'cursor-pointer px-[18px] py-6 sm:px-11',
+						)}
+					>
+						Software Factories for Real Engineers · Team seats and invoices
+					</summary>
+					<article
+						className={cn('bg-background flex flex-col border-t', INNER)}
+						aria-labelledby="offer-c5"
+					>
+						<div className="mb-4 flex flex-wrap items-center gap-3">
+							<p className={cn(TYPE.groupLabel)}>
+								Cohort access for organizations
+							</p>
+						</div>
+						<h2 id="offer-c5" className={cn(TYPE.heading, 'text-balance')}>
+							Software Factories for Real Engineers
 						</h2>
-						<TeamInvoiceForm
-							productId="product-s00zs"
-							location="/for-your-team#c5-team-invoice"
+						<p className={cn(TYPE.meta, 'text-muted-foreground mt-3')}>
+							$1,295 list price. Team pricing applies to the number of seats you
+							buy.
+						</p>
+						<table className={cn(TYPE.meta, 'mt-6 w-full max-w-2xl text-left')}>
+							<caption className="sr-only">
+								Software Factories team pricing
+							</caption>
+							<thead>
+								<tr className="border-b border-[color:var(--ah-line-soft)]">
+									<th scope="col" className="pb-3 pr-3">
+										Seats
+									</th>
+									<th scope="col" className="pb-3 pr-3">
+										Discount
+									</th>
+									<th scope="col" className="pb-3">
+										Per seat
+									</th>
+								</tr>
+							</thead>
+							<tbody>
+								{[
+									// Standard bands from the live policy (teamBands.standard). The
+									// early 30/35/40/45 ladder ended 2026-11-03 08:00Z.
+									['1 to 4', 'List', '$1,295.00'],
+									['5 to 9', '15%', '$1,100.75'],
+									['10 to 29', '25%', '$971.25'],
+									['30+', '35%', '$841.75'],
+								].map(([seats, discount, price]) => (
+									<tr
+										key={seats}
+										className="border-b border-[color:var(--ah-line-soft)]"
+									>
+										<th scope="row" className="py-3 pr-3 font-normal">
+											{seats}
+										</th>
+										<td className="py-3 pr-3">{discount}</td>
+										<td className="py-3 font-mono">{price}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+						<C5TeamCheckout
+							cancelUrl={checkoutCancelUrl(
+								env.NEXT_PUBLIC_URL,
+								'/for-your-team',
+								isPreviewDeployment(),
+							)}
 						/>
-					</div>
-				</section>
+						<div
+							className={cn(TYPE.meta, 'mt-5 flex flex-wrap gap-x-6 gap-y-3')}
+						>
+							<a
+								href="#c5-team-invoice"
+								className="underline underline-offset-4"
+							>
+								Need an invoice?
+							</a>
+							<a
+								href="mailto:team@aihero.dev"
+								className="underline underline-offset-4"
+							>
+								team@aihero.dev
+							</a>
+							<a href="#contact" className="underline underline-offset-4">
+								Get a quote for your team
+							</a>
+						</div>
+						<p
+							className={cn(
+								TYPE.meta,
+								'text-muted-foreground mt-5 max-w-[65ch]',
+							)}
+						>
+							Already bought Crash Course team seats for your organization?{' '}
+							<a
+								href="mailto:team@aihero.dev"
+								className="text-foreground underline underline-offset-4"
+							>
+								Email us for a quote
+							</a>
+							. That credit is handled manually.
+						</p>
+					</article>
+					<section
+						id="c5-team-invoice"
+						aria-labelledby="c5-invoice-title"
+						className="scroll-mt-(--nav-height) border-b"
+					>
+						<div className={INNER}>
+							<h2 id="c5-invoice-title" className={cn(TYPE.heading, 'mb-6')}>
+								Software Factories team invoice
+							</h2>
+							<TeamInvoiceForm
+								productId="product-s00zs"
+								location="/for-your-team#c5-team-invoice"
+							/>
+						</div>
+					</section>
+				</details>
 
 				{nextCohort && nextCohortTeamHref ? (
 					<section aria-labelledby="next-cohort" className="border-b">
@@ -451,10 +508,9 @@ export default async function TeamPage() {
 									'text-foreground/80 mt-5 max-w-[40ch]',
 								)}
 							>
-								Tell us how many engineers and what you want them to improve.
-								You get pricing, an invoice your procurement team can use, and
-								the fastest way to get everyone started. Volume pricing starts
-								at five seats, and we reply within a working day.
+								For a custom quote, tell us which course you’re considering, how
+								many seats you need and what your company requires. We’ll reply
+								within a working day.
 							</p>
 						</div>
 						<div
