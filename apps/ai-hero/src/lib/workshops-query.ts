@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache'
+import { cache } from 'react'
 import { subject } from '@casl/ability'
 import { courseBuilderAdapter, db } from '@/db'
 import {
@@ -201,11 +202,28 @@ ORDER BY priority ASC;`
 	return parsedProduct.data
 }
 
-export const getCachedMinimalWorkshop = unstable_cache(
+const _cachedMinimalWorkshop = unstable_cache(
 	async (slug: string) => getMinimalWorkshop(slug),
 	['workshop'],
 	{ revalidate: 3600, tags: ['workshop'] },
 )
+
+/**
+ * Request-scoped on top of the cross-request cache.
+ *
+ * `/workshops/[module]` looks the workshop up in both `generateMetadata` and
+ * the page, so an unknown slug missed `unstable_cache` twice and logged
+ * `workshop.query.not-found` twice per 404. `cache` makes it one lookup per
+ * request. The wrapper is module-private because this file is `'use server'`
+ * and every export becomes a Server Action endpoint.
+ */
+const _dedupedMinimalWorkshop = cache(async (slug: string) =>
+	_cachedMinimalWorkshop(slug),
+)
+
+export async function getCachedMinimalWorkshop(slug: string) {
+	return _dedupedMinimalWorkshop(slug)
+}
 
 export async function getMinimalWorkshop(moduleSlugOrId: string) {
 	return measureIfSlow({
@@ -233,7 +251,9 @@ export async function getMinimalWorkshop(moduleSlugOrId: string) {
 			})
 
 			if (!workshop) {
-				await log.error('workshop.query.not-found', {
+				// An unknown slug is the visitor's 404, not our fault: warn, so
+				// crawler traffic does not page the error watch.
+				await log.warn('workshop.query.not-found', {
 					moduleSlugOrId,
 				})
 				return null
