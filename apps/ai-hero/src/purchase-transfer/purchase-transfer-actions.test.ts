@@ -577,14 +577,22 @@ describe('cancelPurchaseTransfer', () => {
 		mocks.getServerAuthSession.mockResolvedValue(sessionFor(null))
 		await expect(
 			cancelPurchaseTransfer({ purchaseUserTransferId: 'put_1' }),
-		).rejects.toThrow('signed in')
+		).resolves.toEqual({
+			ok: false,
+			code: 'not_authenticated',
+			message: 'You must be signed in',
+		})
 
 		mocks.getServerAuthSession.mockResolvedValue(
 			sessionFor({ id: 'user_b', email: 'b@example.com' }),
 		)
 		await expect(
 			cancelPurchaseTransfer({ purchaseUserTransferId: 'put_1' }),
-		).rejects.toThrow('Only the purchase owner')
+		).resolves.toEqual({
+			ok: false,
+			code: 'not_source_owner',
+			message: 'Only the purchase owner can manage this transfer',
+		})
 		expect(mocks.dbState.updates).toHaveLength(0)
 		expect(mocks.dbState.inserts).toHaveLength(0)
 	})
@@ -598,7 +606,11 @@ describe('cancelPurchaseTransfer', () => {
 		)
 		await expect(
 			cancelPurchaseTransfer({ purchaseUserTransferId: 'put_1' }),
-		).rejects.toThrow('not available')
+		).resolves.toEqual({
+			ok: false,
+			code: 'invalid_state',
+			message: 'This transfer is not available',
+		})
 		expect(mocks.dbState.updates).toHaveLength(0)
 		expect(mocks.dbState.inserts).toHaveLength(0)
 	})
@@ -611,8 +623,62 @@ describe('cancelPurchaseTransfer', () => {
 		mocks.dbState.updateHandler = () => 0
 		await expect(
 			cancelPurchaseTransfer({ purchaseUserTransferId: 'put_1' }),
-		).rejects.toThrow('not available')
+		).resolves.toEqual({
+			ok: false,
+			code: 'invalid_state',
+			message: 'This transfer is not available',
+		})
 		expect(mocks.dbState.inserts).toHaveLength(0)
+	})
+
+	it.each(['VERIFIED', 'COMPLETED', 'EXPIRED', 'CANCELED'])(
+		'a stale invoice page cancelling a %s transfer gets a typed refusal, never a throw',
+		async (transferState) => {
+			mocks.getServerAuthSession.mockResolvedValue(
+				sessionFor({ id: 'user_a', email: 'a@example.com' }),
+			)
+			mocks.getPurchaseUserTransferById.mockResolvedValue(
+				transferRow({ transferState, targetUserId: 'user_b' }),
+			)
+			const result = await cancelPurchaseTransfer({
+				purchaseUserTransferId: 'put_1',
+			})
+			expect(result).toEqual({
+				ok: false,
+				code: 'invalid_state',
+				message: TRANSFER_DENIAL_MESSAGES.invalid_state,
+			})
+			expect(result).not.toBeInstanceOf(TransferDenialError)
+			expect(mocks.dbState.updates).toHaveLength(0)
+			expect(mocks.dbState.inserts).toHaveLength(0)
+			expect(mocks.log.error).not.toHaveBeenCalled()
+			expect(mocks.log.info).toHaveBeenCalledWith(
+				'purchase_transfer.cancel_denied',
+				expect.objectContaining({ code: 'invalid_state' }),
+			)
+		},
+	)
+
+	it('returns the cancelled slot as ok: true', async () => {
+		mocks.getServerAuthSession.mockResolvedValue(
+			sessionFor({ id: 'user_a', email: 'a@example.com' }),
+		)
+		mocks.getPurchaseUserTransferById.mockResolvedValue(initiated())
+		mocks.putFindMany.mockResolvedValue([])
+		const result = await cancelPurchaseTransfer({
+			purchaseUserTransferId: 'put_1',
+		})
+		expect(result).toMatchObject({ ok: true })
+	})
+
+	it('still throws an unexpected failure', async () => {
+		mocks.getServerAuthSession.mockResolvedValue(
+			sessionFor({ id: 'user_a', email: 'a@example.com' }),
+		)
+		mocks.getPurchaseUserTransferById.mockRejectedValue(new Error('db down'))
+		await expect(
+			cancelPurchaseTransfer({ purchaseUserTransferId: 'put_1' }),
+		).rejects.toThrow('db down')
 	})
 
 	it('never creates a second open slot when one already exists', async () => {
@@ -853,7 +919,11 @@ describe('acceptPurchaseTransfer', () => {
 		mocks.dbState.updateHandler = () => 0
 		await expect(
 			cancelPurchaseTransfer({ purchaseUserTransferId: 'put_1' }),
-		).rejects.toThrow('not available')
+		).resolves.toEqual({
+			ok: false,
+			code: 'invalid_state',
+			message: 'This transfer is not available',
+		})
 		expect(insertsFor(purchaseUserTransferTable)).toHaveLength(0)
 	})
 

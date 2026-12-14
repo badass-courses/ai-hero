@@ -22,6 +22,7 @@ import {
 	type TransferDenial,
 } from '@/purchase-transfer/transfer-lifecycle'
 import type {
+	CancelTransferResult,
 	InitiateTransferResult,
 	TransferDenialResult,
 } from '@/purchase-transfer/transfer-result'
@@ -114,9 +115,14 @@ async function sendPurchaseTransferredEvent(params: {
 	})
 }
 
+/**
+ * Expected denials (a stale page cancelling a transfer that was already
+ * accepted, cancelled or expired) resolve to `{ ok: false, code, message }`;
+ * only unexpected failures throw.
+ */
 export async function cancelPurchaseTransfer(input: {
 	purchaseUserTransferId: string
-}) {
+}): Promise<CancelTransferResult<unknown>> {
 	requireLiveEffect('purchase transfers')
 	const { session } = await getServerAuthSession()
 	const actorUserId = session?.user?.id ?? null
@@ -130,7 +136,11 @@ export async function cancelPurchaseTransfer(input: {
 		transfer: purchaseUserTransfer,
 		actorUserId,
 	})
-	if (!decision.ok) throw transferDenialError(decision)
+	if (!decision.ok)
+		return denyTransfer('cancel', decision, {
+			purchaseUserTransferId: input.purchaseUserTransferId,
+			actorUserId,
+		})
 
 	const transfer = purchaseUserTransfer!
 
@@ -150,7 +160,13 @@ export async function cancelPurchaseTransfer(input: {
 		)
 
 	if (getRowsAffected(cancelResult) !== 1) {
-		throw new Error(TRANSFER_DENIAL_MESSAGES.invalid_state)
+		// Lost the race to an accept, expiry or another cancel: the same refusal
+		// the pre-check gives, not a fault.
+		return denyTransfer(
+			'cancel',
+			{ ok: false, code: 'invalid_state' },
+			{ purchaseUserTransferId: transfer.id, actorUserId },
+		)
 	}
 
 	// Recreate an AVAILABLE slot, but never a second open transfer row for
@@ -165,9 +181,12 @@ export async function cancelPurchaseTransfer(input: {
 	})
 
 	if (openTransfers.length > 0) {
-		return db.query.purchaseUserTransfer.findFirst({
-			where: eq(purchaseUserTransferTable.id, openTransfers[0]!.id),
-		})
+		return {
+			ok: true,
+			transfer: await db.query.purchaseUserTransfer.findFirst({
+				where: eq(purchaseUserTransferTable.id, openTransfers[0]!.id),
+			}),
+		}
 	}
 
 	const newPutId = `put_${v4()}`
@@ -179,9 +198,12 @@ export async function cancelPurchaseTransfer(input: {
 		sourceUserId: transfer.sourceUserId,
 	})
 
-	return db.query.purchaseUserTransfer.findFirst({
-		where: eq(purchaseUserTransferTable.id, newPutId),
-	})
+	return {
+		ok: true,
+		transfer: await db.query.purchaseUserTransfer.findFirst({
+			where: eq(purchaseUserTransferTable.id, newPutId),
+		}),
+	}
 }
 
 async function readAcceptResult(transferId: string, purchaseId: string) {
@@ -437,11 +459,12 @@ export async function getPurchaseTransferForPurchaseId(input: { id: string }) {
  * An expected refusal: log it below `error` (it is the user's request being
  * declined, not a fault) and hand it back as data.
  */
-function denyInitiate(
+function denyTransfer(
+	action: 'initiate' | 'cancel',
 	denial: TransferDenial,
 	context: { purchaseUserTransferId: string; actorUserId: string | null },
 ): TransferDenialResult {
-	log.info('purchase_transfer.initiate_denied', {
+	log.info(`purchase_transfer.${action}_denied`, {
 		code: denial.code,
 		purchaseUserTransferId: context.purchaseUserTransferId,
 		actorUserId: context.actorUserId,
@@ -473,7 +496,8 @@ export async function initiatePurchaseTransfer(input: {
 
 	const parsedEmailResult = z.string().email().safeParse(input.email.trim())
 	if (!parsedEmailResult.success) {
-		return denyInitiate(
+		return denyTransfer(
+			'initiate',
 			{ ok: false, code: 'invalid_email' },
 			{ purchaseUserTransferId: input.purchaseUserTransferId, actorUserId },
 		)
@@ -513,7 +537,7 @@ export async function initiatePurchaseTransfer(input: {
 		if (preDecision.markExpired && purchaseUserTransfer) {
 			await markTransferExpired(purchaseUserTransfer.id)
 		}
-		return denyInitiate(preDecision, {
+		return denyTransfer('initiate', preDecision, {
 			purchaseUserTransferId: input.purchaseUserTransferId,
 			actorUserId,
 		})
@@ -531,7 +555,7 @@ export async function initiatePurchaseTransfer(input: {
 		inFlightCountForPurchase: inFlight.length,
 	})
 	if (!decision.ok) {
-		return denyInitiate(decision, {
+		return denyTransfer('initiate', decision, {
 			purchaseUserTransferId: input.purchaseUserTransferId,
 			actorUserId,
 		})
@@ -553,7 +577,8 @@ export async function initiatePurchaseTransfer(input: {
 		)
 
 	if (getRowsAffected(initiateResult) !== 1) {
-		return denyInitiate(
+		return denyTransfer(
+			'initiate',
 			{ ok: false, code: 'invalid_state' },
 			{ purchaseUserTransferId: input.purchaseUserTransferId, actorUserId },
 		)

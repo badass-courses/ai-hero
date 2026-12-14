@@ -13,6 +13,8 @@ export type TransferDenialResult = {
 
 export type InitiateTransferResult<T> = { ok: true; transfer: T } | TransferDenialResult
 
+export type CancelTransferResult<T> = { ok: true; transfer: T } | TransferDenialResult
+
 export function isTransferDenialResult(
 	value: unknown,
 ): value is TransferDenialResult {

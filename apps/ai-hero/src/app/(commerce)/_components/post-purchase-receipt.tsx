@@ -129,6 +129,7 @@ export function PurchaseTransferRow({
 						or its invoice. You can cancel any time before it is accepted or
 						expires.
 					</p>
+					<TransferDenialMessage />
 				</PurchaseRow>
 			</PurchaseTransfer.Initiated>
 			<PurchaseTransfer.Completed>
@@ -137,6 +138,7 @@ export function PurchaseTransferRow({
 						This purchase now belongs to another email address. This account
 						no longer has access to it or its invoice.
 					</p>
+					<TransferDenialMessage />
 				</PurchaseRow>
 			</PurchaseTransfer.Completed>
 		</TransferDenialRoot>
