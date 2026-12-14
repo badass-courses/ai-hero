@@ -2,7 +2,7 @@ import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { TransferDenialNotice } from './transfer-denial-form'
+import { TransferDenialNotice, withDenialMessage } from './transfer-denial-form'
 import { TRANSFER_DENIAL_MESSAGES } from './transfer-lifecycle'
 import { isTransferDenialResult } from './transfer-result'
 
@@ -23,5 +23,41 @@ describe('transfer denial notice', () => {
 
 	it('does not mistake a successful result for a denial', () => {
 		expect(isTransferDenialResult({ ok: true, transfer: {} })).toBe(false)
+	})
+})
+
+describe('withDenialMessage (cancel and initiate on the invoice page)', () => {
+	it('keeps a refused cancel as the shown message and returns it, never throws', async () => {
+		const shown: Array<string | null> = []
+		const denial = {
+			ok: false as const,
+			code: 'invalid_state' as const,
+			message: 'This transfer is not available',
+		}
+		const cancel = withDenialMessage(async () => denial, (m) => shown.push(m))
+		await expect(cancel({ purchaseUserTransferId: 'put_1' })).resolves.toBe(
+			denial,
+		)
+		expect(shown).toEqual([null, 'This transfer is not available'])
+	})
+
+	it('clears the message on success', async () => {
+		const shown: Array<string | null> = []
+		const cancel = withDenialMessage(
+			async () => ({ ok: true as const, transfer: {} }),
+			(m) => shown.push(m),
+		)
+		await cancel({ purchaseUserTransferId: 'put_1' })
+		expect(shown).toEqual([null])
+	})
+
+	it('lets an unexpected failure throw', async () => {
+		const cancel = withDenialMessage(
+			async () => {
+				throw new Error('boom')
+			},
+			() => {},
+		)
+		await expect(cancel({})).rejects.toThrow('boom')
 	})
 })

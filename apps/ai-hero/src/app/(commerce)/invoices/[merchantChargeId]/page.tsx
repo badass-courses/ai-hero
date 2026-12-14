@@ -520,9 +520,11 @@ const Invoice = async (props: {
 									<PurchaseTransfer.Initiated>
 										<PurchaseTransfer.Description />
 										<PurchaseTransfer.Cancel />
+										<TransferDenialMessage />
 									</PurchaseTransfer.Initiated>
 									<PurchaseTransfer.Completed>
 										<PurchaseTransfer.Description />
+										<TransferDenialMessage />
 									</PurchaseTransfer.Completed>
 								</TransferDenialRoot>
 							</div>

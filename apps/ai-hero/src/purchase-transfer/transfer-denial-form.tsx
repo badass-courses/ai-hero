@@ -34,31 +34,53 @@ export function TransferDenialMessage({ className }: { className?: string }) {
 }
 
 /**
- * The kit's `Root`, with `initiatePurchaseTransfer` wrapped so an expected
- * denial (returned as `{ ok: false, message }`) is kept in state and shown by
+ * Wrap a transfer action so an expected denial (returned as
+ * `{ ok: false, message }`) is handed to `onDenial` and still returned.
+ * Exported for tests.
+ */
+export function withDenialMessage<I, R>(
+	action: (input: I) => Promise<R>,
+	onDenial: (message: string | null) => void,
+): (input: I) => Promise<R> {
+	return async (input) => {
+		onDenial(null)
+		const result = await action(input)
+		if (isTransferDenialResult(result)) onDenial(result.message)
+		return result
+	}
+}
+
+/**
+ * The kit's `Root`, with `initiatePurchaseTransfer` and
+ * `cancelPurchaseTransfer` wrapped so an expected denial (returned as
+ * `{ ok: false, message }`) is kept in state and shown by
  * `TransferDenialMessage` instead of vanishing. Place the message as a child
- * of this root.
+ * of this root, in each state block whose action can be refused.
  */
 export function TransferDenialRoot({
 	initiatePurchaseTransfer,
+	cancelPurchaseTransfer,
 	children,
 	...props
 }: React.ComponentProps<typeof PurchaseTransfer.Root>) {
 	const [message, setMessage] = React.useState<string | null>(null)
 
-	const initiate = React.useCallback<typeof initiatePurchaseTransfer>(
-		async (input) => {
-			setMessage(null)
-			const result = await initiatePurchaseTransfer(input)
-			if (isTransferDenialResult(result)) setMessage(result.message)
-			return result
-		},
+	const initiate = React.useMemo(
+		() => withDenialMessage(initiatePurchaseTransfer, setMessage),
 		[initiatePurchaseTransfer],
+	)
+	const cancel = React.useMemo(
+		() => withDenialMessage(cancelPurchaseTransfer, setMessage),
+		[cancelPurchaseTransfer],
 	)
 
 	return (
 		<DenialContext.Provider value={message}>
-			<PurchaseTransfer.Root {...props} initiatePurchaseTransfer={initiate}>
+			<PurchaseTransfer.Root
+				{...props}
+				initiatePurchaseTransfer={initiate}
+				cancelPurchaseTransfer={cancel}
+			>
 				{children}
 			</PurchaseTransfer.Root>
 		</DenialContext.Provider>
