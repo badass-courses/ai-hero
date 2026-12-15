@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PostTagInputSchema } from '@/lib/tags'
-import { addTagToPost, removeTagFromPost } from '@/lib/posts-query'
+import { deletePostTag, insertPostTag } from '@/lib/tag-persistence'
 import { getTags } from '@/lib/tags-query'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log } from '@/server/logger'
@@ -23,7 +23,7 @@ export async function OPTIONS() {
  * `getUserAbilityForRequest` (the protected `tags.attachTag/removeTag` tRPC
  * procedures only accept cookie sessions, so the cb CLI can't reach them),
  * the same `update Content` ability the tRPC router demands, input validation,
- * and existence checks — `addTagToPost` inserts blindly, so a typo'd id would
+ * and existence checks — the persistence layer does not check the target, so a typo'd id would
  * otherwise create a dangling join row.
  */
 const handleTagAttachment = async (
@@ -76,9 +76,9 @@ const handleTagAttachment = async (
 		}
 
 		if (action === 'attach') {
-			await addTagToPost(postId, tagId)
+			await insertPostTag(postId, tagId)
 		} else {
-			await removeTagFromPost(postId, tagId)
+			await deletePostTag(postId, tagId)
 		}
 
 		await log.info(`api.tags.${action}.success`, {

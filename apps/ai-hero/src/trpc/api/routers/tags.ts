@@ -1,6 +1,7 @@
-import { addTagToPost, getPost, removeTagFromPost } from '@/lib/posts-query'
+import { getPost } from '@/lib/posts-query'
+import { deletePostTag, insertPostTag, insertTag } from '@/lib/tag-persistence'
 import { TagSchema, type Tag } from '@/lib/tags'
-import { createTag, getTags } from '@/lib/tags-query'
+import { getTags } from '@/lib/tags-query'
 import { getServerAuthSession } from '@/server/auth'
 import {
 	createTRPCRouter,
@@ -28,7 +29,7 @@ async function assertCan(action: 'create' | 'update') {
  * same `subject('Content', post)` test `updatePost` and `deletePost` apply
  * (posts-query.ts), not a blanket `update Content`.
  *
- * The blanket check was too coarse: `addTagToPost`/`removeTagFromPost` write
+ * The blanket check was too coarse: `insertPostTag`/`deletePostTag` write
  * the join row and perform no authorization of their own, so anyone holding
  * `update` on Content in the abstract could retag ANY post, including one they
  * have no rights to edit. Contributor abilities in this app are scoped per
@@ -55,20 +56,20 @@ export const tagsRouter = createTRPCRouter({
 		.input(TagSchema)
 		.mutation(async ({ input }: { input: Tag }) => {
 			await assertCan('create')
-			return createTag(input)
+			return insertTag(input)
 		}),
 	attachTag: protectedProcedure
 		.input(PostTagInputSchema)
 		.mutation(async ({ input }) => {
 			await assertCanEditPost(input.postId)
-			await addTagToPost(input.postId, input.tagId)
+			await insertPostTag(input.postId, input.tagId)
 			return { success: true }
 		}),
 	removeTag: protectedProcedure
 		.input(PostTagInputSchema)
 		.mutation(async ({ input }) => {
 			await assertCanEditPost(input.postId)
-			await removeTagFromPost(input.postId, input.tagId)
+			await deletePostTag(input.postId, input.tagId)
 			return { success: true }
 		}),
 })

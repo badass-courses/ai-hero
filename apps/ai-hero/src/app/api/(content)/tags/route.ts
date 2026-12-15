@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { TagSchema } from '@/lib/tags'
-import { createTag, getTags } from '@/lib/tags-query'
+import { insertTag } from '@/lib/tag-persistence'
+import { getTags } from '@/lib/tags-query'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log } from '@/server/logger'
 import { canCreateContentRelation } from '@/server/pat-scopes'
@@ -45,7 +46,7 @@ export const GET = withSkill(getTagsHandler)
  *
  * Create a tag. Body: `{ type?: 'topic', fields: { name, label, slug, … } }`.
  * `id` (5-char guid) and `createdAt`/`updatedAt` are server-generated when
- * absent — `createTag` inserts its input verbatim, so this route fills the
+ * absent — `insertTag` inserts its input verbatim, so this route fills the
  * envelope the same way the admin tag dialog does.
  *
  * Bearer-token aware via `getUserAbilityForRequest` (device tokens can't
@@ -104,7 +105,7 @@ const createTagHandler = async (request: NextRequest) => {
 			)
 		}
 
-		const tag = await createTag(parsed.data)
+		const tag = await insertTag(parsed.data)
 		revalidateTag('tags', 'max')
 
 		await log.info('api.tags.post.success', {
