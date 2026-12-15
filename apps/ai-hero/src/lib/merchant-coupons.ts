@@ -7,7 +7,7 @@ import { v4 as uuidv4 } from 'uuid'
 
 // Not a 'use server' module: an export here must never become a client-callable
 // server action, because it creates Stripe coupons without checking a session.
-// Callers authorize first (admin coupon form, /api/support/coupons).
+// Request handlers authorize first; internal evergreen work uses fixed terms.
 
 /**
  * Creates a merchant coupon in Stripe and the database if it doesn't exist (percentage-based)
@@ -87,6 +87,91 @@ export async function createOrFindMerchantCoupon(
 	} catch (error) {
 		await log.error('coupon.merchant_coupon.creation_failed', {
 			percentageDiscount: percentageDiscount.toString(),
+			error: error instanceof Error ? error.message : 'Unknown error',
+		})
+		throw error
+	}
+}
+
+/**
+ * Creates a fixed discount merchant coupon with Stripe coupon for individual purchases
+ * @param amountDiscount - The fixed discount amount in cents (e.g., 2000 for $20)
+ * @param isSpecialCredit - Whether this is a special credit coupon (true) or regular special coupon (false)
+ * @returns The merchant coupon ID
+ */
+export async function createOrFindFixedMerchantCoupon(
+	amountDiscount: number,
+	isSpecialCredit: boolean = false,
+): Promise<string | null> {
+	if (amountDiscount <= 0) {
+		return null
+	}
+
+	const couponType = isSpecialCredit ? 'special credit' : 'special'
+
+	const existingMerchantCoupon = await db.query.merchantCoupon.findFirst({
+		where: and(
+			eq(merchantCouponTable.amountDiscount, amountDiscount),
+			eq(merchantCouponTable.type, couponType),
+		),
+	})
+
+	if (existingMerchantCoupon) {
+		await log.info('coupon.merchant_coupon_fixed.found', {
+			merchantCouponId: existingMerchantCoupon.id,
+			amountDiscount,
+		})
+		return existingMerchantCoupon.id
+	}
+
+	const merchantAccountRecord = await courseBuilderAdapter.getMerchantAccount({
+		provider: 'stripe',
+	})
+	if (!merchantAccountRecord) {
+		await log.error('coupon.merchant_coupon_fixed.no_account', {
+			amountDiscount,
+		})
+		throw new Error('No merchant account found')
+	}
+
+	try {
+		// Create the Stripe coupon for individual purchases
+		// For bulk purchases, a new transient coupon will be created at checkout
+		const couponName = isSpecialCredit
+			? `special credit $${(amountDiscount / 100).toFixed(2)}`
+			: `special $${(amountDiscount / 100).toFixed(2)}`
+		const stripeCouponId =
+			await stripeProvider.options.paymentsAdapter.createCoupon({
+				duration: 'forever',
+				name: couponName,
+				amount_off: amountDiscount,
+				currency: 'USD',
+				metadata: {
+					type: 'special',
+				},
+			})
+
+		// Create the merchant coupon in the database
+		const merchantCouponId = `ai_${uuidv4()}`
+		await db.insert(merchantCouponTable).values({
+			id: merchantCouponId,
+			merchantAccountId: merchantAccountRecord.id,
+			status: 1,
+			identifier: stripeCouponId,
+			amountDiscount,
+			type: couponType,
+		})
+
+		await log.info('coupon.merchant_coupon_fixed.created', {
+			merchantCouponId,
+			stripeCouponId,
+			amountDiscount,
+		})
+
+		return merchantCouponId
+	} catch (error) {
+		await log.error('coupon.merchant_coupon_fixed.creation_failed', {
+			amountDiscount,
 			error: error instanceof Error ? error.message : 'Unknown error',
 		})
 		throw error

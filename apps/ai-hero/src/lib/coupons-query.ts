@@ -1,18 +1,18 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { stripeProvider } from '@/coursebuilder/stripe-provider'
-import { courseBuilderAdapter, db } from '@/db'
-import { coupon, merchantCoupon as merchantCouponTable } from '@/db/schema'
+import { db } from '@/db'
+import { coupon } from '@/db/schema'
 import { GRANT_COUPON_ENTITLEMENTS_EVENT } from '@/inngest/functions/coupon/grant-coupon-entitlements'
 import { inngest } from '@/inngest/inngest.server'
 import { invalidateDefaultCoupon } from '@/lib/default-coupon-invalidation'
-import { createOrFindMerchantCoupon } from '@/lib/merchant-coupons'
+import {
+	createOrFindFixedMerchantCoupon,
+	createOrFindMerchantCoupon,
+} from '@/lib/merchant-coupons'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { guid } from '@coursebuilder/utils/guid'
-import { and, eq } from 'drizzle-orm'
-import { v4 as uuidv4 } from 'uuid'
 import { z } from 'zod'
 
 import { CreateCouponInputSchema } from './coupon-create-input'
@@ -31,91 +31,6 @@ const CouponInputSchema = z.object({
 })
 
 export type CouponInput = z.infer<typeof CouponInputSchema>
-
-/**
- * Creates a fixed discount merchant coupon with Stripe coupon for individual purchases
- * @param amountDiscount - The fixed discount amount in cents (e.g., 2000 for $20)
- * @param isSpecialCredit - Whether this is a special credit coupon (true) or regular special coupon (false)
- * @returns The merchant coupon ID
- */
-export async function createOrFindFixedMerchantCoupon(
-	amountDiscount: number,
-	isSpecialCredit: boolean = false,
-): Promise<string | null> {
-	if (amountDiscount <= 0) {
-		return null
-	}
-
-	const couponType = isSpecialCredit ? 'special credit' : 'special'
-
-	const existingMerchantCoupon = await db.query.merchantCoupon.findFirst({
-		where: and(
-			eq(merchantCouponTable.amountDiscount, amountDiscount),
-			eq(merchantCouponTable.type, couponType),
-		),
-	})
-
-	if (existingMerchantCoupon) {
-		await log.info('coupon.merchant_coupon_fixed.found', {
-			merchantCouponId: existingMerchantCoupon.id,
-			amountDiscount,
-		})
-		return existingMerchantCoupon.id
-	}
-
-	const merchantAccountRecord = await courseBuilderAdapter.getMerchantAccount({
-		provider: 'stripe',
-	})
-	if (!merchantAccountRecord) {
-		await log.error('coupon.merchant_coupon_fixed.no_account', {
-			amountDiscount,
-		})
-		throw new Error('No merchant account found')
-	}
-
-	try {
-		// Create the Stripe coupon for individual purchases
-		// For bulk purchases, a new transient coupon will be created at checkout
-		const couponName = isSpecialCredit
-			? `special credit $${(amountDiscount / 100).toFixed(2)}`
-			: `special $${(amountDiscount / 100).toFixed(2)}`
-		const stripeCouponId =
-			await stripeProvider.options.paymentsAdapter.createCoupon({
-				duration: 'forever',
-				name: couponName,
-				amount_off: amountDiscount,
-				currency: 'USD',
-				metadata: {
-					type: 'special',
-				},
-			})
-
-		// Create the merchant coupon in the database
-		const merchantCouponId = `ai_${uuidv4()}`
-		await db.insert(merchantCouponTable).values({
-			id: merchantCouponId,
-			merchantAccountId: merchantAccountRecord.id,
-			status: 1,
-			identifier: stripeCouponId,
-			amountDiscount,
-			type: couponType,
-		})
-
-		await log.info('coupon.merchant_coupon_fixed.created', {
-			merchantCouponId,
-			stripeCouponId,
-			amountDiscount,
-		})
-
-		return merchantCouponId
-	} catch (error) {
-		await log.error('coupon.merchant_coupon_fixed.creation_failed', {
-			amountDiscount,
-			error: error instanceof Error ? error.message : 'Unknown error',
-		})
-		throw error
-	}
-}
 
 export async function createCoupon(rawInput: CouponInput) {
 	const { ability } = await getServerAuthSession()
