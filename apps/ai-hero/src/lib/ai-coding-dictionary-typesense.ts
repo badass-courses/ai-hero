@@ -10,7 +10,8 @@ import {
 	stripMarkdown,
 	type DictionaryData,
 } from './ai-coding-dictionary'
-import { TypesenseResourceSchema, type TypesenseResource } from './typesense'
+import { TypesenseResourceSchema } from './typesense'
+import { requireSearchBodySchema } from './typesense-search-body-schema'
 
 function getErrorMessage(error: unknown) {
 	return error instanceof Error ? error.message : String(error)
@@ -103,9 +104,9 @@ export function getAiCodingDictionaryTypesenseDocuments(
 				return null
 			}
 
-			return parsed.data
+			return { ...parsed.data, search_body: document.description }
 		})
-		.filter((document): document is TypesenseResource => document !== null)
+		.filter((document) => document !== null)
 }
 
 export async function indexAiCodingDictionaryToTypesense({
@@ -113,7 +114,8 @@ export async function indexAiCodingDictionaryToTypesense({
 }: {
 	deleteFirst?: boolean
 } = {}) {
-	if (skipPreviewEffect('Typesense writes')) return { documentCount: 0, skipped: true }
+	if (skipPreviewEffect('Typesense writes'))
+		return { documentCount: 0, skipped: true }
 	const client = createTypesenseWriteClient()
 
 	if (!client) {
@@ -128,9 +130,14 @@ export async function indexAiCodingDictionaryToTypesense({
 	const dictionary = await getAiCodingDictionary()
 	const documents = getAiCodingDictionaryTypesenseDocuments(dictionary)
 
+	const collection = await requireSearchBodySchema(
+		client,
+		TYPESENSE_COLLECTION_NAME,
+	)
+
 	if (deleteFirst) {
 		await client
-			.collections(TYPESENSE_COLLECTION_NAME)
+			.collections(collection)
 			.documents()
 			.delete({ filter_by: 'type:=[dictionary,dictionary-entry]' })
 			.catch((error: unknown) => {
@@ -149,7 +156,7 @@ export async function indexAiCodingDictionaryToTypesense({
 	}
 
 	await client
-		.collections(TYPESENSE_COLLECTION_NAME)
+		.collections(collection)
 		.documents()
 		.import(documents, { action: 'upsert' })
 

@@ -5,8 +5,20 @@ import { INDEXABLE_TYPES } from '@/lib/indexable-types'
 import { indexAllContentToTypeSense } from '@/lib/typesense-query'
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 
-const SHOULD_DELETE_ALL_FIRST = false
 const PAGE_SIZE = 50
+const REINDEX_TYPES = [
+	...INDEXABLE_TYPES,
+	'article',
+	'page',
+	'skill',
+	'lesson',
+	'solution',
+	'cohort',
+	'cohort-lesson',
+	'cohort-lesson-solution',
+	'exercise',
+	'explainer',
+]
 
 async function fetchVideoResourceLinks(
 	postIds: string[],
@@ -60,7 +72,7 @@ async function indexPage(page: any[], label: string) {
 			patched.length === 1 ? '' : 's'
 		} (${videoMap.size} video link${videoMap.size === 1 ? '' : 's'})`,
 	)
-	await indexAllContentToTypeSense(patched as any, SHOULD_DELETE_ALL_FIRST)
+	await indexAllContentToTypeSense(patched)
 }
 
 async function indexDictionary() {
@@ -102,7 +114,7 @@ async function main() {
 			const remaining = cap - processed
 			const pageSize = Math.min(PAGE_SIZE, remaining)
 
-			const conditions = [inArray(contentResource.type, INDEXABLE_TYPES as any)]
+			const conditions = [inArray(contentResource.type, REINDEX_TYPES)]
 			if (cursor) conditions.push(lt(contentResource.createdAt, cursor))
 
 			const page = await db.query.contentResource.findMany({
@@ -128,7 +140,11 @@ async function main() {
 			`Indexing completed (${processed} resource${processed === 1 ? '' : 's'})`,
 		)
 	} catch (error) {
-		console.error('Failed to index content:', error)
+		console.error(
+			'Failed to index content:',
+			error instanceof Error ? error.name : 'unknown error',
+		)
+		process.exit(1)
 	}
 	process.exit(0)
 }

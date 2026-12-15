@@ -6,6 +6,8 @@ import {
 	findVideoResourcesToReindex,
 } from './video-facts-reconcile'
 
+const publicPublished = { visibility: 'public', state: 'published' }
+
 const lessonFacts: VideoFacts = {
 	has_video: true,
 	free: false,
@@ -21,7 +23,14 @@ const lessonFacts: VideoFacts = {
 describe('diffVideoFacts', () => {
 	it('writes nothing when the index already agrees', () => {
 		const updates = diffVideoFacts(
-			[{ id: 'lesson', ...lessonFacts, course_ids: ['workshop-1', 'cohort-1'] }],
+			[
+				{
+					id: 'lesson',
+					...publicPublished,
+					...lessonFacts,
+					course_ids: ['workshop-1', 'cohort-1'],
+				},
+			],
 			new Map([['lesson', lessonFacts]]),
 		)
 
@@ -32,8 +41,8 @@ describe('diffVideoFacts', () => {
 		const { duration_seconds: _omit, ...withoutDuration } = lessonFacts
 		const updates = diffVideoFacts(
 			[
-				{ id: 'lesson', ...withoutDuration },
-				{ id: 'post', ...lessonFacts, course_ids: [] },
+				{ id: 'lesson', ...publicPublished, ...withoutDuration },
+				{ id: 'post', ...publicPublished, ...lessonFacts, course_ids: [] },
 			],
 			new Map([
 				['lesson', lessonFacts],
@@ -48,7 +57,7 @@ describe('diffVideoFacts', () => {
 	// reorder, which never reindexes the lesson.
 	it('rewrites a doc whose derived facts changed', () => {
 		const updates = diffVideoFacts(
-			[{ id: 'lesson', ...lessonFacts, free: true }],
+			[{ id: 'lesson', ...publicPublished, ...lessonFacts, free: true }],
 			new Map([['lesson', lessonFacts]]),
 		)
 
@@ -58,7 +67,7 @@ describe('diffVideoFacts', () => {
 	// A cohort day opening changes course_ids with no write anywhere.
 	it('rewrites a doc when a course opens it', () => {
 		const updates = diffVideoFacts(
-			[{ id: 'lesson', ...lessonFacts, course_ids: null }],
+			[{ id: 'lesson', ...publicPublished, ...lessonFacts, course_ids: null }],
 			new Map([['lesson', lessonFacts]]),
 		)
 
@@ -81,10 +90,20 @@ describe('findVideoResourcesToReindex', () => {
 			{ id: 'post', type: 'post', state: 'published', visibility: 'public' },
 			{ id: 'draft-post', type: 'post', state: 'draft', visibility: 'public' },
 			{ id: 'owned', type: 'lesson', state: 'draft', visibility: 'unlisted' },
-			{ id: 'closed', type: 'lesson', state: 'published', visibility: 'unlisted' },
+			{
+				id: 'closed',
+				type: 'lesson',
+				state: 'published',
+				visibility: 'unlisted',
+			},
 			{ id: 'indexed', type: 'post', state: 'published', visibility: 'public' },
 			{ id: 'flipped', type: 'post', state: 'published', visibility: 'public' },
-			{ id: 'no-video', type: 'post', state: 'published', visibility: 'public' },
+			{
+				id: 'no-video',
+				type: 'post',
+				state: 'published',
+				visibility: 'public',
+			},
 		],
 		edges: [],
 	}
@@ -104,10 +123,9 @@ describe('findVideoResourcesToReindex', () => {
 		{ id: 'no-video', visibility: 'unlisted', state: 'draft' },
 	]
 
-	it('rebuilds watchable videos the index is missing or has out of date', () => {
+	it('repairs stale rows without adding a watchable draft lesson', () => {
 		expect(findVideoResourcesToReindex(graph, facts, indexed)).toEqual([
 			'post',
-			'owned',
 			'flipped',
 		])
 	})

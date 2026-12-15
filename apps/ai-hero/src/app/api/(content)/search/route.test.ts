@@ -83,7 +83,7 @@ describe('/api/search', () => {
 		const retry = search.mock.calls[1]![0]
 		expect(retry.vector_query).toBeUndefined()
 		expect(retry.prefix).toBeUndefined()
-		expect(retry.query_by).toBe('title,summary,description')
+		expect(retry.query_by).toBe('title,description,summary,search_body')
 		expect(retry.filter_by).toBe('type:=post')
 		expect(retry.per_page).toBe(7)
 		expect(warn).toHaveBeenCalledTimes(1)

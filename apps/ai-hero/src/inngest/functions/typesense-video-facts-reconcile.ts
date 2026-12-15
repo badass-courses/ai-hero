@@ -1,5 +1,12 @@
 import { db } from '@/db'
 import { contentResource } from '@/db/schema'
+import { skipPreviewEffect } from '@/lib/preview-effects'
+import { isPublicPublished } from '@/lib/typesense-public-index'
+import {
+	backfillSearchBodies,
+	checkLessonSearchBody,
+} from '@/lib/typesense-search-body-backfill'
+import { hasSearchBodySchema } from '@/lib/typesense-search-body-schema'
 import { upsertPostToTypeSense } from '@/lib/typesense-query'
 import { computeVideoFacts } from '@/lib/video-facts'
 import { loadVideoGraph } from '@/lib/video-facts-query'
@@ -58,21 +65,61 @@ export const typesenseVideoFactsReconcile = inngest.createFunction(
 			return { skipped: 'config-missing' }
 		}
 
+		if (skipPreviewEffect('Typesense writes')) return { skipped: 'preview' }
+		const client = new Typesense.Client({
+			nodes: [
+				{
+					host: process.env.NEXT_PUBLIC_TYPESENSE_HOST,
+					port: 443,
+					protocol: 'https',
+				},
+			],
+			apiKey: process.env.TYPESENSE_WRITE_API_KEY,
+			connectionTimeoutSeconds: 10,
+		})
+
+		const searchBody = await step.run(
+			'check and repair lesson search',
+			async () => {
+				try {
+					const schema = await client
+						.collections(TYPESENSE_COLLECTION_NAME)
+						.retrieve()
+					if (!hasSearchBodySchema(schema.fields))
+						return { skipped: 'search-body-schema-missing' }
+					const probe = await checkLessonSearchBody(
+						client,
+						TYPESENSE_COLLECTION_NAME,
+					)
+					if (!probe.missing) return probe
+					void log.warn('typesense.search-body.canary.missing', {
+						lessons: probe.lessons,
+					})
+					const repair = await backfillSearchBodies({
+						client,
+						collection: TYPESENSE_COLLECTION_NAME,
+						mode: 'repair',
+					})
+					if (
+						(await checkLessonSearchBody(client, TYPESENSE_COLLECTION_NAME))
+							.missing
+					) {
+						throw new Error('Search body canary still missing after backfill')
+					}
+					return { ...probe, repaired: repair.rewrite }
+				} catch {
+					// Provider error text can include the canary term or a document.
+					void log.warn('typesense.search-body.repair.failed', {
+						collection: TYPESENSE_COLLECTION_NAME,
+					})
+					return { failed: true }
+				}
+			},
+		)
+
 		// One step: the graph and the export are too large to round-trip
 		// through step memoization, and the diff is cheap to redo on retry.
 		return step.run('reconcile video facts', async () => {
-			const client = new Typesense.Client({
-				nodes: [
-					{
-						host: process.env.NEXT_PUBLIC_TYPESENSE_HOST!,
-						port: 443,
-						protocol: 'https',
-					},
-				],
-				apiKey: process.env.TYPESENSE_WRITE_API_KEY!,
-				connectionTimeoutSeconds: 10,
-			})
-
 			const [graph, indexed] = await Promise.all([
 				loadVideoGraph(),
 				exportIndexedVideoFacts(client, TYPESENSE_COLLECTION_NAME),
@@ -99,7 +146,14 @@ export const typesenseVideoFactsReconcile = inngest.createFunction(
 				if (upsert.ok) reindexed += 1
 			}
 
-			const updates = diffVideoFacts(indexed, facts)
+			// A non-public source row is deleted, never patched.
+			const eligible = new Set(
+				graph.nodes.filter(isPublicPublished).map((node) => node.id),
+			)
+			const updates = diffVideoFacts(
+				indexed.filter((doc) => eligible.has(doc.id)),
+				facts,
+			)
 			const result = await writeVideoFactsUpdates(
 				client,
 				TYPESENSE_COLLECTION_NAME,
@@ -122,6 +176,7 @@ export const typesenseVideoFactsReconcile = inngest.createFunction(
 				indexedCount: indexed.length,
 				changedCount: updates.length,
 				...result,
+				searchBody,
 				reindexCount: reindexIds.length,
 				reindexedCount: reindexed,
 			}
