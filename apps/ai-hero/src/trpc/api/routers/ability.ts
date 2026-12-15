@@ -122,7 +122,7 @@ export const abilityRouter = createTRPCRouter({
 	getSkillsCourseCtaState: publicProcedure.query(async ({ ctx }) => {
 		const email = ctx.session?.user?.email
 		const state = await resolveSkillsCtaState(email)
-		return { state: !email && state !== 'subscribed' ? ('fresh' as const) : state }
+		return { state }
 	}),
 	/**
 	 * Does the signed-in viewer already own this resource?

@@ -25,7 +25,15 @@ describe('resolveSkillsCtaState', () => {
 		clearSkillsCtaKitLookupCache()
 	})
 
-	it('refreshes an incomplete cookie after the async course-start update', async () => {
+	it('does not consult identity sources for a signed-out reader', async () => {
+		mocks.getSubscriberFromCookie.mockResolvedValue(null)
+
+		await expect(resolveSkillsCtaState()).resolves.toBe('fresh')
+		expect(mocks.getSubscriberFromCookie).not.toHaveBeenCalled()
+		expect(mocks.getSubscriberByEmail).not.toHaveBeenCalled()
+	})
+
+	it('looks up the signed-in reader after the async course-start update', async () => {
 		mocks.getSubscriberFromCookie.mockResolvedValue({
 			id: 42,
 			email_address: 'learner@example.com',
@@ -42,7 +50,10 @@ describe('resolveSkillsCtaState', () => {
 			},
 		})
 
-		await expect(resolveSkillsCtaState()).resolves.toBe('subscribed')
+		await expect(resolveSkillsCtaState('learner@example.com')).resolves.toBe(
+			'subscribed',
+		)
+		expect(mocks.getSubscriberFromCookie).not.toHaveBeenCalled()
 		expect(mocks.getSubscriberByEmail).toHaveBeenCalledWith(
 			'learner@example.com',
 		)
@@ -62,23 +73,9 @@ describe('resolveSkillsCtaState', () => {
 			fields: { interest: 'skills' },
 		})
 
-		await expect(resolveSkillsCtaState()).resolves.toBe('tag-me')
-	})
-
-	it('falls back to the cookie state when Kit exceeds the render deadline', async () => {
-		vi.useFakeTimers()
-		mocks.getSubscriberFromCookie.mockResolvedValue({
-			id: 42,
-			email_address: 'learner@example.com',
-			state: 'active',
-			fields: { interest: 'skills' },
-		})
-		mocks.getSubscriberByEmail.mockReturnValue(new Promise(() => {}))
-
-		const result = resolveSkillsCtaState()
-		await vi.advanceTimersByTimeAsync(1_500)
-
-		await expect(result).resolves.toBe('tag-me')
+		await expect(resolveSkillsCtaState('learner@example.com')).resolves.toBe(
+			'tag-me',
+		)
 	})
 
 	it('remembers a definitive Kit answer and asks only once', async () => {
