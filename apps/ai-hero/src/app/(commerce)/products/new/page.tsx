@@ -2,6 +2,7 @@ import * as React from 'react'
 import { notFound, redirect } from 'next/navigation'
 import { CreateProductCard } from '@/app/(commerce)/products/new/_components/create-product-card'
 import { createProduct } from '@/lib/products-query'
+import { viewerCanManageAll } from '@/ability/viewer-can-manage-all'
 import { getServerAuthSession } from '@/server/auth'
 
 import { Product } from '@coursebuilder/core/schemas'
@@ -11,7 +12,7 @@ export const dynamic = 'force-dynamic'
 export default async function NewEventPage() {
 	const { ability } = await getServerAuthSession()
 
-	if (!ability.can('create', 'Content')) {
+	if (!viewerCanManageAll({ ability })) {
 		notFound()
 	}
 

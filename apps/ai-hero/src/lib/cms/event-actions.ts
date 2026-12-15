@@ -9,8 +9,8 @@ import {
 	updateReminderEmailHours,
 } from '@/lib/events-query'
 import { toAttachedEmail } from '@/lib/cms/attached-email-mapping'
+import { assertCanManageAll } from '@/server/admin-access'
 import { updateResource } from '@/lib/resources-query'
-import { getServerAuthSession } from '@/server/auth'
 import { and, asc, eq, sql } from 'drizzle-orm'
 
 import type {
@@ -29,13 +29,6 @@ import type {
  */
 
 const EVENT_REMINDER_TYPE = 'event-reminder'
-
-async function assertCanUpdateContent() {
-	const { session, ability } = await getServerAuthSession()
-	if (!session?.user || !ability.can('update', 'Content')) {
-		throw new Error('Unauthorized')
-	}
-}
 
 /**
  * Event-specific update for the CMS editor (no `updateEvent` existed —
@@ -83,7 +76,7 @@ export async function updateEvent(
 export async function listEventReminders(
 	eventId: string,
 ): Promise<AttachedEmail[]> {
-	await assertCanUpdateContent()
+	await assertCanManageAll()
 
 	const refs = await db.query.contentResourceResource.findMany({
 		where: and(
@@ -108,13 +101,13 @@ export async function attachEventReminder(
 	emailId: string,
 	schedule?: SendPolicy,
 ) {
-	await assertCanUpdateContent()
+	await assertCanManageAll()
 	await attachReminderEmailToEvent(eventId, emailId, schedule?.hoursInAdvance)
 }
 
 /** Auth-gated wrapper — legacy guarded this behind a tRPC protectedProcedure. */
 export async function detachEventReminder(eventId: string, emailId: string) {
-	await assertCanUpdateContent()
+	await assertCanManageAll()
 	await detachReminderEmailFromEvent(eventId, emailId)
 }
 
@@ -128,7 +121,7 @@ export async function updateEventReminderSchedule(
 	emailId: string,
 	schedule: SendPolicy,
 ) {
-	await assertCanUpdateContent()
+	await assertCanManageAll()
 	const updated = await updateReminderEmailHours(
 		eventId,
 		emailId,

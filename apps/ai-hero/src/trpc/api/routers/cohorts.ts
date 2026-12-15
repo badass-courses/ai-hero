@@ -1,4 +1,3 @@
-import { TRPCError } from '@trpc/server'
 import { env } from '@/env.mjs'
 import BasicEmail from '@/emails/basic-email'
 import { NewEmailSchema } from '@/lib/emails'
@@ -16,12 +15,11 @@ import { getAllWorkshopsInCohort, getCohort } from '@/lib/cohorts-query'
 import { log } from '@/server/logger'
 import {
 	createTRPCRouter,
-	protectedProcedure,
+	procedure,
 	publicProcedure,
 } from '@/trpc/api/trpc'
 import { sendAnEmail } from '@/coursebuilder/send-email'
 import { Liquid } from 'liquidjs'
-import { requireContentEditor } from '@/trpc/api/require-content-editor'
 import { z } from 'zod'
 
 const CohortReminderScheduleSchema = z.object({
@@ -43,43 +41,35 @@ const CohortReminderFormSchema = z.object({
 })
 
 export const cohortsRouter = createTRPCRouter({
-	// Reminder emails include drafts and session links: content editors only (sec-20261111-003).
-	getCohortReminderEmails: protectedProcedure
+	// Reminders can expose learner addresses and send to an entire audience.
+	getCohortReminderEmails: procedure.admin()
 		.input(z.object({ cohortId: z.string() }))
-		.query(async ({ ctx, input }) => {
-			if (!ctx.ability.can('create', 'Content')) {
-				throw new TRPCError({ code: 'FORBIDDEN' })
-			}
+		.query(async ({ input }) => {
 			return await getCohortReminderEmails(input.cohortId)
 		}),
-	getAllCohortReminderEmails: protectedProcedure.query(async ({ ctx }) => {
-		if (!ctx.ability.can('create', 'Content')) {
-			throw new TRPCError({ code: 'FORBIDDEN' })
-		}
+	getAllCohortReminderEmails: procedure.admin().query(async () => {
 		return await getAllCohortReminderEmails()
 	}),
-	attachReminderEmailToCohort: protectedProcedure
+	attachReminderEmailToCohort: procedure.admin()
 		.input(CohortReminderMutationSchema)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			return await attachReminderEmailToCohort(
 				input.cohortId,
 				input.emailId,
 				input.schedule,
 			)
 		}),
-	detachReminderEmailFromCohort: protectedProcedure
+	detachReminderEmailFromCohort: procedure.admin()
 		.input(
 			z.object({
 				cohortId: z.string(),
 				emailId: z.string(),
 			}),
 		)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			return await detachReminderEmailFromCohort(input.cohortId, input.emailId)
 		}),
-	createAndAttachReminderEmailToCohort: protectedProcedure
+	createAndAttachReminderEmailToCohort: procedure.admin()
 		.input(
 			z.object({
 				cohortId: z.string(),
@@ -87,28 +77,25 @@ export const cohortsRouter = createTRPCRouter({
 				schedule: CohortReminderScheduleSchema.optional(),
 			}),
 		)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			return await createAndAttachReminderEmailToCohort(
 				input.cohortId,
 				input.input,
 				input.schedule,
 			)
 		}),
-	updateReminderEmailScheduleForCohort: protectedProcedure
+	updateReminderEmailScheduleForCohort: procedure.admin()
 		.input(CohortReminderMutationSchema)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			return await updateReminderEmailScheduleForCohort(
 				input.cohortId,
 				input.emailId,
 				input.schedule,
 			)
 		}),
-	updateReminderEmailForCohort: protectedProcedure
+	updateReminderEmailForCohort: procedure.admin()
 		.input(CohortReminderFormSchema)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			const email = await getEmailSimple(input.emailId)
 			if (!email) {
 				throw new Error('Email not found')
@@ -129,10 +116,9 @@ export const cohortsRouter = createTRPCRouter({
 				},
 			})
 		}),
-	previewReminderEmailForCohort: protectedProcedure
+	previewReminderEmailForCohort: procedure.admin()
 		.input(z.object({ cohortId: z.string(), emailId: z.string() }))
-		.query(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.query(async ({ input }) => {
 			const cohort = await getCohort(input.cohortId)
 			if (!cohort) throw new Error('Cohort not found')
 
@@ -180,10 +166,9 @@ export const cohortsRouter = createTRPCRouter({
 				})),
 			}
 		}),
-	sendReminderEmailNowForCohort: protectedProcedure
+	sendReminderEmailNowForCohort: procedure.admin()
 		.input(z.object({ cohortId: z.string(), emailId: z.string() }))
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			const cohort = await getCohort(input.cohortId)
 			if (!cohort) throw new Error('Cohort not found')
 

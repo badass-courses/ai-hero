@@ -12,6 +12,7 @@ import {
 } from '@/db/schema'
 import { revalidateProducts } from '@/lib/product-cache'
 import { NewProduct } from '@/lib/products'
+import { assertCanManageAll } from '@/server/admin-access'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { and, asc, eq, or, sql } from 'drizzle-orm'
@@ -31,11 +32,7 @@ export async function addResourceToProduct({
 	resource: ContentResource
 	productId: string
 }) {
-	const { session, ability } = await getServerAuthSession()
-	const user = session?.user
-	if (!user || !ability.can('create', 'Content')) {
-		throw new Error('Unauthorized')
-	}
+	const user = await assertCanManageAll()
 
 	const product = await courseBuilderAdapter.getProduct(productId)
 
@@ -124,11 +121,7 @@ export async function getProducts() {
 }
 
 export async function createProduct(input: NewProduct) {
-	const { session, ability } = await getServerAuthSession()
-	const user = session?.user
-	if (!user || !ability.can('create', 'Content')) {
-		throw new Error('Unauthorized')
-	}
+	await assertCanManageAll()
 
 	const created = await courseBuilderAdapter.createProduct(input)
 	revalidateProducts()

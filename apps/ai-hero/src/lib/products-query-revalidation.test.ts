@@ -9,15 +9,18 @@ const mocks = vi.hoisted(() => ({
 	createProduct: vi.fn(async () => ({ id: 'p1' })),
 	updateProduct: vi.fn(async (input: unknown) => input),
 	archiveProduct: vi.fn(async () => ({ id: 'p1' })),
-	can: vi.fn(() => true),
+	getProduct: vi.fn(),
+	insert: vi.fn(),
+	can: vi.fn<[action: string, subject: string], boolean>(() => true),
 }))
 
 vi.mock('@/lib/product-cache', () => ({
 	revalidateProducts: mocks.revalidateProducts,
 }))
 vi.mock('@/db', () => ({
-	db: {},
+	db: { insert: mocks.insert },
 	courseBuilderAdapter: {
+		getProduct: mocks.getProduct,
 		createProduct: mocks.createProduct,
 		updateProduct: mocks.updateProduct,
 		archiveProduct: mocks.archiveProduct,
@@ -33,10 +36,15 @@ vi.mock('@/server/auth', () => ({
 	})),
 }))
 
-import { archiveProduct, createProduct, updateProduct } from './products-query'
+import {
+	addResourceToProduct,
+	archiveProduct,
+	createProduct,
+	updateProduct,
+} from './products-query'
 
 beforeEach(() => {
-	mocks.revalidateProducts.mockClear()
+	vi.clearAllMocks()
 	mocks.can.mockReturnValue(true)
 })
 
@@ -57,6 +65,19 @@ describe('product writes revalidate the products tag', () => {
 	it('on archive', async () => {
 		await archiveProduct('p1')
 		expect(mocks.revalidateProducts).toHaveBeenCalledOnce()
+	})
+
+	it('refuses product creation and resource attachment with only content-create access', async () => {
+		mocks.can.mockImplementation((action, subject) => action === 'create' && subject === 'Content')
+		const createInput = { name: 'New', quantityAvailable: -1, price: 10 } as Parameters<typeof createProduct>[0]
+		const resource = { id: 'resource-fixture' } as Parameters<typeof addResourceToProduct>[0]['resource']
+
+		await expect(createProduct(createInput)).rejects.toThrow('Unauthorized')
+		await expect(addResourceToProduct({ resource, productId: 'p1' })).rejects.toThrow('Unauthorized')
+		expect(mocks.createProduct).not.toHaveBeenCalled()
+		expect(mocks.getProduct).not.toHaveBeenCalled()
+		expect(mocks.insert).not.toHaveBeenCalled()
+		expect(mocks.revalidateProducts).not.toHaveBeenCalled()
 	})
 
 	it('not when the write is refused', async () => {

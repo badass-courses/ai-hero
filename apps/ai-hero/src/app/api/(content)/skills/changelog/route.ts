@@ -4,6 +4,7 @@ import { contentResource, contentResourceResource } from '@/db/schema'
 import { SKILL_CHANGELOG_PUBLISHED_EVENT } from '@/inngest/events/skill-changelog'
 import { inngest } from '@/inngest/inngest.server'
 import { SkillChangelogPostSchema } from '@/lib/skill-changelog'
+import { inspectChangelogVideoEmbeds } from '@/lib/skill-changelog-video-embeds'
 import {
 	getSkillChangelogForEdit,
 	SKILL_CHANGELOG_RESOURCE_TYPE,
@@ -237,15 +238,25 @@ const createSkillChangelogHandler = async (request: NextRequest) => {
 		}
 		if (
 			authMethod === 'personal-access-token' &&
-			input.videoResourceId &&
 			!canCreateContentRelation(ability)
 		) {
-			return jsonError({
-				message: 'Forbidden',
-				code: 'FORBIDDEN',
-				fix: 'Add content:relations to attach a video resource.',
-				status: 403,
-			})
+			const embeds = inspectChangelogVideoEmbeds(input.body ?? '')
+			if (input.videoResourceId || embeds === 'video') {
+				return jsonError({
+					message: 'Forbidden',
+					code: 'FORBIDDEN',
+					fix: 'Add content:relations to attach or embed a video resource.',
+					status: 403,
+				})
+			}
+			if (embeds === 'invalid') {
+				return jsonError({
+					message: 'Invalid changelog MDX body',
+					code: 'INVALID_REQUEST_BODY',
+					fix: 'Send a valid MDX body.',
+					status: 400,
+				})
+			}
 		}
 
 		const hash = guid()

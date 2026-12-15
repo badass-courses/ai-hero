@@ -23,7 +23,7 @@ Top-of-page header. Stacks left-side text against a right-side video or image.
 
 | Prop              | Type     | Notes                                                                                    |
 | ----------------- | -------- | ---------------------------------------------------------------------------------------- |
-| `h1`              | `string` | Supports `**bold**` and inline HTML (`<br />`).                                          |
+| `h1`              | `string` | Supports Markdown `**bold**`. Inline HTML is ignored.                                          |
 | `h2`              | `string` | Subtitle. Same markdown support.                                                         |
 | `videoResourceId` | `string` | Post slug, post id, or videoResource id. Falls back to `/landing/hero@2x.png` if absent. |
 | `variant`         | `'home' \| 'page'` | `home` (default) is the full masthead: eyebrow, two actions, and the stat trio. `page` is words only, for pages that make their own offer immediately below — `/courses` passes it. |
@@ -38,7 +38,7 @@ Matt's and has no query behind it.
 
 ```mdx
 <Hero
-	h1="Become a<br />**Real** AI Hero"
+	h1="Become a **Real** AI Hero"
 	h2="with Matt Pocock"
 	videoResourceId="my-claude-code-cohort-a-teaser"
 />

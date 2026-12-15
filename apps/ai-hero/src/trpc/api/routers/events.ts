@@ -1,4 +1,3 @@
-import { TRPCError } from '@trpc/server'
 import { db } from '@/db'
 import { products } from '@/db/schema'
 import { readCapacityPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-count'
@@ -20,13 +19,12 @@ import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import {
 	createTRPCRouter,
-	protectedProcedure,
+	procedure,
 	publicProcedure,
 } from '@/trpc/api/trpc'
 import { sendAnEmail } from '@/coursebuilder/send-email'
 import { desc, eq } from 'drizzle-orm'
 import { Liquid } from 'liquidjs'
-import { requireContentEditor } from '@/trpc/api/require-content-editor'
 import { z } from 'zod'
 
 export const eventsRouter = createTRPCRouter({
@@ -112,22 +110,16 @@ export const eventsRouter = createTRPCRouter({
 				return dateA.getTime() - dateB.getTime()
 			})
 	}),
-	// Reminder emails include drafts and session links: content editors only (sec-20261111-003).
-	getEventReminderEmails: protectedProcedure
+	// Reminders can expose learner addresses and send to an entire audience.
+	getEventReminderEmails: procedure.admin()
 		.input(z.object({ eventId: z.string() }))
-		.query(async ({ ctx, input }) => {
-			if (!ctx.ability.can('create', 'Content')) {
-				throw new TRPCError({ code: 'FORBIDDEN' })
-			}
+		.query(async ({ input }) => {
 			return await getEventReminderEmails(input.eventId)
 		}),
-	getAllReminderEmails: protectedProcedure.query(async ({ ctx }) => {
-		if (!ctx.ability.can('create', 'Content')) {
-			throw new TRPCError({ code: 'FORBIDDEN' })
-		}
+	getAllReminderEmails: procedure.admin().query(async () => {
 		return await getAllReminderEmails()
 	}),
-	attachReminderEmailToEvent: protectedProcedure
+	attachReminderEmailToEvent: procedure.admin()
 		.input(
 			z.object({
 				eventId: z.string(),
@@ -135,26 +127,24 @@ export const eventsRouter = createTRPCRouter({
 				hoursInAdvance: z.number().optional().default(24),
 			}),
 		)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			return await attachReminderEmailToEvent(
 				input.eventId,
 				input.emailId,
 				input.hoursInAdvance,
 			)
 		}),
-	detachReminderEmailFromEvent: protectedProcedure
+	detachReminderEmailFromEvent: procedure.admin()
 		.input(
 			z.object({
 				eventId: z.string(),
 				emailId: z.string(),
 			}),
 		)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			return await detachReminderEmailFromEvent(input.eventId, input.emailId)
 		}),
-	createAndAttachReminderEmailToEvent: protectedProcedure
+	createAndAttachReminderEmailToEvent: procedure.admin()
 		.input(
 			z.object({
 				eventId: z.string(),
@@ -162,15 +152,14 @@ export const eventsRouter = createTRPCRouter({
 				hoursInAdvance: z.number().optional().default(24),
 			}),
 		)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			return await createAndAttachReminderEmailToEvent(
 				input.eventId,
 				input.input,
 				input.hoursInAdvance,
 			)
 		}),
-	updateReminderEmailHours: protectedProcedure
+	updateReminderEmailHours: procedure.admin()
 		.input(
 			z.object({
 				eventId: z.string(),
@@ -178,15 +167,14 @@ export const eventsRouter = createTRPCRouter({
 				hoursInAdvance: z.number().min(1).max(168),
 			}),
 		)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			return await updateReminderEmailHours(
 				input.eventId,
 				input.emailId,
 				input.hoursInAdvance,
 			)
 		}),
-	updateReminderEmail: protectedProcedure
+	updateReminderEmail: procedure.admin()
 		.input(
 			z.object({
 				emailId: z.string(),
@@ -195,8 +183,7 @@ export const eventsRouter = createTRPCRouter({
 				fields: NewEmailSchema.shape.fields,
 			}),
 		)
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			const email = await getEmailSimple(input.emailId)
 			if (!email) {
 				throw new Error('Email not found')
@@ -217,10 +204,9 @@ export const eventsRouter = createTRPCRouter({
 				},
 			})
 		}),
-	previewReminderEmail: protectedProcedure
+	previewReminderEmail: procedure.admin()
 		.input(z.object({ eventId: z.string(), emailId: z.string() }))
-		.query(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.query(async ({ input }) => {
 			const event = await getEvent(input.eventId)
 			if (!event) throw new Error('Event not found')
 
@@ -264,10 +250,9 @@ export const eventsRouter = createTRPCRouter({
 				})),
 			}
 		}),
-	sendReminderEmailNow: protectedProcedure
+	sendReminderEmailNow: procedure.admin()
 		.input(z.object({ eventId: z.string(), emailId: z.string() }))
-		.mutation(async ({ ctx, input }) => {
-			requireContentEditor(ctx)
+		.mutation(async ({ input }) => {
 			const event = await getEvent(input.eventId)
 			if (!event) throw new Error('Event not found')
 
