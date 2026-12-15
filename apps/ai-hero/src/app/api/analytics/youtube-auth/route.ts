@@ -256,12 +256,17 @@ async function verifyStoredYouTubeAuth(): Promise<StoredAuthVerification> {
 	return result
 }
 
+async function requireAdmin() {
+	const { session, ability } = await getServerAuthSession()
+	return Boolean(session?.user && ability.can('manage', 'all'))
+}
+
 /**
  * GET /api/analytics/youtube-auth
  *
  * Modes:
  * 1. No ?code, requires admin auth, redirects to Google consent screen
- * 2. With ?code, exchanges for tokens after Google redirects back here
+ * 2. With ?code, requires admin auth and valid state before exchanging tokens
  * 3. ?verify=1, requires admin auth, verifies the stored refresh token and scopes
  */
 export const GET = withSkill(async (request: NextRequest) => {
@@ -328,6 +333,12 @@ export const GET = withSkill(async (request: NextRequest) => {
 	}
 
 	if (code) {
+		if (!(await requireAdmin())) {
+			return NextResponse.json(
+				{ error: 'Unauthorized, admin only' },
+				{ status: 401, headers: { 'Cache-Control': 'no-store' } },
+			)
+		}
 		if (
 			!stateFromQuery ||
 			!stateFromCookie ||

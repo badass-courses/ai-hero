@@ -18,6 +18,7 @@ import { getEvent } from '@/lib/events-query'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import { getPricingData } from '@/lib/pricing-query'
 import { getSaleBannerData } from '@/lib/sale-banner'
+import { StructuredDataScript } from '@/lib/structured-data'
 import { getServerAuthSession } from '@/server/auth'
 import { compileMDX } from '@/utils/compile-mdx'
 import { formatInTimeZone } from 'date-fns-tz'
@@ -438,18 +439,8 @@ const EventMetadata: React.FC<{ event: Event; quantityAvailable: number }> = ({
 
 	return (
 		<>
-			<script
-				type="application/ld+json"
-				dangerouslySetInnerHTML={{
-					__html: JSON.stringify(eventJsonLd),
-				}}
-			/>
-			<script
-				type="application/ld+json"
-				dangerouslySetInnerHTML={{
-					__html: JSON.stringify(ticketJsonLd),
-				}}
-			/>
+			<StructuredDataScript data={eventJsonLd} />
+			<StructuredDataScript data={ticketJsonLd} />
 		</>
 	)
 }

@@ -1,4 +1,4 @@
-'use server'
+import 'server-only'
 
 import { skipPreviewEffect } from '@/lib/preview-effects'
 import { db } from '@/db'

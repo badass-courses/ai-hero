@@ -169,6 +169,12 @@ export const GET = withSkill(async (request: NextRequest) => {
 	}
 
 	if (code) {
+		if (!(await requireAdmin(request))) {
+			return NextResponse.json(
+				{ ok: false, error: 'Unauthorized, admin only' },
+				{ status: 401, headers: { 'Cache-Control': 'no-store' } },
+			)
+		}
 		if (!stateFromQuery || !stateFromCookie || stateFromQuery !== stateFromCookie) {
 			await log.warn('dropbox-course-sync.callback.state-mismatch', {
 				requestId,

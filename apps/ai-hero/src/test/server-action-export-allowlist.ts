@@ -82,8 +82,6 @@ export const existingReadActions = {
 	'lib/transcript-query.ts#getTranscript': 'Existing video transcript lookup.',
 	'lib/tutorials-query.ts#getTutorial': 'Existing tutorial lookup.',
 	'lib/tutorials-query.ts#getAllTutorials': 'Existing tutorial inventory.',
-	'lib/typesense-query.ts#getNearestNeighbour': 'Existing similar-content lookup.',
-	'lib/typesense-query.ts#getPublicNearestNeighbour': 'Existing public similar-content lookup.',
 	'lib/video-resource-query.ts#getVideoResource': 'Editor-gated action used by client video controls.',
 	'lib/video-resource-query.ts#getVideoResourceMediaDetail': 'Existing video media detail lookup.',
 	'lib/workshops-query.ts#getCachedWorkshopNavigation': 'Cached workshop navigation.',

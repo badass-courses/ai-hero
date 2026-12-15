@@ -21,7 +21,7 @@ import { publishedAtStamp } from '@coursebuilder/ui/cms/resource-state'
 
 import { filterSectionedResources } from './list-sections'
 import { ListSchema, type List, type ListUpdate } from './lists'
-import { PostSchema } from './posts'
+import { PostActionSchema, PostSchema, type PostAction } from './posts'
 import { updatePost } from './posts-query'
 import { retryTransientDatabaseRead } from './transient-database-read'
 import { deletePostInTypeSense, upsertPostToTypeSense } from './typesense-query'
@@ -607,9 +607,13 @@ export async function removePostFromList({
 
 export async function updateList(
 	input: ListUpdate,
-	action: 'save' | 'publish' | 'archive' | 'unpublish' = 'save',
+	requestedAction: PostAction = 'save',
 	revalidate = true,
 ) {
+	const parsedAction = PostActionSchema.safeParse(requestedAction)
+	if (!parsedAction.success) throw new Error('Invalid list action')
+	const action = parsedAction.data
+
 	const { session, ability } = await getServerAuthSession()
 	const user = session?.user
 
@@ -619,7 +623,8 @@ export async function updateList(
 		throw new Error(`Post with id ${input.id} not found.`)
 	}
 
-	if (!user || !ability.can(action, subject('Content', currentList))) {
+	const list = subject('Content', currentList)
+	if (!user || !ability.can('update', list) || !ability.can(action, list)) {
 		throw new Error('Unauthorized')
 	}
 

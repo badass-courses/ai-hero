@@ -9,9 +9,11 @@ const mocks = vi.hoisted(() => ({
 	findFirst: vi.fn(),
 	insert: vi.fn(),
 	del: vi.fn(),
+	write: vi.fn(),
+	index: vi.fn(),
 }))
 vi.mock('@/db', () => ({
-	courseBuilderAdapter: {},
+	courseBuilderAdapter: { updateContentResourceFields: mocks.write },
 	db: {
 		query: { contentResource: { findFirst: mocks.findFirst } },
 		insert: mocks.insert,
@@ -26,7 +28,7 @@ vi.mock('@/server/logger', () => ({
 vi.mock('./posts-query', () => ({ updatePost: vi.fn() }))
 vi.mock('./typesense-query', () => ({
 	deletePostInTypeSense: vi.fn(),
-	upsertPostToTypeSense: vi.fn(),
+	upsertPostToTypeSense: mocks.index,
 }))
 vi.mock('next/cache', () => ({
 	revalidatePath: vi.fn(),
@@ -34,7 +36,8 @@ vi.mock('next/cache', () => ({
 	unstable_cache: (fn: unknown) => fn,
 }))
 
-import { addPostToList, removePostFromList } from './lists-query'
+import { addPostToList, removePostFromList, updateList } from './lists-query'
+import { ListUpdateSchema } from './lists'
 
 const contributor = createMongoAbility([
 	{ action: 'manage', subject: 'Content', conditions: { createdById: 'u1' } },
@@ -46,6 +49,11 @@ const othersList = {
 	id: 'list_1',
 	type: 'list',
 	createdById: 'someone-else',
+	createdAt: null,
+	updatedAt: null,
+	deletedAt: null,
+	organizationId: null,
+	createdByOrganizationMembershipId: null,
 	resources: [],
 }
 const tx = {
@@ -56,6 +64,56 @@ const tx = {
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.findFirst.mockResolvedValue(othersList)
+})
+
+describe('updateList action and record permissions', () => {
+	const fields = { title: 'Fixture list', slug: 'fixture' }
+	const input = ListUpdateSchema.parse({ id: othersList.id, fields, resources: [] })
+	const review = createMongoAbility([{ action: 'read', subject: 'Content' }])
+	const contribute = createMongoAbility([
+		...contributor.rules,
+		{ action: 'create', subject: 'Content' },
+	])
+
+	beforeEach(() => {
+		mocks.findFirst.mockResolvedValue({ ...othersList, fields })
+	})
+
+	it.each([
+		['reviewer', review, 'read'],
+		['contributor', contribute, 'create'],
+	] as const)('refuses a non-editor verb from a %s before any write', async (_role, ability, action) => {
+		as(ability)
+		await expect(
+			Reflect.apply(updateList, undefined, [input, action, false]),
+		).rejects.toThrow('Invalid list action')
+		expect(mocks.findFirst).not.toHaveBeenCalled()
+		expect(mocks.write).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		review,
+		contribute,
+		createMongoAbility([{ action: 'save', subject: 'Content' }]),
+	])('requires record update permission as well as a valid action', async (ability) => {
+		as(ability)
+		await expect(updateList(input, 'save', false)).rejects.toThrow('Unauthorized')
+		expect(mocks.write).not.toHaveBeenCalled()
+		expect(mocks.index).not.toHaveBeenCalled()
+	})
+
+	it('allows an owning contributor to save', async () => {
+		as(contribute)
+		mocks.findFirst.mockResolvedValue({ ...othersList, createdById: 'u1', fields })
+		await updateList(input, 'save', false)
+		expect(mocks.write).toHaveBeenCalledOnce()
+	})
+
+	it('allows an admin to save another owner’s list', async () => {
+		as(createMongoAbility([{ action: 'manage', subject: 'all' }]))
+		await updateList(input, 'save', false)
+		expect(mocks.write).toHaveBeenCalledOnce()
+	})
 })
 
 describe('list membership writes', () => {
