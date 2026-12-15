@@ -30,7 +30,7 @@ import type { ContentsItem } from '@coursebuilder/ui/cms/manifest'
 
 async function assertCanEditProducts() {
 	const { session, ability } = await getServerAuthSession()
-	if (!session?.user || !ability.can('create', 'Content')) {
+	if (!session?.user || !ability.can('manage', 'all')) {
 		throw new Error('Unauthorized')
 	}
 	return session.user
@@ -78,11 +78,8 @@ export async function addResourceToProductById(input: {
 	productId: string
 	resourceId: string
 }): Promise<{ position: number }> {
-	const { session, ability } = await getServerAuthSession()
-	if (!session?.user || !ability.can('manage', 'all')) {
-		throw new Error('Unauthorized')
-	}
-	return attachProductResource({ ...input, addedBy: session.user.id })
+	const user = await assertCanEditProducts()
+	return attachProductResource({ ...input, addedBy: user.id })
 }
 
 /** Soft-detach a resource from a product (`deletedAt`, join row kept). */
