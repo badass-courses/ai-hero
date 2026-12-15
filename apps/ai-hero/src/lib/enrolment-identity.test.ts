@@ -65,24 +65,18 @@ describe('resolveEnrolmentIdentity', () => {
 		},
 	)
 
-	it('preserves cookie-only identity without treating it as signed in', async () => {
-		const result = await resolveEnrolmentIdentity()
-		expect(result).toEqual({
-			identity: {
-				email: subscriber.email_address,
-				name: subscriber.first_name,
-				via: 'cookie',
-			},
-			subscriber,
+	it('offers no one-click enrolment identity without a session', async () => {
+		expect(await resolveEnrolmentIdentity()).toEqual({
+			identity: null,
+			subscriber: null,
 		})
-		expect(await isSignedInAs(result.identity!)).toBe(false)
 	})
 
-	it('still uses the cookie if session lookup fails', async () => {
+	it('offers no enrolment identity if the session lookup fails', async () => {
 		mocks.getServerAuthSession.mockRejectedValue(new Error('Auth unavailable'))
-		expect(await resolveEnrolmentIdentity()).toMatchObject({
-			identity: { email: subscriber.email_address, via: 'cookie' },
-			subscriber,
+		expect(await resolveEnrolmentIdentity()).toEqual({
+			identity: null,
+			subscriber: null,
 		})
 	})
 

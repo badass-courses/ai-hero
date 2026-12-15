@@ -19,26 +19,23 @@ export type EnrolmentIdentity = {
  * they have already proved. Every CTA that collects an email has this bug until
  * it uses this.
  *
- * Keep the Kit record when cookie and session agree (or there is no session).
- * A Kit-side email change can leave a stale session and risk splitting a Kit
- * subscriber, but an account email change can equally leave a stale cookie.
- * When they disagree, login proves the session address, so the session wins.
- *
- * The address comes off the server-side session and is NEVER taken from caller
- * input, so this cannot be used to enrol somebody else.
+ * Without a session, there is no one-click enrolment identity. Signed-out
+ * readers use the signup form and its confirmation flow. A cookie may supply
+ * a snapshot only when its address matches the authenticated account.
  */
 export async function resolveEnrolmentIdentity(): Promise<{
 	identity: EnrolmentIdentity | null
 	/** Only a cookie record for this identity; safe for caller fallbacks/writes. */
 	subscriber: Awaited<ReturnType<typeof getSubscriberFromCookie>> | null
 }> {
-	const subscriber = await getSubscriberFromCookie().catch(() => null)
 	const auth = await getServerAuthSession().catch(() => null)
 	const email = auth?.session?.user?.email
+	if (!email?.trim()) return { identity: null, subscriber: null }
+
+	const subscriber = await getSubscriberFromCookie().catch(() => null)
 	const cookieMatchesSession =
-		!email ||
 		subscriber?.email_address?.trim().toLowerCase() ===
-			email.trim().toLowerCase()
+		email.trim().toLowerCase()
 
 	if (subscriber?.email_address && cookieMatchesSession) {
 		return {
@@ -50,8 +47,6 @@ export async function resolveEnrolmentIdentity(): Promise<{
 			subscriber,
 		}
 	}
-
-	if (!email) return { identity: null, subscriber }
 
 	return {
 		identity: {
