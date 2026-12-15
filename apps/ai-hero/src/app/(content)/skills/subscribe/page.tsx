@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { connection } from 'next/server'
 import { C5SaleSecondaryLink } from '@/components/c5-sale-secondary-link'
 import LayoutClient from '@/components/layout-client'
 import { resolveSkillsCtaState } from '@/lib/skills-cta-state'
@@ -25,6 +26,8 @@ export const metadata: Metadata = {
 }
 
 export default async function SkillsSubscribePage() {
+	// This page reads the request's session and client-side attribution params.
+	await connection()
 	const auth = await getServerAuthSession().catch(() => null)
 
 	// Kit confirmation is enrollment. The hourly reconciler guarantees path
