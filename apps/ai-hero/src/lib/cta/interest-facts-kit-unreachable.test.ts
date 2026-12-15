@@ -41,8 +41,10 @@ vi.mock('@/coursebuilder/email-list-provider', () => ({
 }))
 vi.mock('@/env.mjs', () => ({ env: { CONVERTKIT_SIGNUP_FORM: 123 } }))
 vi.mock('@/lib/convertkit', () => ({
-	setSubscriberCookie: mocks.setSubscriberCookie,
 	getSubscriberFromCookie: mocks.getSubscriberFromCookie,
+}))
+vi.mock('@/lib/subscriber-cookie.server', () => ({
+	setSubscriberCookie: mocks.setSubscriberCookie,
 }))
 vi.mock('@/lib/enrolment-identity', () => ({
 	resolveEnrolmentIdentity: mocks.resolveEnrolmentIdentity,
@@ -64,10 +66,7 @@ import {
 	getSubscriberForGating,
 } from '@/lib/subscriber-gate'
 
-import {
-	completeKnownConversionIntent,
-	finalizeAnonymousConversionIntent,
-} from './conversion-intent-actions'
+import { completeKnownConversionIntent } from './conversion-intent-actions'
 
 const factEvents = () =>
 	mocks.inngestSend.mock.calls
@@ -77,7 +76,7 @@ const factEvents = () =>
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.cookies.clear()
-	mocks.session = null
+	mocks.session = { session: { user: { email: 'reader@example.test' } } }
 	mocks.inngestSend.mockResolvedValue(undefined)
 	mocks.kit.subscribeToList.mockImplementation(kitDown)
 	mocks.kit.tagSubscriber.mockImplementation(kitDown)
@@ -149,28 +148,31 @@ describe('join, Kit unreachable', () => {
 		])
 	})
 
-	it('cookie reader after the cut: the gate cookie carries the join at once', async () => {
+	it('a forged cookie without a session cannot write a fact or call Kit', async () => {
 		vi.stubEnv('AIH_INTEREST_KIT_WRITES', 'off')
-		mocks.resolveEnrolmentIdentity.mockResolvedValue({
-			identity: { email: 'reader@example.test', via: 'cookie' },
-			subscriber: { id: 42, state: 'active', fields: {} },
-		})
-		await completeKnownConversionIntent({
-			intent: {
-				kind: 'cohort-waitlist',
-				productName: 'AI Coding Crash Course',
-			},
-			surface: 'cohort-page',
-		})
-
-		expect(mocks.setSubscriberCookie).toHaveBeenCalledWith(
-			expect.objectContaining({
+		mocks.session = null
+		mocks.cookies.set(
+			'ck_subscriber',
+			JSON.stringify({
 				id: 42,
-				fields: expect.objectContaining({
-					waitlist_ai_coding_crash_course: expect.any(String),
-				}),
+				email_address: 'different-reader@example.test',
+				state: 'active',
 			}),
 		)
+		await expect(
+			completeKnownConversionIntent({
+				intent: {
+					kind: 'cohort-waitlist',
+					productName: 'AI Coding Crash Course',
+				},
+				surface: 'cohort-page',
+			}),
+		).resolves.toEqual({ success: false, reason: 'not-identified' })
+
+		expect(factEvents()).toEqual([])
+		expect(mocks.kit.subscribeToList).not.toHaveBeenCalled()
+		expect(mocks.kit.tagSubscriber).not.toHaveBeenCalled()
+		expect(mocks.setSubscriberCookie).not.toHaveBeenCalled()
 	})
 
 	it('before the cut: the fact is queued even though the Kit write fails', async () => {
@@ -226,6 +228,7 @@ describe('a failed fact queue after the cut keeps the Kit write', () => {
 		vi.stubEnv('AIH_INTEREST_KIT_WRITES', 'off')
 		mocks.kit.subscribeToList.mockResolvedValue({
 			id: 42,
+			email_address: 'reader@example.test',
 			state: 'active',
 			fields: {},
 		})
@@ -245,26 +248,6 @@ describe('a failed fact queue after the cut keeps the Kit write', () => {
 			tag: 'waitlist_ai_coding_crash_course',
 			email: 'reader@example.test',
 		})
-	})
-
-	it('form finalize: a failed queue still tags in Kit', async () => {
-		mocks.inngestSend.mockRejectedValue(new Error('inngest down'))
-		await finalizeAnonymousConversionIntent({
-			intent,
-			surface: 'cohort-page',
-			email: 'reader@example.test',
-		})
-		expect(mocks.kit.tagSubscriber).toHaveBeenCalledTimes(1)
-	})
-
-	it('form finalize: a queued fact holds the join, so no Kit tag', async () => {
-		await finalizeAnonymousConversionIntent({
-			intent,
-			surface: 'cohort-page',
-			email: 'reader@example.test',
-		})
-		expect(mocks.kit.tagSubscriber).not.toHaveBeenCalled()
-		expect(factEvents()).toHaveLength(1)
 	})
 })
 
@@ -293,23 +276,6 @@ describe('AIH_WAITLIST_OFF_KIT_ENABLED', () => {
 		expect(result).toEqual({ success: true, confirmationRequired: false })
 		expect(factEvents()).toHaveLength(1)
 		expect(mocks.kit.subscribeToList).not.toHaveBeenCalled()
-		expect(mocks.kit.tagSubscriber).not.toHaveBeenCalled()
-	})
-
-	it('form finalize: no Kit tag, even when the fact cannot queue', async () => {
-		await finalizeAnonymousConversionIntent({
-			intent,
-			surface: 'cohort-page',
-			email: 'reader@example.test',
-		})
-		mocks.inngestSend.mockRejectedValue(new Error('inngest down'))
-		const failed = await finalizeAnonymousConversionIntent({
-			intent,
-			surface: 'cohort-page',
-			email: 'reader@example.test',
-		})
-
-		expect(failed).toEqual({ success: false, reason: 'tag-failed' })
 		expect(mocks.kit.tagSubscriber).not.toHaveBeenCalled()
 	})
 })
@@ -366,6 +332,10 @@ describe('already joined, Kit unreachable', () => {
 })
 
 describe('anonymous, Kit unreachable', () => {
+	beforeEach(() => {
+		mocks.session = null
+	})
+
 	it('no identity: the gate shows the ask and reads no facts', async () => {
 		const subscriber = await getSubscriberForGating()
 

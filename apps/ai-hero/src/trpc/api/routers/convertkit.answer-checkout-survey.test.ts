@@ -113,9 +113,8 @@ describe('convertkit.answerCheckoutSurvey with Kit unreachable', () => {
 		expect(mocks.getSubscriberFromCookie).not.toHaveBeenCalled()
 	})
 
-	it('reads unanswered, saves the answer locally, then reads answered', async () => {
-		mocks.cookies.set('ck_subscriber_id', '1234567')
-		const api = caller(null)
+	it('a signed-in buyer reads unanswered, saves, then reads their own answer', async () => {
+		const api = caller({ user: { id: 'buyer-1', email: 'buyer@example.test' } })
 
 		await expect(api.checkoutSurveyAnswer()).resolves.toEqual({
 			answered: false,
@@ -129,9 +128,9 @@ describe('convertkit.answerCheckoutSurvey with Kit unreachable', () => {
 		expect(persisted()).toMatchObject({
 			surveySlug: 'checkout-decision-source',
 			answers: { 'what-helped-you-decide-to-join': 'matts_youtube' },
-			emailListSubscriberId: '1234567',
-			userId: null,
-			identityEmail: null,
+			emailListSubscriberId: null,
+			userId: 'buyer-1',
+			identityEmail: 'buyer@example.test',
 		})
 		await expect(api.checkoutSurveyAnswer()).resolves.toEqual({
 			answered: true,

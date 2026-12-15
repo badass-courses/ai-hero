@@ -150,7 +150,7 @@ describe('captureContentProgress', () => {
 			expect.objectContaining({ httpOnly: true, sameSite: 'lax' }),
 		)
 		expect(mocks.setCookie).toHaveBeenCalledWith(
-			'ck_subscriber_id',
+			'ck_subscriber_attribution_id',
 			'123456',
 			expect.objectContaining({ httpOnly: true, sameSite: 'lax' }),
 		)

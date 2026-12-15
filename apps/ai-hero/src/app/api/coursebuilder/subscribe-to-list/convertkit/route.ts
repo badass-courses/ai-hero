@@ -8,6 +8,7 @@ import {
 	type SkillsNewsletterSubscribed,
 } from '@/inngest/events/skills-newsletter'
 import { inngest } from '@/inngest/inngest.server'
+import { projectKitInterestTag } from '@/lib/cta/conversion-interest-projection.server'
 import { SKILLS_COURSE_FORM_ID } from '@/lib/cta/conversion-intent'
 import {
 	interestFieldKeysOf,
@@ -448,6 +449,13 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 		// A logging failure cannot undo the accepted signup.
 	}
 
+	// Only project the single interest field sent to Kit after its response
+	// confirms the submitted address. Owned-only/DOI paths return before here.
+	const [interestField, extraInterestField] = interestFieldKeysOf(body.fields)
+	if (confirmedEmail && interestField && !extraInterestField) {
+		await projectKitInterestTag(confirmedEmail, interestField)
+	}
+
 	// Course Builder includes subscriber cookies. The POST does not prove
 	// address ownership, so neither those headers nor its body leave this route.
 	return Response.json({
@@ -673,4 +681,7 @@ async function doiSignup(
 	return pendingSubscribeResponse()
 }
 
-export const POST = withoutPreviewWrites('Kit', withSkill(subscribeWithAttribution))
+export const POST = withoutPreviewWrites(
+	'Kit',
+	withSkill(subscribeWithAttribution),
+)

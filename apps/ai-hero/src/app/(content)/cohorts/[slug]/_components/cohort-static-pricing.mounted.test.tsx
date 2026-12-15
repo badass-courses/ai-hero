@@ -40,7 +40,6 @@ vi.mock('@/utils/analytics', () => ({ track: vi.fn() }))
 // fetch proxy in browser builds; Vitest evaluates the raw server file instead.
 vi.mock('@/lib/cta/conversion-intent-actions', () => ({
 	completeKnownConversionIntent: vi.fn(),
-	finalizeAnonymousConversionIntent: vi.fn(),
 }))
 // The published coupon-context module imports an extensionless sibling that
 // Node's Vitest loader cannot resolve. Keep only its inert context boundary.

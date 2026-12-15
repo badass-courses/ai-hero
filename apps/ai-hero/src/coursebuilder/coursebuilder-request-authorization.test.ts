@@ -498,7 +498,7 @@ describe('protectCourseBuilderRequest', () => {
 
 	it('removes a protected checkout selector for an unentitled caller', async () => {
 		const request = new NextRequest(
-			`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=product-crash-course&quantity=1&cancelUrl=%2F&couponId=${protectedMerchantCoupon.id}&usedCouponId=${protectedCoupon.id}&userId=user-entitled`,
+			`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=product-crash-course&quantity=1&cancelUrl=%2F&couponId=${protectedMerchantCoupon.id}&usedCouponId=${protectedCoupon.id}&code=exclusive-code&merchantCoupon=${protectedMerchantCoupon.id}&userId=user-entitled`,
 			{ method: 'POST' },
 		)
 
@@ -507,6 +507,10 @@ describe('protectCourseBuilderRequest', () => {
 		expect(protectedRequest.nextUrl.searchParams.has('userId')).toBe(false)
 		expect(protectedRequest.nextUrl.searchParams.has('couponId')).toBe(false)
 		expect(protectedRequest.nextUrl.searchParams.has('usedCouponId')).toBe(
+			false,
+		)
+		expect(protectedRequest.nextUrl.searchParams.has('code')).toBe(false)
+		expect(protectedRequest.nextUrl.searchParams.has('merchantCoupon')).toBe(
 			false,
 		)
 	})

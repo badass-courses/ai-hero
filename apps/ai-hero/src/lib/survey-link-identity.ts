@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers'
 import { verifyKitPreferenceLinkLocally } from '@/lib/email-preferences'
+import { KIT_ATTRIBUTION_COOKIE } from '@/lib/kit-attribution-cookie'
 
 /**
  * Who a reader is, when they arrived from an email link, proven by the link.
@@ -25,7 +26,10 @@ export async function readVerifiedLinkSubscriber({
 	let id = subscriberId === undefined ? '' : String(subscriberId).trim()
 	if (!id) {
 		const cookieStore = await cookies()
-		id = normalizeSubscriberIdCookie(cookieStore.get('ck_subscriber_id')?.value)
+		id = normalizeSubscriberIdCookie(
+			cookieStore.get(KIT_ATTRIBUTION_COOKIE)?.value ??
+				cookieStore.get('ck_subscriber_id')?.value,
+		)
 	}
 	if (!id) return null
 	const verification = await verifyKitPreferenceLinkLocally({
