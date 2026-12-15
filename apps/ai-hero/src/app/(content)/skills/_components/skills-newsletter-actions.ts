@@ -15,10 +15,7 @@ import {
 	type ConversionSurface,
 	withConfirmedConversionFields,
 } from '@/lib/cta/conversion-intent'
-import {
-	isSignedInAs,
-	resolveEnrolmentIdentity,
-} from '@/lib/enrolment-identity'
+import { getServerAuthSession } from '@/server/auth'
 import { reportVerifiedUnconfirmed } from '@/lib/cta/verified-unconfirmed'
 import {
 	SKILLS_NEWSLETTER_SUBSCRIBED_EVENT,
@@ -38,8 +35,6 @@ import {
 	serializeDeadlineTimeZoneEvidenceForKit,
 } from '@/lib/subscriber-marketing/course-sequence-exhaustion'
 import {
-	doiAppliesTo,
-	parseDrovrDoiConfig,
 	parseDrovrSignupDeliveryConfig,
 } from '@/lib/subscriber-marketing/drovr-doi-signup'
 import { requestDrovrDoiSignup } from '@/lib/subscriber-marketing/drovr-doi-signup.server'
@@ -58,18 +53,12 @@ type SkillsCourseSurface = Extract<
 >
 
 export async function tagSubscriberAsSkills(surface: SkillsCourseSurface) {
-	// Cookie OR session — see `resolveEnrolmentIdentity` for why a signed-in
-	// reader must not be asked to retype an address the server already has.
-	const { identity, subscriber } = await resolveEnrolmentIdentity()
-
-	if (!identity) {
-		await log.warn('skills.tagme.no.subscriber', {
-			hasSubscriber: Boolean(subscriber),
-			hasEmail: Boolean(subscriber?.email_address),
-			hasSession: false,
-		})
+	const auth = await getServerAuthSession()
+	const user = auth?.session?.user
+	if (!user?.email) {
 		return { success: false, reason: 'not-subscribed' as const }
 	}
+	const identity = { email: user.email, name: user.name ?? undefined, via: 'session' as const }
 
 	const requestConfirmation = async () => {
 		const [cookieStore, headerStore] = await Promise.all([cookies(), headers()])
@@ -85,9 +74,8 @@ export async function tagSubscriberAsSkills(surface: SkillsCourseSurface) {
 		})
 	}
 
-	// The owned branch runs before every Kit consent read, subscribe and cookie
-	// refresh. Cookie-only readers keep the existing DOI path below.
-	if (enrolmentOffKitEnabled() && (await isSignedInAs(identity))) {
+	// The owned branch runs before any Kit consent read or write.
+	if (enrolmentOffKitEnabled()) {
 		try {
 			const [cookieStore, headerStore] = await Promise.all([
 				cookies(),
@@ -115,31 +103,6 @@ export async function tagSubscriberAsSkills(surface: SkillsCourseSurface) {
 				error: error instanceof Error ? error.name : 'unknown',
 			})
 			return { success: false, reason: 'request-failed' as const }
-		}
-	}
-
-	// drovr double opt-in (DROVR_DOI_FORMS): a signed-in reader proved the
-	// address by logging in, so they count as confirmed and take today's
-	// path. A cookie alone proves nothing, so that reader confirms by email.
-	if (
-		doiAppliesTo(parseDrovrDoiConfig(env), SKILLS_FORM_ID, identity.email) &&
-		!(await isSignedInAs(identity))
-	) {
-		try {
-			await requestConfirmation()
-		} catch (error) {
-			await log.error('skills.tagme.doi.failed', {
-				formId: SKILLS_FORM_ID,
-				error: error instanceof Error ? error.name : 'unknown',
-			})
-			return { success: false, reason: 'request-failed' as const }
-		}
-		// The same answer the clients already follow: go to the plain
-		// "check your email" page.
-		return {
-			success: false as const,
-			reason: 'confirmation-required' as const,
-			confirmationUrl: `/confirm?email=${encodeURIComponent(identity.email)}`,
 		}
 	}
 
@@ -194,10 +157,11 @@ export async function tagSubscriberAsSkills(surface: SkillsCourseSurface) {
 			fields: contract.fields,
 		})
 
-		// `?? subscriber` no longer holds for the session path: there may be no
-		// cookie record to fall back to, and parsing `undefined` would throw
-		// inside the try and report a failure over a Kit call that succeeded.
-		if (!updated && !subscriber) {
+		const receipt = SubscriberSchema.safeParse(updated)
+		if (
+			!receipt.success ||
+			receipt.data.email_address?.trim().toLowerCase() !== identity.email.trim().toLowerCase()
+		) {
 			await log.error('skills.tagme.no.subscriber.returned', {
 				formId: SKILLS_FORM_ID,
 				via: identity.via,
@@ -205,9 +169,7 @@ export async function tagSubscriberAsSkills(surface: SkillsCourseSurface) {
 			return { success: false, reason: 'request-failed' as const }
 		}
 
-		const subscribed = SubscriberSchema.parse(
-			withConfirmedConversionFields(updated ?? subscriber!, contract.fields),
-		)
+		const subscribed = withConfirmedConversionFields(receipt.data, contract.fields)
 		const courseEntryEvidence =
 			await captureAndStashCourseEntryEvidence(subscribed)
 		const optIn = await reconcileAiHeroEmailOptInWithKit({
@@ -257,7 +219,6 @@ export async function tagSubscriberAsSkills(surface: SkillsCourseSurface) {
 		return { success: true as const }
 	} catch (error) {
 		await log.error('skills.tagme.failed', {
-			subscriberId: subscriber?.id,
 			formId: SKILLS_FORM_ID,
 			via: identity.via,
 			error: error instanceof Error ? error.name : 'unknown',

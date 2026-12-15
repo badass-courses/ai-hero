@@ -391,7 +391,9 @@ export async function deleteQuestion(questionId: string) {
 	const links = await db.query.contentResourceResource.findMany({
 		where: eq(contentResourceResource.resourceId, question.id),
 	})
-	if (links.length === 0) throw new Error('Unauthorized')
+	if (links.length === 0 && !ability.can('manage', 'all')) {
+		throw new Error('Unauthorized')
+	}
 
 	// Deleting the question affects all surveys that reference it.
 	for (const link of links) {

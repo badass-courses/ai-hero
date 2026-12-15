@@ -138,36 +138,13 @@ describe('convertkit.answerCheckoutSurvey with Kit unreachable', () => {
 		})
 	})
 
-	it('keys a Kit id cookie to its contact from the local directory', async () => {
+	it('does not treat a bare Kit ID as a buyer identity', async () => {
 		mocks.cookies.set('ck_subscriber_id', '"1234567"')
-		mocks.findProviderIdentity.mockResolvedValue({ contactId: 'contact-1' })
-		mocks.findContact.mockResolvedValue({
-			email: 'buyer@example.test',
-			userId: 'user-from-contact',
-		})
-
-		await caller(null).answerCheckoutSurvey({ answer: 'github' })
-
-		expect(persisted()).toMatchObject({
-			userId: 'user-from-contact',
-			emailListSubscriberId: '1234567',
-			identityEmail: 'buyer@example.test',
-		})
+		await expect(caller(null).answerCheckoutSurvey({ answer: 'github' }))
+			.resolves.toEqual({ success: false, storedInDb: false })
+		expect(mocks.persistSurveyAnswers).not.toHaveBeenCalled()
+		expect(mocks.findProviderIdentity).not.toHaveBeenCalled()
 		expect(mocks.findUser).not.toHaveBeenCalled()
-	})
-
-	it('finds the user by the contact email when the contact has no user', async () => {
-		mocks.cookies.set('ck_subscriber_id', '1234567')
-		mocks.findProviderIdentity.mockResolvedValue({ contactId: 'contact-1' })
-		mocks.findContact.mockResolvedValue({
-			email: 'buyer@example.test',
-			userId: null,
-		})
-		mocks.findUser.mockResolvedValue({ id: 'user-by-email' })
-
-		await caller(null).answerCheckoutSurvey({ answer: 'github' })
-
-		expect(persisted()).toMatchObject({ userId: 'user-by-email' })
 	})
 
 	it('keys a signed-in buyer by their user', async () => {
@@ -183,46 +160,30 @@ describe('convertkit.answerCheckoutSurvey with Kit unreachable', () => {
 		expect(mocks.findProviderIdentity).not.toHaveBeenCalled()
 	})
 
-	it('uses the ck_subscriber cookie snapshot without a directory read', async () => {
-		mocks.cookies.set(
-			'ck_subscriber',
-			JSON.stringify({
-				id: 7654321,
-				first_name: null,
-				email_address: 'buyer@example.test',
-				state: 'active',
-				created_at: '2026-01-01T00:00:00Z',
-				fields: {},
-			}),
-		)
+	it('ignores a forged Kit snapshot, including on a signed-in save', async () => {
+		mocks.cookies.set('ck_subscriber', JSON.stringify({
+			id: 7654321, email_address: 'forged@example.test', state: 'active', fields: {},
+		}))
 
-		await caller(null).answerCheckoutSurvey({ answer: 'podcast_newsletter' })
+		await expect(caller(null).answerCheckoutSurvey({ answer: 'github' }))
+			.resolves.toEqual({ success: false, storedInDb: false })
+		expect(mocks.persistSurveyAnswers).not.toHaveBeenCalled()
 
+		await expect(caller({ user: { id: 'buyer', email: 'buyer@example.test' } })
+			.answerCheckoutSurvey({ answer: 'github' }))
+			.resolves.toEqual({ success: true, storedInDb: true })
 		expect(persisted()).toMatchObject({
-			emailListSubscriberId: '7654321',
-			identityEmail: 'buyer@example.test',
+			userId: 'buyer', identityEmail: 'buyer@example.test', emailListSubscriberId: null,
 		})
 		expect(mocks.findProviderIdentity).not.toHaveBeenCalled()
-	})
-
-	it('still saves when the directory read fails', async () => {
-		mocks.cookies.set('ck_subscriber_id', '1234567')
-		mocks.findProviderIdentity.mockRejectedValue(new Error('db hiccup'))
-
-		await expect(
-			caller(null).answerCheckoutSurvey({ answer: 'github' }),
-		).resolves.toEqual({ success: true, storedInDb: true })
-		expect(persisted()).toMatchObject({
-			emailListSubscriberId: '1234567',
-			userId: null,
-		})
 	})
 
 	it('reports a failed save without throwing, so checkout continues', async () => {
 		mocks.persistSurveyAnswers.mockRejectedValue(new Error('db down'))
 
 		await expect(
-			caller(null).answerCheckoutSurvey({ answer: 'github' }),
+			caller({ user: { id: 'buyer', email: 'buyer@example.test' } })
+				.answerCheckoutSurvey({ answer: 'github' }),
 		).resolves.toEqual({ success: false, storedInDb: false })
 	})
 

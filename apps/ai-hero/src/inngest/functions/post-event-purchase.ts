@@ -1,4 +1,5 @@
 import { inngest } from '@/inngest/inngest.server'
+import { resolvePurchaseOrganization } from '@/lib/checkout-organization.server'
 import { getEventOrEventSeries } from '@/lib/events-query'
 import { addUserToGoogleCalendarEvent } from '@/lib/google-calendar'
 import { log } from '@/server/logger'
@@ -111,7 +112,8 @@ export const postEventPurchase = inngest.createFunction(
 			if (['Valid', 'Restricted'].includes(purchase.status)) {
 				// Add user to organization if applicable
 				const orgMembership = await step.run(`get org membership`, async () => {
-					if (!purchase.organizationId) {
+					const organizationId = await resolvePurchaseOrganization(user.id, purchase)
+					if (!organizationId) {
 						await log.info('purchase.post-event.org-membership.skipped', {
 							purchaseId: purchase.id,
 							userId: user.id,
@@ -122,7 +124,7 @@ export const postEventPurchase = inngest.createFunction(
 						return null
 					}
 					const orgMembership = await adapter.addMemberToOrganization({
-						organizationId: purchase.organizationId,
+						organizationId,
 						userId: user.id,
 						invitedById: purchase.userId || user.id,
 					})
@@ -132,7 +134,7 @@ export const postEventPurchase = inngest.createFunction(
 					}
 
 					await adapter.addRoleForMember({
-						organizationId: purchase.organizationId,
+						organizationId,
 						memberId: orgMembership.id,
 						role: 'learner',
 					})

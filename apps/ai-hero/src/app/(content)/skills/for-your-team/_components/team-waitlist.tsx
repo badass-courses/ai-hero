@@ -92,7 +92,7 @@ export function TeamWaitlist({
 	const { subscriber, isResolved } = useCtaGate()
 	const { status: sessionStatus } = useSession()
 	const isSignedIn = sessionStatus === 'authenticated'
-	const knowsWhoYouAre = Boolean(subscriber) || isSignedIn
+	const knowsWhoYouAre = isSignedIn
 	const [done, setDone] = React.useState(false)
 	// A brand-new subscriber still has to click Kit's opt-in email, and the
 	// one-click path does not. Confirming in place therefore cannot reuse the

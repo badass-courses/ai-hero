@@ -1,4 +1,5 @@
 import { inngest } from '@/inngest/inngest.server'
+import { resolveCheckoutOrganization } from '@/lib/checkout-organization.server'
 import type { OrganizationMembershipLike } from '@/lib/organization-membership-types'
 import { log } from '@/server/logger'
 
@@ -60,37 +61,17 @@ export const stripeSubscriptionCheckoutSessionComplete = inngest.createFunction(
 					throw new Error('subscriptionInfo.email is null')
 				}
 				// Deliberately not findOrCreateUserWithPersonalOrg: the next step owns
-				// organization selection for this subscription (metadata org, sole
-				// membership, or ensurePersonalOrganization for a memberless user), so
-				// provisioning here would race it for no benefit.
+				// authorized organization selection and the personal-org fallback.
 				return await db.findOrCreateUser(subscriptionInfo.email)
 			})
 
 			const organization = await step.run('load the organization', async () => {
-				if (
-					subscriptionInfo.metadata?.organizationId &&
-					subscriptionInfo.metadata?.organizationId !== 'undefined'
-				) {
-					return await db.getOrganization(
-						subscriptionInfo.metadata.organizationId,
-					)
-				}
-
-				const memberships = await db.getMembershipsForUser(user.id)
-				if (memberships.length === 1) {
-					const organizationId = memberships[0]?.organizationId
-
-					if (!organizationId) {
-						throw new Error('organizationId is null')
-					}
-					return await db.getOrganization(organizationId)
-				}
-
-				if (memberships.length > 1) {
-					throw new Error(
-						'user has more than one organization and not specified in metadata',
-					)
-				}
+				const requestedOrganization = subscriptionInfo.metadata?.organizationId
+				const organizationId = await resolveCheckoutOrganization(
+					user.id,
+					requestedOrganization === 'undefined' ? undefined : requestedOrganization,
+				)
+				if (organizationId) return await db.getOrganization(organizationId)
 
 				const personalOrganizations = createPersonalOrganizationService({
 					organizations: db,

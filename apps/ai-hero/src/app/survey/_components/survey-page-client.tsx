@@ -105,7 +105,7 @@ export function SurveyPageClient({
 
 		// Submit all answers from the machine context
 		answerSurveyMultipleMutation.mutate({
-			email,
+			link,
 			answers: machineState.context.answers || {},
 			surveyId: surveyId,
 		})
@@ -117,7 +117,7 @@ export function SurveyPageClient({
 
 		if (effectiveSubscriber?.email_address) {
 			answerSurveyMultipleMutation.mutate({
-				email: effectiveSubscriber.email_address,
+				link,
 				answers: machineState.context.answers || {},
 				surveyId: surveyId,
 			})
@@ -146,7 +146,7 @@ export function SurveyPageClient({
 			// Logged-in users shouldn't be forced through email collection.
 			// Their answers are written per-question and completion is synced best-effort.
 			answerSurveyMultipleMutation.mutate({
-				email: effectiveSubscriber.email_address,
+				link,
 				answers: {},
 				surveyId: surveyId,
 			})
@@ -156,6 +156,7 @@ export function SurveyPageClient({
 		machineState,
 		email,
 		effectiveSubscriber,
+		link,
 		surveyId,
 		answerSurveyMultipleMutation,
 	])
@@ -191,6 +192,7 @@ export function SurveyPageClient({
 							: context.answer,
 						question: context.currentQuestionId,
 						surveyId: surveyId,
+						link,
 					})
 				}
 				await handleSubmitAnswer(context)

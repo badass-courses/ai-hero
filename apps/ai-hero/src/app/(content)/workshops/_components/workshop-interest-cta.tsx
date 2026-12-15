@@ -43,11 +43,9 @@ export const WorkshopInterestCta = ({
 	const router = useRouter()
 	const { subscriber, isResolved } = useCtaGate()
 	// A signed-in reader is identified, so this panel must not ask for an email.
-	// The server resolves the same way (`resolveEnrolmentIdentity`), so the
-	// button it draws and the action it calls agree about who this is.
+	// A subscriber cookie only affects the display; it cannot authorize a write.
 	const { status: sessionStatus } = useSession()
-	const isSignedIn = sessionStatus === 'authenticated'
-	const knowsWhoYouAre = Boolean(subscriber) || isSignedIn
+	const knowsWhoYouAre = sessionStatus === 'authenticated'
 	const [done, setDone] = React.useState(false)
 
 	// They already expressed interest in this specific workshop on a prior visit.

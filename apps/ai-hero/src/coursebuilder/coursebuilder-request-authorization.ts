@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server'
+import { resolveCheckoutOrganization } from '@/lib/checkout-organization.server'
 import { isPrivateCompReference } from '@/lib/coupon-batches/namespace'
 import {
 	authorizeExclusiveCouponSelection,
@@ -51,6 +52,7 @@ const SENSITIVE_CHECKOUT_KEYS = [
 	'userId',
 	'bulk',
 	'upgradeFromPurchaseId',
+	'organizationId',
 	'country',
 ] as const
 
@@ -240,6 +242,11 @@ const protectCheckoutRequest = async (
 	url.searchParams.delete('country')
 	if (verifiedUserId) url.searchParams.set('userId', verifiedUserId)
 	else url.searchParams.delete('userId')
+
+	const requestedOrg = stringValue(url.searchParams.get('organizationId'))
+	url.searchParams.delete('organizationId')
+	const organizationId = await resolveCheckoutOrganization(verifiedUserId, requestedOrg)
+	if (organizationId) url.searchParams.set('organizationId', organizationId)
 
 	const productId = stringValue(url.searchParams.get('productId'))
 	if (!productId) return requestWithUrl(request, url)

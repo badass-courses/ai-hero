@@ -24,7 +24,7 @@ export default async function AiSkillsCampaignPage() {
 	const status: SkillsNewsletterStatus =
 		ctaState === 'subscribed'
 			? 'subscribed'
-			: ctaState === 'fresh'
+			: ctaState === 'fresh' || !auth?.session?.user?.email
 				? 'show-form'
 				: 'tag-me'
 

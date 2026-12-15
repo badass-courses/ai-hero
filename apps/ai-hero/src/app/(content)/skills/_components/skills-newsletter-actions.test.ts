@@ -109,6 +109,7 @@ vi.mock('@/inngest/inngest.server', () => ({
 vi.mock('@/schemas/subscriber', () => ({
 	SubscriberSchema: {
 		parse: (value: unknown) => value,
+		safeParse: (value: unknown) => value ? { success: true, data: value } : { success: false },
 	},
 }))
 
@@ -158,7 +159,7 @@ describe('tagSubscriberAsSkills', () => {
 		mocks.headerGet.mockImplementation((name: string) =>
 			name === 'x-vercel-ip-timezone' ? 'Europe/London' : null,
 		)
-		mocks.getServerAuthSession.mockResolvedValue(null)
+		mocks.getServerAuthSession.mockResolvedValue({ session: { user: { email: 'contact' } } })
 		process.env.AIH_COURSE_SEQUENCE_EXHAUSTION_V1_ENABLED = 'true'
 		process.env.AIH_DEADLINE_TIMEZONE_CAPTURE_ENABLED = 'true'
 	})
@@ -388,6 +389,9 @@ describe('tagSubscriberAsSkills', () => {
 		mocks.getServerAuthSession.mockResolvedValue({
 			session: { user: { email: 'signed-in@example.com', name: 'Vojta' } },
 		})
+		mocks.subscribeToList.mockResolvedValue({
+			id: 1, email_address: 'signed-in@example.com', state: 'active', fields: {},
+		})
 
 		const result = await tagSubscriberAsSkills('skills-post')
 
@@ -399,7 +403,7 @@ describe('tagSubscriberAsSkills', () => {
 		)
 	})
 
-	it('keeps the Kit cookie when the session address matches', async () => {
+	it('uses the session even when the cookie address matches', async () => {
 		mocks.getServerAuthSession.mockResolvedValue({
 			session: { user: { email: 'contact' } },
 		})
@@ -413,8 +417,8 @@ describe('tagSubscriberAsSkills', () => {
 		)
 	})
 
-	it('still reports not-subscribed with neither cookie nor session', async () => {
-		mocks.getSubscriberFromCookie.mockResolvedValue(null)
+	it('refuses a forged subscriber snapshot without a session', async () => {
+		mocks.getServerAuthSession.mockResolvedValue(null)
 
 		const result = await tagSubscriberAsSkills('skills-post')
 
@@ -512,7 +516,7 @@ describe('tagSubscriberAsSkills', () => {
 			{
 				kitSubscriberId: '4295840642',
 				intentKey: 'course:skills',
-				via: 'cookie',
+				via: 'session',
 				state: 'inactive',
 				kitCreatedAt: '2026-09-15T06:32:55Z',
 				resubmit: true,
@@ -521,6 +525,7 @@ describe('tagSubscriberAsSkills', () => {
 	})
 
 	it('does not log an unconfirmed reader nobody is signed in as', async () => {
+		mocks.getServerAuthSession.mockResolvedValue(null)
 		mocks.reconcile.mockResolvedValue({ status: 'confirmation-required' })
 		mocks.subscribeToList.mockResolvedValue({
 			id: 7,
@@ -623,33 +628,15 @@ describe('tagSubscriberAsSkills with drovr double opt-in (DROVR_DOI_FORMS)', () 
 		mocks.requestDoi.mockResolvedValue({ contactId: 'contact-doi-1' })
 	})
 
-	it('flag off: a cookie-only reader takes the Kit path, and drovr hears nothing', async () => {
-		const result = await tagSubscriberAsSkills('skills-post')
-
-		expect(result).toEqual({ success: true })
-		expect(mocks.subscribeToList).toHaveBeenCalledTimes(1)
-		expect(mocks.requestDoi).not.toHaveBeenCalled()
-	})
-
-	it('flag on, cookie only: confirms by email through drovr, never Kit', async () => {
-		drovrOn()
-		const result = await tagSubscriberAsSkills('skills-post')
-
-		expect(mocks.subscribeToList).not.toHaveBeenCalled()
-		expect(mocks.reconcile).not.toHaveBeenCalled()
-		expect(mocks.requestDoi).toHaveBeenCalledWith(
-			expect.objectContaining({
-				email: 'Reader@Example.com',
-				kitFormId: 9376133,
-				page: 'https://www.aihero.dev/skills',
-				entry: 'tag-me',
-			}),
-		)
-		expect(result).toEqual({
-			success: false,
-			reason: 'confirmation-required',
-			confirmationUrl: '/confirm?email=Reader%40Example.com',
+	it.each([false, true])('cookie-only reader cannot start enrollment (DOI=%s)', async (doi) => {
+		if (doi) drovrOn()
+		expect(await tagSubscriberAsSkills('skills-post')).toEqual({
+			success: false, reason: 'not-subscribed',
 		})
+		expect(mocks.subscribeToList).not.toHaveBeenCalled()
+		expect(mocks.requestDoi).not.toHaveBeenCalled()
+		expect(mocks.setSubscriberFields).not.toHaveBeenCalled()
+		expect(mocks.inngestSend).not.toHaveBeenCalled()
 	})
 
 	it('flag on, signed in as the cookie address: already confirmed, takes the Kit path', async () => {
@@ -721,14 +708,17 @@ describe('tagSubscriberAsSkills with drovr double opt-in (DROVR_DOI_FORMS)', () 
 		expect(mocks.requestDoi).not.toHaveBeenCalled()
 	})
 
-	it('flag on, drovr path fails: request-failed, never a Kit fallback', async () => {
+	it('does not use a provider receipt returned for another address', async () => {
 		drovrOn()
-		mocks.requestDoi.mockRejectedValue(new Error('database unavailable'))
-		const result = await tagSubscriberAsSkills('skills-post')
-
-		expect(result).toEqual({ success: false, reason: 'request-failed' })
-		expect(mocks.subscribeToList).not.toHaveBeenCalled()
-		expect(JSON.stringify(mocks.log.error.mock.calls)).not.toContain('Reader@')
+		mocks.getServerAuthSession.mockResolvedValue({
+			session: { user: { email: 'buyer@example.test' } },
+		})
+		expect(await tagSubscriberAsSkills('skills-post')).toEqual({
+			success: false, reason: 'request-failed',
+		})
+		expect(mocks.setSubscriberFields).not.toHaveBeenCalled()
+		expect(mocks.setSubscriberCookie).not.toHaveBeenCalled()
+		expect(mocks.inngestSend).not.toHaveBeenCalled()
 	})
 })
 
@@ -756,7 +746,7 @@ describe('tagSubscriberAsSkills for a returning unsubscriber (Kit tag 8244351)',
 		mocks.issueRecoveryToken.mockResolvedValue(undefined)
 		mocks.cookieGet.mockReturnValue(undefined)
 		mocks.headerGet.mockReturnValue(null)
-		mocks.getServerAuthSession.mockResolvedValue(null)
+		mocks.getServerAuthSession.mockResolvedValue({ session: { user: { email: reader.email_address } } })
 		mocks.routeReturning.mockReset()
 	})
 

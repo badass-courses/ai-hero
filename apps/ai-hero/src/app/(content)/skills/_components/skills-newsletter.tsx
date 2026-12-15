@@ -73,6 +73,7 @@ export function Root({
 	// The server prop only changes on a fresh render; a successful one-click
 	// enrollment must confirm immediately without waiting for revalidation.
 	const [enrolledLocally, setEnrolledLocally] = React.useState(false)
+	const [showForm, setShowForm] = React.useState(false)
 	const utils = api.useUtils()
 
 	const tagMe = React.useCallback(() => {
@@ -87,12 +88,10 @@ export function Root({
 				void utils.ability.getSkillsCourseCtaState.invalidate()
 			} else if (result.reason === 'confirmation-required') {
 				window.location.assign(result.confirmationUrl)
+			} else if (result.reason === 'not-subscribed') {
+				setShowForm(true)
 			} else {
-				setError(
-					result.reason === 'not-subscribed'
-						? 'We could not find your subscription — try the form instead.'
-						: 'Something went wrong. Please try again.',
-				)
+				setError('Something went wrong. Please try again.')
 			}
 		})
 	}, [location, surface])
@@ -109,7 +108,7 @@ export function Root({
 	const value = React.useMemo<SkillsNewsletterContextValue>(
 		() => ({
 			state: {
-				status: enrolledLocally ? 'subscribed' : status,
+				status: enrolledLocally ? 'subscribed' : showForm ? 'show-form' : status,
 				isPending,
 				error,
 			},
@@ -119,6 +118,7 @@ export function Root({
 		[
 			status,
 			enrolledLocally,
+			showForm,
 			isPending,
 			error,
 			tagMe,

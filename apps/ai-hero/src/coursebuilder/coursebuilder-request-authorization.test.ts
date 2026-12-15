@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { protectCourseBuilderRequest } from './coursebuilder-request-authorization'
 
+const findMembership = vi.hoisted(() => vi.fn())
+vi.mock('@/db', () => ({
+	db: { query: { organizationMemberships: { findFirst: findMembership } } },
+}))
+
 const protectedMerchantCoupon = {
 	id: 'merchant-prior-credit',
 	type: 'special credit',
@@ -480,6 +485,25 @@ describe('protectCourseBuilderRequest', () => {
 			expect(params.getAll(key).length).toBeLessThanOrEqual(1)
 		}
 	})
+
+	it.each([undefined, 'owner', 'billing_admin'])(
+		'forwards only an authorized checkout organization (%s)',
+		async (role) => {
+			findMembership.mockResolvedValueOnce(role ? {
+				userId: 'buyer', organizationId: 'chosen',
+				organizationMembershipRoles: [{ active: true, role: {
+					active: true, name: role, organizationId: 'chosen',
+				} }],
+			} : undefined)
+			const request = new NextRequest(
+				'https://aihero.dev/api/coursebuilder/checkout/stripe?productId=product-crash-course&userId=claimed-user&organizationId=chosen',
+				{ headers: { 'x-organization-id': 'header-org' } },
+			)
+			const protectedRequest = await protect(request, { verifiedUserId: 'buyer' })
+			expect(protectedRequest.nextUrl.searchParams.get('userId')).toBe('buyer')
+			expect(protectedRequest.nextUrl.searchParams.get('organizationId')).toBe(role ? 'chosen' : null)
+		},
+	)
 
 	it('replaces checkout identity with the verified user', async () => {
 		const request = new NextRequest(
