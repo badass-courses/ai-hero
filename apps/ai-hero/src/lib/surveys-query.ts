@@ -1,6 +1,6 @@
 'use server'
 
-import { requireContentUpdate } from '@/lib/content-edit-guard'
+import type { AppAbility } from '@/ability'
 
 import { revalidatePath } from 'next/cache'
 import { db } from '@/db'
@@ -14,7 +14,8 @@ import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { guid } from '@coursebuilder/utils/guid'
 import slugify from '@sindresorhus/slugify'
-import { and, asc, eq, or, sql } from 'drizzle-orm'
+import { subject } from '@casl/ability'
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { userSchema } from '@coursebuilder/core/schemas'
@@ -33,6 +34,31 @@ import {
 	type QuestionFields,
 	type SurveyFields,
 } from './surveys'
+
+async function requireSurveyResource(
+	id: string,
+	type: 'survey' | 'question',
+	ability?: AppAbility,
+	action: 'update' | 'delete' = 'update',
+) {
+	const row = await db.query.contentResource.findFirst({
+		where: and(
+			eq(contentResource.id, id),
+			eq(contentResource.type, type),
+			isNull(contentResource.deletedAt),
+		),
+	})
+	if (
+		!row ||
+		row.id !== id ||
+		row.type !== type ||
+		row.deletedAt !== null ||
+		(ability && !ability.can(action, subject('Content', row)))
+	) {
+		throw new Error('Unauthorized')
+	}
+	return row
+}
 
 /**
  * Creates a new survey with default configuration
@@ -107,19 +133,7 @@ export async function updateSurvey(input: {
 		})
 		throw new Error('Unauthorized')
 	}
-	// Per record, not per type (security desk sec-050).
-	await requireContentUpdate([input.id])
-
-	const existing = await db.query.contentResource.findFirst({
-		where: and(
-			eq(contentResource.id, input.id),
-			eq(contentResource.type, 'survey'),
-		),
-	})
-
-	if (!existing) {
-		throw new Error('Survey not found')
-	}
+	const existing = await requireSurveyResource(input.id, 'survey', ability)
 
 	const updatedFields = {
 		...existing.fields,
@@ -163,13 +177,13 @@ export async function deleteSurvey(surveyId: string) {
 		throw new Error('Unauthorized')
 	}
 
-	// Delete all question relationships
-	await db
-		.delete(contentResourceResource)
-		.where(eq(contentResourceResource.resourceOfId, surveyId))
-
-	// Delete the survey
-	await db.delete(contentResource).where(eq(contentResource.id, surveyId))
+	const survey = await requireSurveyResource(surveyId, 'survey', ability, 'delete')
+	await db.transaction(async (tx) => {
+		await tx
+			.delete(contentResourceResource)
+			.where(eq(contentResourceResource.resourceOfId, survey.id))
+		await tx.delete(contentResource).where(eq(contentResource.id, survey.id))
+	})
 
 	await log.info('survey.deleted', {
 		surveyId,
@@ -273,6 +287,10 @@ export async function createQuestion(input: {
 		throw new Error('Unauthorized')
 	}
 
+	if (input.surveyId !== undefined) {
+		await requireSurveyResource(input.surveyId, 'survey', ability)
+	}
+
 	const hash = guid()
 	const questionId = `question-${hash}`
 
@@ -332,19 +350,7 @@ export async function updateQuestion(input: {
 		})
 		throw new Error('Unauthorized')
 	}
-	// Per record, not per type (security desk sec-050).
-	await requireContentUpdate([input.id])
-
-	const existing = await db.query.contentResource.findFirst({
-		where: and(
-			eq(contentResource.id, input.id),
-			eq(contentResource.type, 'question'),
-		),
-	})
-
-	if (!existing) {
-		throw new Error('Question not found')
-	}
+	const existing = await requireSurveyResource(input.id, 'question', ability)
 
 	const updatedFields = {
 		...existing.fields,
@@ -381,13 +387,28 @@ export async function deleteQuestion(questionId: string) {
 		throw new Error('Unauthorized')
 	}
 
-	// Delete all relationships
-	await db
-		.delete(contentResourceResource)
-		.where(eq(contentResourceResource.resourceId, questionId))
+	const question = await requireSurveyResource(questionId, 'question', ability, 'delete')
+	const links = await db.query.contentResourceResource.findMany({
+		where: eq(contentResourceResource.resourceId, question.id),
+	})
+	if (links.length === 0) throw new Error('Unauthorized')
 
-	// Delete the question
-	await db.delete(contentResource).where(eq(contentResource.id, questionId))
+	// Deleting the question affects all surveys that reference it.
+	for (const link of links) {
+		await requireSurveyResource(link.resourceOfId, 'survey', ability)
+	}
+
+	await db.transaction(async (tx) => {
+		for (const link of links) {
+			await tx.delete(contentResourceResource).where(
+				and(
+					eq(contentResourceResource.resourceId, question.id),
+					eq(contentResourceResource.resourceOfId, link.resourceOfId),
+				),
+			)
+		}
+		await tx.delete(contentResource).where(eq(contentResource.id, question.id))
+	})
 
 	await log.info('question.deleted', {
 		questionId,
@@ -406,12 +427,9 @@ export async function addQuestionToSurvey(input: {
 	position?: number
 }) {
 	const { session, ability } = await getServerAuthSession()
-
-	if (!session?.user || !ability.can('update', 'Content')) {
-		throw new Error('Unauthorized')
-	}
-	// Per record, not per type (security desk sec-050).
-	await requireContentUpdate([input.surveyId])
+	if (!session?.user) throw new Error('Unauthorized')
+	await requireSurveyResource(input.surveyId, 'survey', ability)
+	await requireSurveyResource(input.questionId, 'question', ability)
 
 	// Get current questions count to set position
 	const currentQuestions = await db.query.contentResourceResource.findMany({
@@ -448,12 +466,9 @@ export async function removeQuestionFromSurvey(input: {
 	questionId: string
 }) {
 	const { session, ability } = await getServerAuthSession()
-
-	if (!session?.user || !ability.can('update', 'Content')) {
-		throw new Error('Unauthorized')
-	}
-	// Per record, not per type (security desk sec-050).
-	await requireContentUpdate([input.surveyId])
+	if (!session?.user) throw new Error('Unauthorized')
+	await requireSurveyResource(input.surveyId, 'survey', ability)
+	await requireSurveyResource(input.questionId, 'question')
 
 	await db
 		.delete(contentResourceResource)
@@ -480,12 +495,11 @@ export async function updateQuestionPositions(input: {
 	questions: Array<{ questionId: string; position: number }>
 }) {
 	const { session, ability } = await getServerAuthSession()
-
-	if (!session?.user || !ability.can('update', 'Content')) {
-		throw new Error('Unauthorized')
+	if (!session?.user) throw new Error('Unauthorized')
+	await requireSurveyResource(input.surveyId, 'survey', ability)
+	for (const { questionId } of input.questions) {
+		await requireSurveyResource(questionId, 'question')
 	}
-	// Per record, not per type (security desk sec-050).
-	await requireContentUpdate([input.surveyId])
 
 	await db.transaction(async (trx) => {
 		for (const { questionId, position } of input.questions) {

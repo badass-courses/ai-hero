@@ -122,7 +122,7 @@ it('adds no read-shaped exports to use-server modules', () => {
 	).toEqual([])
 })
 
-it('keeps only authorized lesson and solution editor operations on the action boundary', () => {
+it('keeps only authorized editor operations on the action boundary', () => {
 	const root = fileURLToPath(new URL('../lib/', import.meta.url))
 	const actions = (file: string) => {
 		const source = readFileSync(join(root, file), 'utf8')
@@ -135,8 +135,12 @@ it('keeps only authorized lesson and solution editor operations on the action bo
 		'deleteSolution',
 		'updateSolution',
 	])
+	expect(actions('resources/create-resources.ts')).toEqual(['createResource'])
+	expect(actions('products-query.ts')).not.toContain('addResourceToProduct')
 	for (const file of [
+		'product-write.server.ts',
 		'lesson-write.server.ts',
+		'resources/resource-creation-effects.server.ts',
 		'solution-data.server.ts',
 		'transcript-query.ts',
 	]) {

@@ -62,6 +62,27 @@ export const ShortlinkMetadataSchema = z
 export type ShortlinkMetadata = z.infer<typeof ShortlinkMetadataSchema>
 
 /**
+ * Check whether a shortlink target is an absolute HTTP(S) URL.
+ * @param url - The proposed target.
+ * @returns Whether the target can be stored or used for a redirect.
+ * @example isValidShortlinkUrl('https://example.test/docs') // true
+ */
+export function isValidShortlinkUrl(url: unknown): boolean {
+	if (typeof url !== 'string' || url.trim().length === 0) return false
+	try {
+		const parsed = new URL(url)
+		return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+	} catch {
+		return false
+	}
+}
+
+const ShortlinkUrlSchema = z
+	.string()
+	.url()
+	.refine(isValidShortlinkUrl, 'Use an HTTP or HTTPS URL')
+
+/**
  * Schema for creating a shortlink
  */
 export const CreateShortlinkSchema = z.object({
@@ -71,7 +92,7 @@ export const CreateShortlinkSchema = z.object({
 		.max(50)
 		.regex(/^[a-zA-Z0-9_-]+$/)
 		.optional(),
-	url: z.string().url(),
+	url: ShortlinkUrlSchema,
 	description: z.string().max(255).optional(),
 	metadata: ShortlinkMetadataSchema.optional().nullable(),
 	gift: z.object({
@@ -97,7 +118,7 @@ export const UpdateShortlinkSchema = z.object({
 		.max(50)
 		.regex(/^[a-zA-Z0-9_-]+$/)
 		.optional(),
-	url: z.string().url().optional(),
+	url: ShortlinkUrlSchema.optional(),
 	description: z.string().max(255).optional(),
 	metadata: ShortlinkMetadataSchema.optional().nullable(),
 })

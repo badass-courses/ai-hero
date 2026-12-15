@@ -16,11 +16,7 @@ const ACTIONS: Array<[file: string, fn: string, ids: string]> = [
 	['prompts-query.ts', 'updatePrompt', '[input.id]'],
 	['pages-query.ts', 'updatePage', '[input.id]'],
 	['resources-query.ts', 'updateResource', '[input.id]'],
-	['surveys-query.ts', 'updateSurvey', '[input.id]'],
-	['surveys-query.ts', 'updateQuestion', '[input.id]'],
-	['surveys-query.ts', 'addQuestionToSurvey', '[input.surveyId]'],
-	['surveys-query.ts', 'removeQuestionFromSurvey', '[input.surveyId]'],
-	['surveys-query.ts', 'updateQuestionPositions', '[input.surveyId]'],
+	// Survey actions use a typed stored-subject guard. See surveys-query.authorization.test.ts.
 	['video-resource-query.ts', 'attachVideoResourceToPost', '[postId]'],
 	['video-resource-query.ts', 'renameVideoResource', '[videoResourceId]'],
 ]

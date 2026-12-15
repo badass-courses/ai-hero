@@ -36,8 +36,8 @@ vi.mock('@/server/auth', () => ({
 	})),
 }))
 
+import { addResourceToProduct } from './product-write.server'
 import {
-	addResourceToProduct,
 	archiveProduct,
 	createProduct,
 	updateProduct,

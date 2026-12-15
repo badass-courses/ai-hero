@@ -11,7 +11,7 @@ import { z } from 'zod'
 
 import { ContentResourceSchema } from '@coursebuilder/core/schemas/content-resource-schema'
 
-import { upsertPostToTypeSense } from '../typesense-query'
+import { executeResourceCreationSideEffects } from './resource-creation-effects.server'
 
 const NewResourceSchema = z.object({
 	type: z.string(),
@@ -20,21 +20,6 @@ const NewResourceSchema = z.object({
 })
 
 type NewResource = z.infer<typeof NewResourceSchema>
-
-export async function executeResourceCreationSideEffects(resource: any) {
-	try {
-		await upsertPostToTypeSense(resource, 'save')
-		await log.info('resource.typesense.indexed', {
-			resourceId: resource.id,
-			action: 'save',
-		})
-	} catch (error) {
-		void log.error('resource.typesense.index.failed', {
-			resourceId: resource.id,
-			error: error instanceof Error ? error.message : String(error),
-		})
-	}
-}
 
 export async function createResource(
 	input: NewResource,

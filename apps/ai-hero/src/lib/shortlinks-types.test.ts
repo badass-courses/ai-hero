@@ -60,6 +60,20 @@ describe('ShortlinkMetadataSchema', () => {
 })
 
 describe('shortlink create and update schemas', () => {
+	it.each(['javascript:void(0)', 'data:text/plain,fixture'])(
+		'rejects a non-HTTP(S) target: %s',
+		(url) => {
+			expect(CreateShortlinkSchema.safeParse({ url }).success).toBe(false)
+			expect(UpdateShortlinkSchema.safeParse({ id: 'fixture', url }).success).toBe(false)
+		},
+	)
+
+	it('accepts HTTPS targets for creation and update', () => {
+		const url = 'https://example.test/docs'
+		expect(CreateShortlinkSchema.parse({ url }).url).toBe(url)
+		expect(UpdateShortlinkSchema.parse({ id: 'fixture', url }).url).toBe(url)
+	})
+
 	it('accept create payloads with metadata', () => {
 		expect(
 			CreateShortlinkSchema.parse({
