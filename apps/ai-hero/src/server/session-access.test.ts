@@ -1,4 +1,4 @@
-import { UserSchema } from '@/ability'
+import { getAbility, UserSchema } from '@/ability'
 import * as schema from '@/db/schema'
 import { determineOrgAccess } from '@/utils/determine-org-access'
 import { and, eq, gt, isNull, or, sql } from 'drizzle-orm'
@@ -45,8 +45,8 @@ function role(
 /** The database as both the old and new session callback see it. */
 function fixtureDatabase() {
 	const userRoles = [
-		{ userId: 'user-1', roleId: 'role-admin', role: role('role-admin', 'admin', null) },
-		{ userId: 'user-1', roleId: 'role-user', role: role('role-user', 'user', null) },
+		{ userId: 'user-1', roleId: 'role-admin', role: role('role-admin', 'admin', null), active: true, deletedAt: null as Date | null },
+		{ userId: 'user-1', roleId: 'role-user', role: role('role-user', 'user', null), active: true, deletedAt: null as Date | null },
 	]
 	const memberships = [
 		{
@@ -214,7 +214,7 @@ async function legacySession(fixture: Fixture, requestedOrganizationId: string |
 function slimRow(fixture: Fixture) {
 	return {
 		id: 'user-1',
-		roles: fixture.userRoles.map(({ roleId, role }) => ({ roleId, role })),
+		roles: fixture.userRoles.map(({ active, deletedAt, role }) => ({ active, deletedAt, role })),
 		accounts: fixture.accounts
 			.filter((account) => account.provider === 'discord')
 			.map(({ expires_at }) => ({ expires_at })),
@@ -336,6 +336,35 @@ describe('session callback parity', () => {
 			user: { ...adapterUser, role: null as never },
 		})
 		expect(session.user.role).toBe('user')
+	})
+})
+
+describe('session role revocation', () => {
+	const deletedAt = at('2025-06-01T00:00:00Z')
+
+	it.each([
+		[{ active: false }, {}],
+		[{ deletedAt }, {}],
+		[{}, { active: false }],
+		[{}, { deletedAt }],
+	])('omits revoked global roles on a cache miss and hit', async (assignment, roleStatus) => {
+		const fixture = fixtureDatabase()
+		const names = ['admin', 'reviewer']
+		fixture.userRoles = names.map((name) => ({
+			userId: 'user-1',
+			roleId: name,
+			active: true,
+			deletedAt: null,
+			...assignment,
+			role: role(name, name, null, roleStatus),
+		}))
+		const { run } = harness({ fixture })
+		for (const session of [await run(), await run()]) {
+			const ability = getAbility({ user: UserSchema.parse(session.user) })
+			expect(session.user.roles).toEqual([])
+			expect(ability.can('manage', 'all')).toBe(false)
+			expect(ability.can('read', 'Content')).toBe(false)
+		}
 	})
 })
 

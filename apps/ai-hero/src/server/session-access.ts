@@ -1,5 +1,9 @@
 import type { db } from '@/db'
 import { entitlements } from '@/db/schema'
+import {
+	activeGlobalRoleAssignments,
+	activeGlobalRoles,
+} from '@/server/active-global-roles'
 import { isDiscordTokenExpired } from '@/server/discord-token-refresh-persistence'
 import {
 	isSessionAccessCacheable,
@@ -30,7 +34,7 @@ export function createSessionAccessLoader(database: Database) {
 			where: (users, { eq }) => eq(users.id, userId),
 			columns: { id: true },
 			with: {
-				roles: { columns: { roleId: true }, with: { role: true } },
+				roles: activeGlobalRoleAssignments,
 				accounts: {
 					where: (accounts, { eq }) => eq(accounts.provider, 'discord'),
 					columns: { expires_at: true },
@@ -50,7 +54,7 @@ export function createSessionAccessLoader(database: Database) {
 		const memberships = row?.organizationMemberships ?? []
 		const discordAccount = row?.accounts[0]
 		return {
-			roles: (row?.roles ?? []).map((userRole) => userRole.role),
+			roles: activeGlobalRoles(row?.roles),
 			organizationRoles: memberships.flatMap((membership) =>
 				membership.organizationMembershipRoles.flatMap((membershipRole) =>
 					membershipRole.active &&

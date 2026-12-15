@@ -4,11 +4,14 @@ const mocks = vi.hoisted(() => ({
 	find: vi.fn(),
 	set: vi.fn(),
 	where: vi.fn(),
-	ownerAbility: vi.fn(),
+	findOwner: vi.fn(),
 }))
 vi.mock('@/db', () => ({
 	db: {
-		query: { deviceVerifications: { findFirst: mocks.find } },
+		query: {
+			deviceVerifications: { findFirst: mocks.find },
+			users: { findFirst: mocks.findOwner },
+		},
 		update: () => ({
 			set: (values: unknown) => {
 				mocks.set(values)
@@ -18,10 +21,6 @@ vi.mock('@/db', () => ({
 	},
 }))
 vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.session }))
-vi.mock('@/server/device-token-grant', async (original) => ({
-	...(await original<typeof import('@/server/device-token-grant')>()),
-	deviceOwnerAbility: mocks.ownerAbility,
-}))
 vi.mock('@/server/logger', () => ({
 	log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
@@ -36,7 +35,7 @@ const verify = (
 		.verify({ userCode: 'test-code', consent })
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.ownerAbility.mockResolvedValue({ can: () => true })
+	mocks.findOwner.mockResolvedValue(owner())
 	mocks.where.mockResolvedValue({ rowsAffected: 1 })
 	deviceCode = mintDeviceCode({ clientName: 'aihero-cli', scope: 'admin:all' })!
 	mocks.session.mockResolvedValue({
@@ -49,9 +48,21 @@ beforeEach(() => {
 		verifiedAt: null,
 	}))
 })
+function owner(deletedAt: Date | null = null) {
+	return {
+		id: 'u1',
+		name: 'Synthetic admin',
+		email: 'admin@example.test',
+		role: 'admin',
+		roles: [
+			{ active: true, deletedAt: null, role: { name: 'admin', active: true, deletedAt } },
+		],
+	}
+}
+
 describe('device scope approval', () => {
 	it('requires the current approving admin role, not a stale session role', async () => {
-		mocks.ownerAbility.mockResolvedValue({ can: () => false })
+		mocks.findOwner.mockResolvedValue(owner(new Date('2025-06-01T00:00:00Z')))
 		expect(await verify()).toEqual({ status: 'scope-denied' })
 		expect(mocks.set).not.toHaveBeenCalled()
 	})
@@ -97,6 +108,6 @@ describe('device scope approval', () => {
 			ability: { can: () => false },
 		})
 		expect(await verify()).toEqual({ status: 'device-verified' })
-		expect(mocks.ownerAbility).not.toHaveBeenCalled()
+		expect(mocks.findOwner).not.toHaveBeenCalled()
 	})
 })

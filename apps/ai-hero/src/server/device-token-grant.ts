@@ -4,6 +4,10 @@ import { db } from '@/db'
 import { users } from '@/db/schema'
 import { LEARNER_READ_SCOPE } from '@/lib/learner-agent/identity'
 import { seal, unseal } from '@/lib/learner-agent/oauth/sealed'
+import {
+	activeGlobalRoleAssignments,
+	activeGlobalRoles,
+} from '@/server/active-global-roles'
 import { eq } from 'drizzle-orm'
 
 export const DEVICE_ADMIN_SCOPE = 'admin:all'
@@ -110,12 +114,12 @@ export function matchesDeviceConsent(
 export async function deviceOwnerAbility(userId: string) {
 	const user = await db.query.users.findFirst({
 		where: eq(users.id, userId),
-		with: { roles: { with: { role: true } } },
+		with: { roles: activeGlobalRoleAssignments },
 	})
 	if (!user) return null
 	const parsed = UserSchema.safeParse({
 		...user,
-		roles: user.roles.map(({ role }) => role),
+		roles: activeGlobalRoles(user.roles),
 	})
 	return parsed.success ? getAbility({ user: parsed.data }) : null
 }

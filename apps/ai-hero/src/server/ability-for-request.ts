@@ -1,5 +1,9 @@
 import { NextRequest } from 'next/server'
 import {
+	activeGlobalRoleAssignments,
+	activeGlobalRoles,
+} from '@/server/active-global-roles'
+import {
 	createAppAbility,
 	getAbility,
 	UserSchema,
@@ -66,15 +70,7 @@ export async function getUserAbilityForRequest(
 	const deviceToken = await db.query.deviceAccessToken.findFirst({
 		where: eq(deviceAccessToken.token, authToken),
 		with: {
-			verifiedBy: {
-				with: {
-					roles: {
-						with: {
-							role: true,
-						},
-					},
-				},
-			},
+			verifiedBy: { with: { roles: activeGlobalRoleAssignments } },
 		},
 	})
 
@@ -102,7 +98,7 @@ export async function getUserAbilityForRequest(
 
 	const userParsed = UserSchema.safeParse({
 		...deviceToken.verifiedBy,
-		roles: deviceToken.verifiedBy.roles.map((role) => role.role),
+		roles: activeGlobalRoles(deviceToken.verifiedBy.roles),
 	})
 
 	if (!userParsed.success) {
@@ -170,15 +166,7 @@ async function authenticatePersonalAccessToken(
 	const token = await db.query.personalAccessToken.findFirst({
 		where: eq(personalAccessToken.publicId, parsedToken.publicId),
 		with: {
-			user: {
-				with: {
-					roles: {
-						with: {
-							role: true,
-						},
-					},
-				},
-			},
+			user: { with: { roles: activeGlobalRoleAssignments } },
 		},
 	})
 	const scopes = token?.scopes ?? []
@@ -230,7 +218,7 @@ async function authenticatePersonalAccessToken(
 
 	const userParsed = UserSchema.safeParse({
 		...token?.user,
-		roles: token?.user.roles.map((role) => role.role),
+		roles: activeGlobalRoles(token.user.roles),
 	})
 
 	if (!userParsed.success) {
