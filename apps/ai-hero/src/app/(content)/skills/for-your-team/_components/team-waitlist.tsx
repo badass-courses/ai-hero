@@ -8,7 +8,7 @@ import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder } from '@/convertkit'
 import { useCtaGate } from '@/hooks/use-cta-gate'
 import { hasWorkshopInterest } from '@/lib/cta-gating'
-import { type Subscriber } from '@/schemas/subscriber'
+import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
 import { track } from '@/utils/analytics'
 import { CheckCircle } from 'lucide-react'
 
@@ -102,7 +102,7 @@ export function TeamWaitlist({
 
 	const alreadyInterested = hasWorkshopInterest(subscriber, workshopSlug)
 
-	const handleFormSuccess = (sub?: Subscriber) => {
+	const handleFormSuccess = (sub?: SubscribeFormResult) => {
 		if (!sub) return
 		track('subscribed', {
 			location: 'skills_for_your_team',

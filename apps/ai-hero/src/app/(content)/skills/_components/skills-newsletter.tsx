@@ -6,7 +6,7 @@ import { ThemeImage } from '@/components/cld-image'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
 import Spinner from '@/components/spinner'
 import type { ConversionSurface } from '@/lib/cta/conversion-intent'
-import { Subscriber } from '@/schemas/subscriber'
+import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
 import { api } from '@/trpc/react'
 import { track } from '@/utils/analytics'
 import { ShieldCheckIcon } from 'lucide-react'
@@ -33,7 +33,7 @@ interface SkillsNewsletterContextValue {
 	}
 	actions: {
 		tagMe: () => void
-		handleFormSuccess: (subscriber: Subscriber | undefined) => void
+		handleFormSuccess: (subscriber: SubscribeFormResult | undefined) => void
 	}
 	meta: {
 		location: string
@@ -98,7 +98,7 @@ export function Root({
 	}, [location, surface])
 
 	const handleFormSuccess = React.useCallback(
-		(subscriber: Subscriber | undefined) => {
+		(subscriber: SubscribeFormResult | undefined) => {
 			completeSkillsCourseSignup(subscriber, router, () =>
 				track('subscribed', { location }),
 			)

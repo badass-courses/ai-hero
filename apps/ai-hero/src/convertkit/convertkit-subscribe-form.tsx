@@ -1,8 +1,6 @@
 import React from 'react'
 import Spinner from '@/components/spinner'
-import { useConvertkitForm } from '@/hooks/use-convertkit-form'
-import { type Subscriber } from '@/schemas/subscriber'
-import { CK_SUBSCRIBER_KEY } from '@skillrecordings/config'
+import { useConvertkitForm, type SubscribeFormResult } from '@/hooks/use-convertkit-form'
 import queryString from 'query-string'
 import * as Yup from 'yup'
 
@@ -18,7 +16,7 @@ export type SubscribeFormProps = {
 		children?: React.ReactNode
 	}>
 	onError?: (error?: any) => void
-	onSuccess?: (subscriber?: Subscriber, email?: string) => void | Promise<void>
+	onSuccess?: (subscriber?: SubscribeFormResult, email?: string) => void | Promise<void>
 	formId?: number
 	subscribeApiURL?: string
 	id?: string
@@ -215,7 +213,7 @@ export const SubscribeToConvertkitForm: React.FC<
 export default SubscribeToConvertkitForm
 
 export const redirectUrlBuilder = (
-	subscriber: Subscriber,
+	subscriber: Pick<SubscribeFormResult, 'email_address'>,
 	path: string,
 	queryParams?: {
 		[key: string]: string
@@ -224,7 +222,6 @@ export const redirectUrlBuilder = (
 	const url = queryString.stringifyUrl({
 		url: path,
 		query: {
-			[CK_SUBSCRIBER_KEY]: subscriber.id,
 			email: subscriber.email_address,
 			...queryParams,
 		},

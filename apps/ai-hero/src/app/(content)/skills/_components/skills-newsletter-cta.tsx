@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { BADGE_NEUTRAL, TYPE } from '@/components/landing/type'
 import Spinner from '@/components/spinner'
 import { redirectUrlBuilder, SubscribeToConvertkitForm } from '@/convertkit'
-import { Subscriber } from '@/schemas/subscriber'
+import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
 import { api } from '@/trpc/react'
 import { track } from '@/utils/analytics'
 import { ArrowUpRight, ShieldCheckIcon } from 'lucide-react'
@@ -116,7 +116,7 @@ export function SkillsNewsletterCta({
 	const state: SkillsNewsletterCtaState =
 		forceState ?? ctaState?.state ?? 'fresh'
 
-	const handleOnSuccess = (subscriber: Subscriber | undefined) => {
+	const handleOnSuccess = (subscriber: SubscribeFormResult | undefined) => {
 		if (!subscriber) return
 		if (isCourse) {
 			completeSkillsCourseSignup(subscriber, router, () => {

@@ -1,9 +1,18 @@
-import { type Subscriber } from '@/schemas/subscriber'
 import axios from 'axios'
 import { useFormik } from 'formik'
 import * as Yup from 'yup'
 
 import { useSubscribeBotProtection } from './use-subscribe-bot-protection'
+
+type SubscribeReceipt = {
+	ok: true
+	state?: 'active' | 'awaiting-confirmation'
+}
+
+/** The form already knows the email; the route only supplies signup state. */
+export type SubscribeFormResult = Pick<SubscribeReceipt, 'state'> & {
+	email_address: string
+}
 
 export function useConvertkitForm({
 	submitUrl = `/api/coursebuilder/subscribe-to-list/convertkit`,
@@ -16,7 +25,7 @@ export function useConvertkitForm({
 }: {
 	submitUrl?: string
 	formId?: number
-	onSuccess: (subscriber: Subscriber, email?: string) => void | Promise<void>
+	onSuccess: (subscriber: SubscribeFormResult, email: string) => void | Promise<void>
 	onError: (error?: any) => void
 	fields?: any
 	validationSchema?: Yup.ObjectSchema<any>
@@ -50,16 +59,22 @@ export function useConvertkitForm({
 			onSubmit: async ({ email, first_name }, { setStatus }) => {
 				try {
 					await prepareBotProtection()
-					const response = await axios.post(submitUrl, {
+					const response = await axios.post<SubscribeReceipt>(submitUrl, {
 						email,
 						name: first_name,
 						...(formId > 0 ? { listId: formId } : {}),
 						fields,
 					})
-					const subscriber: Subscriber = response.data
-					setStatus(subscriber ? 'success' : 'error')
+					if (response.data?.ok !== true) {
+						throw new Error('Signup not acknowledged')
+					}
+					const result: SubscribeFormResult = {
+						state: response.data.state,
+						email_address: email.trim(),
+					}
+					setStatus('success')
 					try {
-						await onSuccess(subscriber, email)
+						await onSuccess(result, email)
 					} catch (callbackError) {
 						// Kit already accepted the request. Preserve the successful form
 						// state even when navigation or analytics fails afterwards.

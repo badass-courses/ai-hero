@@ -6,7 +6,7 @@ import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder, SubscribeToConvertkitForm } from '@/convertkit'
 import { useCtaGate } from '@/hooks/use-cta-gate'
 import { isOnEmailList } from '@/lib/cta-gating'
-import { Subscriber } from '@/schemas/subscriber'
+import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
 import { track } from '@/utils/analytics'
 import { useSession } from 'next-auth/react'
 
@@ -98,7 +98,7 @@ export const PrimaryNewsletterCta: React.FC<
 	const router = useRouter()
 	const { subscriber } = useCtaGate()
 
-	const handleOnSuccess = (subscriber: Subscriber | undefined) => {
+	const handleOnSuccess = (subscriber: SubscribeFormResult | undefined) => {
 		if (subscriber) {
 			track(trackProps.event as string, trackProps.params)
 			const redirectUrl = redirectUrlBuilder(subscriber, '/confirm')

@@ -11,7 +11,7 @@ import {
 	type ConversionIntent,
 	type ConversionSurface,
 } from '@/lib/cta/conversion-intent'
-import type { Subscriber } from '@/schemas/subscriber'
+import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
 
 type ConversionIntentFormProps = Omit<
 	SubscribeFormProps,
@@ -19,7 +19,7 @@ type ConversionIntentFormProps = Omit<
 > & {
 	intent: ConversionIntent
 	surface: ConversionSurface
-	onSuccess?: (subscriber?: Subscriber, email?: string) => void | Promise<void>
+	onSuccess?: (subscriber?: SubscribeFormResult, email?: string) => void | Promise<void>
 	successMessage?: string | ReactElement
 	children?: ReactNode
 }
