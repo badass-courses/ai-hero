@@ -23,6 +23,7 @@ import {
 	PostSchema,
 	type PostUpdate,
 } from '@/lib/posts'
+import { requireContentUpdate } from '@/lib/content-edit-guard'
 import { syncPostFromGithubSource } from '@/lib/github-source-sync'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
@@ -41,6 +42,7 @@ import { DatabaseError, PostCreationError } from './post-errors'
 import { PostOrListSchema } from './post-or-list'
 import { generateContentHash } from './post-utils'
 import { parsePublicContentSlug } from './public-content-slug'
+import { deletePostTag, insertPostTag } from './tag-persistence'
 import { TagSchema, type Tag } from './tags'
 import { deletePostInTypeSense, upsertPostToTypeSense } from './typesense-query'
 
@@ -796,27 +798,9 @@ export async function deletePost(id: string) {
 }
 
 export async function addTagToPost(postId: string, tagId: string) {
-	// Attaching a tag twice is the same request twice, not two attachments. The
-	// bare insert made a retry — a double-click, a client retry, the CLI running
-	// the same command again — produce a SECOND join row, and every read that
-	// joins through this table then listed the tag twice on the post.
-	// `contentResourceId` + `tagId` is the natural key, but there is no unique
-	// constraint behind it, so the no-op is expressed here.
-	const existing = await db.query.contentResourceTag.findFirst({
-		where: and(
-			eq(contentResourceTagTable.contentResourceId, postId),
-			eq(contentResourceTagTable.tagId, tagId),
-		),
-	})
-	if (existing) return
-
-	await db.insert(contentResourceTagTable).values({
-		contentResourceId: postId,
-		tagId,
-	})
-
-	revalidateTag('posts', 'max')
-	revalidateTag('tags', 'max')
+	if (!postId) throw new Error('Unauthorized')
+	await requireContentUpdate([postId])
+	return insertPostTag(postId, tagId)
 }
 
 export async function updatePostTags(postId: string, tags: Tag[]) {
@@ -838,17 +822,9 @@ export async function updatePostTags(postId: string, tags: Tag[]) {
 }
 
 export async function removeTagFromPost(postId: string, tagId: string) {
-	await db
-		.delete(contentResourceTagTable)
-		.where(
-			and(
-				eq(contentResourceTagTable.contentResourceId, postId),
-				eq(contentResourceTagTable.tagId, tagId),
-			),
-		)
-
-	revalidateTag('posts', 'max')
-	revalidateTag('tags', 'max')
+	if (!postId) throw new Error('Unauthorized')
+	await requireContentUpdate([postId])
+	return deletePostTag(postId, tagId)
 }
 
 export async function writeNewPostToDatabase(

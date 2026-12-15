@@ -2,7 +2,8 @@ import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	addTagToPost: vi.fn(),
+	insertPostTag: vi.fn(),
+	insertTag: vi.fn(async (tag: unknown) => tag),
 	createShortlink: vi.fn(),
 	getContentResource: vi.fn(),
 	getPage: vi.fn(),
@@ -10,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 	getTags: vi.fn(),
 	getUserAbilityForRequest: vi.fn(),
 	log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
-	removeTagFromPost: vi.fn(),
+	deletePostTag: vi.fn(),
 	updateContentResourceFields: vi.fn(),
 }))
 
@@ -21,9 +22,10 @@ vi.mock('@/db', () => ({
 	},
 }))
 vi.mock('@/lib/pages-query', () => ({ getPage: mocks.getPage }))
-vi.mock('@/lib/posts-query', () => ({
-	addTagToPost: mocks.addTagToPost,
-	removeTagFromPost: mocks.removeTagFromPost,
+vi.mock('@/lib/tag-persistence', () => ({
+	insertPostTag: mocks.insertPostTag,
+	deletePostTag: mocks.deletePostTag,
+	insertTag: mocks.insertTag,
 }))
 vi.mock('@/lib/tags-query', () => ({ getTags: mocks.getTags }))
 vi.mock('@/lib/shortlinks-query', () => ({
@@ -44,7 +46,11 @@ vi.mock('@/server/with-skill', () => ({
 }))
 vi.mock('next/cache', () => ({ revalidateTag: vi.fn() }))
 
-import { POST as attachTag } from '@/app/api/(content)/tags/attach/route'
+import { POST as createTag } from '@/app/api/(content)/tags/route'
+import {
+	DELETE as detachTag,
+	POST as attachTag,
+} from '@/app/api/(content)/tags/attach/route'
 import { PUT as updatePage } from '@/app/api/pages/route'
 import {
 	GET as getShortlinks,
@@ -59,10 +65,18 @@ const patAuth = (scopes: string[]) => ({
 	authMethod: 'personal-access-token' as const,
 })
 
-const jsonRequest = (url: string, method: string, body: unknown) =>
+const jsonRequest = (
+	url: string,
+	method: string,
+	body: unknown,
+	bearer = false,
+) =>
 	new NextRequest(url, {
 		method,
-		headers: { 'Content-Type': 'application/json' },
+		headers: {
+			'Content-Type': 'application/json',
+			...(bearer ? { Authorization: 'Bearer test-token' } : {}),
+		},
 		body: JSON.stringify(body),
 	})
 
@@ -75,7 +89,9 @@ describe('specialized PAT write scope routes', () => {
 			fields: { slug: 'page', state: 'draft' },
 		})
 		mocks.updateContentResourceFields.mockResolvedValue({ id: 'page_1' })
-		mocks.getTags.mockResolvedValue([{ id: 'tag_1' }])
+		mocks.getTags.mockResolvedValue([
+			{ id: 'tag_1', fields: { name: 'Existing', slug: 'existing' } },
+		])
 		mocks.createShortlink.mockResolvedValue({
 			id: 'shortlink_1',
 			slug: 'scoped',
@@ -90,6 +106,39 @@ describe('specialized PAT write scope routes', () => {
 				clicks: 42,
 			},
 		])
+	})
+
+	it('lets a CLI bearer with content:relations create, attach, and detach tags', async () => {
+		mocks.getUserAbilityForRequest.mockImplementation(
+			async (request: NextRequest) =>
+				request.headers.get('Authorization') === 'Bearer test-token'
+					? patAuth(['content:relations'])
+					: { user: null, ability: buildPersonalAccessTokenAbility([]) },
+		)
+		const create = await createTag(
+			jsonRequest(
+				'http://localhost:3000/api/tags',
+				'POST',
+				{
+					id: 'tag-new',
+					fields: { name: 'Test tag', label: 'Test tag', slug: 'test-tag' },
+				},
+				true,
+			),
+		)
+		const input = { postId: 'post_1', tagId: 'tag_1' }
+		const url = 'http://localhost:3000/api/tags/attach'
+		const attach = await attachTag(jsonRequest(url, 'POST', input, true))
+		const detach = await detachTag(jsonRequest(url, 'DELETE', input, true))
+
+		expect(create.status).toBe(201)
+		expect(attach.status).toBe(200)
+		expect(detach.status).toBe(200)
+		expect(mocks.insertTag).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'tag-new' }),
+		)
+		expect(mocks.insertPostTag).toHaveBeenCalledWith(input.postId, input.tagId)
+		expect(mocks.deletePostTag).toHaveBeenCalledWith(input.postId, input.tagId)
 	})
 
 	it('lets content:relations attach a tag but rejects a sibling scope', async () => {
@@ -115,7 +164,7 @@ describe('specialized PAT write scope routes', () => {
 
 		expect(allowed.status).toBe(200)
 		expect(denied.status).toBe(403)
-		expect(mocks.addTagToPost).toHaveBeenCalledOnce()
+		expect(mocks.insertPostTag).toHaveBeenCalledOnce()
 	})
 
 	it('never attaches tags to hard-excluded resource types', async () => {
@@ -135,7 +184,7 @@ describe('specialized PAT write scope routes', () => {
 		)
 
 		expect(response.status).toBe(404)
-		expect(mocks.addTagToPost).not.toHaveBeenCalled()
+		expect(mocks.insertPostTag).not.toHaveBeenCalled()
 	})
 
 	it('lets shortlinks:manage create and list links but not read analytics', async () => {
