@@ -15,6 +15,22 @@ import {
 	withSubscribeBotTimeout,
 } from './subscribe-bot-mode.server'
 
+export function subscribeEmailHash(email: unknown): string | undefined {
+	if (typeof email !== 'string') return undefined
+	try {
+		const scopedKey = createHmac('sha256', env.NEXTAUTH_SECRET)
+			.update('subscribe-bot-v1')
+			.digest()
+		return createHmac('sha256', scopedKey)
+			.update(email.trim().toLowerCase())
+			.digest('hex')
+			.slice(0, SUBSCRIBE_BOT_CONFIG.emailHashLength)
+	} catch {
+		// A missing join key must not hide the decision or include raw input.
+		return undefined
+	}
+}
+
 export async function guardSubscribe(
 	body: { email?: unknown; name?: unknown },
 	headers: Headers,
@@ -61,26 +77,11 @@ export async function guardSubscribe(
 			: mode === 'shadow'
 				? 'subscribe.bot_would_block'
 				: 'subscribe.bot_rejected'
-	let emailHash: string | undefined
-	try {
-		const scopedKey = createHmac('sha256', env.NEXTAUTH_SECRET)
-			.update('subscribe-bot-v1')
-			.digest()
-		emailHash =
-			typeof body.email === 'string'
-				? createHmac('sha256', scopedKey)
-						.update(body.email.trim().toLowerCase())
-						.digest('hex')
-						.slice(0, SUBSCRIBE_BOT_CONFIG.emailHashLength)
-				: undefined
-	} catch {
-		// A missing join key must not hide the decision or include raw input.
-	}
 	try {
 		await log.info(event, {
 			mode,
 			reason: decision.reason,
-			emailHash,
+			emailHash: subscribeEmailHash(body.email),
 			...evidence,
 		})
 	} catch {
@@ -90,5 +91,5 @@ export async function guardSubscribe(
 	if (mode !== 'enforce' || decision.action !== 'reject') return null
 	// Same check-your-email shape as the existing pending confirmation path.
 	// No invented Kit id, attribution writes or confirmation delivery.
-	return pendingSubscribeResponse(body)
+	return pendingSubscribeResponse()
 }

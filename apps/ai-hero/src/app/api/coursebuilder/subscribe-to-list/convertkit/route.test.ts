@@ -159,7 +159,7 @@ function request(
 	)
 }
 
-function useRealCourseBuilderFailureBoundary(error: Error) {
+function mockCourseBuilderFailure(error: Error) {
 	mocks.courseBuilderPOST.mockImplementation((req: Request) =>
 		CourseBuilder(req, {
 			baseUrl: 'http://localhost',
@@ -198,6 +198,7 @@ function useRealCourseBuilderFailureBoundary(error: Error) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	mocks.env.CONVERTKIT_SIGNUP_FORM = '555'
 	mocks.redisGet.mockReset().mockResolvedValue(false)
 	mocks.routeReturning.mockReset().mockResolvedValue({
 		status: 'not-unsubscribed',
@@ -227,6 +228,88 @@ beforeEach(() => {
 afterEach(() => {
 	delete process.env.AIH_COURSE_SEQUENCE_EXHAUSTION_V1_ENABLED
 	delete process.env.AIH_DEADLINE_TIMEZONE_CAPTURE_ENABLED
+})
+
+describe('public subscribe boundary', () => {
+	it('projects allowed fields without returning the subscriber record or cookies', async () => {
+		const upstream = subscriberResponse({
+			id: 42,
+			email_address: 'Reader@example.com',
+			first_name: 'Stored name',
+			state: 'active',
+			fields: { private_segment: 'private value' },
+		})
+		upstream.headers.append('set-cookie', 'ck_subscriber_id=42; HttpOnly')
+		upstream.headers.append('set-cookie', 'ck_subscriber=private; HttpOnly')
+		mocks.courseBuilderPOST.mockResolvedValue(upstream)
+		const req = request({
+			email: 'Reader@example.com',
+			listType: 'form',
+			listId: '8447166',
+			fields: {
+				source: 'cohort',
+				waitlist_cohort_x: '2026-10-29',
+				interest_workshop_y: '2026-10-29',
+				interest_invalid_value: true,
+				interest: 'skills',
+				private_segment: 'overwrite',
+			},
+		})
+		req.headers.set('x-forwarded-for', '203.0.113.23')
+		req.headers.set('user-agent', 'synthetic-client')
+		const response = await POST(req)
+		expect(await response.json()).toEqual({ ok: true, state: 'active' })
+		expect(response.headers.get('set-cookie')).toBeNull()
+		expect(await mocks.courseBuilderPOST.mock.calls[0]![0].json()).toEqual({
+			email: 'Reader@example.com',
+			listType: 'form',
+			listId: '8447166',
+			fields: {
+				source: 'cohort',
+				waitlist_cohort_x: '2026-10-29',
+				interest_workshop_y: '2026-10-29',
+			},
+		})
+		const scopedKey = createHmac('sha256', 'synthetic-test-key')
+			.update('subscribe-bot-v1')
+			.digest()
+		const emailHash = createHmac('sha256', scopedKey)
+			.update('reader@example.com')
+			.digest('hex')
+			.slice(0, 16)
+		expect(mocks.log.info.mock.calls.filter(([event]) => event === 'subscribe.kit.success'))
+			.toEqual([['subscribe.kit.success', {
+				emailHash,
+				listId: 8447166,
+				clientIp: '203.0.113.23',
+				userAgent: 'synthetic-client',
+			}]])
+	})
+
+	it.each(['tag', 'sequence', 'FORM', ''])('generically refuses listType %j', async (listType) => {
+		const response = await POST(request({ email: 'reader@example.com', listId: 9376133, listType }))
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({ ok: true, state: 'awaiting-confirmation' })
+		expect(mocks.courseBuilderPOST).not.toHaveBeenCalled()
+		expect(mocks.routeReturning).not.toHaveBeenCalled()
+		expect(mocks.inngestSend).not.toHaveBeenCalled()
+	})
+
+	it.each([200, 418])('does not echo a mismatched subscriber with upstream status %i', async (status) => {
+		const upstream = subscriberResponse({
+			id: 42,
+			email_address: 'another@example.com',
+			fields: { private_segment: 'private value' },
+		}, status)
+		upstream.headers.set('set-cookie', 'ck_subscriber_id=42')
+		mocks.courseBuilderPOST.mockResolvedValue(upstream)
+		const response = await POST(request({ email: 'reader@example.com' }))
+		expect(response.status).toBe(status === 200 ? 502 : status)
+		expect(await response.json()).toEqual({ error: 'Subscription could not be confirmed' })
+		expect(response.headers.get('set-cookie')).toBeNull()
+		expect(mocks.recordSignupAttribution).not.toHaveBeenCalled()
+		expect(mocks.log.info).not.toHaveBeenCalledWith('subscribe.kit.success', expect.anything())
+	})
 })
 
 describe('subscribe-to-list convertkit route attribution', () => {
@@ -623,7 +706,7 @@ describe('subscribe-to-list convertkit route attribution', () => {
 	] as const)(
 		'maps real Course Builder %s failures to HTTP %s',
 		async (code, status, retryAfter) => {
-			useRealCourseBuilderFailureBoundary(
+			mockCourseBuilderFailure(
 				new KitSubscribeError({
 					code,
 					status: code === 'rate-limited' ? 429 : undefined,
@@ -714,7 +797,7 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 			'reader@example.com',
 			9376133,
 		],
-		['another form', '9376133', 'reader@example.com', 1234],
+		['the configured default form', '9376133', 'reader@example.com', 555],
 	])('flag on for %s: still the Kit path', async (_, forms, email, listId) => {
 		drovrOn(forms)
 		kitAccepts()
@@ -765,12 +848,7 @@ describe('drovr double opt-in (DROVR_DOI_FORMS)', () => {
 			),
 		).toEqual([])
 		expect(response.status).toBe(200)
-		expect(await response.json()).toEqual({
-			email_address: 'reader@example.com',
-			first_name: 'Reader',
-			state: 'awaiting-confirmation',
-			fields: {},
-		})
+		expect(await response.json()).toEqual({ ok: true, state: 'awaiting-confirmation' })
 	})
 
 	it('answers 502 when the drovr path fails, and never falls back to Kit', async () => {
@@ -948,10 +1026,7 @@ describe('Kit form 8447166, the default form, through drovr double opt-in', () =
 		// No value-path birth before the reader confirms.
 		expect(valuePathEvents()).toEqual([])
 		expect(response.status).toBe(200)
-		expect(await response.json()).toMatchObject({
-			email_address: 'reader@example.com',
-			state: 'awaiting-confirmation',
-		})
+		expect(await response.json()).toEqual({ ok: true, state: 'awaiting-confirmation' })
 	})
 
 	it('existing contact: drovr is handed that contact, never a duplicate', async () => {
@@ -1100,10 +1175,7 @@ describe('returning unsubscriber (Kit or drovr)', () => {
 			const response = await post()
 
 			expect(response.status).toBe(200)
-			expect(await response.json()).toMatchObject({
-				email_address: 'person@example.com',
-				state: 'awaiting-confirmation',
-			})
+			expect(await response.json()).toEqual({ ok: true, state: 'awaiting-confirmation' })
 			expect(mocks.courseBuilderPOST).not.toHaveBeenCalled()
 			expect(mocks.reconcile).not.toHaveBeenCalled()
 			expect(mocks.routeReturning).toHaveBeenCalledWith(
@@ -1214,39 +1286,25 @@ describe('subscribe bot defence', () => {
 		)
 	})
 
-	it('off preserves response bytes, Kit request and writes over generated requests', async () => {
+	it('refuses arbitrary form IDs even with the bot guard off', async () => {
 		await fc.assert(
 			fc.asyncProperty(
-				fc.record({
-					name: fc.string(),
-					listId: fc.integer({ min: 1, max: 9000 }),
-					extra: fc.string(),
-				}),
-				async (generated) => {
-					vi.clearAllMocks()
-					const payload = { ...generated, email: body.email }
-					const upstream = new Response('unchanged upstream bytes', {
-						status: 418,
-						headers: { 'x-synthetic': 'same' },
-					})
-					mocks.courseBuilderPOST.mockResolvedValueOnce(upstream)
-					const response = await POST(request(payload))
-					expect(response).toBe(upstream)
-					expect(await response.text()).toBe('unchanged upstream bytes')
-					expect(response.headers.get('x-synthetic')).toBe('same')
-					expect(mocks.courseBuilderPOST).toHaveBeenCalledTimes(1)
-					expect(
-						await mocks.courseBuilderPOST.mock.calls[0]![0].json(),
-					).toEqual(payload)
-					expect(mocks.checkBotId).not.toHaveBeenCalled()
-					expect(botEvents()).toEqual([])
-					expect(mocks.recordSignupAttribution).not.toHaveBeenCalled()
-					expect(mocks.createShortlinkAttribution).not.toHaveBeenCalled()
-					expect(mocks.inngestSend).not.toHaveBeenCalled()
+				fc.integer({ min: 1, max: 9000 }).filter((id) => id !== 555),
+				async (listId) => {
+					const response = await POST(request({ ...body, listId }))
+					expect(response.status).toBe(200)
+					expect(await response.json()).toEqual({ ok: true, state: 'awaiting-confirmation' })
 				},
 			),
 			{ numRuns: 50 },
 		)
+		expect(mocks.courseBuilderPOST).not.toHaveBeenCalled()
+		expect(mocks.routeReturning).not.toHaveBeenCalled()
+		expect(mocks.checkBotId).not.toHaveBeenCalled()
+		expect(botEvents()).toEqual([])
+		expect(mocks.recordSignupAttribution).not.toHaveBeenCalled()
+		expect(mocks.createShortlinkAttribution).not.toHaveBeenCalled()
+		expect(mocks.inngestSend).not.toHaveBeenCalled()
 	})
 
 	it.each(['botid', 'random-name'] as const)(
@@ -1260,12 +1318,7 @@ describe('subscribe bot defence', () => {
 			}
 			const response = await POST(request(payload))
 			expect(response.status).toBe(200)
-			expect(await response.json()).toEqual({
-				email_address: body.email,
-				first_name: payload.name,
-				state: 'awaiting-confirmation',
-				fields: {},
-			})
+			expect(await response.json()).toEqual({ ok: true, state: 'awaiting-confirmation' })
 			expect(mocks.courseBuilderPOST).not.toHaveBeenCalled()
 			expect(mocks.recordSignupAttribution).not.toHaveBeenCalled()
 			expect(mocks.createShortlinkAttribution).not.toHaveBeenCalled()
@@ -1304,7 +1357,7 @@ describe('subscribe bot defence', () => {
 		enable('shadow')
 		mocks.checkBotId.mockResolvedValue({ isBot: true })
 		const response = await POST(request(body))
-		expect(await response.json()).toEqual(humanResponse)
+		expect(await response.json()).toEqual({ ok: true })
 		expect(mocks.courseBuilderPOST).toHaveBeenCalledTimes(1)
 		expect(mocks.recordSignupAttribution).toHaveBeenCalledTimes(1)
 		expect(botEvents()[0]).toEqual([
@@ -1327,7 +1380,7 @@ describe('subscribe bot defence', () => {
 		enable('enforce')
 		mocks.checkBotId.mockRejectedValue(new Error(body.email))
 		const response = await POST(request(body))
-		expect(await response.json()).toEqual(humanResponse)
+		expect(await response.json()).toEqual({ ok: true })
 		expect(mocks.courseBuilderPOST).toHaveBeenCalledTimes(1)
 		expect(botEvents()[0]).toEqual([
 			'subscribe.bot_allowed',
@@ -1368,7 +1421,7 @@ describe('subscribe bot defence', () => {
 					: undefined,
 		)
 		const response = await POST(request(payload))
-		expect(await response.json()).toEqual(activeResponse)
+		expect(await response.json()).toEqual({ ok: true, state: 'active' })
 		expect(mocks.courseBuilderPOST).toHaveBeenCalledTimes(1)
 		expect(mocks.recordSignupAttribution).toHaveBeenCalledTimes(1)
 		expect(mocks.recordSignupAttribution).toHaveBeenCalledWith({
@@ -1478,7 +1531,7 @@ describe('subscribe bot defence', () => {
 			const req = request(body)
 			req.headers.delete('x-is-human')
 			const response = await POST(req)
-			expect(await response.json()).toEqual(humanResponse)
+			expect(await response.json()).toEqual({ ok: true })
 			expect(mocks.courseBuilderPOST).toHaveBeenCalledTimes(1)
 			expect(mocks.checkBotId).not.toHaveBeenCalled()
 			expect(botEvents()).toEqual([
@@ -1576,7 +1629,7 @@ describe('waitlist and interest joins as facts, with Kit unreachable', () => {
 	const kitBodies = () =>
 		mocks.courseBuilderPOST.mock.calls.map(([req]) => req as Request)
 	const kitUnreachable = () =>
-		useRealCourseBuilderFailureBoundary(new TypeError('fetch failed'))
+		mockCourseBuilderFailure(new TypeError('fetch failed'))
 	const waitlist = {
 		waitlist_ai_coding_crash_course: '2026-10-29',
 		source: 'aihero_cohort_page',
@@ -1675,7 +1728,8 @@ describe('waitlist and interest joins as facts, with Kit unreachable', () => {
 				fields: {},
 			}),
 		)
-		await post(waitlist)
+		const response = await post(waitlist)
+		expect(await response.json()).toEqual({ ok: true, state: 'active' })
 
 		const body = await kitBodies()[0]!.json()
 		expect(body.fields).toEqual({ source: 'aihero_cohort_page' })
@@ -1817,12 +1871,7 @@ describe('AIH_WAITLIST_OFF_KIT_ENABLED: the posted form off Kit', () => {
 		const response = await post({ fields: waitlist })
 
 		expect(response.status).toBe(200)
-		expect(await response.json()).toEqual({
-			email_address: 'Reader@Example.com',
-			first_name: 'Reader',
-			state: 'joined',
-			fields: { waitlist_software_factories_for_real_engineers: '2026-11-01' },
-		})
+		expect(await response.json()).toEqual({ ok: true })
 		noKit()
 		expect(factEvents()).toEqual([
 			expect.objectContaining({
@@ -1989,12 +2038,18 @@ describe('AIH_WAITLIST_OFF_KIT_ENABLED: the posted form off Kit', () => {
 		expect(doiRequests()).toEqual([])
 	})
 
-	it.each([
-		['an unmapped form', { listId: 1234567, fields: { source: 'post' } }],
-		['the default form with other fields', { fields: { topic: 'agents' } }],
-	])('%s with no join and no newsletter ask: refused, 400', async (_, body) => {
+	it('a disallowed destination cannot create an off-Kit interest fact', async () => {
 		drovrConfigured()
-		const response = await post(body)
+		const response = await post({ listId: 1234567, fields: waitlist })
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({ ok: true, state: 'awaiting-confirmation' })
+		noKit()
+		expect(sent()).toEqual([])
+	})
+
+	it('the default form with no join and no newsletter ask is refused, 400', async () => {
+		drovrConfigured()
+		const response = await post({ fields: { topic: 'agents' } })
 
 		expect(response.status).toBe(400)
 		expect(await response.json()).toEqual({

@@ -8,6 +8,7 @@ import {
 	type SkillsNewsletterSubscribed,
 } from '@/inngest/events/skills-newsletter'
 import { inngest } from '@/inngest/inngest.server'
+import { SKILLS_COURSE_FORM_ID } from '@/lib/cta/conversion-intent'
 import {
 	interestFieldKeysOf,
 	interestKitWritesEnabled,
@@ -19,10 +20,11 @@ import {
 } from '@/lib/cta/interest-facts.server'
 import { createShortlinkAttribution } from '@/lib/shortlinks-query'
 import { recordSignupAttribution } from '@/lib/signup-attribution'
-import { guardSubscribe } from '@/lib/subscribe-bot-defense.server'
+import { pendingSubscribeResponse } from '@/lib/pending-subscribe-response'
 import {
-	pendingSubscribeResponse,
-} from '@/lib/pending-subscribe-response'
+	guardSubscribe,
+	subscribeEmailHash,
+} from '@/lib/subscribe-bot-defense.server'
 import {
 	reconcileAiHeroEmailOptInWithKit,
 	routeReturningUnsubscriberWithKit,
@@ -51,6 +53,28 @@ import { SubscriberSchema, type Subscriber } from '@/schemas/subscriber'
 import { log } from '@/server/logger'
 import { withoutPreviewWrites } from '@/lib/preview-effects'
 import { withSkill } from '@/server/with-skill'
+import { z } from 'zod'
+
+const subscribeBodySchema = z.object({
+	email: z.string(),
+	name: z.string().nullish(),
+	listId: z.union([z.number(), z.string().regex(/^[1-9]\d*$/)]).optional(),
+	listType: z.literal('form').optional(),
+	fields: z.unknown().optional(),
+})
+
+function allowedSubscribeFields(
+	fields: unknown,
+): Record<string, string> | undefined {
+	if (fields === undefined) return undefined
+	const allowed = new Set<string>(['source', ...interestFieldKeysOf(fields)])
+	if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return {}
+	return Object.fromEntries(
+		Object.entries(fields).filter(
+			([key, value]) => allowed.has(key) && typeof value === 'string',
+		),
+	)
+}
 
 /**
  * Custom wrapper for the subscribe-to-list endpoint that adds shortlink attribution tracking
@@ -59,12 +83,36 @@ import { withSkill } from '@/server/with-skill'
  * came from a shortlink (identified by the sl_ref cookie)
  */
 const subscribeWithAttribution = async (req: NextRequest) => {
-	// Read the request body before passing to coursebuilder
-	const body = await req.json()
-	const email = body.email
-	const rejection = await guardSubscribe(body, req.headers)
+	const parsed = subscribeBodySchema.safeParse(
+		await req.json().catch(() => null),
+	)
+	if (!parsed.success) return pendingSubscribeResponse()
+
+	const defaultFormId = Number(env.CONVERTKIT_SIGNUP_FORM)
+	const listId = Number(parsed.data.listId ?? defaultFormId)
+	if (
+		!Number.isSafeInteger(listId) ||
+		listId <= 0 ||
+		(listId !== defaultFormId && !DOI_DROVR_FORM_IDS.has(listId))
+	) {
+		return pendingSubscribeResponse()
+	}
+
+	const rejection = await guardSubscribe(parsed.data, req.headers)
 	if (rejection) return rejection
-	if (waitlistOffKitEnabled()) return await offKitSignup(req, body)
+	if (waitlistOffKitEnabled()) return await offKitSignup(req, parsed.data)
+
+	const body = {
+		...parsed.data,
+		fields: allowedSubscribeFields(parsed.data.fields),
+	}
+	const email = body.email
+	const isSkillsForm = Number(body.listId) === SKILLS_COURSE_FORM_ID
+	// Skills chooses a confirmation screen; cohort pricing chooses joined vs.
+	// check-your-email. A waitlist still needs this answer after the field cut.
+	const reportsActive =
+		isSkillsForm ||
+		interestFieldKeysOf(body.fields).some((key) => key.startsWith('waitlist_'))
 
 	// A waitlist or interest join is recorded before any Kit or drovr signup
 	// call, so it survives either being down. Recording it subscribes no one:
@@ -77,6 +125,7 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 		})
 		// The cut: with the facts queued, Kit no longer gets the join fields.
 		if (
+			body.fields &&
 			(queued > 0 || !kitMirrorWritesEnabled()) &&
 			!interestKitWritesEnabled()
 		) {
@@ -150,7 +199,11 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 					)
 			}
 		}
-		return response
+		// Never forward a provider body or its headers, even on failure.
+		return Response.json(
+			{ error: 'Subscription could not be confirmed' },
+			{ status: response.status >= 400 ? response.status : 502 },
+		)
 	}
 
 	let confirmedSubscriber: Subscriber | undefined
@@ -196,7 +249,7 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 		const subscriberEmail = confirmedEmail
 		const kitSubscriberId: string | number = subscriber.id
 
-		if (Number(body.listId) === 9376133) {
+		if (isSkillsForm) {
 			try {
 				const subscribedAt = new Date().toISOString()
 				const deadlineTimeZoneResult = deadlineTimeZoneEvidenceFromHeader({
@@ -371,21 +424,38 @@ const subscribeWithAttribution = async (req: NextRequest) => {
 				}).catch((error) => {
 					void log.error('api.coursebuilder.subscribe.attribution.failed', {
 						shortlinkSlug,
-						email,
-						error: error instanceof Error ? error.message : String(error),
+						error: error instanceof Error ? error.name : 'unknown',
 					})
 				})
 			}
 		} catch (error) {
 			// Log error but don't fail the subscription
 			await log.error('api.coursebuilder.subscribe.attribution.error', {
-				email,
-				error: error instanceof Error ? error.message : String(error),
+				error: error instanceof Error ? error.name : 'unknown',
 			})
 		}
 	}
 
-	return response
+	try {
+		await log.info('subscribe.kit.success', {
+			emailHash: subscribeEmailHash(email),
+			listId,
+			clientIp:
+				req.headers.get('x-forwarded-for') ?? req.headers.get('x-real-ip'),
+			userAgent: req.headers.get('user-agent'),
+		})
+	} catch {
+		// A logging failure cannot undo the accepted signup.
+	}
+
+	// Course Builder includes subscriber cookies. The POST does not prove
+	// address ownership, so neither those headers nor its body leave this route.
+	return Response.json({
+		ok: true,
+		...(reportsActive && confirmedSubscriber?.state === 'active'
+			? { state: 'active' }
+			: {}),
+	})
 }
 
 /**
@@ -419,7 +489,7 @@ async function returningUnsubscriberSignup(
 		// Consent lookup unreadable: carry on with the sign-up, but never untag.
 		if (result.status === 'lookup-failed') return { lookupFailed: true }
 		if (result.status === 'doi-requested') {
-			return { response: pendingSubscribeResponse({ email, name }) }
+			return { response: pendingSubscribeResponse() }
 		}
 		if (result.status === 'blocked') {
 			return {
@@ -483,13 +553,7 @@ async function offKitSignup(
 		// looks before the contact lands finds it on its next look.
 		await holdInterestJoinContact({ email, name, fieldKeys })
 		await recordJoinAttribution(email, body.listId)
-		const fields = body.fields as Record<string, string>
-		return Response.json({
-			email_address: email,
-			first_name: name ?? null,
-			state: 'joined',
-			fields: Object.fromEntries(fieldKeys.map((key) => [key, fields[key]])),
-		})
+		return Response.json({ ok: true })
 	}
 
 	const kitFormId = drovrSignupKitFormId(body, env.CONVERTKIT_SIGNUP_FORM)
@@ -606,8 +670,7 @@ async function doiSignup(
 			{ status: 502 },
 		)
 	}
-	// Subscriber-shaped for the form, with no Kit id: nothing is in Kit yet.
-	return pendingSubscribeResponse({ email, name })
+	return pendingSubscribeResponse()
 }
 
 export const POST = withoutPreviewWrites('Kit', withSkill(subscribeWithAttribution))

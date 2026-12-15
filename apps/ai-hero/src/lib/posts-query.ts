@@ -20,6 +20,7 @@ import {
 	NewPostInputSchema,
 	Post,
 	PostAction,
+	PostActionSchema,
 	PostSchema,
 	type PostUpdate,
 } from '@/lib/posts'
@@ -471,9 +472,13 @@ function coverImageSourceOverride(
 
 export async function updatePost(
 	input: PostUpdate,
-	action: 'save' | 'publish' | 'archive' | 'unpublish' = 'save',
+	requestedAction: PostAction = 'save',
 	revalidate = true,
 ) {
+	const parsedAction = PostActionSchema.safeParse(requestedAction)
+	if (!parsedAction.success) throw new Error('Invalid post action')
+	const action = parsedAction.data
+
 	const { session, ability } = await getServerAuthSession()
 	const user = session?.user
 

@@ -7,7 +7,7 @@ import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
 import { NEWSLETTER_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation-copy'
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder } from '@/convertkit'
-import { type Subscriber } from '@/schemas/subscriber'
+import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
 import { track } from '@/utils/analytics'
 import { CheckCircle } from 'lucide-react'
 
@@ -52,7 +52,7 @@ export function PostNewsletterForm({
 	>(null)
 	const [requiresIdentityForm, setRequiresIdentityForm] = React.useState(false)
 
-	const handleOnSuccess = (subscriber: Subscriber | undefined) => {
+	const handleOnSuccess = (subscriber: SubscribeFormResult | undefined) => {
 		if (!subscriber) return
 		track('subscribed', trackParams)
 		router.push(redirectUrlBuilder(subscriber, '/confirm'))

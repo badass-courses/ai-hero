@@ -31,7 +31,19 @@ vi.mock('react', async (orig) => ({
 	cache: (fn: unknown) => fn,
 }))
 
-import { getPost } from './posts-query'
+import { getPost, updatePost } from './posts-query'
+
+describe('updatePost action boundary', () => {
+	it('rejects an action outside the post action schema before checking permissions', async () => {
+		vi.clearAllMocks()
+		// Server action inputs arrive as runtime values, not typed arguments.
+		await expect(
+			Reflect.apply(updatePost, undefined, [{ id: 'post-1', fields: {} }, 'manage']),
+		).rejects.toThrow('Invalid post action')
+		expect(mocks.getServerAuthSession).not.toHaveBeenCalled()
+		expect(mocks.findFirst).not.toHaveBeenCalled()
+	})
+})
 
 describe('getPost', () => {
 	beforeEach(() => {

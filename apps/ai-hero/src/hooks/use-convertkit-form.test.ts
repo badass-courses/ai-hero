@@ -42,13 +42,9 @@ describe('useConvertkitForm success boundary', () => {
 	})
 
 	it('keeps a successful request successful when its callback rejects', async () => {
-		const subscriber = {
-			id: 42,
-			email_address: 'reader@example.com',
-			state: 'active',
-			fields: {},
-		}
-		mocks.post.mockResolvedValue({ data: subscriber })
+		mocks.post.mockResolvedValue({
+			data: { ok: true, state: 'active', email_address: 'other@example.com', id: 42 },
+		})
 		const callbackError = new Error('navigation failed')
 		const onSuccess = vi.fn().mockRejectedValue(callbackError)
 		const onError = vi.fn()
@@ -73,6 +69,10 @@ describe('useConvertkitForm success boundary', () => {
 			mocks.post.mock.invocationCallOrder[0]!,
 		)
 		expect(setStatus).toHaveBeenCalledWith('success')
+		expect(onSuccess).toHaveBeenCalledWith(
+			{ email_address: 'reader@example.com', state: 'active' },
+			'reader@example.com',
+		)
 		expect(setStatus).not.toHaveBeenCalledWith('error')
 		expect(onError).toHaveBeenCalledWith(callbackError)
 	})

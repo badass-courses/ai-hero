@@ -5,7 +5,6 @@ import { Share } from '@/components/share'
 import { SubscribeToConvertkitForm } from '@/convertkit'
 import { useCtaGate } from '@/hooks/use-cta-gate'
 import { isOnEmailList } from '@/lib/cta-gating'
-import type { Subscriber } from '@/schemas/subscriber'
 import { track } from '@/utils/analytics'
 import { MailPlus, Share2 } from 'lucide-react'
 
@@ -101,7 +100,7 @@ export function PostSubscribeDialogButton({
 						id="post-header-subscribe"
 						actionLabel="Subscribe"
 						successMessage={<p className="text-sm">Thanks, you're in.</p>}
-						onSuccess={(newSubscriber: Subscriber | undefined) => {
+						onSuccess={(newSubscriber) => {
 							if (newSubscriber) {
 								void track('subscribed', {
 									post: postSlug ?? '',

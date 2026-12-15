@@ -1,5 +1,5 @@
 import { redirectUrlBuilder } from '@/convertkit'
-import type { Subscriber } from '@/schemas/subscriber'
+import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
 
 /** The form route's answer for a drovr double opt-in signup. */
 export const DOI_AWAITING_CONFIRMATION = 'awaiting-confirmation'
@@ -21,7 +21,7 @@ export const DOI_AWAITING_CONFIRMATION = 'awaiting-confirmation'
  * still mounted.
  */
 export function completeSkillsCourseSignup(
-	subscriber: Subscriber | undefined,
+	subscriber: SubscribeFormResult | undefined,
 	router: { push: (url: string) => void },
 	onEnrolled?: () => void,
 ) {

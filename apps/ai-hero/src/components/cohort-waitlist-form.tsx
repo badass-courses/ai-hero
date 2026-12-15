@@ -9,7 +9,6 @@ import { WAITLIST_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation
 import { TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder } from '@/convertkit'
 import type { ConversionSurface } from '@/lib/cta/conversion-intent'
-import type { Subscriber } from '@/schemas/subscriber'
 import { track } from '@/utils/analytics'
 
 import { cn } from '@coursebuilder/utils/cn'
@@ -126,7 +125,7 @@ export function WaitlistForm({
 						if (!subscriber) return
 						track('courses_waitlist_subscribed', { method: 'form', surface })
 						router.push(
-							redirectUrlBuilder(subscriber as Subscriber, '/confirm'),
+							redirectUrlBuilder(subscriber, '/confirm'),
 						)
 					}}
 					className={cn(

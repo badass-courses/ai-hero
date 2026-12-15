@@ -8,7 +8,7 @@ import { BADGE_NEUTRAL, TYPE } from '@/components/landing/type'
 import { redirectUrlBuilder } from '@/convertkit'
 import { useCtaGate } from '@/hooks/use-cta-gate'
 import { hasWorkshopInterest } from '@/lib/cta-gating'
-import { type Subscriber } from '@/schemas/subscriber'
+import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
 import { track } from '@/utils/analytics'
 import { CheckCircle } from 'lucide-react'
 
@@ -63,7 +63,7 @@ export const WorkshopInterestCta = ({
 	// result reads as an action that failed.
 	if (alreadyInterested && !done && !forceVisible) return null
 
-	const handleFormSuccess = (sub?: Subscriber) => {
+	const handleFormSuccess = (sub?: SubscribeFormResult) => {
 		if (sub) {
 			track('subscribed', {
 				location: 'workshop_interest',
