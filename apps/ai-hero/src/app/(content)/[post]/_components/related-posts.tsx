@@ -246,17 +246,7 @@ async function resolveSuggested(
 			title: doc.title,
 			slug: doc.slug,
 			typeLabel: timing.isVideo ? 'Video' : typeLabelForPostType(doc.type),
-			// Typesense stores the post body in `description` (see
-			// upsertPostToTypeSense), so it remains a fallback when the cached
-			// post lookup misses. It is never used for a detected video.
-			durationLabel: contentDurationLabel({
-				...timing,
-				timeToReadSeconds:
-					timing.timeToReadSeconds ??
-					(doc.description
-						? readingTime(doc.description).time / 1000
-						: undefined),
-			}),
+			durationLabel: contentDurationLabel(timing),
 			lessonCount: computeLessonCount(full?.resources),
 		})
 		skip.add(doc.id)

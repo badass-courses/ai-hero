@@ -31,6 +31,10 @@ import {
 	StoredContentAssetsSchema,
 	toPublicMetadataDocument,
 } from './typesense-public-index'
+import {
+	typesenseNeighborId,
+	typesenseNeighborInput,
+} from './typesense-neighbor-input'
 import { requireSearchBodySchema } from './typesense-search-body-schema'
 import { selectTypesenseRecommendation } from './typesense-recommendations'
 import { computeVideoFacts, type VideoFacts } from './video-facts'
@@ -639,7 +643,7 @@ const _getCachedPublicNearestNeighbour = unstable_cache(
 			[],
 			documentIdsToSkip,
 		),
-	['public-nearest-neighbour-v1'],
+	['public-nearest-neighbour-v2'],
 	{ revalidate: 3600, tags: ['posts-graph'] },
 )
 
@@ -658,6 +662,23 @@ export async function getPublicNearestNeighbour(
 	)
 }
 
+const recommendationCard = TypesenseResourceSchema.pick({
+	id: true,
+	title: true,
+	slug: true,
+	type: true,
+	image: true,
+})
+const recommendationHit = z.object({
+	document: recommendationCard.extend({
+		state: z.literal('published'),
+		visibility: z.literal('public'),
+		popularity_30d: TypesenseResourceSchema.shape.popularity_30d,
+		updated_at_timestamp: TypesenseResourceSchema.shape.updated_at_timestamp,
+	}),
+	vector_distance: z.number().optional(),
+})
+
 async function queryNearestNeighbour(
 	documentId: string,
 	numberOfNearestNeighborsToReturn: number,
@@ -665,6 +686,21 @@ async function queryNearestNeighbour(
 	completedItemIds: string[],
 	documentIdsToSkip?: string[],
 ) {
+	// Validate every value used in the query, including IDs read from progress.
+	const input = typesenseNeighborInput.parse({
+		documentId,
+		numberOfNearestNeighborsToReturn,
+		distanceThreshold,
+		documentIdsToSkip,
+	})
+	const excludedItemIds = Array.from(
+		new Set([
+			input.documentId,
+			...z.array(typesenseNeighborId).parse(completedItemIds),
+			...(input.documentIdsToSkip ?? []),
+		]),
+	)
+
 	if (
 		!process.env.TYPESENSE_WRITE_API_KEY ||
 		!process.env.NEXT_PUBLIC_TYPESENSE_HOST
@@ -703,18 +739,14 @@ async function queryNearestNeighbour(
 		return null
 	}
 
-	const excludedItemIds = Array.from(
-		new Set([documentId, ...completedItemIds, ...(documentIdsToSkip ?? [])]),
-	).filter(Boolean)
-
 	const searchRequests: { searches: MultiSearchRequestSchema[] } = {
 		searches: [
 			{
 				collection: TYPESENSE_COLLECTION_NAME,
 				q: '*',
-				vector_query: `embedding:([${document.embedding.join(', ')}], k:${numberOfNearestNeighborsToReturn}, distance_threshold: ${distanceThreshold})`,
-				exclude_fields: 'embedding,search_body',
-				filter_by: `id:!=[${excludedItemIds.join(',')}] && state:=published && type:=[post,list,article]`,
+				vector_query: `embedding:([${document.embedding.join(', ')}], k:${input.numberOfNearestNeighborsToReturn}, distance_threshold: ${input.distanceThreshold})`,
+				include_fields: 'id,title,slug,type,image,state,visibility,popularity_30d,updated_at_timestamp',
+				filter_by: `id:!=[${excludedItemIds.join(',')}] && state:=published && visibility:=public && type:=[post,list,article]`,
 			},
 		],
 	}
@@ -726,46 +758,31 @@ async function queryNearestNeighbour(
 			commonSearchParams,
 		)
 
-		const parsedResults = z
-			.object({
-				hits: z.array(
-					z.object({
-						document: TypesenseResourceSchema,
-						vector_distance: z.number().optional(),
-					}),
-				),
-				facetCounts: z.array(z.number()).optional(),
-				found: z.number().optional(),
-				outOf: z.number().optional(),
-				page: z.number().optional(),
-				requestParams: z.any().optional(),
-				searchCutoff: z.boolean().optional(),
-				searchTimeMs: z.number().optional(),
-			})
-			.array()
-			.parse(results)
-
-		const selectedRecommendation = selectTypesenseRecommendation(
-			parsedResults[0]?.hits?.map((hit) => ({
-				document: hit.document,
-				vectorDistance: hit.vector_distance,
-			})) ?? [],
-		)
+		const [result] = z.array(z.object({ hits: z.array(z.unknown()) })).parse(results)
+		const candidates = (result?.hits ?? []).flatMap((hit) => {
+			const parsed = recommendationHit.safeParse(hit)
+			if (!parsed.success) return []
+			return [{
+				document: parsed.data.document,
+				vectorDistance: parsed.data.vector_distance,
+			}]
+		})
+		const selectedRecommendation = selectTypesenseRecommendation(candidates)
 
 		void log.debug('typesense.query.recommendation.selected', {
 			documentId,
 			selectedId: selectedRecommendation?.id,
 			excludedItemIds,
-			candidateIds: parsedResults[0]?.hits?.map((hit) => hit.document.id) ?? [],
-			candidatePopularity: parsedResults[0]?.hits?.map(
+			candidateIds: candidates.map((hit) => hit.document.id),
+			candidatePopularity: candidates.map(
 				(hit) => hit.document.popularity_30d ?? 0,
 			),
-			candidateVectorDistances: parsedResults[0]?.hits?.map(
-				(hit) => hit.vector_distance,
-			),
+			candidateVectorDistances: candidates.map((hit) => hit.vectorDistance),
 		})
 
-		return selectedRecommendation ?? null
+		return selectedRecommendation
+			? recommendationCard.parse(selectedRecommendation)
+			: null
 	} catch (e) {
 		void log.error('typesense.query.error', {
 			documentId,
