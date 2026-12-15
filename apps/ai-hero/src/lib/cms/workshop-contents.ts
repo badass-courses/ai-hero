@@ -11,10 +11,8 @@ import {
 	createPost,
 	executePostCreationSideEffects,
 } from '@/lib/posts-query'
-import {
-	createResource,
-	executeResourceCreationSideEffects,
-} from '@/lib/resources/create-resources'
+import { createResource } from '@/lib/resources/create-resources'
+import { executeResourceCreationSideEffects } from '@/lib/resources/resource-creation-effects.server'
 import { getWorkshop } from '@/lib/workshops-query'
 import { getServerAuthSession } from '@/server/auth'
 

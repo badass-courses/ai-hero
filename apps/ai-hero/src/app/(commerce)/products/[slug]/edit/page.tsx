@@ -24,12 +24,11 @@ export default async function ProductEditPage(props: Props) {
 	const params = await props.params
 	const searchParams = await props.searchParams
 	await headers()
-	const { ability } = await getServerAuthSession()
-	const product = await getProduct(params.slug)
+	const { session, ability } = await getServerAuthSession()
+	if (!session?.user || !ability.can('manage', 'all')) notFound()
 
-	if (!product || !ability.can('create', 'Content')) {
-		notFound()
-	}
+	const product = await getProduct(params.slug)
+	if (!product) notFound()
 
 	// Serialize Date instances before crossing the RSC boundary (toIso pattern
 	// from the post edit page):

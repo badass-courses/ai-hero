@@ -49,6 +49,9 @@ vi.mock('@/lib/lesson-write.server', () => ({
 
 vi.mock('@/lib/resources/create-resources', () => ({
 	createResource: mocks.createResource,
+}))
+
+vi.mock('@/lib/resources/resource-creation-effects.server', () => ({
 	executeResourceCreationSideEffects: mocks.executeResourceCreationSideEffects,
 }))
 

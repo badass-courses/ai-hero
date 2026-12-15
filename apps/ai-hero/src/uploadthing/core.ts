@@ -1,34 +1,50 @@
+import { db } from '@/db'
 import { inngest } from '@/inngest/inngest.server'
 import { getServerAuthSession } from '@/server/auth'
+import { subject } from '@casl/ability'
 import { createUploadthing, type FileRouter } from 'uploadthing/next'
 import { z } from 'zod'
 
 import { VIDEO_UPLOADED_EVENT } from '@coursebuilder/core/events/video'
 
 const f = createUploadthing()
+const videoParentTypes = new Set(['lesson', 'post', 'skill-changelog'])
 
 export const ourFileRouter = {
 	videoUploader: f({ video: { maxFileSize: '16GB', maxFileCount: 5 } })
 		.input(
 			z.object({
-				parentResourceId: z.string().optional(),
+				parentResourceId: z.string().min(1).optional(),
 			}),
 		)
-		.middleware(async ({ req, input }) => {
+		.middleware(async ({ input }) => {
 			const { session, ability } = await getServerAuthSession()
-
-			console.log({ input })
-
 			if (!session?.user || !ability.can('create', 'Content')) {
+				throw new Error('Unauthorized')
+			}
+
+			const { parentResourceId } = input
+			const parent = parentResourceId
+				? await db.query.contentResource.findFirst({
+						where: (resource, { and, eq, isNull }) =>
+							and(eq(resource.id, parentResourceId), isNull(resource.deletedAt)),
+					})
+				: undefined
+			if (
+				parentResourceId !== undefined &&
+				(!parent ||
+					parent.id !== parentResourceId ||
+					parent.deletedAt !== null ||
+					!videoParentTypes.has(parent.type) ||
+					!ability.can('update', subject('Content', parent)))
+			) {
 				throw new Error('Unauthorized')
 			}
 
 			return {
 				user: session.user,
 				userId: session.user.id,
-				...(input?.parentResourceId && {
-					parentResourceId: input.parentResourceId,
-				}),
+				...(parent && { parentResourceId: parent.id }),
 			}
 		})
 		.onUploadComplete(async (opts) => {

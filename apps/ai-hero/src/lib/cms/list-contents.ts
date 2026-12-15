@@ -7,10 +7,8 @@ import {
 	createPost,
 	executePostCreationSideEffects,
 } from '@/lib/posts-query'
-import {
-	createResource,
-	executeResourceCreationSideEffects,
-} from '@/lib/resources/create-resources'
+import { createResource } from '@/lib/resources/create-resources'
+import { executeResourceCreationSideEffects } from '@/lib/resources/resource-creation-effects.server'
 import { ResourceTypeSchema } from '@/lib/resource-types'
 import { getServerAuthSession } from '@/server/auth'
 

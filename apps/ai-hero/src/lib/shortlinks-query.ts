@@ -26,6 +26,7 @@ import { getLegacyShortlinkMetadata } from './shortlinks-legacy-metadata'
 import {
 	CreateShortlinkSchema,
 	UpdateShortlinkSchema,
+	isValidShortlinkUrl,
 	type CreateShortlinkInput,
 	type RecentClickStats,
 	type Shortlink,
@@ -48,16 +49,6 @@ const nanoid = customAlphabet(
 )
 
 const REDIS_KEY_PREFIX = 'shortlink:'
-
-function isValidShortlinkUrl(url: unknown): boolean {
-	if (typeof url !== 'string' || url.trim().length === 0) return false
-	try {
-		const parsed = new URL(url)
-		return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-	} catch {
-		return false
-	}
-}
 
 function isCacheableShortlink(link: Shortlink | null | undefined): boolean {
 	return Boolean(link && isValidShortlinkUrl(link.url))

@@ -43,6 +43,9 @@ vi.mock('@/lib/posts-query', () => ({
 
 vi.mock('@/lib/resources/create-resources', () => ({
 	createResource: mocks.createResource,
+}))
+
+vi.mock('@/lib/resources/resource-creation-effects.server', () => ({
 	executeResourceCreationSideEffects: mocks.executeResourceCreationSideEffects,
 }))
 
