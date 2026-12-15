@@ -66,10 +66,13 @@ export function countUnexpectedStoredFields(
 	const counts = new Map<string, number>()
 	for (const doc of documents) {
 		const identity = IndexedIdentity.parse(doc)
-		const allowed = allowsDescription(identity, sources.get(identity.id))
+		const allowDescription = allowsDescription(identity, sources.get(identity.id))
+		const allowed = allowDescription
 			? TypesenseResourceSchema.shape
 			: PublicMetadataDocumentSchema.shape
 		for (const field of Object.keys(doc)) {
+			if (!allowDescription && field === 'description' && doc[field] === '')
+				continue
 			if (
 				!Object.hasOwn(allowed, field) &&
 				!Object.hasOwn(StoredContentAssetsSchema.shape, field)

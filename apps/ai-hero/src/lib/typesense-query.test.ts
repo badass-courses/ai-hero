@@ -159,11 +159,11 @@ describe('upsertPostToTypeSense', () => {
 				title: 'Example',
 				slug: 'example',
 				summary: 'public summary',
+				description: '',
 				search_body: 'synthetic body',
 			}),
 			{ action: 'upsert' },
 		)
-		expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty('description')
 	})
 
 	it('keeps stored assets but no other old fields when replacing a lesson on save', async () => {
@@ -187,7 +187,7 @@ describe('upsertPostToTypeSense', () => {
 			expect.objectContaining({ ...assets, search_body: 'new lesson text' }),
 			{ action: 'upsert' },
 		)
-		expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty('description')
+		expect(mocks.create.mock.calls[0]?.[0]).toHaveProperty('description', '')
 		expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty('stray')
 	})
 
@@ -307,8 +307,9 @@ describe('indexAllContentToTypeSense', () => {
 			],
 			{ action: 'upsert' },
 		)
-		expect(mocks.importDocs.mock.calls[0]?.[0][0]).not.toHaveProperty(
+		expect(mocks.importDocs.mock.calls[0]?.[0][0]).toHaveProperty(
 			'description',
+			'',
 		)
 		expect(mocks.importDocs).toHaveBeenCalledWith(
 			[
