@@ -160,7 +160,7 @@ export async function attachVideoResourceToPost(
 /**
  * Detaches a video resource from an owning resource. Generic over the owner
  * despite the legacy `postId` name (see `attachVideoResourceToPost`).
- * Ability-gated (`update Content`) — called directly from the cms Video tab.
+ * Requires edit permission on the owning resource.
  *
  * @param postId - The ID of the owning resource (post/lesson/solution/…)
  * @param videoResourceId - The ID of the video resource to detach
@@ -171,9 +171,10 @@ export async function detachVideoResourceFromPost(
 	videoResourceId: string,
 ) {
 	const { session, ability } = await getServerAuthSession()
-	if (!session?.user || !ability.can('update', 'Content')) {
+	if (!postId || !session?.user || !ability.can('update', 'Content')) {
 		throw new Error('Unauthorized')
 	}
+	await requireContentUpdate([postId])
 
 	try {
 		await db

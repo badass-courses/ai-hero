@@ -78,8 +78,11 @@ export async function addResourceToProductById(input: {
 	productId: string
 	resourceId: string
 }): Promise<{ position: number }> {
-	const user = await assertCanEditProducts()
-	return attachProductResource({ ...input, addedBy: user.id })
+	const { session, ability } = await getServerAuthSession()
+	if (!session?.user || !ability.can('manage', 'all')) {
+		throw new Error('Unauthorized')
+	}
+	return attachProductResource({ ...input, addedBy: session.user.id })
 }
 
 /** Soft-detach a resource from a product (`deletedAt`, join row kept). */
