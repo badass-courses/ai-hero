@@ -330,6 +330,13 @@ const reservedScopePersonalAccessTokenAuth = {
 	ability: buildPersonalAccessTokenAbility(['analytics:read']),
 	authMethod: 'personal-access-token' as const,
 }
+const jsonRequest = (url: string, method: string, body: unknown) =>
+	new NextRequest(url, {
+		method,
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(body),
+	})
+
 const contentWritePersonalAccessTokenAuth = {
 	user,
 	ability: buildPersonalAccessTokenAbility(['content:write']),
@@ -627,6 +634,50 @@ describe('agent token route behavior', () => {
 		)
 	})
 
+	it.each([
+		['flow', '<Video resourceId="fixture-video" />'],
+		['inline', 'See <Video resourceId="fixture-video" />'],
+		['expression', '{<Video resourceId="fixture-video" />}'],
+	])('requires content:relations for a %s changelog video embed', async (_kind, body) => {
+		mocks.getUserAbilityForRequest.mockResolvedValue(
+			contentWritePersonalAccessTokenAuth,
+		)
+		const response = await createSkillChangelog(
+			jsonRequest('http://localhost:3000/api/skills/changelog', 'POST', {
+				title: 'Changelog with fixture',
+				body,
+			}),
+		)
+		expect(response.status).toBe(403)
+		expect(await response.json()).toMatchObject({ fix: expect.stringContaining('content:relations') })
+	})
+
+	it('allows changelog video embeds with content:relations', async () => {
+		mocks.getUserAbilityForRequest.mockResolvedValue(
+			allWriteScopesPersonalAccessTokenAuth,
+		)
+		const response = await createSkillChangelog(
+			jsonRequest('http://localhost:3000/api/skills/changelog', 'POST', {
+				title: 'Changelog with fixture',
+				body: '<Video resourceId="fixture-video" />',
+			}),
+		)
+		expect(response.status).toBe(201)
+	})
+
+	it('allows a literal code example without content:relations', async () => {
+		mocks.getUserAbilityForRequest.mockResolvedValue(
+			contentWritePersonalAccessTokenAuth,
+		)
+		const response = await createSkillChangelog(
+			jsonRequest('http://localhost:3000/api/skills/changelog', 'POST', {
+				title: 'Changelog with code example',
+				body: 'Example: `<Video resourceId="fixture-video" />`',
+			}),
+		)
+		expect(response.status).toBe(201)
+	})
+
 	it('requires content:publish for a published changelog entry', async () => {
 		mocks.getUserAbilityForRequest.mockResolvedValue(
 			contentWritePersonalAccessTokenAuth,
@@ -643,6 +694,24 @@ describe('agent token route behavior', () => {
 			}),
 		)
 
+		expect(response.status).toBe(403)
+	})
+
+	it('refuses product creation to a contributor without manage-all', async () => {
+		mocks.getUserAbilityForRequest.mockResolvedValue({
+			...adminAuth,
+			ability: createAppAbility([
+				{ action: 'create', subject: 'Content' },
+				{ action: 'manage', subject: 'Content', conditions: { createdById: 'contributor' } },
+			]),
+		})
+		const response = await createProduct(
+			jsonRequest('http://localhost:3000/api/products', 'POST', {
+				name: 'Product',
+				type: 'self-paced',
+				price: 100,
+			}),
+		)
 		expect(response.status).toBe(403)
 	})
 
@@ -1151,12 +1220,6 @@ describe('agent token route behavior', () => {
 			expected: Record<MatrixTokenKind, number>
 		}
 
-		const jsonRequest = (url: string, method: string, body: unknown) =>
-			new NextRequest(url, {
-				method,
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(body),
-			})
 		const lessonContext = {
 			params: Promise.resolve({ lessonId: 'lesson_1' }),
 		}

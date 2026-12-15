@@ -9,6 +9,7 @@ import {
 import { ProductCreateApiSchema, ProductUpdateApiSchema } from '@/lib/products'
 import { sanitizeResourcePayload } from '@/lib/resource-api-sanitizer'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
+import { viewerCanManageAll } from '@/ability/viewer-can-manage-all'
 import { log } from '@/server/logger'
 import { withSkill } from '@/server/with-skill'
 
@@ -111,7 +112,7 @@ const createProductHandler = async (request: NextRequest) => {
 			)
 		}
 
-		if (!ability.can('create', 'Content')) {
+		if (!viewerCanManageAll({ ability })) {
 			await log.warn('api.products.post.forbidden', { userId: user.id })
 			return NextResponse.json(
 				{ error: 'Forbidden', docs: '/api' },

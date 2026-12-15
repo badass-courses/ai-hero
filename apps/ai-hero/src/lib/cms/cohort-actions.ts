@@ -9,6 +9,7 @@ import {
 	type CohortReminderSchedule,
 } from '@/lib/cohort-email-reminders-query'
 import { toAttachedEmail } from '@/lib/cms/attached-email-mapping'
+import { assertCanManageAll } from '@/server/admin-access'
 import { getCohort } from '@/lib/cohorts-query'
 import { updateResource } from '@/lib/resources-query'
 import { getServerAuthSession } from '@/server/auth'
@@ -119,7 +120,7 @@ export async function listCohortWorkshops(
 export async function listCohortReminders(
 	cohortId: string,
 ): Promise<AttachedEmail[]> {
-	await assertCanUpdateContent()
+	await assertCanManageAll()
 
 	const refs = await db.query.contentResourceResource.findMany({
 		where: and(
@@ -144,13 +145,13 @@ export async function attachCohortReminder(
 	emailId: string,
 	schedule?: CohortReminderSchedule,
 ) {
-	await assertCanUpdateContent()
+	await assertCanManageAll()
 	await attachReminderEmailToCohort(cohortId, emailId, schedule)
 }
 
 /** Auth-gated wrapper — legacy guarded this behind a tRPC protectedProcedure. */
 export async function detachCohortReminder(cohortId: string, emailId: string) {
-	await assertCanUpdateContent()
+	await assertCanManageAll()
 	await detachReminderEmailFromCohort(cohortId, emailId)
 }
 
@@ -160,6 +161,6 @@ export async function updateCohortReminderSchedule(
 	emailId: string,
 	schedule: CohortReminderSchedule,
 ) {
-	await assertCanUpdateContent()
+	await assertCanManageAll()
 	await updateReminderEmailScheduleForCohort(cohortId, emailId, schedule)
 }

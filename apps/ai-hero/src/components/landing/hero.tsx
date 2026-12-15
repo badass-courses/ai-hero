@@ -13,7 +13,6 @@ import { log } from '@/server/logger'
 import { eq, or, sql } from 'drizzle-orm'
 import { ArrowRight } from 'lucide-react'
 import { Markdown as ReactMarkdown } from '@/components/markdown'
-import rehypeRaw from 'rehype-raw'
 
 import { SubscriberCount } from '../subscriber-count'
 import { C5SaleSwitch } from '@/components/c5-sale-switch'
@@ -218,7 +217,7 @@ export async function Hero({
 							className={cn(TYPE.display, 'mb-[22px] text-balance font-sans')}
 						>
 							<ReactMarkdown
-								rehypePlugins={[rehypeRaw]}
+								skipHtml
 								components={{
 									p: ({ children }) => <>{children}</>,
 									strong: ({ children }) => (

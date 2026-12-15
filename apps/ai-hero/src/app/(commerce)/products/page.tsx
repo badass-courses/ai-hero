@@ -1,6 +1,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { getProducts } from '@/lib/products-query'
+import { viewerCanManageAll } from '@/ability/viewer-can-manage-all'
 import { getServerAuthSession } from '@/server/auth'
 
 import {
@@ -17,7 +18,7 @@ export default async function EventIndexPage() {
 
 	return (
 		<div>
-			{ability.can('update', 'Content') ? (
+			{viewerCanManageAll({ ability }) ? (
 				<div className="bg-muted flex h-9 w-full items-center justify-between px-1">
 					<div />
 					<Button asChild className="h-7">
