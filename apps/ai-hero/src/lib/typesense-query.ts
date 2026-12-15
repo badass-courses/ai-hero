@@ -28,6 +28,7 @@ import { parseIndexExport } from './typesense-index-maintenance'
 import {
 	canReturnDescription,
 	isPublicPublished,
+	StoredContentAssetsSchema,
 	toPublicMetadataDocument,
 } from './typesense-public-index'
 import { requireSearchBodySchema } from './typesense-search-body-schema'
@@ -163,6 +164,21 @@ async function removeIndexedResource(
 	revalidatePostsGraph(id)
 }
 
+async function readStoredContentAssets(
+	client: TypesenseClient,
+	collection: string,
+	id: string,
+) {
+	try {
+		const stored = await client.collections(collection).documents(id).retrieve()
+		return StoredContentAssetsSchema.parse(stored)
+	} catch (error) {
+		if (error instanceof Typesense.Errors.ObjectNotFound) return {}
+		// A failed read must not turn into a replacement that drops stored assets.
+		throw new Error('Could not preserve stored Typesense assets')
+	}
+}
+
 export type TypesenseUpsertResult =
 	| { ok: true }
 	| {
@@ -296,6 +312,9 @@ export async function upsertPostToTypeSense(
 		})
 
 		try {
+			const storedAssets = includeBody
+				? {}
+				: await readStoredContentAssets(typesenseWriteClient, collection, post.id)
 			await typesenseWriteClient
 				.collections(collection)
 				.documents()
@@ -304,6 +323,7 @@ export async function upsertPostToTypeSense(
 						...(includeBody
 							? resource.data
 							: toPublicMetadataDocument(resource.data)),
+						...storedAssets,
 						...(action === 'publish' &&
 							resource.data.published_at_timestamp === undefined && {
 								published_at_timestamp: post.updatedAt?.getTime() ?? Date.now(),
@@ -511,12 +531,16 @@ export async function indexAllContentToTypeSense(
 			return null
 		}
 
+		const storedAssets = includeBody
+			? {}
+			: await readStoredContentAssets(typesenseWriteClient, collection, resource.id)
 		return {
 			includeBody,
 			document: {
 				...(includeBody
 					? parsedResource.data
 					: toPublicMetadataDocument(parsedResource.data)),
+				...storedAssets,
 				search_body: readString(resource.fields, 'body') ?? '',
 			},
 		}

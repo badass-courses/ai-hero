@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	exportDocs: vi.fn(),
 	collections: vi.fn(),
 	retrieve: vi.fn(),
+	retrieveDoc: vi.fn(),
 	loadGraph: vi.fn(),
 	ObjectNotFound: class extends Error {},
 	getPostTags: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock('typesense', () => ({
 						export: mocks.exportDocs,
 						create: mocks.create,
 						delete: () => mocks.delete(id),
+						retrieve: () => mocks.retrieveDoc(id),
 						import: mocks.importDocs,
 					}),
 				}
@@ -89,6 +91,7 @@ beforeEach(() => {
 	mocks.getVideoFacts.mockResolvedValue(null)
 	mocks.create.mockResolvedValue({})
 	mocks.delete.mockResolvedValue({})
+	mocks.retrieveDoc.mockRejectedValue(new mocks.ObjectNotFound())
 	mocks.importDocs.mockResolvedValue([])
 	mocks.retrieve.mockResolvedValue({
 		name: 'content_production',
@@ -163,6 +166,39 @@ describe('upsertPostToTypeSense', () => {
 		expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty('description')
 	})
 
+	it('keeps stored assets but no other old fields when replacing a lesson on save', async () => {
+		const assets = {
+			embedding: [0.25, 0.75],
+			image: 'https://example.test/lesson.png',
+		}
+		mocks.retrieveDoc.mockResolvedValueOnce({
+			...assets,
+			description: 'old gated text',
+			stray: 'old fixture',
+		})
+		await expect(
+			upsertPostToTypeSense(
+				resource({ body: 'new lesson text' }, 'lesson'),
+				'save',
+			),
+		).resolves.toEqual({ ok: true })
+		expect(mocks.retrieveDoc).toHaveBeenCalledWith('resource-test')
+		expect(mocks.create).toHaveBeenCalledWith(
+			expect.objectContaining({ ...assets, search_body: 'new lesson text' }),
+			{ action: 'upsert' },
+		)
+		expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty('description')
+		expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty('stray')
+	})
+
+	it('does not replace a lesson if reading its stored assets fails', async () => {
+		mocks.retrieveDoc.mockRejectedValueOnce(new Error('unavailable'))
+		await expect(
+			upsertPostToTypeSense(resource({}, 'lesson'), 'save'),
+		).resolves.toEqual({ ok: false, reason: 'write-failed' })
+		expect(mocks.create).not.toHaveBeenCalled()
+	})
+
 	it.each(['post', 'article', 'page', 'list', 'skill'])(
 		'preserves description and popularity behavior for published %s',
 		async (type) => {
@@ -181,6 +217,7 @@ describe('upsertPostToTypeSense', () => {
 			expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty(
 				'popularity_30d',
 			)
+			expect(mocks.retrieveDoc).not.toHaveBeenCalled()
 		},
 	)
 
@@ -244,17 +281,27 @@ describe('indexAllContentToTypeSense', () => {
 		expect(mocks.importDocs).not.toHaveBeenCalled()
 	})
 
-	it('deletes private lists and splits descriptions in bulk', async () => {
+	it('deletes private lists and keeps stored assets only on bulk replacements', async () => {
+		const assets = {
+			embedding: [0.25, 0.75],
+			image: 'https://example.test/lesson.png',
+		}
+		mocks.retrieveDoc.mockResolvedValueOnce({
+			...assets,
+			description: 'old gated text',
+		})
 		await indexAllContentToTypeSense([
 			resource({ visibility: 'private' }, 'list'),
 			resource({ body: 'synthetic lesson text' }, 'lesson'),
 			resource({ body: 'public article text' }, 'article'),
 		])
 		expect(mocks.delete).toHaveBeenCalledOnce()
+		expect(mocks.retrieveDoc.mock.calls).toEqual([['resource-test']])
 		expect(mocks.importDocs).toHaveBeenCalledWith(
 			[
 				expect.objectContaining({
 					type: 'lesson',
+					...assets,
 					search_body: 'synthetic lesson text',
 				}),
 			],

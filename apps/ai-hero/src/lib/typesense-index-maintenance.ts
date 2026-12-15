@@ -6,6 +6,7 @@ import {
 	canReturnDescription,
 	isPublicPublished,
 	PublicMetadataDocumentSchema,
+	StoredContentAssetsSchema,
 	toPublicMetadataDocument,
 } from './typesense-public-index'
 
@@ -69,7 +70,10 @@ export function countUnexpectedStoredFields(
 			? TypesenseResourceSchema.shape
 			: PublicMetadataDocumentSchema.shape
 		for (const field of Object.keys(doc)) {
-			if (!Object.hasOwn(allowed, field))
+			if (
+				!Object.hasOwn(allowed, field) &&
+				!Object.hasOwn(StoredContentAssetsSchema.shape, field)
+			)
 				counts.set(field, (counts.get(field) ?? 0) + 1)
 		}
 	}
