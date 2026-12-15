@@ -13,7 +13,7 @@ import { log } from '@/server/logger'
 import { measureIfSlow } from '@/server/perf'
 import { Redis } from '@upstash/redis'
 import { and, asc, desc, eq, like, or, sql } from 'drizzle-orm'
-import { z } from 'zod'
+import type { z } from 'zod'
 
 import {
 	ContentResourceSchema,
@@ -23,7 +23,7 @@ import { VideoResourceSchema } from '@coursebuilder/core/schemas/video-resource'
 import { last } from '@coursebuilder/nodash'
 
 import { SolutionSchema } from './solution'
-import { getCachedSolution } from './solutions-query'
+import { getCachedSolution } from './solution-data.server'
 
 const redis = Redis.fromEnv()
 
@@ -88,41 +88,6 @@ export const getVideoResourceForLesson = async (lessonIdOrSlug: string) => {
 	}
 
 	return VideoResourceSchema.parse(videoResource)
-}
-
-export const getLessonMuxPlaybackId = async (lessonIdOrSlug: string) => {
-	return measureIfSlow({
-		event: 'perf.lesson.playback-id.slow',
-		spanName: 'lesson.playback-id.fetch',
-		thresholdMs: 100,
-		data: { lessonIdOrSlug },
-		operation: async () => {
-			const query = sql`SELECT cr_video.fields->>'$.muxPlaybackId' AS muxPlaybackId
-				FROM ${contentResource} AS cr_lesson
-				JOIN ${contentResourceResource} AS crr ON cr_lesson.id = crr.resourceOfId
-				JOIN ${contentResource} AS cr_video ON crr.resourceId = cr_video.id
-				WHERE (cr_lesson.id = ${lessonIdOrSlug} OR JSON_UNQUOTE(JSON_EXTRACT(cr_lesson.fields, '$.slug')) = ${lessonIdOrSlug})
-					AND cr_video.type = 'videoResource'
-				LIMIT 1;`
-			const result = await db.execute(query)
-
-			const parsedResult = z
-				.array(z.object({ muxPlaybackId: z.string() }))
-				.safeParse(result.rows)
-
-			if (!parsedResult.success) {
-				await log.error('lesson.parse.error', {
-					lessonId: lessonIdOrSlug,
-					slug: lessonIdOrSlug,
-					error: formatZodError(parsedResult.error),
-					source: 'muxPlaybackId',
-				})
-				return null
-			}
-
-			return parsedResult.data[0]?.muxPlaybackId
-		},
-	})
 }
 
 export const getCachedLesson = unstable_cache(

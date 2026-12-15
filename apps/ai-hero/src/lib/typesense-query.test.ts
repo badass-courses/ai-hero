@@ -24,7 +24,7 @@ vi.mock('next/cache', () => ({
 	unstable_cache: (fn: unknown) => fn,
 }))
 vi.mock('./posts-query', () => ({ getPostTags: mocks.getPostTags }))
-vi.mock('./solutions-query', () => ({ getLessonForSolution: vi.fn() }))
+vi.mock('./solution-data.server', () => ({ getLessonForSolution: vi.fn() }))
 vi.mock('./workshops-query', () => ({
 	getWorkshopsForLesson: vi.fn(async () => []),
 }))

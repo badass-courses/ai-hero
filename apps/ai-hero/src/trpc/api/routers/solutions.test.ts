@@ -12,6 +12,8 @@ vi.mock('@/lib/lessons/lessons.service', () => ({ getLesson: mocks.getLesson }))
 vi.mock('@/lib/solutions-query', () => ({
 	createSolution: vi.fn(),
 	deleteSolution: vi.fn(),
+}))
+vi.mock('@/lib/solution-data.server', () => ({
 	getAllSolutionsForLesson: mocks.allForLesson,
 	getLessonForSolution: mocks.parentLesson,
 	getSolution: mocks.getSolution,

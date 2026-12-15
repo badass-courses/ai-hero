@@ -5,7 +5,7 @@ import { db } from '@/db'
 import {
 	executeLessonCreationSideEffects,
 	writeNewLessonToDatabase,
-} from '@/lib/lessons-query'
+} from '@/lib/lesson-write.server'
 import { addPostToList } from '@/lib/lists-query'
 import {
 	createPost,

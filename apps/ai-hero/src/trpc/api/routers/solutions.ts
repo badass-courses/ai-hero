@@ -1,12 +1,14 @@
 import { getLesson } from '@/lib/lessons/lessons.service'
 import { SolutionSchema } from '@/lib/solution'
 import {
-	createSolution as createSolutionAction,
-	deleteSolution as deleteSolutionAction,
 	getAllSolutionsForLesson,
 	getLessonForSolution,
 	getSolution,
 	getSolutionForLesson,
+} from '@/lib/solution-data.server'
+import {
+	createSolution as createSolutionAction,
+	deleteSolution as deleteSolutionAction,
 } from '@/lib/solutions-query'
 import { log, serializeError } from '@/server/logger'
 import { createTRPCRouter, protectedProcedure } from '@/trpc/api/trpc'

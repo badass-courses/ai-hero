@@ -21,7 +21,7 @@ vi.mock('@/server/logger', () => ({
 vi.mock('@upstash/redis', () => ({
 	Redis: { fromEnv: () => ({ get: mocks.get, set: mocks.set }) },
 }))
-vi.mock('./solutions-query', () => ({
+vi.mock('./solution-data.server', () => ({
 	getCachedSolution: vi.fn(),
 	getSolution: vi.fn(),
 }))

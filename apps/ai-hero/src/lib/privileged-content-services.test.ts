@@ -21,7 +21,7 @@ vi.mock('@/inngest/inngest.server', () => ({
 vi.mock('@/lib/lesson-read-query', () => ({
 	getAllLessons: mocks.getAllLessons,
 }))
-vi.mock('@/lib/lessons-query', () => ({
+vi.mock('@/lib/lesson-write.server', () => ({
 	deleteLessonFromDatabase: vi.fn(),
 	writeNewLessonToDatabase: vi.fn(),
 }))

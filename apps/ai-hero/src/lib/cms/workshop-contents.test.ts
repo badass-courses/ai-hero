@@ -42,7 +42,7 @@ vi.mock('@/lib/posts-query', () => ({
 	executePostCreationSideEffects: mocks.executePostCreationSideEffects,
 }))
 
-vi.mock('@/lib/lessons-query', () => ({
+vi.mock('@/lib/lesson-write.server', () => ({
 	writeNewLessonToDatabase: mocks.writeNewLessonToDatabase,
 	executeLessonCreationSideEffects: mocks.executeLessonCreationSideEffects,
 }))
