@@ -10,7 +10,7 @@ import {
 	stripMarkdown,
 	type DictionaryData,
 } from './ai-coding-dictionary'
-import { TypesenseResourceSchema } from './typesense'
+import { TypesenseResourceSchema, type TypesenseResource } from './typesense'
 import { requireSearchBodySchema } from './typesense-search-body-schema'
 
 function getErrorMessage(error: unknown) {
@@ -106,7 +106,10 @@ export function getAiCodingDictionaryTypesenseDocuments(
 
 			return { ...parsed.data, search_body: document.description }
 		})
-		.filter((document) => document !== null)
+		.filter(
+			(document): document is TypesenseResource & { search_body: string } =>
+				document !== null,
+		)
 }
 
 export async function indexAiCodingDictionaryToTypesense({

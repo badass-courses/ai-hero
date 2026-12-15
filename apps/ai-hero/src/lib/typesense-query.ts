@@ -24,6 +24,7 @@ import type { Post, PostAction } from './posts'
 import { getPostTags } from './posts-query'
 import { getLessonForSolution } from './solutions-query'
 import { TypesenseResourceSchema, type TypesenseResource } from './typesense'
+import { parseIndexExport } from './typesense-index-maintenance'
 import {
 	canReturnDescription,
 	isPublicPublished,
@@ -149,9 +150,13 @@ async function getIndexParentResources(resource: ContentResource) {
 		}))
 }
 
-async function removeIndexedResource(client: TypesenseClient, id: string) {
+async function removeIndexedResource(
+	client: TypesenseClient,
+	id: string,
+	collection = TYPESENSE_COLLECTION_NAME,
+) {
 	try {
-		await client.collections(TYPESENSE_COLLECTION_NAME).documents(id).delete()
+		await client.collections(collection).documents(id).delete()
 	} catch (error) {
 		if (!(error instanceof Typesense.Errors.ObjectNotFound)) throw error
 	}
@@ -402,6 +407,7 @@ export async function deletePostInTypeSense(postId: string) {
 
 export async function indexAllContentToTypeSense(
 	resources: ContentResource[],
+	// Optional pre-import sweep. A paged reindex must not wipe unrelated public docs.
 	deleteFirst = false,
 ) {
 	if (skipPreviewEffect('Typesense writes')) return
@@ -425,11 +431,27 @@ export async function indexAllContentToTypeSense(
 			await removeIndexedResource(typesenseWriteClient, resource.id)
 		}
 	}
-	if (indexableResources.length === 0) return
+	if (indexableResources.length === 0 && !deleteFirst) return
 	const collection = await requireSearchBodySchema(
 		typesenseWriteClient,
 		TYPESENSE_COLLECTION_NAME,
 	)
+	if (deleteFirst) {
+		// Export just the fields needed for the exact predicate, including docs
+		// with missing state/visibility that a negative facet filter could miss.
+		const docs = typesenseWriteClient.collections(collection).documents()
+		const indexed = parseIndexExport(
+			await docs.export({ include_fields: 'id,state,visibility' }),
+		)
+		for (const doc of indexed) {
+			if (
+				!isPublicPublished({ state: doc.state, visibility: doc.visibility })
+			) {
+				await removeIndexedResource(typesenseWriteClient, doc.id, collection)
+			}
+		}
+	}
+	if (indexableResources.length === 0) return
 
 	// Computed once for the whole run: every resource's facts come from the
 	// same graph read.
@@ -518,24 +540,6 @@ export async function indexAllContentToTypeSense(
 			collection: TYPESENSE_COLLECTION_NAME,
 		})
 		return
-	}
-
-	if (deleteFirst) {
-		void log.debug('typesense.index-all.delete.start', {
-			collection: TYPESENSE_COLLECTION_NAME,
-		})
-		await typesenseWriteClient
-			.collections(TYPESENSE_COLLECTION_NAME)
-			.documents()
-			.delete({
-				filter_by: 'visibility:=public',
-			})
-			.catch((err: any) => {
-				void log.error('typesense.index-all.delete.error', {
-					collection: TYPESENSE_COLLECTION_NAME,
-					error: getErrorMessage(err),
-				})
-			})
 	}
 
 	try {

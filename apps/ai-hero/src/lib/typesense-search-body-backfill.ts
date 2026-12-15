@@ -5,6 +5,7 @@ import { Errors, type Client } from 'typesense'
 
 import { PUBLIC_SEARCH_FIELDS } from './search-query-params'
 import {
+	countUnexpectedStoredFields,
 	parseIndexExport,
 	planIndexMaintenance,
 	type SourceMetadata,
@@ -118,8 +119,12 @@ export async function backfillSearchBodies({
 	const includeFields = Object.keys(PublicMetadataDocumentSchema.shape)
 		.filter((field) => field !== 'mux_playback_id')
 		.join(',')
+	// Cleanup must see stored field names, including fields outside the writer
+	// schema. Nothing from the export is logged except aggregate field counts.
 	const exported = parseIndexExport(
-		await docs.export({ include_fields: includeFields }),
+		await docs.export(
+			mode === 'repair' ? { include_fields: includeFields } : {},
+		),
 	)
 	const sources = await loadIndexSourceMetadata(
 		exported.map(({ id }) => id),
@@ -134,9 +139,7 @@ export async function backfillSearchBodies({
 		entry.action === 'delete' ? [entry.id] : [],
 	)
 	const publicDocs = plan.flatMap((entry) =>
-		entry.action === 'public-description'
-			? [{ id: entry.document.id, search_body: entry.document.search_body }]
-			: [],
+		entry.action === 'public-description' ? [entry.document] : [],
 	)
 	const metadataDocs = plan.flatMap((entry) =>
 		entry.action === 'metadata' ? [entry.document] : [],
@@ -149,16 +152,15 @@ export async function backfillSearchBodies({
 				if (!(error instanceof Errors.ObjectNotFound)) throw error
 			}
 		}
-		// Full replacement drops all previously stored body fields for gated content.
-		await importBatches(metadataDocs, 'upsert')
-		await importBatches(publicDocs, 'update')
+		// Full replacement removes stale fields from free and gated docs alike.
+		await importBatches([...metadataDocs, ...publicDocs], 'upsert')
 	} else if (mode === 'repair') {
 		// Repair only existing documents and never restore a stored paid description.
 		await importBatches(
-			[
-				...publicDocs,
-				...metadataDocs.map(({ id, search_body }) => ({ id, search_body })),
-			],
+			[...publicDocs, ...metadataDocs].map(({ id, search_body }) => ({
+				id,
+				search_body,
+			})),
 			'update',
 		)
 	}
@@ -166,6 +168,9 @@ export async function backfillSearchBodies({
 		scanned: plan.length,
 		delete: deletes.length,
 		rewrite: publicDocs.length + metadataDocs.length,
+		...(mode === 'dry-run' && {
+			unexpectedStoredFields: countUnexpectedStoredFields(exported, sources),
+		}),
 	}
 
 	async function importBatches(

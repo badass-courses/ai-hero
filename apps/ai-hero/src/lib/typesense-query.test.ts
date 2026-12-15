@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
 	create: vi.fn(),
 	delete: vi.fn(),
 	importDocs: vi.fn(),
+	exportDocs: vi.fn(),
+	collections: vi.fn(),
 	retrieve: vi.fn(),
 	loadGraph: vi.fn(),
 	ObjectNotFound: class extends Error {},
@@ -34,12 +36,14 @@ vi.mock('typesense', () => ({
 	default: {
 		Errors: { ObjectNotFound: mocks.ObjectNotFound },
 		Client: class {
-			collections() {
+			collections(name: string) {
+				mocks.collections(name)
 				return {
 					retrieve: mocks.retrieve,
-					documents: () => ({
+					documents: (id?: string) => ({
+						export: mocks.exportDocs,
 						create: mocks.create,
-						delete: mocks.delete,
+						delete: () => mocks.delete(id),
 						import: mocks.importDocs,
 					}),
 				}
@@ -212,6 +216,34 @@ describe('upsertPostToTypeSense', () => {
 })
 
 describe('indexAllContentToTypeSense', () => {
+	it('sweeps only ineligible rows using the resolved collection', async () => {
+		mocks.retrieve.mockResolvedValueOnce({
+			name: 'concrete-collection',
+			fields: [SEARCH_BODY_FIELD],
+		})
+		mocks.exportDocs.mockResolvedValueOnce(
+			[
+				{ id: 'keep', state: 'published', visibility: 'public' },
+				{ id: 'private', state: 'published', visibility: 'private' },
+				{ id: 'draft', state: 'draft', visibility: 'public' },
+				{ id: 'missing-state', visibility: 'public' },
+			]
+				.map((doc) => JSON.stringify(doc))
+				.join('\n'),
+		)
+		await indexAllContentToTypeSense([], true)
+		expect(mocks.collections).toHaveBeenLastCalledWith('concrete-collection')
+		expect(mocks.exportDocs).toHaveBeenCalledWith({
+			include_fields: 'id,state,visibility',
+		})
+		expect(mocks.delete.mock.calls).toEqual([
+			['private'],
+			['draft'],
+			['missing-state'],
+		])
+		expect(mocks.importDocs).not.toHaveBeenCalled()
+	})
+
 	it('deletes private lists and splits descriptions in bulk', async () => {
 		await indexAllContentToTypeSense([
 			resource({ visibility: 'private' }, 'list'),

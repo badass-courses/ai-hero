@@ -87,6 +87,8 @@ describe('planIndexMaintenance', () => {
 				{
 					id,
 					type: 'dictionary-entry',
+					title: 'Example',
+					slug: 'example',
 					description: 'Public dictionary text',
 					...publicState,
 				},

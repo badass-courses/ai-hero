@@ -67,10 +67,65 @@ describe('search body backfill', () => {
 				collection: 'fixture-collection',
 				mode: 'dry-run',
 			}),
-		).resolves.toEqual({ scanned: 1, delete: 0, rewrite: 1 })
+		).resolves.toEqual({
+			scanned: 1,
+			delete: 0,
+			rewrite: 1,
+			unexpectedStoredFields: {},
+		})
 		expect(mocks.import).not.toHaveBeenCalled()
 		expect(mocks.delete).not.toHaveBeenCalled()
 		expect(mocks.retrieve).not.toHaveBeenCalled()
+	})
+
+	it('counts unexpected field names and replaces free docs without those fields', async () => {
+		const free = {
+			...lesson,
+			type: 'post',
+			description: 'public prose',
+			transcript: 'synthetic old text',
+		}
+		mocks.rows.mockResolvedValue([
+			{
+				...free,
+				postType: null,
+				summary: 'Public summary',
+				body: 'public prose',
+			},
+		])
+		mocks.export.mockReset()
+		mocks.export
+			.mockResolvedValueOnce(JSON.stringify(free))
+			.mockResolvedValueOnce(JSON.stringify(free))
+			.mockResolvedValue('')
+		await expect(
+			backfillSearchBodies({
+				client,
+				collection: 'fixture-collection',
+				mode: 'dry-run',
+			}),
+		).resolves.toEqual({
+			scanned: 1,
+			delete: 0,
+			rewrite: 1,
+			unexpectedStoredFields: { transcript: 1 },
+		})
+		await backfillSearchBodies({
+			client,
+			collection: 'fixture-collection',
+			mode: 'cleanup',
+		})
+		expect(mocks.import).toHaveBeenCalledWith(
+			[
+				{
+					...lesson,
+					type: 'post',
+					description: 'public prose',
+					search_body: 'public prose',
+				},
+			],
+			{ action: 'upsert' },
+		)
 	})
 
 	it('can restore searchable text without recreating a deleted document or a stored description', async () => {
