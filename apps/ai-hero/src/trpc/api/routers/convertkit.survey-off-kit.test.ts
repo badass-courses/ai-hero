@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { MySqlDialect } from 'drizzle-orm/mysql-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -107,10 +108,16 @@ import { convertkitRouter } from './convertkit'
 
 const KIT_ID = '1234567'
 
-function caller() {
+const reader = { id: 'reader', email: 'reader@example.test' }
+const validLink = {
+	subscriberId: KIT_ID,
+	shKit: createHash('sha256').update(reader.email).digest('hex'),
+}
+
+function caller(user?: typeof reader) {
 	return convertkitRouter.createCaller({
 		db: null,
-		session: null,
+		session: user ? { user } : null,
 		ability: null,
 		headers: new Headers(),
 	} as any)
@@ -146,158 +153,86 @@ describe('surveys off Kit, with Kit unreachable', () => {
 		vi.unstubAllEnvs()
 	})
 
-	it('keeps owned answers and drovr facts, with zero Kit calls', async () => {
-		const result = await caller().answerSurveyMultiple({
-			surveyId: 'ai-coding-readiness',
-			email: 'anon@example.test',
-			answers: { goal: 'ship-faster' },
+	const surveyId = 'ai-coding-readiness'
+	const answer = { surveyId, question: 'goal', answer: 'ship-faster' }
+	const answers = { surveyId, answers: { goal: 'ship-faster' } }
+
+	it('uses the signed-in account, not a forged cookie or body email', async () => {
+		mocks.cookies.set('ck_subscriber', JSON.stringify({
+			id: 99, email_address: 'forged@example.test', state: 'active', fields: {},
+		}))
+		const submission = { ...answers, email: 'forged@example.test' }
+		expect(await caller(reader).answerSurveyMultiple(submission)).toEqual({
+			success: true, storedInDb: true,
 		})
-		expect(result).toMatchObject({ success: true, storedInDb: true })
-		expect(mocks.inserted).toHaveLength(1)
-		expect(mocks.scheduled).toEqual([
-			{ questionId: 'question-goal', email: 'anon@example.test' },
-		])
+		expect(mocks.inserted).toEqual([expect.objectContaining({
+			userId: reader.id, emailListSubscriberId: null,
+		})])
+		expect(mocks.scheduled).toEqual([{ questionId: 'question-goal', email: reader.email }])
 		expect(mocks.kitCalls).toEqual([])
 		expect(mocks.kitFetches).toEqual([])
 	})
 
-	it('stores an anonymous emailed answer set locally and subscribes no one', async () => {
-		const result = await caller().answerSurveyMultiple({
-			surveyId: 'ai-coding-readiness',
-			email: 'anon@example.test',
-			answers: { goal: 'ship-faster', level: ['new', 'curious'] },
-		})
-
-		expect(result).toEqual({
-			success: true,
-			storedInDb: true,
-			subscriberSyncError: null,
-		})
-		// No subscriber id comes back, so the client sets no Kit cookie.
-		expect(result).not.toHaveProperty('id')
-		expect(mocks.inserted).toEqual([
-			expect.objectContaining({
-				surveyId: 'survey-1',
-				questionId: 'question-goal',
-				emailListSubscriberId: null,
-				fields: { answer: 'ship-faster' },
-			}),
-			expect.objectContaining({
-				questionId: 'question-level',
-				fields: { answer: 'new, curious' },
-			}),
-		])
-		expect(mocks.scheduled).toEqual([
-			{ questionId: 'question-goal', email: 'anon@example.test' },
-			{ questionId: 'question-level', email: 'anon@example.test' },
-		])
-		expect(mocks.kitCalls).toEqual([])
-		expect(mocks.kitFetches).toEqual([])
-	})
-
-	it('names a broadcast-link answerer through the directory, not Kit', async () => {
-		mocks.cookies.set('ck_subscriber_id', `"${KIT_ID}"`)
-
-		const result = await caller().answerSurvey({
-			surveyId: 'ai-coding-readiness',
-			question: 'goal',
-			answer: 'ship-faster',
-		})
-
-		expect(result).toEqual({
-			success: true,
-			storedInDb: true,
-			subscriberLookupError: null,
-		})
-		expect(mocks.inserted).toEqual([
-			expect.objectContaining({
-				questionId: 'question-goal',
-				emailListSubscriberId: KIT_ID,
-				fields: { answer: 'ship-faster' },
-			}),
-		])
-		expect(mocks.scheduled).toEqual([
-			{ questionId: 'question-goal', email: 'reader@example.test' },
-		])
-		expect(mocks.kitCalls).toEqual([])
-		expect(mocks.kitFetches).toEqual([])
-	})
-
-	it('completes a known answerer without a Kit field write', async () => {
+	it('refuses a forged snapshot, a bare ID, and a body email for both writers', async () => {
 		mocks.cookies.set('ck_subscriber_id', KIT_ID)
-
-		await expect(
-			caller().answerSurveyMultiple({
-				surveyId: 'ai-coding-readiness',
-				email: 'reader@example.test',
-				answers: {},
-			}),
-		).resolves.toEqual({
-			success: true,
-			storedInDb: true,
-			subscriberSyncError: null,
+		mocks.cookies.set('ck_subscriber', JSON.stringify({
+			id: Number(KIT_ID), email_address: reader.email, state: 'active', fields: {},
+		}))
+		const submission = { ...answers, email: reader.email }
+		expect(await caller().answerSurveyMultiple(submission)).toEqual({
+			success: false, storedInDb: false,
 		})
-		expect(mocks.kitCalls).toEqual([])
-		expect(mocks.kitFetches).toEqual([])
-	})
-
-	it('answers anonymously for an id the directory does not know', async () => {
-		mocks.cookies.set('ck_subscriber_id', '7654321')
-
-		await caller().answerSurvey({
-			surveyId: 'ai-coding-readiness',
-			question: 'goal',
-			answer: 'ship-faster',
-		})
-
-		expect(mocks.inserted).toEqual([
-			expect.objectContaining({ emailListSubscriberId: null }),
-		])
-		expect(mocks.scheduled).toEqual([
-			{ questionId: 'question-goal', email: null },
-		])
-		expect(mocks.kitCalls).toEqual([])
-	})
-
-	it('reports a failed save of an answer set instead of success', async () => {
-		mocks.insertFails = true
-		mocks.cookies.set('ck_subscriber_id', KIT_ID)
-
-		const result = await caller().answerSurveyMultiple({
-			surveyId: 'ai-coding-readiness',
-			email: 'reader@example.test',
-			answers: { goal: 'ship-faster' },
-		})
-
-		expect(result).toEqual({
-			success: false,
-			storedInDb: false,
-			subscriberSyncError: null,
+		expect(await caller().answerSurvey(answer)).toEqual({
+			success: false, storedInDb: false,
 		})
 		expect(mocks.inserted).toEqual([])
 		expect(mocks.scheduled).toEqual([])
 		expect(mocks.kitCalls).toEqual([])
+	})
+
+	it('accepts a verified broadcast link for both writers with no Kit calls', async () => {
+		expect(await caller().answerSurvey({ ...answer, link: validLink })).toEqual({
+			success: true, storedInDb: true,
+		})
+		mocks.cookies.set('ck_subscriber_id', KIT_ID)
+		expect(await caller().answerSurveyMultiple({
+			...answers, link: { shKit: validLink.shKit },
+		})).toEqual({ success: true, storedInDb: true })
+		expect(mocks.inserted).toEqual([
+			expect.objectContaining({ questionId: 'question-goal', emailListSubscriberId: KIT_ID }),
+			expect.objectContaining({ questionId: 'question-goal', emailListSubscriberId: KIT_ID }),
+		])
+		expect(mocks.scheduled).toEqual([
+			{ questionId: 'question-goal', email: reader.email },
+			{ questionId: 'question-goal', email: reader.email },
+		])
+		expect(mocks.kitCalls).toEqual([])
 		expect(mocks.kitFetches).toEqual([])
 	})
 
-	it('reports a failed save of a single answer instead of success', async () => {
+	it('rejects an invalid link and never permits a link to save a checkout response', async () => {
+		expect(await caller().answerSurvey({
+			...answer, link: { ...validLink, shKit: '0'.repeat(64) },
+		})).toEqual({ success: false, storedInDb: false })
+		expect(await caller().answerSurvey({
+			...answer, surveyId: 'checkout-decision-source', link: validLink,
+		})).toEqual({ success: false, storedInDb: false })
+		expect(await caller().answerSurveyMultiple({
+			...answers, surveyId: 'survey-checkout-decision-source', link: validLink,
+		})).toEqual({ success: false, storedInDb: false })
+		expect(mocks.inserted).toEqual([])
+		expect(mocks.scheduled).toEqual([])
+	})
+
+	it('reports storage failure for both authorized writes', async () => {
 		mocks.insertFails = true
-		mocks.cookies.set('ck_subscriber_id', KIT_ID)
-
-		const result = await caller().answerSurvey({
-			surveyId: 'ai-coding-readiness',
-			question: 'goal',
-			answer: 'ship-faster',
+		expect(await caller(reader).answerSurveyMultiple(answers)).toEqual({
+			success: false, storedInDb: false,
 		})
-
-		expect(result).toEqual({
-			success: false,
-			storedInDb: false,
-			subscriberLookupError: null,
+		expect(await caller(reader).answerSurvey(answer)).toEqual({
+			success: false, storedInDb: false,
 		})
 		expect(mocks.inserted).toEqual([])
 		expect(mocks.scheduled).toEqual([])
-		expect(mocks.kitCalls).toEqual([])
-		expect(mocks.kitFetches).toEqual([])
 	})
 })

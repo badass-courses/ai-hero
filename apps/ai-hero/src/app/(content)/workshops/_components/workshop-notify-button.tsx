@@ -38,9 +38,8 @@ export const WorkshopNotifyButton = ({
 	const { subscriber, isResolved } = useCtaGate()
 	const { status: sessionStatus } = useSession()
 	const [done, setDone] = React.useState(false)
-	const knowsWhoYouAre = Boolean(subscriber) || sessionStatus === 'authenticated'
-	const identityIsLoading =
-		!subscriber && (!isResolved || sessionStatus === 'loading')
+	const knowsWhoYouAre = sessionStatus === 'authenticated'
+	const identityIsLoading = !isResolved || sessionStatus === 'loading'
 
 	// Already on this workshop's list, so there is nothing to press. This used
 	// to render a line of confirmation copy in the button's place — mid-body,

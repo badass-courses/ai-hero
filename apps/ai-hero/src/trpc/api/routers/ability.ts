@@ -120,7 +120,9 @@ export const abilityRouter = createTRPCRouter({
 	 * client, so it resolves after paint and never sits in front of TTFB.
 	 */
 	getSkillsCourseCtaState: publicProcedure.query(async ({ ctx }) => {
-		return { state: await resolveSkillsCtaState(ctx.session?.user?.email) }
+		const email = ctx.session?.user?.email
+		const state = await resolveSkillsCtaState(email)
+		return { state: !email && state !== 'subscribed' ? ('fresh' as const) : state }
 	}),
 	/**
 	 * Does the signed-in viewer already own this resource?

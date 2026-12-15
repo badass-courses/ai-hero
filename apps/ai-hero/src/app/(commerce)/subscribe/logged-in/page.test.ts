@@ -132,6 +132,7 @@ const mocks = vi.hoisted(() => {
 		failTerminal,
 		getEntitlementsForUser,
 		getServerAuthSession,
+		findMembership: vi.fn(),
 		headers: vi.fn(async () => new Headers()),
 		inactivePppMerchantCoupon,
 		merchantCoupon,
@@ -163,6 +164,7 @@ vi.mock('@/coursebuilder/stripe-provider', () => ({
 	},
 }))
 vi.mock('@/db', () => ({
+	db: { query: { organizationMemberships: { findFirst: mocks.findMembership } } },
 	courseBuilderAdapter: {
 		getMerchantCoupon: vi.fn(
 			async (id: string) =>
@@ -260,7 +262,38 @@ describe('logged-in checkout coupon authorization', () => {
 			session: { user: { id: 'user-actual' } },
 		})
 		mocks.headers.mockResolvedValue(new Headers())
+		mocks.findMembership.mockReset()
+		mocks.getEntitlementsForUser.mockResolvedValue([])
 		mocks.resolveServerComputedCheckoutCoupon.mockResolvedValue(null)
+	})
+
+	it.each([undefined, 'owner', 'billing_admin'])(
+		'checks organization authority before the provider call (%s)',
+		async (role) => {
+			mocks.findMembership.mockResolvedValue(role ? {
+				userId: 'user-actual', organizationId: 'chosen',
+				organizationMembershipRoles: [{ active: true, role: {
+					active: true, name: role, organizationId: 'chosen',
+				} }],
+			} : undefined)
+			mocks.headers.mockResolvedValue(new Headers({ 'x-organization-id': 'header-org' }))
+			await LoginPage({ searchParams: Promise.resolve({ ...searchParams, organizationId: 'chosen' }) })
+			expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
+				expect.objectContaining({ userId: 'user-actual', organizationId: role ? 'chosen' : undefined }),
+				expect.anything(),
+				expect.anything(),
+			)
+		},
+	)
+
+	it('does not trust an organization header without a matching membership', async () => {
+		mocks.headers.mockResolvedValue(new Headers({ 'x-organization-id': 'header-org' }))
+		await LoginPage({ searchParams: Promise.resolve(searchParams) })
+		expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
+			expect.objectContaining({ organizationId: undefined }),
+			expect.anything(),
+			expect.anything(),
+		)
 	})
 
 	it('refuses a buyer blocked after a lost chargeback before Stripe', async () => {

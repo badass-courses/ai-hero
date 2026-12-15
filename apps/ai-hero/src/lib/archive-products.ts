@@ -1,4 +1,5 @@
 import { courseBuilderAdapter, db } from '@/db'
+import { resolvePurchaseOrganization } from '@/lib/checkout-organization.server'
 import {
 	contentResource,
 	contentResourceProduct,
@@ -44,6 +45,9 @@ type ArchivePurchaseLike = {
 	createdAt: Date | string
 	productId: string
 	organizationId?: string | null
+	userId?: string | null
+	merchantSessionId?: string | null
+	redeemedBulkCouponId?: string | null
 	fields?: Record<string, any> | null
 }
 
@@ -246,31 +250,26 @@ export async function persistArchivePolicySnapshot(params: {
 }
 
 export async function ensureArchiveEntitlementContext(params: {
-	purchase: Pick<ArchivePurchaseLike, 'organizationId'>
+	purchase: ArchivePurchaseLike
 	user: ArchiveUserLike
 }) {
-	if (params.purchase.organizationId) {
+	const organizationId = await resolvePurchaseOrganization(params.user.id, params.purchase)
+	if (organizationId) {
 		const existingMembership = await db.query.organizationMemberships.findFirst(
 			{
 				where: and(
-					eq(
-						organizationMemberships.organizationId,
-						params.purchase.organizationId,
-					),
+					eq(organizationMemberships.organizationId, organizationId),
 					eq(organizationMemberships.userId, params.user.id),
 				),
 			},
 		)
 
 		if (existingMembership) {
-			return {
-				organizationId: params.purchase.organizationId,
-				orgMembership: existingMembership,
-			}
+			return { organizationId, orgMembership: existingMembership }
 		}
 
 		const orgMembership = await courseBuilderAdapter.addMemberToOrganization({
-			organizationId: params.purchase.organizationId,
+			organizationId,
 			userId: params.user.id,
 			invitedById: params.user.id,
 		})
@@ -280,15 +279,12 @@ export async function ensureArchiveEntitlementContext(params: {
 		}
 
 		await courseBuilderAdapter.addRoleForMember({
-			organizationId: params.purchase.organizationId,
+			organizationId,
 			memberId: orgMembership.id,
 			role: 'learner',
 		})
 
-		return {
-			organizationId: params.purchase.organizationId,
-			orgMembership,
-		}
+		return { organizationId, orgMembership }
 	}
 
 	const personalOrgResult =

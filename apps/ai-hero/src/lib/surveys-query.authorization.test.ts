@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => {
 	return {
 		findFirst: vi.fn(),
 		findLinks: vi.fn(),
+		manageAll: vi.fn(() => false),
 		insert,
 		remove,
 		update,
@@ -34,7 +35,9 @@ vi.mock('@/server/auth', () => ({
 		session: { user: { id: 'editor' } },
 		ability: {
 			can: (_: string, target: string | { createdById: string }) =>
-				target === 'Content' || (typeof target !== 'string' && target.createdById === 'editor'),
+				target === 'Content' ||
+				mocks.manageAll() ||
+				(typeof target !== 'string' && target.createdById === 'editor'),
 		},
 	}),
 }))
@@ -67,6 +70,7 @@ describe('survey authoring uses stored subjects', () => {
 		vi.clearAllMocks()
 		mocks.findFirst.mockReset()
 		mocks.findLinks.mockReset().mockResolvedValue([])
+		mocks.manageAll.mockReset().mockReturnValue(false)
 	})
 
 	it.each([lesson, foreign, { ...survey, deletedAt: new Date() }])(
@@ -93,6 +97,21 @@ describe('survey authoring uses stored subjects', () => {
 	it('rejects deleting a question without a persisted survey link', async () => {
 		mocks.findFirst.mockResolvedValue(question)
 		await expect(deleteQuestion(question.id)).rejects.toThrow('Unauthorized')
+		expectNoWrites()
+	})
+
+	it('allows manage all to delete an active orphan question from another author', async () => {
+		mocks.manageAll.mockReturnValue(true)
+		mocks.findFirst.mockResolvedValue({ ...question, createdById: 'other' })
+
+		await expect(deleteQuestion(question.id)).resolves.toEqual({ success: true })
+		expect(mocks.remove).toHaveBeenCalledOnce()
+	})
+
+	it('checks the stored question type even for manage all', async () => {
+		mocks.manageAll.mockReturnValue(true)
+		mocks.findFirst.mockResolvedValue(lesson)
+		await expect(deleteQuestion(lesson.id)).rejects.toThrow('Unauthorized')
 		expectNoWrites()
 	})
 

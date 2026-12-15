@@ -70,7 +70,7 @@ export default async function SkillsSubscribePage({
 	const status: SkillsNewsletterStatus =
 		resolved === 'subscribed'
 			? 'subscribed'
-			: resolved === 'fresh'
+			: resolved === 'fresh' || !auth?.session?.user?.email
 				? 'show-form'
 				: 'tag-me'
 

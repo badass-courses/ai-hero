@@ -18,6 +18,7 @@ import {
 	persistArchivePolicySnapshot,
 	reconcileArchivePurchaseEntitlements,
 } from '@/lib/archive-products'
+import { resolvePurchaseOrganization } from '@/lib/checkout-organization.server'
 import { EntitlementSourceType } from '@/lib/entitlements'
 import { createResourceEntitlements } from '@/lib/entitlements-query'
 import type { WorkshopAvailability } from '@/lib/get-workshop-availability'
@@ -716,10 +717,10 @@ export const postPurchaseWorkflow = inngest.createFunction(
 								? bulkCouponData.originalBulkPurchase.userId
 								: user.id
 
-						// Use the organization from purchase if available, otherwise ensure personal org
-						if (purchase.organizationId) {
+						const organizationId = await resolvePurchaseOrganization(user.id, purchase)
+						if (organizationId) {
 							const orgMembership = await adapter.addMemberToOrganization({
-								organizationId: purchase.organizationId,
+								organizationId,
 								userId: user.id,
 								invitedById,
 							})
@@ -729,18 +730,14 @@ export const postPurchaseWorkflow = inngest.createFunction(
 							}
 
 							await adapter.addRoleForMember({
-								organizationId: purchase.organizationId,
+								organizationId,
 								memberId: orgMembership.id,
 								role: 'learner',
 							})
 
-							return {
-								organizationId: purchase.organizationId,
-								orgMembership,
-								activeCohortCount,
-							}
+							return { organizationId, orgMembership, activeCohortCount }
 						} else {
-							// No organizationId on purchase - ensure user has personal org
+							// No authorized organization: provision the buyer's own.
 							const personalOrganizations = createPersonalOrganizationService({
 								organizations: adapter,
 								logger: log,

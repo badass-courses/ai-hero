@@ -16,6 +16,12 @@ const mocks = vi.hoisted(() => {
 		updateSet,
 		updateWhere,
 		findEntitlementType: vi.fn(),
+		findMembership: vi.fn(),
+		findCoupon: vi.fn(),
+		ensurePersonalOrg: vi.fn(async () => ({
+			organization: { id: 'personal_trim' },
+			membership: { id: 'personal_member' },
+		})),
 		verify: vi.fn(async (..._args: unknown[]) => ({ failures: [] })),
 		countCohorts: vi.fn(async (_userId: string): Promise<number> => 0),
 		grantIncluded: vi.fn(async () => []),
@@ -34,6 +40,8 @@ vi.mock('@/db', () => ({
 	courseBuilderAdapter: {},
 	db: {
 		query: {
+			organizationMemberships: { findFirst: mocks.findMembership },
+			coupon: { findFirst: mocks.findCoupon },
 			entitlementTypes: {
 				findFirst: mocks.findEntitlementType,
 			},
@@ -84,8 +92,10 @@ vi.mock('@/lib/included-product-entitlements', () => ({
 	hasIncludedProductEntitlements: (productId: string) =>
 		productId === 'product-s00zs',
 }))
-vi.mock('@/lib/personal-organization-service', () => ({
-	ensurePersonalOrganizationWithLearnerRole: vi.fn(),
+vi.mock('@coursebuilder/organizations', () => ({
+	createPersonalOrganizationService: () => ({
+		ensurePersonalOrganizationWithLearnerRole: mocks.ensurePersonalOrg,
+	}),
 }))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 vi.mock('@coursebuilder/utils/resource-paths', () => ({
@@ -136,7 +146,10 @@ vi.mock('../events/post-purchase-async', () => ({
 		'post-purchase/welcome-email-requested',
 }))
 
-import { NEW_PURCHASE_CREATED_EVENT } from '@coursebuilder/core/events/commerce'
+import {
+	FULL_PRICE_COUPON_REDEEMED_EVENT,
+	NEW_PURCHASE_CREATED_EVENT,
+} from '@coursebuilder/core/events/commerce'
 
 import { postPurchaseWorkflow } from './post-purchase-workflow'
 
@@ -157,7 +170,17 @@ async function run(opts: {
 	countFails?: boolean
 	verifyFails?: boolean
 	status?: string
+	manager?: 'owner' | 'billing_admin'
+	seat?: boolean
 }) {
+	const redeemedCoupon = opts.seat ? { id: 'seat-coupon', organizationId: 'org_trim' } : null
+	mocks.findCoupon.mockResolvedValue(redeemedCoupon)
+	mocks.findMembership.mockResolvedValue(opts.manager ? {
+		userId: 'user_trim', organizationId: 'org_trim',
+		organizationMembershipRoles: [{ active: true, deletedAt: null, role: {
+			name: opts.manager, organizationId: 'org_trim', active: true, deletedAt: null,
+		} }],
+	} : undefined)
 	const adapter = {
 		getPurchase: vi.fn(async () => ({
 			id: 'purchase_trim',
@@ -166,7 +189,7 @@ async function run(opts: {
 			status: opts.status ?? 'Valid',
 			totalAmount: 99,
 			bulkCouponId: null,
-			redeemedBulkCouponId: null,
+			redeemedBulkCouponId: redeemedCoupon?.id ?? null,
 			organizationId: 'org_trim',
 			createdAt: new Date('2026-08-17T00:00:00.000Z'),
 		})),
@@ -177,6 +200,10 @@ async function run(opts: {
 			resources: [],
 		})),
 		getUserById: vi.fn(async () => ({ id: 'user_trim', email: 'a@b.test' })),
+		getCouponWithBulkPurchases: vi.fn(async () => ({
+			...redeemedCoupon,
+			bulkPurchases: [{ id: 'team-purchase', userId: 'seat-purchaser' }],
+		})),
 		addMemberToOrganization: vi.fn(async () => ({ id: 'member_trim' })),
 		addRoleForMember: vi.fn(async () => undefined),
 	}
@@ -187,7 +214,6 @@ async function run(opts: {
 	const step: Step = {
 		run: vi.fn(async (id: string, cb: () => Promise<unknown>) => {
 			executed.push(id)
-			if (id === 'get bulk coupon data') return null
 			if (id === 'mark entitlement coupons as used') return null
 			return cb()
 		}),
@@ -196,7 +222,7 @@ async function run(opts: {
 	}
 	await handler({
 		event: {
-			name: NEW_PURCHASE_CREATED_EVENT,
+			name: opts.seat ? FULL_PRICE_COUPON_REDEEMED_EVENT : NEW_PURCHASE_CREATED_EVENT,
 			data: {
 				purchaseId: 'purchase_trim',
 				checkoutSessionId: opts.checkoutSessionId,
@@ -215,8 +241,43 @@ async function run(opts: {
 	const legendSent = step.sendEvent.mock.calls.some(
 		([id]) => id === 'grant legend discord role',
 	)
-	return { step, executed, legendSent }
+	return { step, executed, legendSent, adapter }
 }
+
+describe('ordinary post-purchase organization fulfillment', () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		mocks.findEntitlementType.mockResolvedValue({ id: 't', name: 'n' })
+	})
+
+	it('does not add a learner to an unrelated organization on a persisted purchase', async () => {
+		const { adapter } = await run({ productType: 'cohort', checkoutSessionId: null })
+		expect(adapter.addMemberToOrganization).not.toHaveBeenCalled()
+		expect(adapter.addRoleForMember).not.toHaveBeenCalled()
+		expect(mocks.ensurePersonalOrg).toHaveBeenCalledWith(expect.objectContaining({ id: 'user_trim' }))
+	})
+
+	it('keeps the validated seat org and original purchaser as inviter', async () => {
+		const { adapter, step } = await run({
+			productType: 'cohort', checkoutSessionId: null, seat: true,
+		})
+		expect(adapter.addMemberToOrganization).toHaveBeenCalledWith({
+			organizationId: 'org_trim', userId: 'user_trim', invitedById: 'seat-purchaser',
+		})
+		expect(mocks.ensurePersonalOrg).not.toHaveBeenCalled()
+		expect(step.sendEvent).toHaveBeenCalledWith(
+			'grant seat coupon entitlements after membership', expect.anything(),
+		)
+	})
+
+	it.each(['owner', 'billing_admin'] as const)('keeps the selected org for an active %s', async (manager) => {
+		const { adapter } = await run({ productType: 'cohort', checkoutSessionId: null, manager })
+		expect(adapter.addMemberToOrganization).toHaveBeenCalledWith(
+			expect.objectContaining({ organizationId: 'org_trim', userId: 'user_trim' }),
+		)
+		expect(mocks.ensurePersonalOrg).not.toHaveBeenCalled()
+	})
+})
 
 describe('post-purchase verify readback', () => {
 	beforeEach(() => {

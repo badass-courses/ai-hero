@@ -1,17 +1,11 @@
-import { cookies } from 'next/headers'
 import { db } from '@/db'
 import {
-	contact,
 	contentResource,
 	contentResourceResource,
-	providerIdentity,
 	questionResponse,
 } from '@/db/schema'
-import { normalizeKitSubscriberId } from '@/lib/content-progress'
-import { getSubscriberFromCookie } from '@/lib/convertkit'
-import { readKitSubscriberIdentity } from '@/lib/kit-subscriber-directory'
 import { persistSurveyAnswers } from '@/lib/survey-answer-persistence'
-import { SubscriberSchema } from '@/schemas/subscriber'
+import { readVerifiedLinkSubscriber } from '@/lib/survey-link-identity'
 import { log } from '@/server/logger'
 import { createTRPCRouter, publicProcedure } from '@/trpc/api/trpc'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
@@ -21,6 +15,8 @@ const CHECKOUT_SURVEY_SLUG = 'checkout-decision-source'
 const CHECKOUT_SURVEY_ID = 'survey-checkout-decision-source'
 const CHECKOUT_SURVEY_QUESTION_SLUG = 'what-helped-you-decide-to-join'
 const CHECKOUT_SURVEY_QUESTION_ID = 'question-what-helped-you-decide-to-join'
+const isCheckoutSurvey = (surveyId: string) =>
+	surveyId === CHECKOUT_SURVEY_SLUG || surveyId === CHECKOUT_SURVEY_ID
 const CHECKOUT_SURVEY_CHOICES = [
 	{ answer: 'matts_youtube', label: "Matt's YouTube" },
 	{ answer: 'matts_x', label: "Matt's X or Twitter" },
@@ -121,96 +117,37 @@ async function ensureCheckoutSurveyResources(createdById: string) {
 	return { surveyId, questionId }
 }
 
-/**
- * Who is answering the checkout question, from the session, the Kit cookies
- * and AI Hero's own contact directory. Kit itself is never asked.
- *
- * A Kit id stays the contact's alias: `ProviderIdentity` (provider `kit`)
- * maps it to a `Contact`, whose user or email names the buyer the way Kit's
- * subscriber record used to.
- */
-async function resolveCheckoutSurveyAnswerer(
-	session: {
-		user?: { id?: string | null; email?: string | null } | null
-	} | null,
+const surveyLinkSchema = z.object({
+	subscriberId: z.string().optional(),
+	shKit: z.string().optional(),
+})
+
+async function resolveSurveyWriter(
+	session: { user?: { id?: string | null; email?: string | null } | null } | null,
+	link?: z.infer<typeof surveyLinkSchema>,
 ) {
-	const cookieStore = await cookies()
-	const convertkitId = cookieStore.get('ck_subscriber_id')?.value
-	const subscriberCookie = cookieStore.get('ck_subscriber')?.value
-
-	let emailListSubscriberId: string | null = null
-	let aliasEmail: string | null = null
-	let aliasUserId: string | null = null
-
-	try {
-		if (convertkitId) {
-			const cookieKitId = normalizeKitSubscriberId(convertkitId)
-			emailListSubscriberId =
-				cookieKitId && /^\d+$/.test(cookieKitId) ? cookieKitId : null
-		} else if (subscriberCookie) {
-			const subscriber = SubscriberSchema.parse(JSON.parse(subscriberCookie))
-			emailListSubscriberId = subscriber.id.toString()
-			aliasEmail = subscriber.email_address || null
-		}
-
-		if (emailListSubscriberId && !aliasEmail) {
-			const identity = await db.query.providerIdentity.findFirst({
-				where: and(
-					eq(providerIdentity.provider, 'kit'),
-					eq(providerIdentity.externalId, emailListSubscriberId),
-				),
-				columns: { contactId: true },
-			})
-			const row = identity
-				? await db.query.contact.findFirst({
-						where: eq(contact.id, identity.contactId),
-						columns: { email: true, userId: true },
-					})
-				: undefined
-			aliasEmail = row?.email?.trim() || null
-			aliasUserId = row?.userId || null
-		}
-	} catch (error) {
-		await log.warn('checkout.survey.answerer.lookup.failed', {
-			error: error instanceof Error ? error.message : String(error),
-		})
-	}
-
-	let userId = session?.user?.id || aliasUserId
-	const identityEmail = aliasEmail || session?.user?.email || null
-
-	if (!userId && identityEmail) {
-		const existingUser = await db.query.users.findFirst({
-			where: (users, { eq }) => eq(users.email, identityEmail),
-		})
-		if (existingUser) {
-			userId = existingUser.id
+	if (session?.user?.id) {
+		return {
+			userId: session.user.id,
+			identityEmail: session.user.email ?? null,
+			emailListSubscriberId: null,
 		}
 	}
 
-	return { userId: userId || null, emailListSubscriberId, identityEmail }
-}
-
-/**
- * Surveys are off Kit: an answer is stored locally (QuestionResponse) and
- * reaches drovr as interest facts; Kit gets no subscribe and no field write.
- *
- * Who is answering, from the reader's cookies. A full cookie record is read
- * as-is. A bare Kit id resolves through the local contact directory and an id
- * the directory does not know answers anonymously.
- */
-async function readSurveySubscriber(
-	convertkitId: string | undefined,
-	subscriberCookie: string | undefined,
-): Promise<z.infer<typeof SubscriberSchema> | null> {
-	if (convertkitId) {
-		const identity = await readKitSubscriberIdentity(convertkitId)
-		return identity ? SubscriberSchema.parse(identity) : null
+	if (!link?.shKit) return null
+	const subscriber = await readVerifiedLinkSubscriber({
+		...link,
+		route: '/survey',
+	})
+	if (!subscriber?.email_address) return null
+	const user = await db.query.users.findFirst({
+		where: (users, { eq }) => eq(users.email, subscriber.email_address),
+	})
+	return {
+		userId: user?.id ?? null,
+		identityEmail: subscriber.email_address,
+		emailListSubscriberId: String(subscriber.id),
 	}
-	if (subscriberCookie) {
-		return SubscriberSchema.parse(JSON.parse(subscriberCookie))
-	}
-	return null
 }
 
 export const convertkitRouter = createTRPCRouter({
@@ -218,104 +155,35 @@ export const convertkitRouter = createTRPCRouter({
 		.input(
 			z.object({
 				answers: z.record(z.string(), z.any()),
-				email: z.string().optional(),
 				surveyId: z.string().optional(),
+				link: surveyLinkSchema.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
-			const session = ctx.session
-			const cookieStore = await cookies()
-			const convertkitId = cookieStore.get('ck_subscriber_id')?.value
-			const subscriberCookie = cookieStore.get('ck_subscriber')?.value
-
-			await log.info('survey.submit.received', {
-				surveySlug: input.surveyId,
-				answerCount: Object.keys(input.answers).length,
-				answerKeys: Object.keys(input.answers),
-				hasSession: !!session,
-				hasInputEmail: !!input.email,
-				hasSubscriberIdCookie: !!convertkitId,
-				hasSubscriberCookie: !!subscriberCookie,
-			})
-
-			let subscriber: z.infer<typeof SubscriberSchema> | null = null
-			let subscriberSyncError: string | null = null
+			const writer = await resolveSurveyWriter(ctx.session, input.link)
+			if (
+				!writer ||
+				!input.surveyId ||
+				(isCheckoutSurvey(input.surveyId) && !ctx.session?.user?.id)
+			) return { success: false, storedInDb: false }
 
 			try {
-				subscriber = await readSurveySubscriber(convertkitId, subscriberCookie)
+				await persistSurveyAnswers({
+					database: db,
+					logger: log,
+					surveySlug: input.surveyId,
+					answers: input.answers,
+					...writer,
+				})
+				return { success: true, storedInDb: true }
 			} catch (error) {
-				subscriberSyncError =
-					error instanceof Error ? error.message : String(error)
-				await log.error('survey.submit.subscriber.failed', {
-					surveyId: input.surveyId,
-					userId: session?.user?.id,
-					email: input.email,
-					error: subscriberSyncError,
+				await log.error('survey.answers.save.failed', {
+					error: error instanceof Error ? error.message : String(error),
+					surveySlug: input.surveyId,
+					userId: writer.userId,
 				})
+				return { success: false, storedInDb: false }
 			}
-
-			let userId = session?.user?.id || null
-			const emailListSubscriberId = subscriber?.id?.toString() || null
-			const identityEmail =
-				subscriber?.email_address || session?.user?.email || input.email || null
-
-			if (!userId && identityEmail) {
-				const existingUser = await db.query.users.findFirst({
-					where: (users, { eq }) => eq(users.email, identityEmail),
-				})
-				if (existingUser) {
-					userId = existingUser.id
-				}
-			}
-
-			await log.info('survey.answers.identity', {
-				hasSession: !!session,
-				userId,
-				emailListSubscriberId,
-				surveyId: input.surveyId,
-				answerCount: Object.keys(input.answers).length,
-				hasSubscriber: !!subscriber,
-			})
-
-			let saveFailed = false
-
-			if (input.surveyId) {
-				try {
-					await persistSurveyAnswers({
-						database: db,
-						logger: log,
-						surveySlug: input.surveyId,
-						answers: input.answers,
-						identityEmail,
-						userId,
-						emailListSubscriberId,
-					})
-				} catch (error) {
-					saveFailed = true
-					await log.error('survey.answers.save.failed', {
-						error: error instanceof Error ? error.message : String(error),
-						surveySlug: input.surveyId,
-						userId,
-					})
-				}
-			}
-
-			// The local row is the only copy of the answer.
-			if (saveFailed) {
-				return { success: false, storedInDb: false, subscriberSyncError }
-			}
-
-			if (!subscriber) {
-				await log.warn('survey.submit.no.subscriber', {
-					surveyId: input.surveyId,
-					userId: session?.user?.id,
-					email: input.email,
-					subscriberSyncError,
-				})
-				return { success: true, storedInDb: true, subscriberSyncError }
-			}
-
-			return { success: true, storedInDb: true, subscriberSyncError: null }
 		}),
 	/**
 	 * Returns the signed-in buyer's own saved checkout survey answer.
@@ -366,8 +234,7 @@ export const convertkitRouter = createTRPCRouter({
 		return { answered: Boolean(answer), answer }
 	}),
 	/**
-	 * Saves the checkout question's answer as a local QuestionResponse row,
-	 * keyed by user and, for legacy attribution, by the Kit id alias.
+	 * Saves the signed-in buyer's own checkout answer as a local response.
 	 *
 	 * @remarks Replaces `answerSurvey` for the buy button. No Kit read and no
 	 * Kit field write: the answer also travels on the checkout form as
@@ -385,10 +252,10 @@ export const convertkitRouter = createTRPCRouter({
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
-			const { userId, emailListSubscriberId, identityEmail } =
-				await resolveCheckoutSurveyAnswerer(ctx.session)
+			const writer = await resolveSurveyWriter(ctx.session)
+			if (!writer?.userId) return { success: false, storedInDb: false }
 
-			await ensureCheckoutSurveyResources(userId || 'system')
+			await ensureCheckoutSurveyResources(writer.userId)
 
 			try {
 				await persistSurveyAnswers({
@@ -396,15 +263,13 @@ export const convertkitRouter = createTRPCRouter({
 					logger: log,
 					surveySlug: CHECKOUT_SURVEY_SLUG,
 					answers: { [CHECKOUT_SURVEY_QUESTION_SLUG]: input.answer },
-					identityEmail,
 					eventPrefix: 'survey.answer',
-					userId,
-					emailListSubscriberId,
+					...writer,
 				})
 			} catch (error) {
 				await log.error('checkout.survey.answer.save.failed', {
 					error: error instanceof Error ? error.message : String(error),
-					userId,
+					userId: writer.userId,
 				})
 				return { success: false, storedInDb: false }
 			}
@@ -417,108 +282,39 @@ export const convertkitRouter = createTRPCRouter({
 				question: z.string(),
 				answer: z.string(),
 				surveyId: z.string().optional(),
+				link: surveyLinkSchema.optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
-			const session = ctx.session
-			const cookieStore = await cookies()
-			const convertkitId = cookieStore.get('ck_subscriber_id')?.value
-			const subscriberCookie = cookieStore.get('ck_subscriber')?.value
+			const writer = await resolveSurveyWriter(ctx.session, input.link)
+			if (!writer || !input.surveyId || !input.question || !input.answer.trim()) {
+				return { success: false, storedInDb: false }
+			}
 
-			await log.info('survey.answer.received', {
-				surveySlug: input.surveyId,
-				questionSlug: input.question,
-				answerLength: input.answer.length,
-				hasSession: !!session,
-				hasSubscriberIdCookie: !!convertkitId,
-				hasSubscriberCookie: !!subscriberCookie,
-			})
-
-			let subscriber: z.infer<typeof SubscriberSchema> | null = null
-			let subscriberLookupError: string | null = null
+			// User-owned checkout responses always need the signed-in buyer.
+			if (isCheckoutSurvey(input.surveyId)) {
+				if (!ctx.session?.user?.id) return { success: false, storedInDb: false }
+				await ensureCheckoutSurveyResources(ctx.session.user.id)
+			}
 
 			try {
-				subscriber = await readSurveySubscriber(convertkitId, subscriberCookie)
+				await persistSurveyAnswers({
+					database: db,
+					logger: log,
+					surveySlug: input.surveyId,
+					answers: { [input.question]: input.answer },
+					eventPrefix: 'survey.answer',
+					...writer,
+				})
+				return { success: true, storedInDb: true }
 			} catch (error) {
-				subscriberLookupError =
-					error instanceof Error ? error.message : String(error)
-				await log.error('survey.answer.subscriber.failed', {
-					surveyId: input.surveyId,
-					questionId: input.question,
-					userId: session?.user?.id,
-					error: subscriberLookupError,
+				await log.error('survey.answer.save.failed', {
+					error: error instanceof Error ? error.message : String(error),
+					surveySlug: input.surveyId,
+					questionSlug: input.question,
+					userId: writer.userId,
 				})
+				return { success: false, storedInDb: false }
 			}
-
-			let userId = session?.user?.id || null
-			const emailListSubscriberId = subscriber?.id?.toString() || null
-			const identityEmail =
-				subscriber?.email_address || session?.user?.email || null
-
-			if (!userId && identityEmail) {
-				const existingUser = await db.query.users.findFirst({
-					where: (users, { eq }) => eq(users.email, identityEmail),
-				})
-				if (existingUser) {
-					userId = existingUser.id
-				}
-			}
-
-			await log.info('survey.answer.identity', {
-				hasSession: !!session,
-				userId,
-				emailListSubscriberId,
-				surveySlug: input.surveyId,
-				hasSubscriber: !!subscriber,
-			})
-
-			if (
-				input.surveyId === CHECKOUT_SURVEY_SLUG &&
-				input.question === CHECKOUT_SURVEY_QUESTION_SLUG
-			) {
-				await ensureCheckoutSurveyResources(userId || 'system')
-			}
-
-			let saveFailed = false
-
-			if (input.surveyId && input.question && input.answer?.trim()) {
-				try {
-					await persistSurveyAnswers({
-						database: db,
-						logger: log,
-						surveySlug: input.surveyId,
-						answers: { [input.question]: input.answer },
-						identityEmail,
-						eventPrefix: 'survey.answer',
-						userId,
-						emailListSubscriberId,
-					})
-				} catch (error) {
-					saveFailed = true
-					await log.error('survey.answer.save.failed', {
-						error: error instanceof Error ? error.message : String(error),
-						surveySlug: input.surveyId,
-						questionSlug: input.question,
-						userId,
-					})
-				}
-			}
-
-			// The local row is the only copy of the answer.
-			if (saveFailed) {
-				return { success: false, storedInDb: false, subscriberLookupError }
-			}
-
-			if (!subscriber) {
-				await log.warn('survey.answer.no.subscriber', {
-					surveyId: input.surveyId,
-					questionId: input.question,
-					userId: session?.user?.id,
-					subscriberLookupError,
-				})
-				return { success: true, storedInDb: true, subscriberLookupError }
-			}
-
-			return { success: true, storedInDb: true, subscriberLookupError: null }
 		}),
 })

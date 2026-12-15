@@ -8,6 +8,7 @@ import { AUTHORITATIVE_PRODUCT_IDS } from '@/lib/c5-pricing/decision'
 import { expireC5SiblingSessions } from '@/lib/c5-pricing/server-checkout'
 import { CHECKOUT_LOGIN_BROWSER_COOKIE } from '@/lib/checkout-login-browser-session'
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
+import { resolveCheckoutOrganization } from '@/lib/checkout-organization.server'
 import { addKitSubscriberToCheckoutAttribution } from '@/lib/checkout-subscriber-attribution'
 import { KIT_ATTRIBUTION_COOKIE } from '@/lib/kit-attribution-cookie'
 import { paidCouponPricingView } from '@/lib/paid-coupon-pricing-view'
@@ -46,8 +47,6 @@ export default async function LoginPage({
 		process.env.DEFAULT_COUNTRY ||
 		'US'
 
-	const organizationId = headersList.get('x-organization-id') ?? undefined
-
 	if (!user) {
 		return redirect('/login')
 	}
@@ -85,6 +84,11 @@ export default async function LoginPage({
 			cookieStore.get('ck_subscriber_id')?.value,
 	})
 
+	const organizationId = await resolveCheckoutOrganization(
+		user.id,
+		checkoutParams.organizationId ?? headersList.get('x-organization-id'),
+	)
+
 	const pricing = await resolveLoggedInCheckoutPricing({
 		adapter: courseBuilderAdapter,
 		handoffStore: checkoutLoginHandoffStore,
@@ -114,7 +118,7 @@ export default async function LoginPage({
 		country: pricing.country,
 		couponId: pricing.couponId,
 		usedCouponId: pricing.usedCouponId,
-		...(organizationId && { organizationId }),
+		organizationId,
 		...checkoutAttribution,
 	}
 
