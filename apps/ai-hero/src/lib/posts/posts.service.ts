@@ -29,8 +29,8 @@ import {
 	deletePostFromDatabase,
 	getAllPosts,
 	writeNewPostToDatabase,
-	writePostUpdateToDatabase,
 } from '../posts-query'
+import { writePostUpdateToDatabase } from '../post-update.server'
 
 export class PostError extends Error {
 	constructor(

@@ -32,7 +32,6 @@ import { guid } from '@coursebuilder/utils/guid'
 import { subject } from '@casl/ability'
 import slugify from '@sindresorhus/slugify'
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm'
-import readingTime from 'reading-time'
 import { v4 } from 'uuid'
 import { z } from 'zod'
 
@@ -41,6 +40,10 @@ import { getMuxAsset } from '@coursebuilder/video-processing/mux'
 import { ListSchema, type List } from './lists'
 import { DatabaseError, PostCreationError } from './post-errors'
 import { PostOrListSchema } from './post-or-list'
+import {
+	coverImageSourceOverride,
+	githubSourceFieldOverrides,
+} from './post-edit-field-overrides'
 import { generateContentHash } from './post-utils'
 import { parsePublicContentSlug } from './public-content-slug'
 import { deletePostTag, insertPostTag } from './tag-persistence'
@@ -417,59 +420,6 @@ export async function autoUpdatePost(
 	return await updatePost(input, action, false)
 }
 
-/**
- * Field overrides applied on any post save to enforce github-source ownership,
- * shared by the CMS (`updatePost`) and REST (`writePostUpdateToDatabase`) paths.
- *
- * - Source set: the body is repo-owned, so keep the synced body (read-only in
- *   the CMS — edits here are ignored).
- * - Source cleared: release the body and clear the sync hash, so re-enabling the
- *   same source later triggers a fresh sync instead of a false "unchanged".
- *
- * An omitted `githubSource` key means "unchanged" (keep current); an explicit
- * null/empty means "cleared".
- */
-function githubSourceFieldOverrides(
-	incomingFields: { githubSource?: string | null },
-	currentPost: Post,
-): Record<string, unknown> {
-	const nextGithubSource = (
-		'githubSource' in incomingFields
-			? (incomingFields.githubSource ?? '')
-			: (currentPost.fields.githubSource ?? '')
-	).trim()
-
-	return nextGithubSource
-		? { body: currentPost.fields.body }
-		: { githubSourceSha: null }
-}
-
-/**
- * A cover replaced through the editor/REST save paths is a hand-uploaded
- * image — the FAL pipeline bypasses these paths (pick-variant writes via the
- * adapter directly) and stamps `source: 'generated'` itself. A changed url
- * therefore always means 'uploaded'; an unchanged or absent cover keeps
- * whatever source it already carries, so the flag cannot drift.
- */
-function coverImageSourceOverride(
-	incomingFields: PostUpdate['fields'],
-	currentPost: Post,
-): Record<string, unknown> {
-	const incoming = incomingFields.coverImage
-	if (!incoming?.url) return {}
-	if (incoming.url !== currentPost.fields.coverImage?.url) {
-		return { coverImage: { ...incoming, source: 'uploaded' } }
-	}
-	// Unchanged url: a caller resubmitting just { url, alt } (the REST API)
-	// must not strip the stored label via the plain input.fields spread.
-	return {
-		coverImage: {
-			...incoming,
-			source: incoming.source ?? currentPost.fields.coverImage?.source,
-		},
-	}
-}
-
 export async function updatePost(
 	input: PostUpdate,
 	requestedAction: PostAction = 'save',
@@ -493,7 +443,8 @@ export async function updatePost(
 		throw new Error(`Post with id ${input.id} not found.`)
 	}
 
-	if (!user || !ability.can(action, subject('Content', currentPost))) {
+	const post = subject('Content', currentPost)
+	if (!user || !ability.can('update', post) || !ability.can(action, post)) {
 		await log.error('post.update.unauthorized', {
 			postId: input.id,
 			userId: user?.id,
@@ -1111,205 +1062,6 @@ export async function getLatestVersionNumber(postId: string): Promise<number> {
 		orderBy: desc(contentResourceVersionTable.versionNumber),
 	})
 	return latestVersion ? latestVersion.versionNumber : 0
-}
-
-export async function writePostUpdateToDatabase(input: {
-	currentPost?: Post
-	postUpdate: PostUpdate
-	action: PostAction
-	updatedById: string
-}) {
-	const {
-		currentPost = await getPost(input.postUpdate.id),
-		postUpdate,
-		action = 'save',
-		updatedById,
-	} = input
-
-	void log.info('post.update.start', {
-		postId: postUpdate.id,
-		action,
-		updatedById,
-		hasCurrentPost: !!currentPost,
-		updateFields: Object.keys(postUpdate.fields),
-	})
-
-	if (!currentPost) {
-		void log.error('post.update.not-found', {
-			postId: postUpdate.id,
-			action,
-			updatedById,
-		})
-		throw new Error(`Post with id ${input.postUpdate.id} not found.`)
-	}
-
-	if (!postUpdate.fields.title) {
-		void log.error('post.update.title.missing', {
-			postId: postUpdate.id,
-			action,
-			updatedById,
-		})
-		throw new Error('Title is required')
-	}
-
-	// Slugs are intentionally NOT regenerated when the title changes — only an
-	// explicit edit to the slug field changes the slug.
-	let postSlug = currentPost.fields.slug
-
-	if (
-		postUpdate.fields.slug &&
-		postUpdate.fields.slug !== currentPost.fields.slug
-	) {
-		postSlug = postUpdate.fields.slug
-	}
-
-	void log.debug('post.update.metadata.calculate', {
-		currentTitle: currentPost.fields.title,
-		newTitle: postUpdate.fields.title,
-		currentSlug: currentPost.fields.slug,
-		newSlug: postSlug,
-	})
-
-	const duration = await getVideoDuration(currentPost.resources)
-	const timeToRead = Math.floor(
-		readingTime(currentPost.fields.body ?? '').time / 1000,
-	)
-
-	const githubOverrides = githubSourceFieldOverrides(
-		postUpdate.fields,
-		currentPost,
-	)
-
-	const videoResourceId =
-		postUpdate.videoResourceId ??
-		currentPost.resources?.find(
-			(resource) => resource.resource.type === 'videoResource',
-		)?.resourceId
-
-	const videoResource = videoResourceId
-		? await courseBuilderAdapter.getVideoResource(videoResourceId)
-		: null
-
-	void log.debug('post.update.metadata.calculated', {
-		duration,
-		timeToRead,
-		videoResourceId,
-		hasVideoResource: !!videoResource,
-		postId: currentPost.id,
-	})
-
-	try {
-		void log.debug('post.update.db.write', {
-			postId: currentPost.id,
-			action,
-		})
-		await courseBuilderAdapter.updateContentResourceFields({
-			id: currentPost.id,
-			fields: {
-				...currentPost.fields,
-				...postUpdate.fields,
-				postType: postUpdate.fields.postType ?? 'article',
-				duration,
-				timeToRead,
-				slug: postSlug,
-				...githubOverrides,
-				...coverImageSourceOverride(postUpdate.fields, currentPost),
-			},
-		})
-		void log.info('post.update.db.success', {
-			postId: currentPost.id,
-			action,
-		})
-	} catch (error) {
-		void log.error('post.update.db.error', {
-			postId: currentPost.id,
-			action,
-			error: getErrorMessage(error),
-		})
-		throw error
-	}
-
-	void log.debug('post.update.fetch', {
-		postId: currentPost.id,
-		action,
-	})
-	const updatedPostRaw = await db.query.contentResource.findFirst({
-		where: and(
-			or(eq(contentResource.id, currentPost.id)),
-			eq(contentResource.type, 'post'),
-		),
-		with: {
-			resources: {
-				with: {
-					resource: true,
-				},
-				orderBy: asc(contentResourceResource.position),
-			},
-			tags: {
-				with: {
-					tag: true,
-				},
-				orderBy: asc(contentResourceTagTable.position),
-			},
-		},
-	})
-
-	void log.debug('post.update.validate', {
-		postId: currentPost.id,
-		action,
-	})
-	const updatedPost = PostSchema.safeParse(updatedPostRaw)
-
-	if (!updatedPost.success) {
-		void log.error('post.update.validate.error', {
-			postId: currentPost.id,
-			action,
-			error: updatedPost.error.message,
-		})
-		throw new Error(`Invalid post data after update for ${currentPost.id}`)
-	}
-
-	if (!updatedPost.data) {
-		void log.error('post.update.not-found', {
-			postId: currentPost.id,
-			action,
-		})
-		throw new Error(`Post with id ${currentPost.id} not found after update.`)
-	}
-
-	const newContentHash = generateContentHash(updatedPost.data)
-	const currentContentHash = currentPost.currentVersionId?.split('~')[1]
-
-	if (newContentHash !== currentContentHash) {
-		void log.info('post.update.version.changed', {
-			postId: updatedPost.data.id,
-			currentHash: currentContentHash,
-			newHash: newContentHash,
-		})
-		await createNewPostVersion(updatedPost.data, updatedById)
-	}
-
-	void log.debug('post.update.typesense.start', {
-		postId: updatedPost.data.id,
-		action,
-	})
-
-	try {
-		await upsertPostToTypeSense(updatedPost.data, action)
-		void log.info('post.update.typesense.success', {
-			postId: updatedPost.data.id,
-			action,
-		})
-	} catch (error) {
-		void log.warn('post.update.typesense.failed', {
-			postId: updatedPost.data.id,
-			action,
-			error: getErrorMessage(error),
-		})
-		// Don't rethrow - let the post update succeed even if TypeSense fails
-	}
-
-	return updatedPost.data
 }
 
 export async function getVideoDuration(

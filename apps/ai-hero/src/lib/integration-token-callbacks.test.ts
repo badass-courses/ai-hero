@@ -20,7 +20,13 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/env.mjs', () => ({ env: mocks.env }))
 vi.mock('@/server/auth', () => ({
-	getServerAuthSession: async () => ({ ability: { cannot: () => false } }),
+	getServerAuthSession: async () => ({
+		session: { user: { id: 'admin-fixture' } },
+		ability: {
+			can: (action: string, subject: string) => action === 'manage' && subject === 'all',
+			cannot: () => false,
+		},
+	}),
 }))
 vi.mock('@/server/with-skill', () => ({
 	withSkill: (handler: unknown) => handler,

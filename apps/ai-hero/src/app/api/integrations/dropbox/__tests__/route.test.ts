@@ -247,7 +247,7 @@ describe('Dropbox course manifest summary route', () => {
 	})
 })
 
-describe('Dropbox OAuth callback DB storage notice', () => {
+describe('Dropbox OAuth callback', () => {
 	function callback() {
 		return new NextRequest(
 			'http://localhost:3000/api/integrations/dropbox?code=synthetic-code&state=synthetic-state',
@@ -261,6 +261,14 @@ describe('Dropbox OAuth callback DB storage notice', () => {
 			config: sharedLinkConfig,
 			missingConfig: [],
 		})
+		mocks.getUserAbilityForRequest.mockResolvedValue({
+			user: null,
+			ability: ability(false),
+		})
+		mocks.getServerAuthSession.mockResolvedValue({
+			session: { user: { id: 'admin' } },
+			ability: ability(true),
+		})
 		mocks.exchangeDropboxAuthorizationCode.mockResolvedValue({
 			refreshToken: 'fresh-dropbox',
 			grantedScopes: [],
@@ -272,6 +280,16 @@ describe('Dropbox OAuth callback DB storage notice', () => {
 		})
 	})
 
+	it('refuses a non-admin before exchange or storage', async () => {
+		mocks.getServerAuthSession.mockResolvedValue({
+			session: { user: { id: 'member' } },
+			ability: ability(false),
+		})
+		expect((await GET(callback())).status).toBe(401)
+		expect(mocks.exchangeDropboxAuthorizationCode).not.toHaveBeenCalled()
+		expect(mocks.storeDropboxRefreshToken).not.toHaveBeenCalled()
+	})
+
 	it('renders the success page and stores nothing in Vercel', async () => {
 		mocks.storeDropboxRefreshToken.mockResolvedValue({ ok: true })
 		const response = await GET(callback())
@@ -280,6 +298,8 @@ describe('Dropbox OAuth callback DB storage notice', () => {
 		expect(html).toContain('<h1>Dropbox authorized</h1>')
 		expect(html).not.toContain('fresh-dropbox')
 		expect(html).not.toContain('could not be saved')
+		expect(mocks.exchangeDropboxAuthorizationCode).toHaveBeenCalledOnce()
+		expect(mocks.storeDropboxRefreshToken).toHaveBeenCalledOnce()
 	})
 
 	it('shows a visible error when the DB put fails', async () => {

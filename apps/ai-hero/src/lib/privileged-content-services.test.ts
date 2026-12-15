@@ -23,7 +23,6 @@ vi.mock('@/lib/lesson-read-query', () => ({
 }))
 vi.mock('@/lib/lessons-query', () => ({
 	deleteLessonFromDatabase: vi.fn(),
-	writeLessonUpdateToDatabase: vi.fn(),
 	writeNewLessonToDatabase: vi.fn(),
 }))
 vi.mock('@/lib/post-author-read-query', () => ({
@@ -33,6 +32,11 @@ vi.mock('@/lib/posts-query', () => ({
 	deletePostFromDatabase: vi.fn(),
 	getAllPosts: mocks.getAllPosts,
 	writeNewPostToDatabase: vi.fn(),
+}))
+vi.mock('@/lib/lesson-update.server', () => ({
+	writeLessonUpdateToDatabase: vi.fn(),
+}))
+vi.mock('@/lib/post-update.server', () => ({
 	writePostUpdateToDatabase: vi.fn(),
 }))
 vi.mock('@/lib/typesense-query', () => ({

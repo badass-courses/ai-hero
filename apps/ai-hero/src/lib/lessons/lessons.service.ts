@@ -27,9 +27,9 @@ import { getResourcePath } from '@coursebuilder/utils/resource-paths'
 import { getAllLessons } from '../lesson-read-query'
 import {
 	deleteLessonFromDatabase,
-	writeLessonUpdateToDatabase,
 	writeNewLessonToDatabase,
 } from '../lessons-query'
+import { writeLessonUpdateToDatabase } from '../lesson-update.server'
 import {
 	deletePostInTypeSense,
 	upsertPostToTypeSense,

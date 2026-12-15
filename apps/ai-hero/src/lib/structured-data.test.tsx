@@ -10,6 +10,7 @@ import {
 	ProductStructuredData,
 	SiteStructuredData,
 	STRUCTURED_DATA_SCRIPT_IDS,
+	StructuredDataScript,
 } from '@/lib/structured-data'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -28,6 +29,17 @@ function getJsonLdFromMarkup(markup: string, scriptId: string) {
 
 	return JSON.parse(match[1])
 }
+
+it('preserves event and ticket titles without ending the JSON-LD script', () => {
+	const name = 'A title with </script> in it'
+	for (const type of ['Event', 'Ticket']) {
+		const data = { '@type': type, name }
+		const markup = renderToStaticMarkup(<StructuredDataScript data={data} id={type} />)
+		expect(markup).not.toContain(name)
+		expect(markup.match(/<\/script>/g)).toHaveLength(1)
+		expect(getJsonLdFromMarkup(markup, type)).toEqual(data)
+	}
+})
 
 const samplePost: Post = {
 	id: 'post-1',

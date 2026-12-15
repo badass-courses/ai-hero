@@ -23,7 +23,7 @@
 		"start": "next start",
 		"pretypecheck": "pnpm --filter @ai-hero/course-sync-schema build && pnpm --filter @ai-hero/front-desk-support build && pnpm --filter @ai-hero/learner-agent build",
 		"typecheck": "GOMEMLIMIT=3GiB node ./node_modules/typescript-native/bin/tsc --noEmit --singleThreaded -p tsconfig.typecheck.json",
-		"index-typesense": "dotenv tsx ./src/scripts/index-content.ts",
+		"index-typesense": "dotenv tsx --tsconfig tsconfig.index-typesense.json ./src/scripts/index-content.ts",
 		"migrate-typesense": "dotenv tsx ./scripts/typesense-migrate.mts",
 		"pretest": "pnpm --filter @ai-hero/course-sync-schema build && pnpm --filter @ai-hero/front-desk-support build && pnpm --filter @ai-hero/learner-agent build",
 		"test": "vitest run -c vitest.config.ts",
