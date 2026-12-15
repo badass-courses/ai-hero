@@ -4,7 +4,6 @@ import { contentResourceRouter } from '@/trpc/api/routers/contentResources'
 import { cohortsRouter } from '@/trpc/api/routers/cohorts'
 import { deviceVerificationRouter } from '@/trpc/api/routers/device-verification'
 import { eventsRouter } from '@/trpc/api/routers/events'
-import { lessonsRouter } from '@/trpc/api/routers/lessons'
 import { pricingRouter } from '@/trpc/api/routers/pricing'
 import { progressRouter } from '@/trpc/api/routers/progress'
 import { quizRouter } from '@/trpc/api/routers/quiz'
@@ -36,7 +35,6 @@ export const appRouter = createTRPCRouter({
 	events: eventsRouter,
 	progress: progressRouter,
 	quiz: quizRouter,
-	lessons: lessonsRouter,
 	solutions: solutionsRouter,
 	certificate: certificateRouter,
 	deviceVerification: deviceVerificationRouter,

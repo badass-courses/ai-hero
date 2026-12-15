@@ -20,7 +20,11 @@ function bindingNames(name: ts.BindingName): string[] {
 			)
 }
 
-function readActionExports(path: string, source: string): string[] {
+function readActionExports(
+	path: string,
+	source: string,
+	include = (name: string) => readName.test(name),
+): string[] {
 	const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
 	const [first] = file.statements
 	if (
@@ -43,7 +47,7 @@ function readActionExports(path: string, source: string): string[] {
 				: clause.elements
 						.filter((item) => !item.isTypeOnly)
 						.map((item) => item.name.text)
-			return names.filter((name) => readName.test(name))
+			return names.filter(include)
 		}
 
 		if (!ts.canHaveModifiers(statement)) return []
@@ -61,7 +65,7 @@ function readActionExports(path: string, source: string): string[] {
 		if (ts.isVariableStatement(statement)) {
 			return statement.declarationList.declarations
 				.flatMap((declaration) => bindingNames(declaration.name))
-				.filter((name) => readName.test(name))
+				.filter(include)
 		}
 
 		if (
@@ -71,7 +75,7 @@ function readActionExports(path: string, source: string): string[] {
 			ts.isModuleDeclaration(statement)
 		) {
 			const name = statement.name?.text
-			if (name && readName.test(name)) return [name]
+			if (name && include(name)) return [name]
 		}
 		return []
 	})
@@ -116,6 +120,29 @@ it('adds no read-shaped exports to use-server modules', () => {
 		[...allowed].filter((entry) => !found.has(entry)).sort(),
 		'Remove stale entries from the server action allowlist.',
 	).toEqual([])
+})
+
+it('keeps only authorized lesson and solution editor operations on the action boundary', () => {
+	const root = fileURLToPath(new URL('../lib/', import.meta.url))
+	const actions = (file: string) => {
+		const source = readFileSync(join(root, file), 'utf8')
+		return readActionExports(file, source, () => true).sort()
+	}
+
+	expect(actions('lessons-query.ts')).toEqual(['autoUpdateLesson', 'updateLesson'])
+	expect(actions('solutions-query.ts')).toEqual([
+		'createSolution',
+		'deleteSolution',
+		'updateSolution',
+	])
+	for (const file of [
+		'lesson-write.server.ts',
+		'solution-data.server.ts',
+		'transcript-query.ts',
+	]) {
+		expect(readFileSync(join(root, file), 'utf8')).toMatch(/^import 'server-only'/)
+		expect(actions(file)).toEqual([])
+	}
 })
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))

@@ -8,7 +8,7 @@ import {
 	getSolutionForLesson as getSolutionForLessonQuery,
 	writeNewSolutionToDatabase,
 	writeSolutionUpdateToDatabase,
-} from '../solutions-query'
+} from '../solution-data.server'
 
 export class SolutionError extends Error {
 	constructor(

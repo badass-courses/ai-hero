@@ -28,7 +28,7 @@ import { getAllLessons } from '../lesson-read-query'
 import {
 	deleteLessonFromDatabase,
 	writeNewLessonToDatabase,
-} from '../lessons-query'
+} from '../lesson-write.server'
 import { writeLessonUpdateToDatabase } from '../lesson-update.server'
 import {
 	deletePostInTypeSense,

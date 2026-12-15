@@ -20,7 +20,7 @@ vi.mock('@upstash/redis', () => ({
 		fromEnv: () => ({ get: vi.fn().mockResolvedValue(null), set: vi.fn() }),
 	},
 }))
-vi.mock('./solutions-query', () => ({
+vi.mock('./solution-data.server', () => ({
 	getCachedSolution: mocks.getCachedSolution,
 	getSolution: vi.fn(),
 }))

@@ -6,7 +6,7 @@ import { getLesson } from '@/lib/lesson-read-query'
 import {
 	getSolutionForLesson,
 	getVideoResourceForSolution,
-} from '@/lib/solutions-query'
+} from '@/lib/solution-data.server'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 

@@ -22,7 +22,7 @@ const TYPESENSE_COLLECTION_NAME = getTypesenseCollectionName({
 
 import type { Post, PostAction } from './posts'
 import { getPostTags } from './posts-query'
-import { getLessonForSolution } from './solutions-query'
+import { getLessonForSolution } from './solution-data.server'
 import { TypesenseResourceSchema, type TypesenseResource } from './typesense'
 import { parseIndexExport } from './typesense-index-maintenance'
 import {
