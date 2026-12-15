@@ -64,7 +64,7 @@ export async function addResourceToProduct({
 export async function archiveProduct(productId: string) {
 	const { session, ability } = await getServerAuthSession()
 	const user = session?.user
-	if (!user || !ability.can('create', 'Content')) {
+	if (!user || !ability.can('manage', 'all')) {
 		throw new Error('Unauthorized')
 	}
 	const archived = await courseBuilderAdapter.archiveProduct(productId)
@@ -82,7 +82,7 @@ export async function getActiveSelfPacedProducts() {
 export async function updateProduct(input: Product) {
 	const { session, ability } = await getServerAuthSession()
 	const user = session?.user
-	if (!user || !ability.can('create', 'Content')) {
+	if (!user || !ability.can('manage', 'all')) {
 		throw new Error('Unauthorized')
 	}
 	const updated = await courseBuilderAdapter.updateProduct(input)
