@@ -6,6 +6,7 @@ import { courseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
 import { AUTHORITATIVE_PRODUCT_IDS } from '@/lib/c5-pricing/decision'
 import { expireC5SiblingSessions } from '@/lib/c5-pricing/server-checkout'
+import { resolveCheckoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { CHECKOUT_LOGIN_BROWSER_COOKIE } from '@/lib/checkout-login-browser-session'
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { resolveCheckoutOrganization } from '@/lib/checkout-organization.server'
@@ -38,7 +39,13 @@ export default async function LoginPage({
 }) {
 	await headers()
 	const rawSearchParams = await searchParams
-	const checkoutParams = CheckoutParamsSchema.parse(rawSearchParams)
+	const checkoutParams = CheckoutParamsSchema.parse({
+		...rawSearchParams,
+		cancelUrl:
+			typeof rawSearchParams.cancelUrl === 'string'
+				? rawSearchParams.cancelUrl
+				: '',
+	})
 	const { session } = await getServerAuthSession()
 	const user = session?.user
 	const headersList = await headers()
@@ -120,6 +127,10 @@ export default async function LoginPage({
 		usedCouponId: pricing.usedCouponId,
 		organizationId,
 		...checkoutAttribution,
+		cancelUrl: resolveCheckoutCancelUrl(
+			env.NEXT_PUBLIC_URL,
+			checkoutParams.cancelUrl,
+		),
 	}
 
 	const providerResult = await createLoggedInCheckoutSession({
