@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  unsubscribeLocalEmailPreferenceByUserId: vi.fn(),
   verifyKitPreferenceLinkLocally: vi.fn(),
   acceptKitLinkPreferenceChange: vi.fn(),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -13,8 +14,14 @@ vi.mock("next/navigation", () => ({
     throw new Error(`redirect:${to}`);
   },
 }));
-vi.mock("next/link", () => ({ default: () => null }));
-vi.mock("@/components/layout-client", () => ({ default: () => null }));
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+vi.mock("@/components/layout-client", () => ({
+  default: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 vi.mock("@/server/logger", () => ({ log: mocks.log }));
 vi.mock("@/lib/email-preferences", async () => {
   const actual = await vi.importActual<
@@ -22,8 +29,6 @@ vi.mock("@/lib/email-preferences", async () => {
   >("@/lib/email-preferences");
   return {
     ...actual,
-    unsubscribeLocalEmailPreferenceByUserId:
-      mocks.unsubscribeLocalEmailPreferenceByUserId,
     verifyKitPreferenceLinkLocally: mocks.verifyKitPreferenceLinkLocally,
     acceptKitLinkPreferenceChange: mocks.acceptKitLinkPreferenceChange,
   };
@@ -51,7 +56,6 @@ const findForm = (node: any): any => {
 
 function expectNoWrites() {
   expect(mocks.acceptKitLinkPreferenceChange).not.toHaveBeenCalled();
-  expect(mocks.unsubscribeLocalEmailPreferenceByUserId).not.toHaveBeenCalled();
 }
 
 describe("/unsubscribed", () => {
@@ -62,9 +66,6 @@ describe("/unsubscribed", () => {
     });
     mocks.acceptKitLinkPreferenceChange.mockResolvedValue({
       status: "accepted",
-    });
-    mocks.unsubscribeLocalEmailPreferenceByUserId.mockResolvedValue({
-      userId: "u1",
     });
   });
 
@@ -120,14 +121,20 @@ describe("/unsubscribed", () => {
     );
   });
 
-  it("GET with a userId writes nothing and renders the confirm form", async () => {
-    const result = await render({ preference: "newsletter", userId: "u1" });
+  it.each<Record<string, string>>([
+    { userId: "u1" },
+    { ck_subscriber_id: "123" },
+    { sh_kit: "abc" },
+    {},
+  ])("GET without a complete Kit pair offers the sign-in link (%j)", async (params) => {
+    const result = await render(params);
 
     expectNoWrites();
-    expect(findForm(result)?.props.hiddenFields).toEqual({
-      preference: "newsletter",
-      userId: "u1",
-    });
+    expect(mocks.verifyKitPreferenceLinkLocally).not.toHaveBeenCalled();
+    expect(findForm(result)).toBeUndefined();
+    expect(renderToStaticMarkup(result)).toContain(
+      '<a href="/preferences">Sign in to manage your email preferences</a>',
+    );
   });
 
   it("GET redirects home on a bad Kit signature, with no writes", async () => {
@@ -140,13 +147,6 @@ describe("/unsubscribed", () => {
     ).rejects.toThrow("redirect:/");
     expectNoWrites();
   });
-
-  it("GET redirects home with no identity at all", async () => {
-    await expect(render({ preference: "newsletter" })).rejects.toThrow(
-      "redirect:/",
-    );
-    expectNoWrites();
-  });
 });
 
 describe("unsubscribeAction (POST)", () => {
@@ -157,9 +157,6 @@ describe("unsubscribeAction (POST)", () => {
     });
     mocks.acceptKitLinkPreferenceChange.mockResolvedValue({
       status: "accepted",
-    });
-    mocks.unsubscribeLocalEmailPreferenceByUserId.mockResolvedValue({
-      userId: "u1",
     });
   });
 
@@ -179,24 +176,25 @@ describe("unsubscribeAction (POST)", () => {
     );
   });
 
-  it("unsubscribes a userId locally", async () => {
-    const state = await post({ preference: "newsletter", userId: "u1" });
-
-    expect(state).toEqual({ status: "done" });
-    expect(mocks.unsubscribeLocalEmailPreferenceByUserId).toHaveBeenCalledTimes(
-      1,
-    );
-    expect(mocks.acceptKitLinkPreferenceChange).not.toHaveBeenCalled();
+  it.each<Record<string, string>>([
+    { userId: "u1" },
+    { ck_subscriber_id: "123" },
+    { sh_kit: "abc" },
+    {},
+  ])("redirects to preferences and writes nothing without a complete Kit pair (%j)", async (fields) => {
+    await expect(post(fields)).rejects.toThrow(/^redirect:\/preferences$/);
+    expectNoWrites();
+    expect(mocks.verifyKitPreferenceLinkLocally).not.toHaveBeenCalled();
   });
 
   it.each(["foo", "cohorts", "cohort-004"])(
     "redirects home and writes nothing for the %s preference",
     async (preference) => {
       await expect(post({ preference, ...identity })).rejects.toThrow(
-        "redirect:/",
+        /^redirect:\/$/,
       );
       await expect(post({ preference, userId: "u1" })).rejects.toThrow(
-        "redirect:/",
+        /^redirect:\/$/,
       );
       expectNoWrites();
       expect(mocks.verifyKitPreferenceLinkLocally).not.toHaveBeenCalled();
@@ -214,17 +212,6 @@ describe("unsubscribeAction (POST)", () => {
     });
     await expect(
       post({ preference: "newsletter", ...identity }),
-    ).rejects.toThrow("redirect:/");
-    expect(mocks.unsubscribeLocalEmailPreferenceByUserId).not.toHaveBeenCalled();
-  });
-
-  it("redirects home with no identity, and when the userId is unknown", async () => {
-    await expect(post({ preference: "newsletter" })).rejects.toThrow(
-      "redirect:/",
-    );
-    mocks.unsubscribeLocalEmailPreferenceByUserId.mockResolvedValue(null);
-    await expect(
-      post({ preference: "newsletter", userId: "nope" }),
-    ).rejects.toThrow("redirect:/");
+    ).rejects.toThrow(/^redirect:\/$/);
   });
 });

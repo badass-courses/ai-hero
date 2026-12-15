@@ -323,6 +323,14 @@ describe('/unsubscribed with Kit unreachable', () => {
 		])
 	})
 
+	it('a legacy user id goes to sign-in without writing a preference or event', async () => {
+		await expect(unsubscribe({ userId: 'user-1' })).rejects.toThrow(
+			/^redirect:\/preferences$/,
+		)
+		expect(mocks.rows).toEqual([])
+		expect(mocks.sent).toEqual([])
+	})
+
 	it('a tampered link changes nothing', async () => {
 		await expect(
 			Unsubscribed({
