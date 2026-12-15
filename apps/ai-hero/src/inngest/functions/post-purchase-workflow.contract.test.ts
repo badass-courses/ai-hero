@@ -333,6 +333,16 @@ describe('included-product workflow integration', () => {
 				paymentProvider: run.paymentProvider,
 				runId: 'c5-run',
 			})
+			expect(run.step.sendEvent).toHaveBeenCalledWith(
+				redeemed
+					? 'grant seat coupon entitlements after membership'
+					: 'grant coupon entitlements for purchase',
+				expect.objectContaining({
+					data: expect.objectContaining({
+						redeemedBulkCouponId: redeemed ? expect.any(String) : null,
+					}),
+				}),
+			)
 			if (failure !== 'none') {
 				expect(mocks.log.error).toHaveBeenCalledWith(
 					'included_product.grant_failed',

@@ -131,7 +131,7 @@ function creditRecords(credit: Credit) {
 		id: siteCoupon.merchantCouponId,
 		identifier: `stripe_${credit.kind}_${credit.amount}`,
 		amountDiscount: credit.amount,
-		type: 'special',
+		type: exclusive ? 'special credit' : 'special',
 		status: 1,
 		merchantAccountId: 'merchant_ai_hero',
 	}
