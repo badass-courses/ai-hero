@@ -160,12 +160,8 @@ export const ClientModuleProgressProvider = ({
 	children: React.ReactNode
 	moduleIdOrSlug: string
 }) => {
-	// Always fetch: learners in the email-course flow have progress keyed to the
-	// httpOnly `ck_subscriber` cookie without ever being next-auth-authenticated,
-	// so gating this on session status left their completions (written fine by
-	// the server action) invisible after every reload. The server resolves
-	// session → subscriber cookie → empty, and the anonymous branch answers
-	// without touching the database.
+	// Fetch after hydration. The server returns empty progress without a
+	// database read until the learner signs in.
 	const { data: moduleProgress = null } = api.progress.moduleProgress.useQuery(
 		{ moduleIdOrSlug },
 		{

@@ -1,7 +1,5 @@
-import { cookies } from 'next/headers'
 import { courseBuilderAdapter, db } from '@/db'
 import { resourceProgress } from '@/db/schema'
-import { findOrCreateUserWithPersonalOrg } from '@/lib/find-or-create-user'
 import { getLesson } from '@/lib/lesson-read-query'
 import {
 	addProgress,
@@ -11,7 +9,6 @@ import {
 	setProgressForResource,
 } from '@/lib/progress'
 import { getNextResource } from '@/lib/resources/get-next-resource'
-import { SubscriberSchema } from '@/schemas/subscriber'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { redactedErrorMessage } from '@/server/logger-utils'
@@ -59,8 +56,7 @@ export const progressRouter = createTRPCRouter({
 	 * fallback collapsed the tree, so a logged-in reader watched it close and
 	 * reopen on the way to a page it was already open on.
 	 *
-	 * Returns null rather than throwing when signed out — a logged-out reader
-	 * has no progress, which is not an error.
+	 * Returns empty progress when signed out, without a database read.
 	 */
 	moduleProgress: publicProcedure
 		.input(z.object({ moduleIdOrSlug: z.string() }))
@@ -100,80 +96,28 @@ export const progressRouter = createTRPCRouter({
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {
-			const { session, ability } = await getServerAuthSession()
-			const token = session?.user
-			let userId = token?.id as string | undefined
-			const { toggleLessonProgressForUser } = courseBuilderAdapter
+			const user = ctx.session?.user
+			if (!user) return null
+
 			try {
 				const lesson = await getLesson(input.lessonSlug)
 				if (!lesson) return { error: 'no lesson found' }
-				if (token) {
-					const progress = await toggleLessonProgressForUser({
-						userId: token.id as string,
-						lessonId: lesson.id as string,
-					})
 
-					if (!progress) return { error: 'no progress found' }
+				const progress = await courseBuilderAdapter.toggleLessonProgressForUser({
+					userId: user.id,
+					lessonId: lesson.id,
+				})
+				if (!progress) return { error: 'no progress found' }
 
-					if (progress.completedAt) {
-						await sendInngestProgressEvent({
-							user: token,
-							lessonId: lesson.id,
-						})
-					}
-
-					return progress
-				} else {
-					const subscriberCookie = (await cookies()).get('ck_subscriber')
-
-					if (!subscriberCookie) {
-						await log.debug('progress.subscriber.missing', {
-							operation: 'toggle',
-							lessonSlug: input.lessonSlug,
-							reason: 'cookie_missing',
-						})
-						return { error: 'no subscriber found' }
-					}
-
-					const subscriber = SubscriberSchema.parse(
-						JSON.parse(subscriberCookie.value),
-					)
-
-					if (!subscriber?.email_address) {
-						await log.debug('progress.subscriber.missing', {
-							operation: 'toggle',
-							lessonSlug: input.lessonSlug,
-							reason: 'email_missing',
-						})
-						return { error: 'no subscriber found' }
-					}
-
-					const { user } = await findOrCreateUserWithPersonalOrg(
-						subscriber.email_address,
-					)
-					userId = user.id
-
-					const progress = await toggleLessonProgressForUser({
-						userId: user.id,
-						lessonId: lesson.id as string,
-					})
-
-					if (!progress) return { error: 'no progress found' }
-
-					if (progress.completedAt) {
-						await sendInngestProgressEvent({
-							user: token,
-							lessonId: lesson.id,
-							lessonSlug: lesson.fields?.slug,
-						})
-					}
-
-					return progress
+				if (progress.completedAt) {
+					await sendInngestProgressEvent({ user, lessonId: lesson.id })
 				}
+
+				return progress
 			} catch (error) {
 				await log.error('progress.complete.error', {
 					operation: 'toggle',
-					userId,
+					userId: user.id,
 					lessonSlug: input.lessonSlug,
 					error: error instanceof Error ? error.message : String(error),
 				})
@@ -229,53 +173,18 @@ export const progressRouter = createTRPCRouter({
 			}
 		}),
 	get: publicProcedure.query(async ({ ctx }) => {
-		const { session, ability } = await getServerAuthSession()
-		const user = session?.user
-		if (user) {
-			try {
-				const lessonProgress =
-					await courseBuilderAdapter.getLessonProgressForUser(user.id as string)
-				return lessonProgress || []
-			} catch (error) {
-				await log.error('progress.update.error', {
-					operation: 'get-progress',
-					userId: user?.id,
-					error: redactedErrorMessage(error),
-				})
-				let message = 'Unknown Error'
-				if (error instanceof Error) message = error.message
-				return []
-			}
-		} else {
-			const subscriberCookie = (await cookies()).get('ck_subscriber')
+		const user = ctx.session?.user
+		if (!user) return []
 
-			if (!subscriberCookie) {
-				await log.debug('progress.subscriber.missing', {
-					operation: 'get',
-					reason: 'cookie_missing',
-				})
-				return { error: 'no subscriber found' }
-			}
-
-			const subscriber = SubscriberSchema.parse(
-				JSON.parse(subscriberCookie.value),
-			)
-
-			if (!subscriber?.email_address) {
-				await log.debug('progress.subscriber.missing', {
-					operation: 'get',
-					reason: 'email_missing',
-				})
-				return { error: 'no subscriber found' }
-			}
-
-			const { user } = await findOrCreateUserWithPersonalOrg(
-				subscriber.email_address,
-			)
-
-			const lessonProgress =
-				await courseBuilderAdapter.getLessonProgressForUser(user.id as string)
-			return lessonProgress || []
+		try {
+			return (await courseBuilderAdapter.getLessonProgressForUser(user.id)) ?? []
+		} catch (error) {
+			await log.error('progress.update.error', {
+				operation: 'get-progress',
+				userId: user.id,
+				error: redactedErrorMessage(error),
+			})
+			return []
 		}
 	}),
 	clear: publicProcedure
