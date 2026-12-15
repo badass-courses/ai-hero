@@ -10,14 +10,19 @@ const mocks = vi.hoisted(() => ({
 	collections: vi.fn(),
 	retrieve: vi.fn(),
 	retrieveDoc: vi.fn(),
+	search: vi.fn(),
+	findProgress: vi.fn(),
+	getServerAuthSession: vi.fn(),
 	loadGraph: vi.fn(),
 	ObjectNotFound: class extends Error {},
 	getPostTags: vi.fn(),
 	getVideoFacts: vi.fn(),
 	log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
-vi.mock('@/db', () => ({ db: {} }))
-vi.mock('@/server/auth', () => ({ getServerAuthSession: vi.fn() }))
+vi.mock('@/db', () => ({
+	db: { query: { resourceProgress: { findMany: mocks.findProgress } } },
+}))
+vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.getServerAuthSession }))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 vi.mock('next/cache', () => ({
 	revalidateTag: vi.fn(),
@@ -37,6 +42,8 @@ vi.mock('typesense', () => ({
 	default: {
 		Errors: { ObjectNotFound: mocks.ObjectNotFound },
 		Client: class {
+			multiSearch = { perform: mocks.search }
+
 			collections(name: string) {
 				mocks.collections(name)
 				return {
@@ -54,10 +61,87 @@ vi.mock('typesense', () => ({
 	},
 }))
 
+import { typesenseNeighborInput } from './typesense-neighbor-input'
 import {
+	getNearestNeighbour,
+	getPublicNearestNeighbour,
 	indexAllContentToTypeSense,
 	upsertPostToTypeSense,
 } from './typesense-query'
+
+describe('nearest-neighbor recommendation boundary', () => {
+	it.each([
+		{ documentIdsToSkip: ['invalid]id'] },
+		{ documentIdsToSkip: Array.from({ length: 51 }, (_, i) => `post_${i}`) },
+		{ documentId: 'x'.repeat(65) },
+		{ numberOfNearestNeighborsToReturn: 56 },
+		{ numberOfNearestNeighborsToReturn: 1.25 },
+		{ distanceThreshold: -0.01 },
+		{ distanceThreshold: 1.01 },
+		{ distanceThreshold: Infinity },
+	])('refuses invalid input in the router schema and before Typesense: %j', async (invalid) => {
+		const input = { documentId: 'post_123~a-b', ...invalid }
+		expect(typesenseNeighborInput.safeParse(input).success).toBe(false)
+		await expect(
+			getPublicNearestNeighbour(
+				input.documentId,
+				input.numberOfNearestNeighborsToReturn ?? 5,
+				input.distanceThreshold ?? 1,
+				input.documentIdsToSkip,
+			),
+		).rejects.toThrow()
+		expect(mocks.collections).not.toHaveBeenCalled()
+		expect(mocks.search).not.toHaveBeenCalled()
+	})
+
+	it('ignores malformed legacy progress IDs without dropping valid exclusions or the card', async () => {
+		const card = { id: 'post_next', title: 'Next post', slug: 'next', type: 'post' }
+		mocks.getServerAuthSession.mockResolvedValueOnce({
+			session: { user: { id: 'fixture-user' } },
+		})
+		mocks.findProgress.mockResolvedValueOnce([
+			{ resourceId: 'invalid]stored' },
+			{ resourceId: 'post_completed' },
+		])
+		mocks.retrieveDoc.mockResolvedValueOnce({ embedding: [0.5] })
+		mocks.search.mockResolvedValueOnce({
+			results: [{ hits: [{ document: { ...card, state: 'published', visibility: 'public' } }] }],
+		})
+
+		await expect(getNearestNeighbour('post_seed', 5, 1)).resolves.toEqual(card)
+		expect(mocks.search).toHaveBeenCalledWith({
+			searches: [expect.objectContaining({
+				filter_by: 'id:!=[post_seed,post_completed] && state:=published && visibility:=public && type:=[post,list,article]',
+			})],
+		}, {})
+	})
+
+	it('drops private, draft, and missing-visibility hits and returns only card fields', async () => {
+		const card = {
+			id: 'post_public', title: 'Next post', slug: 'next-post', type: 'post',
+			image: 'https://example.test/cover.png',
+		}
+		const hit = {
+			...card, state: 'published', visibility: 'public',
+			description: 'Not part of a recommendation card',
+			body: 'Not part of a recommendation card',
+			mux_playback_id: 'example-playback-id',
+		}
+		mocks.retrieveDoc.mockResolvedValueOnce({ embedding: [0.25, 0.5] })
+		mocks.search.mockResolvedValueOnce({ results: [{ hits: [
+			{ document: { ...hit, id: 'post_private', visibility: 'private', popularity_30d: 99 } },
+			{ document: { ...hit, id: 'post_draft', state: 'draft', popularity_30d: 98 } },
+			{ document: { ...hit, id: 'post_unknown', visibility: undefined, popularity_30d: 97 } },
+			{ document: hit },
+		] }] })
+
+		await expect(getPublicNearestNeighbour('post_seed', 5, 1, ['post_skip~a-b']))
+			.resolves.toEqual(card)
+		expect(mocks.search).toHaveBeenCalledWith({ searches: [expect.objectContaining({
+			filter_by: 'id:!=[post_seed,post_skip~a-b] && state:=published && visibility:=public && type:=[post,list,article]',
+		})] }, {})
+	})
+})
 
 function resource(
 	fields: Record<string, unknown>,

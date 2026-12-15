@@ -1,3 +1,8 @@
+import {
+	typesenseNeighborId,
+	typesenseNeighborInput,
+	typesenseNeighborSkipIds,
+} from '@/lib/typesense-neighbor-input'
 import { getNearestNeighbour } from '@/lib/typesense-query'
 import {
 	relatedItemMeta,
@@ -10,10 +15,10 @@ export const typesenseRouter = createTRPCRouter({
 	getRelatedPostItems: publicProcedure
 		.input(
 			z.object({
-				postId: z.string(),
+				postId: typesenseNeighborId,
 				variant: z.enum(['section', 'suggested']),
 				sectionTitle: z.string().optional(),
-				documentIdsToSkip: z.array(z.string()).optional(),
+				documentIdsToSkip: typesenseNeighborSkipIds.optional(),
 			}),
 		)
 		.query(async ({ input }) => {
@@ -30,14 +35,7 @@ export const typesenseRouter = createTRPCRouter({
 			}))
 		}),
 	getNearestNeighbor: publicProcedure
-		.input(
-			z.object({
-				documentId: z.string(),
-				numberOfNearestNeighborsToReturn: z.number().optional().default(5),
-				distanceThreshold: z.number().optional().default(1),
-				documentIdsToSkip: z.array(z.string()).optional(),
-			}),
-		)
+		.input(typesenseNeighborInput)
 		.query(async ({ input }) => {
 			return await getNearestNeighbour(
 				input.documentId,
