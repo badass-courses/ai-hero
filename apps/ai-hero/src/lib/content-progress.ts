@@ -1,14 +1,11 @@
 import { cookies, headers } from 'next/headers'
+import { KIT_ATTRIBUTION_COOKIE } from '@/lib/kit-attribution-cookie'
 import { db } from '@/db'
 import { contentRead, contentResource, shortlink } from '@/db/schema'
 import { getServerAuthSession } from '@/server/auth'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import {
-	fitColumn,
-	REFERRER_LENGTH,
-	USER_AGENT_LENGTH,
-} from '@/lib/fit-column'
+import { fitColumn, REFERRER_LENGTH, USER_AGENT_LENGTH } from '@/lib/fit-column'
 
 export const ContentProgressEventSchema = z.object({
 	schemaVersion: z.literal(1),
@@ -94,7 +91,9 @@ export async function captureContentProgress(input: unknown) {
 
 	const cookieStore = await cookies()
 	const kitSubscriberId = normalizeKitSubscriberId(
-		parsed.kit?.kitSubscriberId ?? cookieStore.get('ck_subscriber_id')?.value,
+		parsed.kit?.kitSubscriberId ??
+			cookieStore.get(KIT_ATTRIBUTION_COOKIE)?.value ??
+			cookieStore.get('ck_subscriber_id')?.value,
 	)
 	const emailSha256 =
 		parsed.kit?.emailSha256?.toLowerCase() ??
@@ -102,7 +101,7 @@ export async function captureContentProgress(input: unknown) {
 		null
 
 	if (parsed.kit?.kitSubscriberId) {
-		cookieStore.set('ck_subscriber_id', parsed.kit.kitSubscriberId, {
+		cookieStore.set(KIT_ATTRIBUTION_COOKIE, parsed.kit.kitSubscriberId, {
 			maxAge: 60 * 60 * 24 * 365,
 			path: '/',
 			httpOnly: true,

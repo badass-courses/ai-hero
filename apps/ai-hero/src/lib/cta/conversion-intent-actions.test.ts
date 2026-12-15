@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	resolveEnrolmentIdentity: vi.fn(),
+	getServerAuthSession: vi.fn(),
+	requestInterestFacts: vi.fn(),
 	isSignedInAs: vi.fn(),
 	setSubscriberCookie: vi.fn(),
 	subscribeToList: vi.fn(),
@@ -24,12 +25,17 @@ vi.mock('@/env.mjs', () => ({
 	env: { CONVERTKIT_SIGNUP_FORM: 123 },
 }))
 
-vi.mock('@/lib/convertkit', () => ({
+vi.mock('@/lib/subscriber-cookie.server', () => ({
 	setSubscriberCookie: mocks.setSubscriberCookie,
 }))
 
+vi.mock('@/server/auth', () => ({
+	getServerAuthSession: mocks.getServerAuthSession,
+}))
+vi.mock('./interest-facts.server', () => ({
+	requestInterestFacts: mocks.requestInterestFacts,
+}))
 vi.mock('@/lib/enrolment-identity', () => ({
-	resolveEnrolmentIdentity: mocks.resolveEnrolmentIdentity,
 	isSignedInAs: mocks.isSignedInAs,
 }))
 
@@ -46,14 +52,10 @@ describe('completeKnownConversionIntent', () => {
 		vi.clearAllMocks()
 		vi.useFakeTimers()
 		vi.setSystemTime(new Date('2026-07-31T12:00:00Z'))
-		mocks.resolveEnrolmentIdentity.mockResolvedValue({
-			identity: {
-				email: 'signed-in@example.com',
-				name: 'Vojta',
-				via: 'session',
-			},
-			subscriber: null,
+		mocks.getServerAuthSession.mockResolvedValue({
+			session: { user: { email: 'signed-in@example.com', name: 'Vojta' } },
 		})
+		mocks.requestInterestFacts.mockResolvedValue({ queued: 0 })
 		mocks.subscribeToList.mockResolvedValue({
 			id: 42,
 			email_address: 'signed-in@example.com',
@@ -144,39 +146,6 @@ describe('completeKnownConversionIntent', () => {
 			)
 		})
 
-		it('is logged for a cookie-identified reader who is also signed in as that address', async () => {
-			inactive()
-			mocks.resolveEnrolmentIdentity.mockResolvedValue({
-				identity: { email: 'signed-in@example.com', via: 'cookie' },
-				subscriber: null,
-			})
-			await completeKnownConversionIntent({
-				intent: { kind: 'newsletter' },
-				surface: 'post-closing',
-			})
-			expect(mocks.log.warn).toHaveBeenCalledWith(
-				'kit.subscriber.verified_unconfirmed',
-				expect.objectContaining({ intentKey: 'newsletter', via: 'cookie' }),
-			)
-		})
-
-		it('is not logged when only a cookie vouches for the address', async () => {
-			inactive()
-			mocks.isSignedInAs.mockResolvedValue(false)
-			mocks.resolveEnrolmentIdentity.mockResolvedValue({
-				identity: { email: 'signed-in@example.com', via: 'cookie' },
-				subscriber: null,
-			})
-			await completeKnownConversionIntent({
-				intent: { kind: 'cohort-waitlist', productName: 'Cohort Four' },
-				surface: 'cohort-page',
-			})
-			expect(mocks.log.warn).not.toHaveBeenCalledWith(
-				'kit.subscriber.verified_unconfirmed',
-				expect.anything(),
-			)
-		})
-
 		it('is not logged for a confirmed subscriber', async () => {
 			await completeKnownConversionIntent({
 				intent: { kind: 'cohort-waitlist', productName: 'Cohort Four' },
@@ -221,10 +190,7 @@ describe('completeKnownConversionIntent', () => {
 	})
 
 	it('does not ask Kit to mutate anything when identity cannot be resolved', async () => {
-		mocks.resolveEnrolmentIdentity.mockResolvedValue({
-			identity: null,
-			subscriber: null,
-		})
+		mocks.getServerAuthSession.mockResolvedValue({ session: null })
 
 		await expect(
 			completeKnownConversionIntent({
@@ -232,7 +198,10 @@ describe('completeKnownConversionIntent', () => {
 				surface: 'courses-cohort',
 			}),
 		).resolves.toEqual({ success: false, reason: 'not-identified' })
+		expect(mocks.requestInterestFacts).not.toHaveBeenCalled()
 		expect(mocks.subscribeToList).not.toHaveBeenCalled()
+		expect(mocks.tagSubscriber).not.toHaveBeenCalled()
+		expect(mocks.setSubscriberCookie).not.toHaveBeenCalled()
 	})
 
 	it('reports confirmation required for an inactive Kit subscriber', async () => {

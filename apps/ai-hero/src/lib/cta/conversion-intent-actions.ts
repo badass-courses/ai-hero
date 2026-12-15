@@ -2,29 +2,26 @@
 
 import { emailListProvider } from '@/coursebuilder/email-list-provider'
 import { env } from '@/env.mjs'
-import { setSubscriberCookie } from '@/lib/convertkit'
+import type { EnrolmentIdentity } from '@/lib/enrolment-identity'
 import { kitMirrorWritesEnabled } from '@/lib/kit-mirror-writes'
-import { resolveEnrolmentIdentity } from '@/lib/enrolment-identity'
+import { setSubscriberCookie } from '@/lib/subscriber-cookie.server'
 import { SubscriberSchema } from '@/schemas/subscriber'
+import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 
-import {
-	interestFactsEnabled,
-	interestKitWritesEnabled,
-	waitlistOffKitEnabled,
-} from './interest-facts'
+import { projectKitInterestTag } from './conversion-interest-projection.server'
+import { interestKitWritesEnabled } from './interest-facts'
 import { requestInterestFacts } from './interest-facts.server'
 import { reportVerifiedUnconfirmed } from './verified-unconfirmed'
 import {
 	conversionIntentContract,
 	type GenericKnownConversionIntent,
-	type ConversionIntent,
 	type ConversionSurface,
 	withConfirmedConversionFields,
 } from './conversion-intent'
 
 /**
- * Complete an intent without asking a signed-in/list-known reader for an email.
+ * Complete an intent for a signed-in reader without asking for their email.
  *
  * Skills-course enrollment deliberately keeps its specialised action because
  * it also starts the learner workflow. Workshops keep theirs because they
@@ -39,10 +36,12 @@ export async function completeKnownConversionIntent({
 	intent: GenericKnownConversionIntent
 	surface: ConversionSurface
 }) {
-	const { identity, subscriber } = await resolveEnrolmentIdentity()
+	const auth = await getServerAuthSession().catch(() => null)
+	const session = auth?.session
+	const email = session?.user?.email?.trim()
 	const contract = conversionIntentContract({ intent, surface })
 
-	if (!identity) {
+	if (!email) {
 		await log.warn('cta.intent.no.identity', {
 			intentKey: contract.key,
 			surface,
@@ -50,6 +49,11 @@ export async function completeKnownConversionIntent({
 		return { success: false as const, reason: 'not-identified' as const }
 	}
 
+	const identity: EnrolmentIdentity = {
+		email,
+		name: session?.user?.name ?? undefined,
+		via: 'session',
+	}
 	// The join is a local and drovr fact first, whatever Kit does next.
 	const { queued } = await requestInterestFacts({
 		email: identity.email,
@@ -57,15 +61,7 @@ export async function completeKnownConversionIntent({
 		via: 'one-click',
 	})
 	if (queued > 0 && !interestKitWritesEnabled()) {
-		// The cut. The fact is the join; the gate cookie reflects it at once.
-		// No list state is read here, so no confirmation is claimed either.
-		if (subscriber) {
-			await setSubscriberCookie(
-				SubscriberSchema.parse(
-					withConfirmedConversionFields(subscriber, contract.fields),
-				),
-			)
-		}
+		// The owned fact is the join. No Kit record or browser cookie is needed.
 		await log.info('cta.intent.completed', {
 			intentKey: contract.key,
 			surface,
@@ -91,23 +87,19 @@ export async function completeKnownConversionIntent({
 			fields: contract.fields,
 		})
 
-		if (!updated && !subscriber) {
-			throw new Error('Kit did not return a subscriber')
+		const returned = SubscriberSchema.parse(updated)
+		if (returned.email_address?.trim().toLowerCase() !== email.toLowerCase()) {
+			throw new Error('Kit did not confirm the session address')
 		}
-
-		const subscribed = SubscriberSchema.parse(
-			withConfirmedConversionFields(updated ?? subscriber!, contract.fields),
-		)
+		const subscribed = withConfirmedConversionFields(returned, contract.fields)
 		await setSubscriberCookie(subscribed)
 
 		// The field is canonical. A tag is a derived Kit projection, so a tag API
 		// failure is logged for repair but cannot turn this successful field write
 		// into an error under the reader's cursor.
-		await finalizeAnonymousConversionIntent({
-			intent,
-			surface,
-			email: identity.email,
-		})
+		if (contract.tagName) {
+			await projectKitInterestTag(email, contract.tagName)
+		}
 
 		await log.info('cta.intent.completed', {
 			intentKey: contract.key,
@@ -134,57 +126,5 @@ export async function completeKnownConversionIntent({
 			error: error instanceof Error ? error.message : String(error),
 		})
 		return { success: false as const, reason: 'request-failed' as const }
-	}
-}
-
-/**
- * Finish the derived projections after the canonical Kit form write.
- *
- * A tag is useful for Kit automations, but the dated/interest field is what the
- * product uses to decide whether the intent is complete. Tag failure therefore
- * never turns a successful subscription into a false browser failure; it is
- * logged with the stable intent key so reconciliation can repair it.
- */
-export async function finalizeAnonymousConversionIntent({
-	intent,
-	surface,
-	email,
-}: {
-	intent: ConversionIntent
-	surface: ConversionSurface
-	email: string
-}) {
-	const contract = conversionIntentContract({ intent, surface })
-	if (!contract.tagName) return { success: true as const }
-	// After the cut the tag is a Kit projection nobody reads, but only once the
-	// fact holds the join. Re-requesting is idempotent (the event id is the
-	// list and the address hash), and a failed queue keeps the Kit tag.
-	if (interestFactsEnabled() && !interestKitWritesEnabled()) {
-		const { queued } = await requestInterestFacts({
-			email,
-			fields: contract.fields,
-			via: 'form',
-		})
-		if (queued > 0) return { success: true as const }
-	}
-
-	// The posted form off Kit has no Kit subscriber to tag.
-	if (!kitMirrorWritesEnabled() || waitlistOffKitEnabled()) {
-		return { success: false as const, reason: 'tag-failed' as const }
-	}
-
-	try {
-		await emailListProvider.tagSubscriber?.({
-			tag: contract.tagName,
-			email,
-		})
-		return { success: true as const }
-	} catch (error) {
-		await log.error('cta.intent.tag.failed', {
-			intentKey: contract.key,
-			tagName: contract.tagName,
-			error: error instanceof Error ? error.message : String(error),
-		})
-		return { success: false as const, reason: 'tag-failed' as const }
 	}
 }

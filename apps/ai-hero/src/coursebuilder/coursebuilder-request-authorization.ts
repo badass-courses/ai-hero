@@ -203,6 +203,11 @@ const protectPricesFormattedRequest = async (
 	if (!decision.authorized) {
 		delete body.merchantCoupon
 		delete body.couponId
+		delete body.usedCouponId
+		delete body.code
+		const url = new URL(request.url)
+		url.searchParams.delete('code')
+		if (url.href !== request.url) request = await requestWithUrl(request, url)
 		// A PPP selection is stripped, not honored; the client disables
 		// autoApplyPPP while its PPP box is checked, so re-enable it and let
 		// server pricing re-derive PPP from the trusted country.
@@ -246,6 +251,7 @@ const protectCheckoutRequest = async (
 		if (url.searchParams.get('couponId') !== AUTHORITATIVE_PPP_OFFER_ID)
 			url.searchParams.delete('couponId')
 		url.searchParams.delete('usedCouponId')
+		url.searchParams.delete('code')
 		// No upgrade path: the credit replaces the upgrade discount, and Course
 		// Builder refuses an authoritative upgrade outright.
 		url.searchParams.delete('upgradeFromPurchaseId')
@@ -279,6 +285,8 @@ const protectCheckoutRequest = async (
 	if (!decision.authorized) {
 		url.searchParams.delete('couponId')
 		url.searchParams.delete('usedCouponId')
+		url.searchParams.delete('code')
+		url.searchParams.delete('merchantCoupon')
 
 		const serverComputedCoupon =
 			decision.paidCouponUsedUp && !decision.requestedPPP && quantity < 2

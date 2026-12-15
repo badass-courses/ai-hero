@@ -86,26 +86,25 @@ describe('convertkit.checkoutSurveyAnswer identity', () => {
 		expect(mocks.getSubscriberFromCookie).not.toHaveBeenCalled()
 	})
 
-	it('resolves the Kit id from the ck_subscriber_id value', async () => {
-		mocks.cookies.set('ck_subscriber_id', '1234567')
-		await expect(call(null)).resolves.toEqual({
-			answered: true,
-			answer: 'matts_youtube',
-		})
-		expect(queriedIdentity()).toEqual({
-			column: 'emailListSubscriberId',
-			value: '1234567',
-		})
-	})
-
-	it('accepts the JSON-encoded id that setSubscriberCookie writes', async () => {
-		mocks.cookies.set('ck_subscriber_id', '"1234567"')
-		await call(null)
-		expect(queriedIdentity()).toEqual({
-			column: 'emailListSubscriberId',
-			value: '1234567',
-		})
-	})
+	it.each([
+		['ck_subscriber_id', '1234567'],
+		['ck_subscriber_id', '"1234567"'],
+		['ck_subscriber_attribution_id', '1234567'],
+		[
+			'ck_subscriber',
+			JSON.stringify({ id: 1234567, email_address: 'buyer@example.test' }),
+		],
+	])(
+		'returns no stored answer for a browser with only %s',
+		async (name, value) => {
+			mocks.cookies.set(name, value)
+			await expect(call(null)).resolves.toEqual({
+				answered: false,
+				answer: null,
+			})
+			expect(mocks.findResponse).not.toHaveBeenCalled()
+		},
+	)
 
 	it('prefers the session user over the Kit id, as before', async () => {
 		mocks.cookies.set('ck_subscriber_id', '1234567')
@@ -119,22 +118,16 @@ describe('convertkit.checkoutSurveyAnswer identity', () => {
 		expect(queriedIdentity()).toEqual({ column: 'userId', value: 'user-2' })
 	})
 
-	it('falls back to the ck_subscriber cookie id when there is no id cookie', async () => {
-		mocks.cookies.set(
-			'ck_subscriber',
-			JSON.stringify({
-				id: 7654321,
-				first_name: null,
-				email_address: 'viewer@example.test',
-				state: 'active',
-				created_at: '2026-01-01T00:00:00Z',
-				fields: {},
-			}),
-		)
-		await call(null)
+	it('does not fall back to someone else’s answer when the signed-in user has none', async () => {
+		mocks.cookies.set('ck_subscriber_id', '1234567')
+		mocks.findResponse.mockResolvedValue(undefined)
+		await expect(call({ user: { id: 'different-buyer' } })).resolves.toEqual({
+			answered: false,
+			answer: null,
+		})
 		expect(queriedIdentity()).toEqual({
-			column: 'emailListSubscriberId',
-			value: '7654321',
+			column: 'userId',
+			value: 'different-buyer',
 		})
 	})
 

@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { cookies, headers } from 'next/headers'
 import { emailListProvider } from '@/coursebuilder/email-list-provider'
 import { env } from '@/env.mjs'
-import { setSubscriberCookie } from '@/lib/convertkit'
+import { setSubscriberCookie } from '@/lib/subscriber-cookie.server'
 import { kitMirrorWritesEnabled } from '@/lib/kit-mirror-writes'
 import {
 	enrolmentOffKitEnabled,

@@ -84,6 +84,8 @@ vi.mock('@/coursebuilder/email-list-provider', () => ({
 
 vi.mock('@/lib/convertkit', () => ({
 	getSubscriberFromCookie: mocks.getSubscriberFromCookie,
+}))
+vi.mock('@/lib/subscriber-cookie.server', () => ({
 	setSubscriberCookie: mocks.setSubscriberCookie,
 }))
 

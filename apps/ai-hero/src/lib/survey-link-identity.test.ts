@@ -70,13 +70,13 @@ describe('readVerifiedLinkSubscriber', () => {
 		})
 	})
 
-	it('falls back to the ck_subscriber_id cookie once the URL id is stripped', async () => {
+	it('uses the attribution id for the signed link after the URL id is stripped', async () => {
 		mocks.cookie.mockReturnValue({ value: '"12345"' })
 		await readVerifiedLinkSubscriber({
 			shKit: 'a'.repeat(64),
 			route: '/survey',
 		})
-		expect(mocks.cookie).toHaveBeenCalledWith('ck_subscriber_id')
+		expect(mocks.cookie).toHaveBeenCalledWith('ck_subscriber_attribution_id')
 		expect(mocks.verify).toHaveBeenCalledWith(
 			expect.objectContaining({ subscriberId: '12345' }),
 		)

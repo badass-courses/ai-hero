@@ -318,40 +318,14 @@ export const convertkitRouter = createTRPCRouter({
 			return { success: true, storedInDb: true, subscriberSyncError: null }
 		}),
 	/**
-	 * Returns the saved checkout survey answer for the current browser identity.
+	 * Returns the signed-in buyer's own saved checkout survey answer.
 	 *
-	 * @remarks Resolves identity from the active session, ConvertKit subscriber
-	 * cookies, and matching user email before reading local QuestionResponse rows.
+	 * @remarks Kit cookies carry no authority to read a local response.
 	 *
 	 * @returns `{ answered: boolean, answer: string | null }`.
 	 */
 	checkoutSurveyAnswer: publicProcedure.query(async ({ ctx }) => {
 		const session = ctx.session
-		const cookieStore = await cookies()
-		const convertkitId = cookieStore.get('ck_subscriber_id')?.value
-		const subscriberCookie = cookieStore.get('ck_subscriber')?.value
-
-		// Only the Kit id is read below, and the id cookie already holds it.
-		// Fetching the subscriber from Kit to read the same id back cost two
-		// Kit calls per buyer-page view. A non-numeric id resolves to nothing,
-		// as the Kit 404 did.
-		let emailListSubscriberId: string | null = null
-
-		try {
-			if (convertkitId) {
-				const cookieKitId = normalizeKitSubscriberId(convertkitId)
-				emailListSubscriberId =
-					cookieKitId && /^\d+$/.test(cookieKitId) ? cookieKitId : null
-			} else if (subscriberCookie) {
-				const subscriber = SubscriberSchema.parse(JSON.parse(subscriberCookie))
-				emailListSubscriberId = subscriber.id.toString()
-			}
-		} catch (error) {
-			await log.warn('checkout.survey.answer.lookup.subscriber.failed', {
-				error: error instanceof Error ? error.message : String(error),
-			})
-		}
-
 		let userId = session?.user?.id || null
 		const sessionEmail = session?.user?.email || null
 
@@ -364,13 +338,7 @@ export const convertkitRouter = createTRPCRouter({
 			}
 		}
 
-		const identityCondition = userId
-			? eq(questionResponse.userId, userId)
-			: emailListSubscriberId
-				? eq(questionResponse.emailListSubscriberId, emailListSubscriberId)
-				: null
-
-		if (!identityCondition) {
+		if (!userId) {
 			return { answered: false, answer: null }
 		}
 
@@ -385,7 +353,7 @@ export const convertkitRouter = createTRPCRouter({
 					CHECKOUT_SURVEY_QUESTION_SLUG,
 				]),
 				isNull(questionResponse.deletedAt),
-				identityCondition,
+				eq(questionResponse.userId, userId),
 			),
 			orderBy: desc(questionResponse.createdAt),
 		})
@@ -399,7 +367,7 @@ export const convertkitRouter = createTRPCRouter({
 	}),
 	/**
 	 * Saves the checkout question's answer as a local QuestionResponse row,
-	 * keyed by user and by the Kit id alias that `checkoutSurveyAnswer` reads.
+	 * keyed by user and, for legacy attribution, by the Kit id alias.
 	 *
 	 * @remarks Replaces `answerSurvey` for the buy button. No Kit read and no
 	 * Kit field write: the answer also travels on the checkout form as

@@ -1,6 +1,10 @@
 import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { act, createElement } from 'react'
+import { Window } from 'happy-dom'
+import axios from 'axios'
 import fc from 'fast-check'
+import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
@@ -18,6 +22,7 @@ const mocks = vi.hoisted(() => {
 	const resolveDoi = vi.fn()
 	const resolveJoin = vi.fn()
 	const setFields = vi.fn().mockResolvedValue(undefined)
+	const tagSubscriber = vi.fn().mockResolvedValue(undefined)
 	const env: Record<string, string | undefined> = {
 		NEXTAUTH_SECRET: 'synthetic-test-key',
 		CONVERTKIT_API_SECRET: 'secret',
@@ -43,6 +48,7 @@ const mocks = vi.hoisted(() => {
 		resolveDoi,
 		resolveJoin,
 		setFields,
+		tagSubscriber,
 		env,
 		log,
 	}
@@ -59,6 +65,17 @@ vi.mock('next/headers', () => ({
 	cookies: async () => ({
 		get: mocks.cookieGet,
 	}),
+}))
+
+vi.mock('@/components/subscribe-bot-client', () => ({
+	initializeSubscribeBotProtection: vi.fn(async () => {}),
+}))
+
+vi.mock('@/coursebuilder/email-list-provider', async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import('@/coursebuilder/email-list-provider')
+	>()),
+	emailListProvider: { tagSubscriber: mocks.tagSubscriber },
 }))
 
 vi.mock('@/coursebuilder/course-builder-config', () => ({
@@ -125,6 +142,7 @@ vi.mock('@/server/with-skill', () => ({
 }))
 
 import { KitSubscribeError } from '@/coursebuilder/email-list-provider'
+import { conversionIntentContract } from '@/lib/cta/conversion-intent'
 import { contactEmailWriteValues } from '@/lib/subscriber-marketing/contact-email-equivalence'
 import { InMemorySubscriberMarketingRepository } from '@/lib/subscriber-marketing/dry-run'
 
@@ -1657,6 +1675,111 @@ describe('waitlist and interest joins as facts, with Kit unreachable', () => {
 			'DROVR_API_KEY_ORG_AIHERO',
 		])
 			delete mocks.env[key]
+	})
+
+	it('fresh anonymous waitlist form finishes the field and tag in one guarded POST', async () => {
+		const intent = {
+			kind: 'cohort-waitlist',
+			productName: 'AI Coding Crash Course',
+		} as const
+		const surface = 'cohort-page'
+		const contract = conversionIntentContract({ intent, surface })
+		mocks.courseBuilderPOST.mockResolvedValueOnce(
+			subscriberResponse({
+				id: 42,
+				email_address: 'reader@example.com',
+				state: 'active',
+				fields: {},
+			}),
+		)
+
+		const submit = vi
+			.spyOn(axios, 'post')
+			.mockImplementation(async (path, body) => {
+				const response = await POST(
+					new NextRequest(`https://www.aihero.dev${path}`, {
+						method: 'POST',
+						headers: {
+							'content-type': 'application/json',
+							referer: 'https://www.aihero.dev/cohorts/c6',
+						},
+						body: JSON.stringify(body),
+					}),
+				)
+				const data = await response.json()
+				expect(response.status).toBe(200)
+				expect(data).toEqual({ ok: true, state: 'active' })
+				expect(response.headers.get('set-cookie')).toBeNull()
+				return { data }
+			})
+		const onSuccess = vi.fn()
+		const window = new Window({ url: 'https://www.aihero.dev' })
+		vi.stubGlobal('window', window)
+		vi.stubGlobal('document', window.document)
+		vi.stubGlobal('HTMLButtonElement', window.HTMLButtonElement)
+		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+		const { createRoot } = await import('react-dom/client')
+		const host = window.document.createElement('div') as unknown as HTMLDivElement
+		const root = createRoot(host)
+		try {
+			await act(async () =>
+				root.render(
+					createElement(ConversionIntentForm, {
+						intent,
+						surface,
+						onSuccess,
+						successMessage: 'You joined the waitlist',
+					}),
+				),
+			)
+			const form = host.querySelector('form')!
+			const email = host.querySelector<HTMLInputElement>('input[name=email]')!
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(
+					window.HTMLInputElement.prototype,
+					'value',
+				)!.set!.call(email, 'reader@example.com')
+				email.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as Event)
+			})
+			await act(async () =>
+				form.dispatchEvent(
+					new window.Event('submit', { bubbles: true, cancelable: true }) as unknown as Event,
+				),
+			)
+			expect(host.textContent).toContain('You joined the waitlist')
+			expect(onSuccess).toHaveBeenCalledWith(
+				{ email_address: 'reader@example.com', state: 'active' },
+				'reader@example.com',
+			)
+			expect(submit).toHaveBeenCalledTimes(1)
+		} finally {
+			await act(async () => root.unmount())
+			submit.mockRestore()
+			vi.unstubAllGlobals()
+		}
+		expect(await kitBodies()[0]!.json()).toMatchObject({
+			fields: contract.fields,
+		})
+		expect(factEvents()).toHaveLength(1)
+		expect(mocks.tagSubscriber).toHaveBeenCalledWith({
+			email: 'reader@example.com',
+			tag: contract.tagName,
+		})
+	})
+
+	it('never tags when the provider answers for a different address', async () => {
+		mocks.courseBuilderPOST.mockResolvedValueOnce(
+			subscriberResponse({
+				id: 42,
+				email_address: 'not-the-reader@example.com',
+				state: 'active',
+				fields: {},
+			}),
+		)
+		const response = await post(waitlist)
+		expect(response.status).toBe(502)
+		expect(mocks.tagSubscriber).not.toHaveBeenCalled()
+		expect(response.headers.get('set-cookie')).toBeNull()
 	})
 
 	it('anonymous: the join is queued before Kit, and Kit being down still answers the signup failure', async () => {

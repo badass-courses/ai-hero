@@ -6,7 +6,7 @@ import {
 	type WorkshopInterestRequested,
 } from '@/inngest/events/workshop-interest'
 import { inngest } from '@/inngest/inngest.server'
-import { setSubscriberCookie } from '@/lib/convertkit'
+import { setSubscriberCookie } from '@/lib/subscriber-cookie.server'
 import { kitMirrorWritesEnabled } from '@/lib/kit-mirror-writes'
 import {
 	conversionIntentContract,

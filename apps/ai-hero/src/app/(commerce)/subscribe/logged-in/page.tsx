@@ -9,6 +9,7 @@ import { expireC5SiblingSessions } from '@/lib/c5-pricing/server-checkout'
 import { CHECKOUT_LOGIN_BROWSER_COOKIE } from '@/lib/checkout-login-browser-session'
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { addKitSubscriberToCheckoutAttribution } from '@/lib/checkout-subscriber-attribution'
+import { KIT_ATTRIBUTION_COOKIE } from '@/lib/kit-attribution-cookie'
 import { paidCouponPricingView } from '@/lib/paid-coupon-pricing-view'
 import { createLoggedInCheckoutSession } from '@/lib/logged-in-checkout-provider'
 import { resolveLoggedInCheckoutPricing } from '@/lib/logged-in-checkout-pricing'
@@ -79,7 +80,9 @@ export default async function LoginPage({
 			shortlinkRef,
 			selfReportedSource: checkoutParams.selfReportedSource,
 		}),
-		rawSubscriberId: cookieStore.get('ck_subscriber_id')?.value,
+		rawSubscriberId:
+			cookieStore.get(KIT_ATTRIBUTION_COOKIE)?.value ??
+			cookieStore.get('ck_subscriber_id')?.value,
 	})
 
 	const pricing = await resolveLoggedInCheckoutPricing({

@@ -112,7 +112,7 @@ vi.mock("./video-facts-query", () => ({
   getCachedVideoGraph: async () => ({}),
 }));
 
-import { getSubscriberFromCookie } from "./convertkit";
+import { getSubscriberFromCookie, setSubscriberIdFromUrl } from "./convertkit";
 import { getVideoViewerStatus } from "./video-viewer-status-query";
 
 const KIT_ID = "1234567";
@@ -148,31 +148,39 @@ describe("cookie identity with Kit unreachable", () => {
     expect(mocks.kitCalls).toEqual([]);
   });
 
-  it("names a broadcast-link reader from the historical Kit id alone", async () => {
-    mocks.cookies.set("ck_subscriber_id", KIT_ID);
+  it.each([
+    ["ck_subscriber_id", KIT_ID],
+    ["ck_subscriber_id", JSON.stringify(KIT_ID)],
+    ["ck_subscriber", JSON.stringify({ id: 1234567, state: "inactive" })],
+    ["ck_subscriber_attribution_id", KIT_ID],
+  ])(
+    "ignores an id-only %s without a lookup or cookie write",
+    async (name, value) => {
+      mocks.cookies.set(name, value);
 
-    await expect(getSubscriberFromCookie()).resolves.toMatchObject({
-      id: 1234567,
-      email_address: "reader@example.test",
-      first_name: "Reader",
-    });
-    expect(JSON.parse(mocks.written.get("ck_subscriber")!)).toMatchObject({
-      id: 1234567,
-      email_address: "reader@example.test",
-    });
+      await expect(getSubscriberFromCookie()).resolves.toBeNull();
+      expect(mocks.written.size).toBe(0);
+      expect(mocks.directoryReads).toBe(0);
+    },
+  );
+
+  it("persists a URL id as attribution only, without email or name", async () => {
+    await setSubscriberIdFromUrl(KIT_ID);
+
+    expect([...mocks.written]).toEqual([
+      ["ck_subscriber_attribution_id", KIT_ID],
+    ]);
+    expect(mocks.directoryReads).toBe(0);
   });
 
-  it("accepts the JSON-quoted id setSubscriberCookie writes", async () => {
-    mocks.cookies.set("ck_subscriber_id", JSON.stringify(KIT_ID));
-
-    await expect(getSubscriberFromCookie()).resolves.toMatchObject({
-      id: 1234567,
-      email_address: "reader@example.test",
-    });
-  });
-
-  it("keeps the gate cookie answers the directory cannot give", async () => {
-    mocks.cookies.set("ck_subscriber_id", KIT_ID);
+  it("retains gate fields on a full legacy UI snapshot", async () => {
+    mocks.cookies.set(
+      "ck_subscriber",
+      JSON.stringify({
+        id: 1234567,
+        email_address: "reader@example.test",
+      }),
+    );
     mocks.cookies.set(
       "ck_subscriber_gate",
       JSON.stringify({
@@ -182,59 +190,11 @@ describe("cookie identity with Kit unreachable", () => {
       }),
     );
 
-    const subscriber = await getSubscriberFromCookie();
-
-    expect(subscriber).toMatchObject({
-      state: "active",
-      fields: { waitlist_cohort_four: "2026-07-31" },
-    });
-    expect(JSON.parse(mocks.written.get("ck_subscriber_gate")!)).toMatchObject({
-      id: 1234567,
-      state: "active",
-      fields: { waitlist_cohort_four: "2026-07-31" },
-    });
-  });
-
-  it("leaves list state unknown rather than claiming the reader is active", async () => {
-    mocks.cookies.set("ck_subscriber_id", KIT_ID);
-
-    const subscriber = await getSubscriberFromCookie();
-
-    expect(subscriber?.state).toBeUndefined();
-  });
-
-  it("completes a partial cookie that carries an id but no address", async () => {
-    mocks.cookies.set(
-      "ck_subscriber",
-      JSON.stringify({ id: 1234567, state: "inactive", fields: {} }),
-    );
-
     await expect(getSubscriberFromCookie()).resolves.toMatchObject({
-      id: 1234567,
-      email_address: "reader@example.test",
-      state: "inactive",
+      state: "active",
+      fields: { waitlist_cohort_four: "2026-07-31" },
     });
-  });
-
-  it("treats an id the directory does not know as an anonymous visitor", async () => {
-    mocks.cookies.set("ck_subscriber_id", "7654321");
-
-    await expect(getSubscriberFromCookie()).resolves.toBeNull();
     expect(mocks.written.size).toBe(0);
-  });
-
-  it("treats a failed directory read as an anonymous visitor", async () => {
-    mocks.directoryDown = true;
-    mocks.cookies.set("ck_subscriber_id", KIT_ID);
-
-    await expect(getSubscriberFromCookie()).resolves.toBeNull();
-  });
-
-  it("never sends a malformed id to the database", async () => {
-    mocks.cookies.set("ck_subscriber_id", "1 OR 1=1");
-
-    await expect(getSubscriberFromCookie()).resolves.toBeNull();
-    expect(mocks.directoryReads).toBe(0);
   });
 
   it("shows an email-course learner their watched lessons", async () => {
