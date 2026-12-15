@@ -15,16 +15,15 @@ const mocks = vi.hoisted(() => {
 			}),
 		),
 		send: vi.fn(async () => undefined),
+		fixedMerchantCoupon: vi.fn(async () => 'mc_fixed'),
 	}
 })
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/db', () => ({
 	db: { transaction: mocks.transaction },
-	courseBuilderAdapter: {},
 }))
-vi.mock('@/db/schema', () => ({ coupon: {}, merchantCoupon: {} }))
-vi.mock('@/coursebuilder/stripe-provider', () => ({ stripeProvider: {} }))
+vi.mock('@/db/schema', () => ({ coupon: {} }))
 vi.mock('@/inngest/functions/coupon/grant-coupon-entitlements', () => ({
 	GRANT_COUPON_ENTITLEMENTS_EVENT: 'coupon/grant-entitlements',
 }))
@@ -34,6 +33,7 @@ vi.mock('@/lib/default-coupon-invalidation', () => ({
 }))
 vi.mock('@/lib/merchant-coupons', () => ({
 	createOrFindMerchantCoupon: vi.fn(async () => 'mc_1'),
+	createOrFindFixedMerchantCoupon: mocks.fixedMerchantCoupon,
 }))
 vi.mock('@/server/auth', () => ({
 	getServerAuthSession: vi.fn(async () => ({ ability: mocks.ability })),
@@ -42,7 +42,8 @@ vi.mock('@/server/logger', () => ({
 	log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }))
 
-const { createCoupon } = await import('./coupons-query')
+const couponActions = await import('./coupons-query')
+const { createCoupon } = couponActions
 
 const valid = {
 	quantity: '2',
@@ -62,6 +63,34 @@ describe('createCoupon is admin-only and bounded (sec-049)', () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mocks.inserted.length = 0
+	})
+
+	it('does not export the fixed merchant coupon helper as a server action', () => {
+		expect(couponActions).not.toHaveProperty('createOrFindFixedMerchantCoupon')
+	})
+
+	it('does not create a fixed merchant coupon for a contributor', async () => {
+		mocks.ability.can.mockImplementation(contributor)
+		await expect(
+			createCoupon({ ...valid, discountType: 'fixed', amountDiscount: 2000 }),
+		).resolves.toEqual([])
+		expect(mocks.fixedMerchantCoupon).not.toHaveBeenCalled()
+	})
+
+	it('uses the fixed merchant coupon helper for an admin', async () => {
+		mocks.ability.can.mockImplementation(admin)
+		const codes = await createCoupon({
+			...valid,
+			discountType: 'fixed',
+			amountDiscount: 2000,
+		})
+		expect(codes).toHaveLength(2)
+		expect(mocks.fixedMerchantCoupon).toHaveBeenCalledTimes(1)
+		expect(mocks.fixedMerchantCoupon).toHaveBeenCalledWith(2000, false)
+		expect(mocks.inserted.map((row) => row.merchantCouponId)).toEqual([
+			'mc_fixed',
+			'mc_fixed',
+		])
 	})
 
 	it('creates nothing for a contributor', async () => {

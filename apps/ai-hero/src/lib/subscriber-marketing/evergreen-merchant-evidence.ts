@@ -2,7 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 
 import { db } from '@/db'
 import { merchantCoupon } from '@/db/schema'
-import { createOrFindFixedMerchantCoupon } from '@/lib/coupons-query'
+import { createOrFindFixedMerchantCoupon } from '@/lib/merchant-coupons'
 
 import {
 	EVERGREEN_OFFER_AMOUNT_OFF_CENTS,
