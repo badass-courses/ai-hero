@@ -5,10 +5,8 @@ import { resolveUnsubscribePreference } from "@/coursebuilder/email-preferences"
 import {
   acceptKitLinkPreferenceChange,
   getEmailPreferenceDefinition,
-  unsubscribeLocalEmailPreferenceByUserId,
   verifyKitPreferenceLinkLocally,
 } from "@/lib/email-preferences";
-import { log } from "@/server/logger";
 
 export type UnsubscribeActionState = { status: "idle" | "done" };
 
@@ -28,7 +26,6 @@ export async function unsubscribeAction(
 ): Promise<UnsubscribeActionState> {
   const subscriberId = readField(formData, "ck_subscriber_id");
   const shKit = readField(formData, "sh_kit");
-  const userId = readField(formData, "userId");
   const resolution = resolveUnsubscribePreference(
     readField(formData, "preference"),
   );
@@ -39,52 +36,29 @@ export async function unsubscribeAction(
     redirect("/");
   }
 
-  const preferenceKey = resolution.key;
-  const preferenceDefinition = getEmailPreferenceDefinition(preferenceKey);
+  if (!subscriberId || !shKit) {
+    redirect("/preferences");
+  }
 
-  if (subscriberId && shKit) {
-    // Kit stays out of the request: the directory checks the link, and an
-    // opt-out that cannot be checked now is queued and still lands.
-    const verification = await verifyKitPreferenceLinkLocally({
-      subscriberId,
-      shKit,
-      source: "unsubscribe-link",
-      route: "/unsubscribed",
-    });
-    const result = await acceptKitLinkPreferenceChange({
-      verification,
-      subscriberId,
-      shKit,
-      preference: preferenceDefinition,
-      subscribed: false,
-      source: "unsubscribe-link",
-    });
+  // Kit stays out of the request: the directory checks the link, and an
+  // opt-out that cannot be checked now is queued and still lands.
+  const verification = await verifyKitPreferenceLinkLocally({
+    subscriberId,
+    shKit,
+    source: "unsubscribe-link",
+    route: "/unsubscribed",
+  });
+  const result = await acceptKitLinkPreferenceChange({
+    verification,
+    subscriberId,
+    shKit,
+    preference: getEmailPreferenceDefinition(resolution.key),
+    subscribed: false,
+    source: "unsubscribe-link",
+  });
 
-    if (result.status === "rejected") {
-      redirect("/");
-    }
-  } else {
-    if (!userId) {
-      redirect("/");
-    }
-
-    const result = await unsubscribeLocalEmailPreferenceByUserId({
-      userId,
-      preference: preferenceDefinition,
-      source: "unsubscribe-link",
-    });
-
-    if (!result) {
-      redirect("/");
-    }
-
-    await log.info("email-preferences.unsubscribe", {
-      source: "unsubscribe-link",
-      provider: "local-db",
-      userId: result.userId,
-      preferenceKey,
-      result: "unsubscribed",
-    });
+  if (result.status === "rejected") {
+    redirect("/");
   }
 
   return { status: "done" };

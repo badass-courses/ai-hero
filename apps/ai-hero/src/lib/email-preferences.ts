@@ -471,42 +471,6 @@ export async function syncLocalEmailPreferencesFromProvider({
 }
 
 /**
- * Unsubscribes a legacy user-id link from a local preference mirror.
- */
-export async function unsubscribeLocalEmailPreferenceByUserId({
-	userId,
-	preference,
-	source,
-}: {
-	userId: string
-	preference: AppEmailPreferenceDefinition
-	source: PreferenceSource
-}) {
-	const user = await db.query.users.findFirst({
-		where: (users, { eq }) => eq(users.id, userId),
-	})
-
-	if (!user) return null
-
-	const result = await syncLocalEmailPreferenceForUser({
-		user,
-		preference,
-		subscribed: false,
-		source,
-	})
-
-	if (result) {
-		await sendContactUnsubscribedCaptureEvent({
-			email: user.email,
-			preferenceKey: preference.key,
-			source,
-		})
-	}
-
-	return result
-}
-
-/**
  * Checks a Kit link against the local contact directory, never Kit.
  */
 export async function verifyKitPreferenceLinkLocally({
