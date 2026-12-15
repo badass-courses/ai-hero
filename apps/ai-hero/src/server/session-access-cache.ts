@@ -21,7 +21,10 @@ export const MAX_SESSION_ACCESS_CACHE_TTL_SECONDS = 300
 // 0, and an entry written before the last bust must be gone by then.
 const GENERATION_TTL_SECONDS = 7 * 24 * 60 * 60
 const DEFAULT_TIMEOUT_MS = 200
-const ENTRY_VERSION = 1
+// The previous entry could contain a role from a revoked assignment.
+const ENTRY_VERSION = 2
+// Share the invalidation counter with old instances during a rolling deploy.
+const GENERATION_VERSION = 1
 
 export type SessionAccessRole = {
 	id: string
@@ -115,7 +118,7 @@ export async function sessionAccessEntryKey(sessionToken: string) {
 }
 
 export function sessionAccessGenerationKey(userId: string) {
-	return `aih:session-access-gen:v${ENTRY_VERSION}:${userId}`
+	return `aih:session-access-gen:v${GENERATION_VERSION}:${userId}`
 }
 
 const nullableDate = z

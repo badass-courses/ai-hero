@@ -87,9 +87,28 @@ describe('session access cache keys', () => {
 	it('never contains the raw session token', async () => {
 		const key = await sessionAccessEntryKey(TOKEN)
 		expect(key).not.toContain(TOKEN)
-		expect(key).toMatch(/^aih:session-access:v1:[0-9a-f]{64}$/)
+		expect(key).toMatch(/^aih:session-access:v2:[0-9a-f]{64}$/)
 		expect(await sessionAccessEntryKey(TOKEN)).toBe(key)
 		expect(await sessionAccessEntryKey(`${TOKEN}x`)).not.toBe(key)
+	})
+
+	it('ignores version-one entries but keeps the shared invalidation key', async () => {
+		const store = createFakeStore()
+		const { cache } = cacheWith(store)
+		const key = await sessionAccessEntryKey(TOKEN)
+		store.data.set(key.replace(':v2:', ':v1:'), {
+			value: JSON.stringify({
+				v: 1,
+				userId: USER_ID,
+				generation: 0,
+				loadStartedAt: Date.now(),
+				access: sessionAccessFixture(),
+			}),
+			expiresAt: Number.POSITIVE_INFINITY,
+		})
+
+		expect((await cache.read(TOKEN, USER_ID)).status).toBe('miss')
+		expect(sessionAccessGenerationKey(USER_ID)).toContain(':v1:')
 	})
 
 	it('writes no raw token into any key or value', async () => {

@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
 	tokenFindFirst: vi.fn(),
 	insertValues: vi.fn(),
 	deleteWhere: vi.fn(),
-	ownerAbility: vi.fn(),
+	findOwner: vi.fn(),
 	codeGrant: vi.fn(),
 }))
 vi.mock('@/db', () => ({
@@ -13,12 +13,14 @@ vi.mock('@/db', () => ({
 		query: {
 			deviceVerifications: { findFirst: mocks.verification },
 			deviceAccessToken: { findFirst: mocks.tokenFindFirst },
+			users: { findFirst: mocks.findOwner },
 		},
 		insert: () => ({ values: mocks.insertValues }),
 		delete: () => ({ where: mocks.deleteWhere }),
 	},
 }))
 vi.mock('@/db/schema', () => ({
+	users: { id: Symbol('id') },
 	deviceAccessToken: { token: Symbol('token') },
 	deviceVerifications: {
 		deviceCode: Symbol('deviceCode'),
@@ -26,10 +28,6 @@ vi.mock('@/db/schema', () => ({
 		verifiedAt: Symbol('verifiedAt'),
 		expires: Symbol('expires'),
 	},
-}))
-vi.mock('@/server/device-token-grant', async (original) => ({
-	...(await original<typeof import('@/server/device-token-grant')>()),
-	deviceOwnerAbility: mocks.ownerAbility,
 }))
 vi.mock('@/lib/learner-agent/oauth/grant', () => ({
 	exchangeAuthorizationCode: mocks.codeGrant,
@@ -57,13 +55,29 @@ beforeEach(() => {
 		verifiedByUserId: 'u1',
 		expires: new Date(Date.now() + 60_000),
 	}))
-	mocks.ownerAbility.mockResolvedValue({ can: () => false })
+	mocks.findOwner.mockResolvedValue(adminOwner(new Date('2025-06-01T00:00:00Z')))
 	mocks.insertValues.mockResolvedValue(undefined)
 	mocks.deleteWhere.mockResolvedValue({ rowsAffected: 1 })
 	mocks.tokenFindFirst.mockImplementation(async () => ({
 		token: mocks.insertValues.mock.calls[0]?.[0]?.token,
 	}))
 })
+
+function adminOwner(deletedAt: Date | null) {
+	return {
+		id: 'u1',
+		name: 'Synthetic admin',
+		email: 'admin@example.test',
+		role: 'admin',
+		roles: [
+			{
+				active: true,
+				deletedAt: null,
+				role: { name: 'admin', active: true, deletedAt },
+			},
+		],
+	}
+}
 
 describe('device-code exchange', () => {
 	it.each<Record<string, string>>([{}, { client_id: 'unknown' }])(
@@ -133,7 +147,7 @@ describe('device-code exchange', () => {
 			expect(mocks.insertValues).not.toHaveBeenCalled()
 		},
 	)
-	it('refuses admin scope for a non-admin even on the known client', async () => {
+	it('refuses to mint admin scope after the approving role is deleted', async () => {
 		deviceCode = mintDeviceCode({
 			clientName: 'aihero-cli',
 			scope: 'admin:all',
@@ -151,7 +165,7 @@ describe('device-code exchange', () => {
 			clientName: 'aihero-cli',
 			scope: 'admin:all',
 		})!
-		mocks.ownerAbility.mockResolvedValue({ can: () => true })
+		mocks.findOwner.mockResolvedValue(adminOwner(null))
 		expect(
 			(await exchange({ client_id: 'aihero-cli', scope: 'admin:all' })).status,
 		).toBe(200)

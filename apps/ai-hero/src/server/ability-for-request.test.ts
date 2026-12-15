@@ -49,14 +49,25 @@ const user = {
 	fields: {},
 	roles: [
 		{
+			active: true,
+			deletedAt: null,
 			role: {
 				id: 'role_admin',
 				name: 'admin',
 				description: null,
 				active: true,
+				deletedAt: null,
 			},
 		},
 	],
+}
+
+const formerAdmin = {
+	...user,
+	roles: user.roles.map((assignment) => ({
+		...assignment,
+		role: { ...assignment.role, deletedAt: new Date('2025-06-01T00:00:00Z') },
+	})),
 }
 
 function request(token?: string) {
@@ -157,6 +168,20 @@ describe('getUserAbilityForRequest', () => {
 		expect(JSON.stringify(mocks.log.info.mock.calls)).not.toContain(
 			fixture.rawToken,
 		)
+	})
+
+	it('does not attribute a revoked admin role to a scoped PAT', async () => {
+		const fixture = personalAccessTokenFixture()
+		mocks.personalAccessTokenFindFirst.mockResolvedValue({
+			...fixture.row,
+			user: formerAdmin,
+		})
+
+		const auth = await getUserAbilityForRequest(request(fixture.rawToken))
+		expect(auth.authMethod).toBe('personal-access-token')
+		expect(auth.user?.roles).toEqual([])
+		expect(auth.ability.can('manage', 'all')).toBe(false)
+		expect(auth.ability.can('read', 'Content')).toBe(true)
 	})
 
 	it('accepts a write-only PAT without inheriting the owner admin role', async () => {
@@ -300,6 +325,19 @@ describe('getUserAbilityForRequest', () => {
 		expect(mocks.personalAccessTokenFindFirst).not.toHaveBeenCalled()
 	})
 
+	it('denies an already-issued admin device token when its owner’s role is deleted', async () => {
+		mocks.deviceFindFirst.mockResolvedValue({
+			token: 'device-token',
+			scope: 'admin:all',
+			createdAt: new Date(),
+			verifiedBy: formerAdmin,
+		})
+
+		const auth = await getUserAbilityForRequest(request('device-token'))
+		expect(auth.authMethod).toBe('anonymous')
+		expect(auth.ability.can('manage', 'all')).toBe(false)
+	})
+
 	it.each([null, '', '  '])(
 		'denies legacy null/empty scopes: %s',
 		async (scope) => {
@@ -404,11 +442,14 @@ describe('getUserAbilityForRequest', () => {
 				...user,
 				roles: [
 					{
+						active: true,
+						deletedAt: null,
 						role: {
 							id: 'role_user',
 							name: 'user',
 							description: null,
 							active: true,
+							deletedAt: null,
 						},
 					},
 				],
