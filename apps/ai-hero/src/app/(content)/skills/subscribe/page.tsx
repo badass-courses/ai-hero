@@ -1,8 +1,7 @@
 import type { Metadata } from 'next'
+import { connection } from 'next/server'
 import { C5SaleSecondaryLink } from '@/components/c5-sale-secondary-link'
 import LayoutClient from '@/components/layout-client'
-import { getSubscriberFromCookie } from '@/lib/convertkit'
-import { readKitSubscriberIdentity } from '@/lib/kit-subscriber-directory'
 import { resolveSkillsCtaState } from '@/lib/skills-cta-state'
 import { getServerAuthSession } from '@/server/auth'
 
@@ -26,31 +25,10 @@ export const metadata: Metadata = {
 	},
 }
 
-/**
- * The reader's address, for the shared resolver below. A broadcast link can
- * land here before its id becomes a cookie, so the URL's Kit id resolves
- * through the contact directory too. The resolver decides list and course
- * state; this only has to name the reader.
- */
-async function resolveReaderEmail(ckSubscriberId: string | undefined) {
-	const fromCookie = await getSubscriberFromCookie()
-	if (fromCookie?.email_address) return fromCookie.email_address
-	const identity = await readKitSubscriberIdentity(
-		fromCookie?.id ?? ckSubscriberId,
-	).catch(() => null)
-	return identity?.email_address
-}
-
-export default async function SkillsSubscribePage({
-	searchParams,
-}: {
-	searchParams: Promise<{ ck_subscriber_id?: string }>
-}) {
-	const { ck_subscriber_id } = await searchParams
-	const [readerEmail, auth] = await Promise.all([
-		resolveReaderEmail(ck_subscriber_id),
-		getServerAuthSession().catch(() => null),
-	])
+export default async function SkillsSubscribePage() {
+	// This page reads the request's session and client-side attribution params.
+	await connection()
+	const auth = await getServerAuthSession().catch(() => null)
 
 	// Kit confirmation is enrollment. The hourly reconciler guarantees path
 	// entry, so this page reassures instead of asking for a third click.
@@ -61,7 +39,7 @@ export default async function SkillsSubscribePage({
 	// Hero subscriber they were already on the course — including the ones who
 	// had never joined it, who were then offered no way to.
 	const resolved = await resolveSkillsCtaState(
-		readerEmail ?? auth?.session?.user?.email,
+		auth?.session?.user?.email,
 	)
 
 	// `account` and `tag-me` are the same control here — one click, no fields.
@@ -70,7 +48,7 @@ export default async function SkillsSubscribePage({
 	const status: SkillsNewsletterStatus =
 		resolved === 'subscribed'
 			? 'subscribed'
-			: resolved === 'fresh' || !auth?.session?.user?.email
+			: resolved === 'fresh'
 				? 'show-form'
 				: 'tag-me'
 

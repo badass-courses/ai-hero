@@ -5,7 +5,6 @@ import {
 	gatedAsksOffKitEnabled,
 	readOffKitGatingEvidence,
 } from '@/lib/gated-asks-off-kit'
-import { getSubscriberFromCookie } from '@/lib/convertkit'
 import { hasCompletedConversionIntent } from '@/lib/cta/conversion-intent'
 import { LRUCache } from 'lru-cache'
 
@@ -13,9 +12,8 @@ const KIT_LOOKUP_TIMEOUT_MS = 1_500
 
 /**
  * Kit lookups by email, remembered briefly per instance. This lookup rides in
- * the per-navigation tRPC batch of every skill page for any signed-in reader
- * whose cookie is not already conclusive — a live external HTTP call that set
- * the whole batch's floor.
+ * the per-navigation tRPC batch for signed-in readers — a live external call
+ * that can set the whole batch's floor.
  *
  * TIERED memory, because the states differ in what staleness costs:
  * `subscribed` is terminal (nothing un-starts the course) and keeps five
@@ -87,35 +85,19 @@ function fromRecord(
 export async function resolveSkillsCtaState(
 	sessionEmail?: string | null,
 ): Promise<SkillsCtaState> {
+	// The subscriber cookie is a display hint, not authorization to read
+	// enrollment from Kit or the local directory. Kit and the memo both match
+	// addresses case-insensitively.
+	const email = sessionEmail?.trim().toLowerCase()
+	if (!email) return 'fresh'
+
 	if (gatedAsksOffKitEnabled()) {
-		const evidence = await readOffKitGatingEvidence({ sessionEmail })
+		const evidence = await readOffKitGatingEvidence({ sessionEmail: email })
 		if (evidence.courseStarted) return 'subscribed'
 		if (evidence.list?.state === 'confirmed') return 'tag-me'
-		return evidence.subscriber?.email_address || sessionEmail
-			? 'account'
-			: 'fresh'
+		return 'account'
 	}
-	// A completed cookie answer is sufficient. An incomplete answer is refreshed
-	// below because learner-flow completion happens after the signup request.
-	const cookieRecord = await getSubscriberFromCookie().catch(() => null)
-	const cookieState = fromRecord(cookieRecord)
-	if (cookieState === 'subscribed') return cookieState
 
-	// Course entry is completed asynchronously by the learner-flow executor,
-	// which writes `aih_course_started_at` after the browser's cookie was saved.
-	// A local `tag-me` answer is therefore not final: refresh it from Kit using
-	// whichever trusted identity we have. This also repairs legacy/oversized
-	// subscriber cookies without exposing the address to the client. Lowercased:
-	// Kit matches addresses case-insensitively, and the memo key must too, or
-	// the same reader occupies two slots and hits Kit twice.
-	const email = (cookieRecord?.email_address ?? sessionEmail)
-		?.trim()
-		.toLowerCase()
-	if (!email) return cookieState ?? 'fresh'
-
-	// Signed in with no usable cookie: ask Kit who they are rather than falling
-	// through to a form. This is the case that left an enrolled reader being
-	// nagged to sign up for a course they were already taking.
 	let fromKit: SkillsCtaState | null
 	const remembered = kitLookupCache.get(email)
 	if (remembered !== undefined) {
@@ -140,7 +122,7 @@ export async function resolveSkillsCtaState(
 	if (fromKit) return fromKit
 
 	// Known by account, on no list. Still one click — we have their address.
-	return cookieState ?? (sessionEmail ? 'account' : 'fresh')
+	return 'account'
 }
 
 /**
