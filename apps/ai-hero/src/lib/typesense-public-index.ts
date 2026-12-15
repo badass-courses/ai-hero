@@ -1,3 +1,5 @@
+import { z } from 'zod'
+
 import { TypesenseResourceSchema, type TypesenseResource } from './typesense'
 
 export function isPublicPublished(
@@ -27,8 +29,14 @@ export function canReturnDescription(...types: string[]): boolean {
 	return types.every((type) => DESCRIPTION_SAFE_TYPES.has(type))
 }
 
-// A separate allowlist prevents old or newly introduced body fields, raw
-// images/players and vectors from surviving a full-document replacement.
+// Only these stored values may pass through a full-document replacement.
+// Keep this separate from the schema used to parse public search responses.
+export const StoredContentAssetsSchema = z.object({
+	embedding: z.array(z.number().finite()).optional(),
+	image: TypesenseResourceSchema.shape.image,
+})
+
+// Build metadata from the allowed fields, never from an old body or player.
 export const PublicMetadataDocumentSchema = TypesenseResourceSchema.pick({
 	id: true,
 	title: true,

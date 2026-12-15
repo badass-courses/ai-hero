@@ -83,6 +83,8 @@ describe('search body backfill', () => {
 			...lesson,
 			type: 'post',
 			description: 'public prose',
+			embedding: [0.25, 0.75],
+			image: 'https://example.test/post.png',
 			transcript: 'synthetic old text',
 		}
 		mocks.rows.mockResolvedValue([
@@ -121,7 +123,56 @@ describe('search body backfill', () => {
 					...lesson,
 					type: 'post',
 					description: 'public prose',
+					embedding: free.embedding,
+					image: free.image,
 					search_body: 'public prose',
+				},
+			],
+			{ action: 'upsert' },
+		)
+	})
+
+	it('keeps stored assets on gated survivors but removes stale descriptions and stray fields', async () => {
+		const assets = {
+			embedding: [0.25, 0.75],
+			image: 'https://example.test/lesson.png',
+		}
+		const stored = {
+			...lesson,
+			...assets,
+			description: 'old gated text',
+			stray: 'old fixture',
+		}
+		mocks.export.mockReset()
+		mocks.export
+			.mockResolvedValueOnce(JSON.stringify(stored))
+			.mockResolvedValueOnce(JSON.stringify(stored))
+			.mockResolvedValue('')
+		await expect(
+			backfillSearchBodies({
+				client,
+				collection: 'fixture-collection',
+				mode: 'dry-run',
+			}),
+		).resolves.toEqual({
+			scanned: 1,
+			delete: 0,
+			rewrite: 1,
+			unexpectedStoredFields: { description: 1, stray: 1 },
+		})
+		await backfillSearchBodies({
+			client,
+			collection: 'fixture-collection',
+			mode: 'cleanup',
+		})
+		expect(mocks.import).toHaveBeenCalledWith(
+			[
+				{
+					...lesson,
+					...assets,
+					summary: 'Public summary',
+					mux_playback_id: null,
+					search_body: 'syntheticword',
 				},
 			],
 			{ action: 'upsert' },

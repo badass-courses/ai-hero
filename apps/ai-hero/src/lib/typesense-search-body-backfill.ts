@@ -13,6 +13,7 @@ import {
 import {
 	isPublicPublished,
 	PublicMetadataDocumentSchema,
+	StoredContentAssetsSchema,
 } from './typesense-public-index'
 import { requireSearchBodySchema } from './typesense-search-body-schema'
 
@@ -145,6 +146,11 @@ export async function backfillSearchBodies({
 		entry.action === 'metadata' ? [entry.document] : [],
 	)
 	if (mode === 'cleanup') {
+		const storedById = new Map(exported.map((doc) => [doc.id, doc]))
+		const replacements = [...metadataDocs, ...publicDocs].map((doc) => ({
+			...doc,
+			...StoredContentAssetsSchema.parse(storedById.get(doc.id)),
+		}))
 		for (const id of deletes) {
 			try {
 				await client.collections(collection).documents(id).delete()
@@ -153,7 +159,7 @@ export async function backfillSearchBodies({
 			}
 		}
 		// Full replacement removes stale fields from free and gated docs alike.
-		await importBatches([...metadataDocs, ...publicDocs], 'upsert')
+		await importBatches(replacements, 'upsert')
 	} else if (mode === 'repair') {
 		// Repair only existing documents and never restore a stored paid description.
 		await importBatches(
