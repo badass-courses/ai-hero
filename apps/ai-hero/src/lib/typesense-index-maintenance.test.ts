@@ -75,7 +75,8 @@ describe('planIndexMaintenance', () => {
 			free: false,
 			mux_playback_id: null,
 		})
-		expect(entry.document).not.toHaveProperty('description')
+		expect(entry.document.description).toBe('')
+		expect(JSON.stringify(entry.document)).not.toContain('stale fixture')
 		expect(entry.document).not.toHaveProperty('unexpected')
 		expect(entry.document).not.toHaveProperty('embedding')
 	})

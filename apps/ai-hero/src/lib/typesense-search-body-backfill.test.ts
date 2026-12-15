@@ -43,7 +43,10 @@ beforeEach(() => {
 	vi.resetAllMocks()
 	mocks.retrieve.mockResolvedValue({
 		name: 'fixture-collection',
-		fields: [SEARCH_BODY_FIELD],
+		fields: [
+			SEARCH_BODY_FIELD,
+			{ name: 'description', type: 'string', optional: false },
+		],
 	})
 	mocks.rows.mockResolvedValue([
 		{
@@ -56,7 +59,12 @@ beforeEach(() => {
 	mocks.export
 		.mockResolvedValueOnce(JSON.stringify(lesson))
 		.mockResolvedValue('')
-	mocks.import.mockResolvedValue([{ success: true }])
+	mocks.import.mockImplementation(
+		async (documents: Record<string, unknown>[], { action }: { action: string }) =>
+			documents.map((doc) => ({
+				success: action !== 'upsert' || typeof doc.description === 'string',
+			})),
+	)
 })
 
 describe('search body backfill', () => {
@@ -172,6 +180,7 @@ describe('search body backfill', () => {
 					...assets,
 					summary: 'Public summary',
 					mux_playback_id: null,
+					description: '',
 					search_body: 'syntheticword',
 				},
 			],
@@ -179,17 +188,24 @@ describe('search body backfill', () => {
 		)
 	})
 
-	it('can restore searchable text without recreating a deleted document or a stored description', async () => {
+	it('repairs searchable text and blanks the gated description without recreating deleted documents', async () => {
 		await backfillSearchBodies({
 			client,
 			collection: 'fixture-collection',
 			mode: 'repair',
 		})
 		expect(mocks.import).toHaveBeenCalledWith(
-			[{ id: lesson.id, search_body: 'syntheticword' }],
+			[{ id: lesson.id, search_body: 'syntheticword', description: '' }],
 			{ action: 'update' },
 		)
 		expect(mocks.delete).not.toHaveBeenCalled()
+	})
+
+	it('does not report a blank gated description as unexpected', async () => {
+		mocks.export.mockResolvedValueOnce(JSON.stringify({ ...lesson, description: '' }))
+		await expect(
+			backfillSearchBodies({ client, collection: 'fixture-collection', mode: 'dry-run' }),
+		).resolves.toMatchObject({ unexpectedStoredFields: {} })
 	})
 
 	it('checks indexed lesson count and detects a missing body without requesting snippets', async () => {

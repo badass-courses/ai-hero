@@ -161,12 +161,16 @@ export async function backfillSearchBodies({
 		// Full replacement removes stale fields from free and gated docs alike.
 		await importBatches(replacements, 'upsert')
 	} else if (mode === 'repair') {
-		// Repair only existing documents and never restore a stored paid description.
+		// Update existing documents only; blank stale gated descriptions in place.
 		await importBatches(
-			[...publicDocs, ...metadataDocs].map(({ id, search_body }) => ({
-				id,
-				search_body,
-			})),
+			[
+				...publicDocs.map(({ id, search_body }) => ({ id, search_body })),
+				...metadataDocs.map(({ id, search_body }) => ({
+					id,
+					search_body,
+					description: '',
+				})),
+			],
 			'update',
 		)
 	}

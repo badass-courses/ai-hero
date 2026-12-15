@@ -62,10 +62,12 @@ export const PublicMetadataDocumentSchema = TypesenseResourceSchema.pick({
 })
 
 export function toPublicMetadataDocument(resource: TypesenseResource) {
-	return PublicMetadataDocumentSchema.parse({
+	const metadata = PublicMetadataDocumentSchema.parse({
 		...resource,
 		parentResources: resource.parentResources?.filter(isPublicPublished),
 		// The grid may still play a free-tier preview, but never a paid video.
 		mux_playback_id: resource.free === true ? resource.mux_playback_id : null,
 	})
+	// The collection requires a description even when public metadata has no body.
+	return { ...metadata, description: '' as const }
 }
