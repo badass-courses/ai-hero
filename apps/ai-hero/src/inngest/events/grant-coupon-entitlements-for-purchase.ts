@@ -10,5 +10,6 @@ export type GrantCouponEntitlementsForPurchase = {
 		purchaseStatus: string
 		totalAmount: string | number
 		bulkCouponId?: string | null
+		redeemedBulkCouponId?: string | null
 	}
 }

@@ -60,7 +60,10 @@ import {
 	ProductType,
 	type ResourceContext,
 } from '../config/product-types'
-import { GRANT_COUPON_ENTITLEMENTS_FOR_PURCHASE_EVENT } from '../events/grant-coupon-entitlements-for-purchase'
+import {
+	GRANT_COUPON_ENTITLEMENTS_FOR_PURCHASE_EVENT,
+	type GrantCouponEntitlementsForPurchase,
+} from '../events/grant-coupon-entitlements-for-purchase'
 import { GRANT_LEGEND_DISCORD_ROLE_EVENT } from '../events/grant-legend-discord-role'
 import {
 	POST_PURCHASE_DISCORD_ROLE_REQUESTED_EVENT,
@@ -261,16 +264,9 @@ export const postPurchaseWorkflow = inngest.createFunction(
 		// Note: Shortlink attribution is handled by the dedicated shortlink-attribution
 		// inngest function which runs for ALL purchase types
 
-		// Step 5: Grant coupon-based entitlements for new purchase
-		await tracePostPurchase('coupon_entitlement_event.sending', {
-			...traceBase,
-			userId: purchase.userId || user.id,
-			purchaseStatus: purchase.status,
-			totalAmount: purchase.totalAmount,
-			bulkCouponId: purchase.bulkCouponId,
-		})
-
-		await step.sendEvent('grant coupon entitlements for purchase', {
+		// Step 5: Paid grants can run now. Seat grants need the membership
+		// created by fulfillment below, not the membership state at redemption.
+		const couponEntitlementEvent = {
 			name: GRANT_COUPON_ENTITLEMENTS_FOR_PURCHASE_EVENT,
 			data: {
 				purchaseId: purchase.id,
@@ -279,10 +275,23 @@ export const postPurchaseWorkflow = inngest.createFunction(
 				purchaseStatus: purchase.status,
 				totalAmount: purchase.totalAmount,
 				bulkCouponId: purchase.bulkCouponId,
+				redeemedBulkCouponId: purchase.redeemedBulkCouponId,
 			},
-		})
-
-		await tracePostPurchase('coupon_entitlement_event.sent', traceBase)
+		} satisfies GrantCouponEntitlementsForPurchase
+		if (!isFullPriceCouponRedemption) {
+			await tracePostPurchase('coupon_entitlement_event.sending', {
+				...traceBase,
+				userId: couponEntitlementEvent.data.userId,
+				purchaseStatus: purchase.status,
+				totalAmount: purchase.totalAmount,
+				bulkCouponId: purchase.bulkCouponId,
+			})
+			await step.sendEvent(
+				'grant coupon entitlements for purchase',
+				couponEntitlementEvent,
+			)
+			await tracePostPurchase('coupon_entitlement_event.sent', traceBase)
+		}
 
 		// Step 6: Mark entitlement-based coupons as used (set deletedAt) if they were used in this checkout
 		// Note: Entitlement coupons are only used in real Stripe checkout sessions (NEW_PURCHASE_CREATED_EVENT).
@@ -757,6 +766,13 @@ export const postPurchaseWorkflow = inngest.createFunction(
 					organizationId,
 					organizationMembershipId: orgMembership.id,
 				})
+
+				if (isFullPriceCouponRedemption && productType === 'cohort') {
+					await step.sendEvent(
+						'grant seat coupon entitlements after membership',
+						couponEntitlementEvent,
+					)
+				}
 
 				// Process each resource context
 				for (const context of resourceContexts) {

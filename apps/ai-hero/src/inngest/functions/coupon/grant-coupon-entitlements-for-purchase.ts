@@ -7,6 +7,14 @@ import {
 	merchantCoupon as merchantCouponTable,
 } from '@/db/schema'
 import { inngest } from '@/inngest/inngest.server'
+import {
+	crashCourseAlumniCreditId,
+	getCrashCourseAlumniEntitlementType,
+	grantCrashCourseSeatAlumniCredit,
+	insertCrashCourseAlumniCreditOnce,
+	isCrashCourseAlumniCoupon,
+	isCrashCourseAlumniSeat,
+} from '@/lib/crash-course-seat-alumni-credit'
 import { EntitlementSourceType } from '@/lib/entitlements'
 import { log } from '@/server/logger'
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
@@ -26,6 +34,7 @@ import {
  * grant them the entitlement for any matching coupons
  * For Valid purchases: use product's unit price (full price of product)
  * For Restricted purchases: grant coupon matching productId AND amount (create if needed) - use purchase total amount (what they actually paid)
+ * Cohort seat redemptions use the existing Crash Course alumni coupon, not the seat's zero price.
  */
 export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 	{
@@ -48,7 +57,24 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 			purchaseStatus,
 			totalAmount,
 			bulkCouponId,
+			redeemedBulkCouponId,
 		} = event.data
+
+		if (redeemedBulkCouponId) {
+			if (!userId || !isCrashCourseAlumniSeat(event.data)) {
+				return { checked: true, granted: false }
+			}
+			return step.run('grant Crash Course seat alumni credit', async () => {
+				const entitlementType = await getCrashCourseAlumniEntitlementType(db)
+				if (!entitlementType) throw new Error('Missing special credit type')
+				const granted = await grantCrashCourseSeatAlumniCredit(
+					db,
+					{ mode: 'live', seat: { purchaseId, userId, productId } },
+					entitlementType,
+				)
+				return { checked: true, granted }
+			})
+		}
 
 		// Step 1: Check if purchase is eligible for coupon entitlements
 		const eligibilityCheck = await step.run(
@@ -194,6 +220,25 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 		if (!couponCreditEntitlementType) {
 			return { checked: true, error: 'Entitlement type not found' }
 		}
+
+		async function insertPaidEntitlement(
+			values: typeof entitlements.$inferInsert,
+		) {
+			if (values.userId && isCrashCourseAlumniCoupon(values.sourceId)) {
+				return insertCrashCourseAlumniCreditOnce(
+					db,
+					values.userId,
+					values.entitlementType,
+					() => db.insert(entitlements).values(values),
+				)
+			}
+			await db.insert(entitlements).values(values)
+			return true
+		}
+		const paidEntitlementId = (couponId: string) =>
+			isCrashCourseAlumniCoupon(couponId)
+				? crashCourseAlumniCreditId(userId)
+				: `${couponId}-${guid()}`
 
 		// Step 5: Get user data
 		const user = await step.run('get user', async () => {
@@ -432,8 +477,10 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 				})
 
 				if (!existingEntitlement) {
-					const entitlementId = `${merchantCouponResult.couponToGrant!.id}-${guid()}`
-					await db.insert(entitlements).values({
+					const entitlementId = paidEntitlementId(
+						merchantCouponResult.couponToGrant!.id,
+					)
+					const granted = await insertPaidEntitlement({
 						id: entitlementId,
 						userId,
 						organizationId: personalOrgResult.organization.id,
@@ -446,6 +493,7 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 						},
 					})
 
+					if (!granted) return { granted: false, reason: 'Already exists' }
 					await log.info(
 						'coupon.entitlements.granted_for_restricted_purchase',
 						{
@@ -544,8 +592,10 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 					})
 
 					if (!existingEntitlement) {
-						const entitlementId = `${matchingCouponResult.matchingCoupon!.id}-${guid()}`
-						await db.insert(entitlements).values({
+						const entitlementId = paidEntitlementId(
+							matchingCouponResult.matchingCoupon!.id,
+						)
+						const granted = await insertPaidEntitlement({
 							id: entitlementId,
 							userId,
 							organizationId: personalOrgResult.organization.id,
@@ -558,6 +608,7 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 							},
 						})
 
+						if (!granted) return { granted: false, reason: 'Already exists' }
 						await log.info('coupon.entitlements.granted_for_valid_purchase', {
 							userId,
 							productId,
