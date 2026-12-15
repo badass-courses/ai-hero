@@ -50,8 +50,21 @@ beforeEach(() => {
 	vi.stubEnv('NEXT_PUBLIC_TYPESENSE_HOST', 'search.example.test')
 	mocks.getTopPages.mockResolvedValue([{ path: '/example', pageviews: 42 }])
 	mocks.resources.mockResolvedValue([
-		{ id: 'a', type: 'post', fields: { slug: 'example' } },
-		{ id: 'b', type: 'post', fields: { slug: 'missing' } },
+		{
+			id: 'a',
+			type: 'post',
+			fields: { slug: 'example', state: 'published', visibility: 'public' },
+		},
+		{
+			id: 'b',
+			type: 'post',
+			fields: { slug: 'missing', state: 'published', visibility: 'public' },
+		},
+		{
+			id: 'draft',
+			type: 'post',
+			fields: { slug: 'draft', state: 'draft', visibility: 'public' },
+		},
 	])
 })
 

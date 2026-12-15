@@ -9,7 +9,14 @@
  * `prefix` needs one value per `query_by` field, or Typesense rejects the
  * search.
  */
+export const PUBLIC_SEARCH_FIELDS = {
+	exclude_fields: 'embedding,search_body',
+	highlight_fields: 'title,summary,description',
+	highlight_full_fields: 'none',
+} as const
+
 export const KEYWORD_QUERY_PARAMS = {
-	query_by: 'title,description,summary',
-	prefix: 'true,true,true',
+	query_by: 'title,description,summary,search_body',
+	prefix: 'true,true,true,true',
+	...PUBLIC_SEARCH_FIELDS,
 } as const

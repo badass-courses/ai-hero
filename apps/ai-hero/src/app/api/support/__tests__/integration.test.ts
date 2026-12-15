@@ -131,6 +131,52 @@ describe('AI Hero Support Integration', () => {
 		vi.clearAllMocks()
 	})
 
+	it('searches the body server-side without returning it in a lesson result', async () => {
+		const { default: Typesense } = await import('typesense')
+		const search = vi.fn().mockResolvedValue({
+			found: 1,
+			hits: [
+				{
+					document: {
+						id: 'lesson-fixture',
+						type: 'lesson',
+						slug: 'fixture',
+						title: 'Fixture',
+						summary: 'Public summary',
+						search_body: 'synthetic hidden text',
+					},
+				},
+			],
+		})
+		vi.mocked(Typesense.Client).mockImplementation(
+			() =>
+				({
+					collections: () => ({ documents: () => ({ search }) }),
+				}) as unknown as InstanceType<typeof Typesense.Client>,
+		)
+		vi.stubEnv('NEXT_PUBLIC_TYPESENSE_HOST', 'search.example.test')
+		vi.stubEnv('TYPESENSE_WRITE_API_KEY', 'test-key')
+		try {
+			const response = await integration.searchContent!({
+				query: 'synthetic',
+				types: ['lesson'],
+			})
+			expect(search).toHaveBeenCalledWith(
+				expect.objectContaining({
+					query_by: 'title,description,summary,search_body,tags',
+					exclude_fields: 'embedding,search_body',
+					highlight_fields: 'title,summary,description',
+				}),
+			)
+			expect(response.results).toMatchObject([
+				{ title: 'Fixture', description: 'Public summary' },
+			])
+			expect(JSON.stringify(response)).not.toContain('synthetic hidden text')
+		} finally {
+			vi.unstubAllEnvs()
+		}
+	})
+
 	// ── lookupUser ─────────────────────────────────────────────────
 
 	describe('lookupUser', () => {

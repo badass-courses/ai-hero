@@ -8,7 +8,7 @@ import { deriveResourceType } from '@/lib/typesense-resource-type'
 import { log } from '@/server/logger'
 import { and, desc, eq, isNotNull } from 'drizzle-orm'
 import { revalidateTag, unstable_cache } from 'next/cache'
-import Typesense from 'typesense'
+import Typesense, { type Client as TypesenseClient } from 'typesense'
 import type { MultiSearchRequestSchema } from 'typesense/lib/Typesense/MultiSearch'
 import { z } from 'zod'
 
@@ -23,7 +23,14 @@ const TYPESENSE_COLLECTION_NAME = getTypesenseCollectionName({
 import type { Post, PostAction } from './posts'
 import { getPostTags } from './posts-query'
 import { getLessonForSolution } from './solutions-query'
-import { TypesenseResourceSchema } from './typesense'
+import { TypesenseResourceSchema, type TypesenseResource } from './typesense'
+import { parseIndexExport } from './typesense-index-maintenance'
+import {
+	canReturnDescription,
+	isPublicPublished,
+	toPublicMetadataDocument,
+} from './typesense-public-index'
+import { requireSearchBodySchema } from './typesense-search-body-schema'
 import { selectTypesenseRecommendation } from './typesense-recommendations'
 import { computeVideoFacts, type VideoFacts } from './video-facts'
 import { getVideoFactsForResource, loadVideoGraph } from './video-facts-query'
@@ -116,6 +123,46 @@ async function deriveResourceImage(
 	}
 }
 
+async function getIndexParentResources(resource: ContentResource) {
+	let parents: Pick<ContentResource, 'id' | 'type' | 'fields'>[]
+	switch (resource.type) {
+		case 'lesson':
+			parents = await getWorkshopsForLesson(resource.id)
+			break
+		case 'solution': {
+			const lesson = await getLessonForSolution(resource.id)
+			if (!lesson) return undefined
+			parents = [lesson, ...(await getWorkshopsForLesson(lesson.id))]
+			break
+		}
+		default:
+			return undefined
+	}
+	return parents
+		.filter((parent) => isPublicPublished(parent.fields))
+		.map((parent) => ({
+			id: parent.id,
+			title: parent.fields?.title,
+			slug: parent.fields?.slug,
+			type: parent.type,
+			visibility: parent.fields?.visibility,
+			state: parent.fields?.state,
+		}))
+}
+
+async function removeIndexedResource(
+	client: TypesenseClient,
+	id: string,
+	collection = TYPESENSE_COLLECTION_NAME,
+) {
+	try {
+		await client.collections(collection).documents(id).delete()
+	} catch (error) {
+		if (!(error instanceof Typesense.Errors.ObjectNotFound)) throw error
+	}
+	revalidatePostsGraph(id)
+}
+
 export type TypesenseUpsertResult =
 	| { ok: true }
 	| {
@@ -132,7 +179,8 @@ export async function upsertPostToTypeSense(
 	 */
 	precomputed?: { videoFacts: VideoFacts | null },
 ): Promise<TypesenseUpsertResult> {
-	if (skipPreviewEffect('Typesense writes')) return { ok: false, reason: 'preview' }
+	if (skipPreviewEffect('Typesense writes'))
+		return { ok: false, reason: 'preview' }
 	try {
 		void log.debug('typesense.upsert.init', {
 			host: process.env.NEXT_PUBLIC_TYPESENSE_HOST,
@@ -150,17 +198,6 @@ export async function upsertPostToTypeSense(
 			})
 			return { ok: false, reason: 'config-missing' }
 		}
-		// Generic resource saves can include structural/non-searchable resources
-		// with no publication state. Never invent a state to make them indexable.
-		if (post.fields?.state === undefined) {
-			void log.info('typesense.upsert.skip-missing-state', {
-				postId: post.id,
-				resourceType: post.type,
-				action,
-			})
-			return { ok: false, reason: 'invalid-resource' }
-		}
-
 		const typesenseWriteClient = new Typesense.Client({
 			nodes: [
 				{
@@ -173,82 +210,40 @@ export async function upsertPostToTypeSense(
 			connectionTimeoutSeconds: 2,
 		})
 
-		const shouldIndex = true
-
-		if (!shouldIndex) {
-			void log.debug('typesense.upsert.skip-delete', {
-				postId: post.id,
-				resourceType: post.type,
-			})
-			try {
-				await typesenseWriteClient
-					.collections(TYPESENSE_COLLECTION_NAME)
-					.documents(String(post.id))
-					.delete()
-				void log.info('typesense.upsert.skip-delete.success', {
-					postId: post.id,
-				})
-				return { ok: true }
-			} catch (err: any) {
-				void log.warn('typesense.upsert.skip-delete.failed', {
-					postId: post.id,
-					error: getErrorMessage(err),
-				})
-				return { ok: false, reason: 'write-failed' }
-			}
+		if (post.deletedAt || !isPublicPublished(post.fields)) {
+			await removeIndexedResource(typesenseWriteClient, post.id)
+			return { ok: true }
 		}
+
+		const type = deriveResourceType(post)
+		const includeBody = canReturnDescription(post.type, type)
+		const collection = await requireSearchBodySchema(
+			typesenseWriteClient,
+			TYPESENSE_COLLECTION_NAME,
+		)
 
 		void log.debug('typesense.tags.fetch', {
 			postId: post.id,
 			resourceType: post.type,
 		})
-		const tags = await getPostTags(post.id).catch((err) => {
-			void log.warn('typesense.tags.fetch.failed', {
-				postId: post.id,
-				error: getErrorMessage(err),
-			})
-			return []
-		})
-
-		let parentResources = null
-		if (post.type === 'lesson') {
-			void log.debug('typesense.parent-resources.fetch', {
-				postId: post.id,
-				resourceType: post.type,
-				parentType: 'workshop',
-			})
-			parentResources = await getWorkshopsForLesson(post.id)
-			void log.debug('typesense.parent-resources.found', {
-				postId: post.id,
-				resourceType: post.type,
-				parentResourceCount: parentResources.length,
-			})
-		}
-		if (post.type === 'solution') {
-			void log.debug('typesense.parent-resources.fetch', {
-				postId: post.id,
-				resourceType: post.type,
-				parentType: 'lesson',
-			})
-			const lesson = await getLessonForSolution(post.id)
-			if (lesson) {
-				const workshops = await getWorkshopsForLesson(lesson.id)
-				parentResources = [lesson, ...workshops]
-				void log.debug('typesense.parent-resources.found', {
-					postId: post.id,
-					resourceType: post.type,
-					parentResourceCount: parentResources.length,
+		const tags = !includeBody
+			? []
+			: await getPostTags(post.id).catch((err) => {
+					void log.warn('typesense.tags.fetch.failed', {
+						postId: post.id,
+						error: getErrorMessage(err),
+					})
+					return []
 				})
-			}
-		}
+
+		const parentResources = await getIndexParentResources(post)
 		void log.debug('typesense.tags.found', {
 			postId: post.id,
 			tagCount: tags.length,
 		})
 
-		const image = await deriveResourceImage(post)
-		// On failure the doc keeps whatever facts it had (emplace), and the
-		// hourly reconcile repairs them.
+		const image = includeBody ? await deriveResourceImage(post) : undefined
+		// The hourly reconcile repairs missing facts after a graph read fails.
 		const videoFacts = precomputed
 			? precomputed.videoFacts
 			: await getVideoFactsForResource(post.id).catch((err) => {
@@ -268,10 +263,10 @@ export async function upsertPostToTypeSense(
 			id: post.id,
 			title: post.fields?.title,
 			slug: post.fields?.slug,
-			description: post.fields?.body || '',
+			description: includeBody ? post.fields?.body || '' : undefined,
 			summary: post.fields?.description || '',
 			image,
-			type: deriveResourceType(post),
+			type,
 			visibility: post.fields?.visibility,
 			state: post.fields?.state,
 			created_at_timestamp: post.createdAt?.getTime() ?? Date.now(),
@@ -279,21 +274,12 @@ export async function upsertPostToTypeSense(
 			updated_at_timestamp: post.updatedAt?.getTime() ?? Date.now(),
 			...videoFacts,
 			...(tags.length > 0 && { tags: tags.map((tag) => tag) }),
-			...(parentResources && {
-				parentResources: parentResources.map((resource) => {
-					return {
-						id: resource.id,
-						title: resource.fields?.title,
-						slug: resource.fields?.slug,
-						type: resource.type,
-						visibility: resource.fields?.visibility,
-						state: resource.fields?.state,
-					}
-				}),
-			}),
+			parentResources,
 		})
 
 		if (!resource.success) {
+			if (!includeBody)
+				await removeIndexedResource(typesenseWriteClient, post.id)
 			void log.error('typesense.resource.validate.error', {
 				postId: post.id,
 				resourceType: post.type,
@@ -311,18 +297,22 @@ export async function upsertPostToTypeSense(
 
 		try {
 			await typesenseWriteClient
-				.collections(TYPESENSE_COLLECTION_NAME)
+				.collections(collection)
 				.documents()
 				.create(
 					{
-						...resource.data,
+						...(includeBody
+							? resource.data
+							: toPublicMetadataDocument(resource.data)),
 						...(action === 'publish' &&
 							resource.data.published_at_timestamp === undefined && {
 								published_at_timestamp: post.updatedAt?.getTime() ?? Date.now(),
 							}),
 						updated_at_timestamp: post.updatedAt?.getTime() ?? Date.now(),
+						search_body: readString(post.fields, 'body') ?? '',
 					},
-					{ action: 'emplace' },
+					// Replacement drops stale fields. Emplace would retain the old body.
+					{ action: includeBody ? 'emplace' : 'upsert' },
 				)
 			void log.info('typesense.upsert.success', {
 				postId: post.id,
@@ -331,11 +321,10 @@ export async function upsertPostToTypeSense(
 			})
 			revalidatePostsGraph(post.id)
 			return { ok: true }
-		} catch (err: any) {
+		} catch {
 			void log.warn('typesense.upsert.failed', {
 				postId: post.id,
 				resourceType: post.type,
-				error: getErrorMessage(err),
 				action,
 			})
 			return { ok: false, reason: 'write-failed' }
@@ -418,6 +407,7 @@ export async function deletePostInTypeSense(postId: string) {
 
 export async function indexAllContentToTypeSense(
 	resources: ContentResource[],
+	// Optional pre-import sweep. A paged reindex must not wipe unrelated public docs.
 	deleteFirst = false,
 ) {
 	if (skipPreviewEffect('Typesense writes')) return
@@ -433,16 +423,35 @@ export async function indexAllContentToTypeSense(
 		connectionTimeoutSeconds: 2,
 	})
 
-	const indexableResources = resources.filter(
-		(resource) =>
-			(resource?.fields?.state === 'published' &&
-				resource.fields.visibility === 'public' &&
-				(resource.type === 'post' ||
-					resource.type === 'tutorial' ||
-					resource.type === 'workshop' ||
-					resource.type === 'event')) ||
-			resource.type === 'list',
+	const indexableResources = []
+	for (const resource of resources) {
+		if (!resource.deletedAt && isPublicPublished(resource.fields)) {
+			indexableResources.push(resource)
+		} else {
+			await removeIndexedResource(typesenseWriteClient, resource.id)
+		}
+	}
+	if (indexableResources.length === 0 && !deleteFirst) return
+	const collection = await requireSearchBodySchema(
+		typesenseWriteClient,
+		TYPESENSE_COLLECTION_NAME,
 	)
+	if (deleteFirst) {
+		// Export just the fields needed for the exact predicate, including docs
+		// with missing state/visibility that a negative facet filter could miss.
+		const docs = typesenseWriteClient.collections(collection).documents()
+		const indexed = parseIndexExport(
+			await docs.export({ include_fields: 'id,state,visibility' }),
+		)
+		for (const doc of indexed) {
+			if (
+				!isPublicPublished({ state: doc.state, visibility: doc.visibility })
+			) {
+				await removeIndexedResource(typesenseWriteClient, doc.id, collection)
+			}
+		}
+	}
+	if (indexableResources.length === 0) return
 
 	// Computed once for the whole run: every resource's facts come from the
 	// same graph read.
@@ -456,24 +465,34 @@ export async function indexAllContentToTypeSense(
 		})
 
 	const buildDocument = async (resource: ContentResource) => {
-		const image = await deriveResourceImage(resource).catch((err) => {
-			void log.warn('typesense.index-all.image.failed', {
-				resourceId: resource.id,
-				error: getErrorMessage(err),
-			})
-			return undefined
-		})
+		const type = deriveResourceType(resource)
+		const includeBody = canReturnDescription(resource.type, type)
+		const image = !includeBody
+			? undefined
+			: await deriveResourceImage(resource).catch((err) => {
+					void log.warn('typesense.index-all.image.failed', {
+						resourceId: resource.id,
+						error: getErrorMessage(err),
+					})
+					return undefined
+				})
 		const now = Date.now()
-		// Intentionally omit published_at_timestamp here. With action: 'emplace',
-		// existing docs preserve their original publish timestamp (set by the
-		// singular publish path); re-indexing won't drift the sort order.
+		// Free docs are patched, preserving the existing publish sort timestamp.
+		// Metadata-only docs are replaced, so take their timestamp from source.
 		const parsedResource = TypesenseResourceSchema.safeParse({
 			id: resource.id,
 			title: resource?.fields?.title,
 			slug: resource?.fields?.slug,
-			description: resource?.fields?.body || resource?.fields?.description,
+			description: includeBody
+				? resource.fields?.body || resource.fields?.description
+				: undefined,
+			...(!includeBody && {
+				summary: resource.fields?.description || '',
+				parentResources: await getIndexParentResources(resource),
+				published_at_timestamp: readTimestamp(resource.fields, 'publishedAt'),
+			}),
 			image,
-			type: deriveResourceType(resource),
+			type,
 			visibility: resource?.fields?.visibility,
 			state: resource?.fields?.state,
 			created_at_timestamp: resource.createdAt?.getTime() ?? now,
@@ -482,6 +501,8 @@ export async function indexAllContentToTypeSense(
 		})
 
 		if (!parsedResource.success) {
+			if (!includeBody)
+				await removeIndexedResource(typesenseWriteClient, resource.id)
 			void log.error('typesense.index-all.resource.parse.error', {
 				resourceId: resource.id,
 				resourceType: resource.type,
@@ -490,60 +511,54 @@ export async function indexAllContentToTypeSense(
 			return null
 		}
 
-		return parsedResource.data
+		return {
+			includeBody,
+			document: {
+				...(includeBody
+					? parsedResource.data
+					: toPublicMetadataDocument(parsedResource.data)),
+				search_body: readString(resource.fields, 'body') ?? '',
+			},
+		}
 	}
 
 	const CONCURRENCY = 20
-	const documents: NonNullable<Awaited<ReturnType<typeof buildDocument>>>[] = []
+	const freeDocuments: (TypesenseResource & { search_body: string })[] = []
+	const metadataDocuments: typeof freeDocuments = []
 	for (let i = 0; i < indexableResources.length; i += CONCURRENCY) {
 		const batch = indexableResources.slice(i, i + CONCURRENCY)
 		const built = await Promise.all(batch.map(buildDocument))
 		for (const doc of built) {
-			if (doc) documents.push(doc)
+			if (doc)
+				(doc.includeBody ? freeDocuments : metadataDocuments).push(doc.document)
 		}
 	}
 
-	if (documents.length === 0) {
+	const documentCount = freeDocuments.length + metadataDocuments.length
+	if (documentCount === 0) {
 		void log.debug('typesense.index-all.empty', {
 			collection: TYPESENSE_COLLECTION_NAME,
 		})
 		return
 	}
 
-	if (deleteFirst) {
-		void log.debug('typesense.index-all.delete.start', {
-			collection: TYPESENSE_COLLECTION_NAME,
-		})
-		await typesenseWriteClient
-			.collections(TYPESENSE_COLLECTION_NAME)
-			.documents()
-			.delete({
-				filter_by: 'visibility:=public',
-			})
-			.catch((err: any) => {
-				void log.error('typesense.index-all.delete.error', {
-					collection: TYPESENSE_COLLECTION_NAME,
-					error: getErrorMessage(err),
-				})
-			})
-	}
-
 	try {
-		await typesenseWriteClient
-			.collections(TYPESENSE_COLLECTION_NAME)
-			.documents()
-			.import(documents, { action: 'emplace' })
+		const docs = typesenseWriteClient.collections(collection).documents()
+		if (metadataDocuments.length > 0)
+			await docs.import(metadataDocuments, { action: 'upsert' })
+		if (freeDocuments.length > 0)
+			await docs.import(freeDocuments, { action: 'emplace' })
 
 		void log.info('typesense.index-all.success', {
 			collection: TYPESENSE_COLLECTION_NAME,
-			documentCount: documents.length,
+			documentCount,
 		})
-	} catch (error) {
+	} catch {
 		void log.error('typesense.index-all.error', {
 			collection: TYPESENSE_COLLECTION_NAME,
-			documentCount: documents.length,
-			error: getErrorMessage(error),
+			documentCount,
 		})
+		throw new Error('Typesense bulk import failed')
 	}
 }
 
@@ -674,7 +689,7 @@ async function queryNearestNeighbour(
 				collection: TYPESENSE_COLLECTION_NAME,
 				q: '*',
 				vector_query: `embedding:([${document.embedding.join(', ')}], k:${numberOfNearestNeighborsToReturn}, distance_threshold: ${distanceThreshold})`,
-				exclude_fields: 'embedding',
+				exclude_fields: 'embedding,search_body',
 				filter_by: `id:!=[${excludedItemIds.join(',')}] && state:=published && type:=[post,list,article]`,
 			},
 		],

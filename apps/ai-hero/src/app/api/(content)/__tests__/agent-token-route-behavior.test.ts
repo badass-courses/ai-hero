@@ -1039,6 +1039,7 @@ describe('agent token route behavior', () => {
 						slug: 'public-post',
 						summary: 'Summary',
 						description: 'Must stay hidden',
+						search_body: 'Synthetic hidden search text',
 						embedding: [1, 2, 3],
 					},
 				},
@@ -1054,7 +1055,8 @@ describe('agent token route behavior', () => {
 		expect(mocks.typesenseSearch).toHaveBeenCalledWith(
 			expect.objectContaining({
 				filter_by: 'state:=published && visibility:=public',
-				exclude_fields: 'embedding,description',
+				exclude_fields: 'embedding,search_body,description',
+				highlight_fields: 'title,summary,description',
 			}),
 		)
 		expect(body.result.hits[0]).toEqual({

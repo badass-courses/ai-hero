@@ -1,8 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SEARCH_BODY_FIELD } from './typesense-search-body-schema'
 import type { ContentResource } from '@coursebuilder/core/schemas'
 
 const mocks = vi.hoisted(() => ({
 	create: vi.fn(),
+	delete: vi.fn(),
+	importDocs: vi.fn(),
+	exportDocs: vi.fn(),
+	collections: vi.fn(),
+	retrieve: vi.fn(),
+	loadGraph: vi.fn(),
+	ObjectNotFound: class extends Error {},
 	getPostTags: vi.fn(),
 	getVideoFacts: vi.fn(),
 	log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -16,23 +24,38 @@ vi.mock('next/cache', () => ({
 }))
 vi.mock('./posts-query', () => ({ getPostTags: mocks.getPostTags }))
 vi.mock('./solutions-query', () => ({ getLessonForSolution: vi.fn() }))
-vi.mock('./workshops-query', () => ({ getWorkshopsForLesson: vi.fn() }))
+vi.mock('./workshops-query', () => ({
+	getWorkshopsForLesson: vi.fn(async () => []),
+}))
 vi.mock('./video-resource-read', () => ({ getVideoResource: vi.fn() }))
 vi.mock('./video-facts-query', () => ({
 	getVideoFactsForResource: mocks.getVideoFacts,
-	loadVideoGraph: vi.fn(),
+	loadVideoGraph: mocks.loadGraph,
 }))
 vi.mock('typesense', () => ({
 	default: {
+		Errors: { ObjectNotFound: mocks.ObjectNotFound },
 		Client: class {
-			collections() {
-				return { documents: () => ({ create: mocks.create }) }
+			collections(name: string) {
+				mocks.collections(name)
+				return {
+					retrieve: mocks.retrieve,
+					documents: (id?: string) => ({
+						export: mocks.exportDocs,
+						create: mocks.create,
+						delete: () => mocks.delete(id),
+						import: mocks.importDocs,
+					}),
+				}
 			}
 		},
 	},
 }))
 
-import { upsertPostToTypeSense } from './typesense-query'
+import {
+	indexAllContentToTypeSense,
+	upsertPostToTypeSense,
+} from './typesense-query'
 
 function resource(
 	fields: Record<string, unknown>,
@@ -48,6 +71,7 @@ function resource(
 			title: 'Example',
 			slug: 'example',
 			visibility: 'public',
+			state: 'published',
 			...fields,
 		},
 		deletedAt: null,
@@ -64,51 +88,115 @@ beforeEach(() => {
 	mocks.getPostTags.mockResolvedValue([])
 	mocks.getVideoFacts.mockResolvedValue(null)
 	mocks.create.mockResolvedValue({})
+	mocks.delete.mockResolvedValue({})
+	mocks.importDocs.mockResolvedValue([])
+	mocks.retrieve.mockResolvedValue({
+		name: 'content_production',
+		fields: [SEARCH_BODY_FIELD],
+	})
+	mocks.loadGraph.mockResolvedValue({ nodes: [], edges: [] })
 })
 afterEach(() => {
 	vi.unstubAllEnvs()
 })
 
 describe('upsertPostToTypeSense', () => {
-	it.each(['post', 'event', 'cohort'])(
-		'skips a %s without state before fetching index data',
-		async (type) => {
+	it.each([
+		{ state: 'draft' },
+		{ state: undefined },
+		{ visibility: 'private' },
+		{ visibility: 'unlisted' },
+		{ visibility: undefined },
+	])(
+		'deletes instead of writing a body when publication is not public and published: %j',
+		async (fields) => {
 			await expect(
-				upsertPostToTypeSense(resource({}, type), 'save'),
-			).resolves.toEqual({ ok: false, reason: 'invalid-resource' })
+				upsertPostToTypeSense(resource(fields), 'save'),
+			).resolves.toEqual({ ok: true })
+			expect(mocks.delete).toHaveBeenCalledOnce()
 			expect(mocks.create).not.toHaveBeenCalled()
 			expect(mocks.getPostTags).not.toHaveBeenCalled()
 			expect(mocks.getVideoFacts).not.toHaveBeenCalled()
-			expect(mocks.log.info).toHaveBeenCalledWith(
-				'typesense.upsert.skip-missing-state',
-				{
-					postId: 'resource-test',
-					resourceType: type,
-					action: 'save',
-				},
-			)
-			expect(mocks.log.error).not.toHaveBeenCalled()
+			expect(mocks.retrieve).not.toHaveBeenCalled()
 		},
 	)
 
-	it('does not invent a published state even for a publish action', async () => {
-		await upsertPostToTypeSense(resource({}), 'publish')
+	it('treats an already absent document as deleted', async () => {
+		mocks.delete.mockRejectedValueOnce(new mocks.ObjectNotFound())
+		await expect(
+			upsertPostToTypeSense(resource({ state: 'draft' }), 'publish'),
+		).resolves.toEqual({ ok: true })
 		expect(mocks.create).not.toHaveBeenCalled()
 	})
 
-	it.each(['published', 'draft'])(
-		'preserves the existing %s write behavior and popularity value',
-		async (state) => {
-			await expect(
-				upsertPostToTypeSense(resource({ state }), 'save'),
-			).resolves.toEqual({ ok: true })
+	it.each([
+		'lesson',
+		'solution',
+		'cohort-lesson',
+		'cohort-lesson-solution',
+		'exercise',
+		'explainer',
+		'unknown-type',
+	])('puts a %s body only in search_body', async (type) => {
+		await expect(
+			upsertPostToTypeSense(
+				resource(
+					{
+						body: 'synthetic body',
+						description: 'public summary',
+						postType: 'article',
+					},
+					type,
+				),
+				'save',
+			),
+		).resolves.toEqual({ ok: true })
+		expect(mocks.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				title: 'Example',
+				slug: 'example',
+				summary: 'public summary',
+				search_body: 'synthetic body',
+			}),
+			{ action: 'upsert' },
+		)
+		expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty('description')
+	})
+
+	it.each(['post', 'article', 'page', 'list', 'skill'])(
+		'preserves description and popularity behavior for published %s',
+		async (type) => {
+			await upsertPostToTypeSense(
+				resource({ body: 'public prose', description: 'public summary' }, type),
+				'save',
+			)
 			expect(mocks.create).toHaveBeenCalledWith(
-				expect.objectContaining({ state }),
+				expect.objectContaining({
+					description: 'public prose',
+					summary: 'public summary',
+					search_body: 'public prose',
+				}),
 				{ action: 'emplace' },
 			)
 			expect(mocks.create.mock.calls[0]?.[0]).not.toHaveProperty(
 				'popularity_30d',
 			)
+		},
+	)
+
+	it.each([undefined, true])(
+		'does not send bodies if search_body store is %s',
+		async (store) => {
+			mocks.retrieve.mockResolvedValueOnce({
+				fields: [{ ...SEARCH_BODY_FIELD, store }],
+			})
+			await expect(
+				upsertPostToTypeSense(
+					resource({ body: 'synthetic body' }, 'lesson'),
+					'save',
+				),
+			).resolves.toEqual({ ok: false, reason: 'write-failed' })
+			expect(mocks.create).not.toHaveBeenCalled()
 		},
 	)
 
@@ -123,6 +211,67 @@ describe('upsertPostToTypeSense', () => {
 		expect(mocks.log.error).toHaveBeenCalledWith(
 			'typesense.resource.validate.error',
 			expect.any(Object),
+		)
+	})
+})
+
+describe('indexAllContentToTypeSense', () => {
+	it('sweeps only ineligible rows using the resolved collection', async () => {
+		mocks.retrieve.mockResolvedValueOnce({
+			name: 'concrete-collection',
+			fields: [SEARCH_BODY_FIELD],
+		})
+		mocks.exportDocs.mockResolvedValueOnce(
+			[
+				{ id: 'keep', state: 'published', visibility: 'public' },
+				{ id: 'private', state: 'published', visibility: 'private' },
+				{ id: 'draft', state: 'draft', visibility: 'public' },
+				{ id: 'missing-state', visibility: 'public' },
+			]
+				.map((doc) => JSON.stringify(doc))
+				.join('\n'),
+		)
+		await indexAllContentToTypeSense([], true)
+		expect(mocks.collections).toHaveBeenLastCalledWith('concrete-collection')
+		expect(mocks.exportDocs).toHaveBeenCalledWith({
+			include_fields: 'id,state,visibility',
+		})
+		expect(mocks.delete.mock.calls).toEqual([
+			['private'],
+			['draft'],
+			['missing-state'],
+		])
+		expect(mocks.importDocs).not.toHaveBeenCalled()
+	})
+
+	it('deletes private lists and splits descriptions in bulk', async () => {
+		await indexAllContentToTypeSense([
+			resource({ visibility: 'private' }, 'list'),
+			resource({ body: 'synthetic lesson text' }, 'lesson'),
+			resource({ body: 'public article text' }, 'article'),
+		])
+		expect(mocks.delete).toHaveBeenCalledOnce()
+		expect(mocks.importDocs).toHaveBeenCalledWith(
+			[
+				expect.objectContaining({
+					type: 'lesson',
+					search_body: 'synthetic lesson text',
+				}),
+			],
+			{ action: 'upsert' },
+		)
+		expect(mocks.importDocs.mock.calls[0]?.[0][0]).not.toHaveProperty(
+			'description',
+		)
+		expect(mocks.importDocs).toHaveBeenCalledWith(
+			[
+				expect.objectContaining({
+					type: 'article',
+					search_body: 'public article text',
+					description: 'public article text',
+				}),
+			],
+			{ action: 'emplace' },
 		)
 	})
 })

@@ -7,6 +7,10 @@ import {
 	summarizeArchiveEntitlements,
 } from '@/lib/archive-entitlements'
 import { capacityPurchaseFilter } from '@/lib/coupon-batches/capacity'
+import {
+	KEYWORD_QUERY_PARAMS,
+	PUBLIC_SEARCH_FIELDS,
+} from '@/lib/search-query-params'
 import { log } from '@/server/logger'
 import { TYPESENSE_COLLECTION_NAME } from '@/utils/typesense-instantsearch-adapter'
 import type {
@@ -335,10 +339,10 @@ export const integration: SupportIntegration = {
 				.documents()
 				.search({
 					q: query,
-					query_by: 'title,description,summary,tags',
+					query_by: `${KEYWORD_QUERY_PARAMS.query_by},tags`,
+					...PUBLIC_SEARCH_FIELDS,
 					filter_by: filterBy,
 					per_page: limit,
-					exclude_fields: 'embedding',
 				})
 
 			const results: ContentSearchResult[] = (searchResult.hits || []).map(
@@ -432,7 +436,9 @@ export const integration: SupportIntegration = {
 	 * validates expiry, and includes the linked MerchantCoupon for type info.
 	 */
 	async getCouponInfo(code: string): Promise<CouponInfo | null> {
-		const couponData = await rawCourseBuilderAdapter.couponForIdOrCode({ code })
+		const couponData = await rawCourseBuilderAdapter.couponForIdOrCode({
+			code,
+		})
 
 		if (!couponData) return null
 

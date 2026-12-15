@@ -1,6 +1,7 @@
 import { skipPreviewEffect } from '@/lib/preview-effects'
 import type { Client as TypesenseClient } from 'typesense'
 
+import { isPublicPublished } from './typesense-public-index'
 import type { VideoFacts, VideoGraph } from './video-facts'
 
 export const VIDEO_FACT_FIELDS = [
@@ -39,6 +40,7 @@ export function diffVideoFacts(
 ): VideoFactsUpdate[] {
 	const updates: VideoFactsUpdate[] = []
 	for (const doc of indexed) {
+		if (!isPublicPublished(doc)) continue
 		const derived = facts.get(doc.id)
 		if (!derived) continue
 		const changed = VIDEO_FACT_FIELDS.some(
@@ -65,9 +67,13 @@ export async function exportIndexedVideoFacts(
 		.collections(collection)
 		.documents()
 		.export({
-			include_fields: ['id', 'type', 'visibility', 'state', ...VIDEO_FACT_FIELDS].join(
-				',',
-			),
+			include_fields: [
+				'id',
+				'type',
+				'visibility',
+				'state',
+				...VIDEO_FACT_FIELDS,
+			].join(','),
 		})
 	return jsonl
 		.split('\n')
@@ -80,7 +86,8 @@ export async function writeVideoFactsUpdates(
 	collection: string,
 	updates: ReadonlyArray<VideoFactsUpdate>,
 ): Promise<{ written: number; failed: number }> {
-	if (skipPreviewEffect('Typesense writes') || updates.length === 0) return { written: 0, failed: 0 }
+	if (skipPreviewEffect('Typesense writes') || updates.length === 0)
+		return { written: 0, failed: 0 }
 
 	const results = (await client
 		.collections(collection)
@@ -110,21 +117,17 @@ export function findVideoResourcesToReindex(
 	const indexedById = new Map(indexed.map((doc) => [doc.id, doc]))
 
 	return graph.nodes.flatMap((node) => {
+		const doc = indexedById.get(node.id)
+		if (!isPublicPublished(node)) return doc ? [node.id] : []
+
 		const derived = facts.get(node.id)
 		if (!derived?.has_video) return []
-		const doc = indexedById.get(node.id)
-
-		if (doc) {
-			const stale =
-				(doc.visibility ?? null) !== (node.visibility ?? null) ||
-				(doc.state ?? null) !== (node.state ?? null)
-			return stale ? [node.id] : []
-		}
+		if (doc) return isPublicPublished(doc) ? [] : [node.id]
 
 		const watchable =
-			node.type === 'post'
-				? node.visibility === 'public' && node.state === 'published'
-				: derived.free || Boolean(derived.course_ids?.length)
+			node.type === 'post' ||
+			derived.free ||
+			Boolean(derived.course_ids?.length)
 		return watchable ? [node.id] : []
 	})
 }

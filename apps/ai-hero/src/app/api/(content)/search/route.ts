@@ -4,6 +4,10 @@ import {
 	isSearchContentType,
 	searchContentTypes,
 } from '@/lib/typesense-content-filter'
+import {
+	KEYWORD_QUERY_PARAMS,
+	PUBLIC_SEARCH_FIELDS,
+} from '@/lib/search-query-params'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log } from '@/server/logger'
 import { withSkill } from '@/server/with-skill'
@@ -151,15 +155,16 @@ const searchHandler = async (request: NextRequest) => {
 
 		const keywordParameters: SearchParams = {
 			q,
-			query_by: 'title,summary,description',
-			exclude_fields: 'embedding,description',
+			query_by: KEYWORD_QUERY_PARAMS.query_by,
+			...PUBLIC_SEARCH_FIELDS,
+			exclude_fields: `${PUBLIC_SEARCH_FIELDS.exclude_fields},description`,
 			...(filterBy && { filter_by: filterBy }),
 			per_page: perPage,
 		}
 
 		const hybridParameters: SearchParams = {
 			...keywordParameters,
-			query_by: 'embedding,title,summary,description',
+			query_by: `embedding,${KEYWORD_QUERY_PARAMS.query_by}`,
 			vector_query: 'embedding:([], alpha: 0.5)',
 			prefix: 'false' as unknown as boolean,
 		}

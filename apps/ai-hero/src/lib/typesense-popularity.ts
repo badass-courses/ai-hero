@@ -1,5 +1,5 @@
 import { contentResource } from '@/db/schema'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { skipPreviewEffect } from '@/lib/preview-effects'
 import { Errors, type Client as TypesenseClient } from 'typesense'
 
@@ -7,6 +7,7 @@ import type { ContentResource } from '@coursebuilder/core/schemas'
 import { getResourcePath } from '@coursebuilder/utils/resource-paths'
 
 import { INDEXABLE_TYPES, type IndexableType } from './indexable-types'
+import { isPublicPublished } from './typesense-public-index'
 
 export type Ga4PageRow = {
 	path: string
@@ -130,7 +131,8 @@ export async function fetchIndexablePopularityResources(
 ): Promise<IndexablePopularityResource[]> {
 	const rows = await db.query.contentResource.findMany({
 		where: and(
-			inArray(contentResource.type, INDEXABLE_TYPES as unknown as string[]),
+			inArray(contentResource.type, [...INDEXABLE_TYPES]),
+			isNull(contentResource.deletedAt),
 			eq(sql`JSON_EXTRACT(${contentResource.fields}, '$.state')`, 'published'),
 			eq(
 				sql`JSON_EXTRACT(${contentResource.fields}, '$.visibility')`,
@@ -144,13 +146,15 @@ export async function fetchIndexablePopularityResources(
 		},
 	})
 
-	return rows.map((row) => ({
-		id: row.id,
-		type: row.type,
-		fields: row.fields
-			? { slug: (row.fields as { slug?: string | null }).slug ?? null }
-			: null,
-	}))
+	return rows
+		.filter((row) => isPublicPublished(row.fields))
+		.map((row) => ({
+			id: row.id,
+			type: row.type,
+			fields: row.fields
+				? { slug: (row.fields as { slug?: string | null }).slug ?? null }
+				: null,
+		}))
 }
 
 export async function writePopularityScores(
