@@ -686,7 +686,7 @@ async function queryNearestNeighbour(
 	completedItemIds: string[],
 	documentIdsToSkip?: string[],
 ) {
-	// Validate every value used in the query, including IDs read from progress.
+	// Reject invalid caller input. A legacy progress row must not break recommendations.
 	const input = typesenseNeighborInput.parse({
 		documentId,
 		numberOfNearestNeighborsToReturn,
@@ -696,7 +696,7 @@ async function queryNearestNeighbour(
 	const excludedItemIds = Array.from(
 		new Set([
 			input.documentId,
-			...z.array(typesenseNeighborId).parse(completedItemIds),
+			...completedItemIds.filter((id) => typesenseNeighborId.safeParse(id).success),
 			...(input.documentIdsToSkip ?? []),
 		]),
 	)

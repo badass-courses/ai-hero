@@ -11,14 +11,18 @@ const mocks = vi.hoisted(() => ({
 	retrieve: vi.fn(),
 	retrieveDoc: vi.fn(),
 	search: vi.fn(),
+	findProgress: vi.fn(),
+	getServerAuthSession: vi.fn(),
 	loadGraph: vi.fn(),
 	ObjectNotFound: class extends Error {},
 	getPostTags: vi.fn(),
 	getVideoFacts: vi.fn(),
 	log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
-vi.mock('@/db', () => ({ db: {} }))
-vi.mock('@/server/auth', () => ({ getServerAuthSession: vi.fn() }))
+vi.mock('@/db', () => ({
+	db: { query: { resourceProgress: { findMany: mocks.findProgress } } },
+}))
+vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.getServerAuthSession }))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 vi.mock('next/cache', () => ({
 	revalidateTag: vi.fn(),
@@ -59,6 +63,7 @@ vi.mock('typesense', () => ({
 
 import { typesenseNeighborInput } from './typesense-neighbor-input'
 import {
+	getNearestNeighbour,
 	getPublicNearestNeighbour,
 	indexAllContentToTypeSense,
 	upsertPostToTypeSense,
@@ -87,6 +92,28 @@ describe('nearest-neighbor recommendation boundary', () => {
 		).rejects.toThrow()
 		expect(mocks.collections).not.toHaveBeenCalled()
 		expect(mocks.search).not.toHaveBeenCalled()
+	})
+
+	it('ignores malformed legacy progress IDs without dropping valid exclusions or the card', async () => {
+		const card = { id: 'post_next', title: 'Next post', slug: 'next', type: 'post' }
+		mocks.getServerAuthSession.mockResolvedValueOnce({
+			session: { user: { id: 'fixture-user' } },
+		})
+		mocks.findProgress.mockResolvedValueOnce([
+			{ resourceId: 'invalid]stored' },
+			{ resourceId: 'post_completed' },
+		])
+		mocks.retrieveDoc.mockResolvedValueOnce({ embedding: [0.5] })
+		mocks.search.mockResolvedValueOnce({
+			results: [{ hits: [{ document: { ...card, state: 'published', visibility: 'public' } }] }],
+		})
+
+		await expect(getNearestNeighbour('post_seed', 5, 1)).resolves.toEqual(card)
+		expect(mocks.search).toHaveBeenCalledWith({
+			searches: [expect.objectContaining({
+				filter_by: 'id:!=[post_seed,post_completed] && state:=published && visibility:=public && type:=[post,list,article]',
+			})],
+		}, {})
 	})
 
 	it('drops private, draft, and missing-visibility hits and returns only card fields', async () => {
