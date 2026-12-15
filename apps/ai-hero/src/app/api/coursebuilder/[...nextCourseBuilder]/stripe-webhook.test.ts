@@ -41,11 +41,14 @@ vi.mock('@coursebuilder/next', async (importOriginal) => {
 vi.mock('@/inngest/inngest.server', () => ({
 	inngest: { send: mocks.inngestSend },
 }))
-vi.mock('@/db', () => ({
-	db: {},
-	courseBuilderAdapter: { getCoupon: vi.fn() },
-	rawCourseBuilderAdapter: { getCoupon: vi.fn() },
-}))
+vi.mock('@/db', () => {
+	const adapter = {
+		getCoupon: vi.fn(),
+		getMerchantAccount: vi.fn().mockResolvedValue({ id: 'ma_fixture' }),
+		createMerchantEvent: vi.fn().mockResolvedValue(undefined),
+	}
+	return { db: {}, courseBuilderAdapter: adapter, rawCourseBuilderAdapter: adapter }
+})
 vi.mock('@/lib/team-invoice/early-access-server', () => ({
 	reconcileEarlyAccessPayment: mocks.reconcileEarlyAccessPayment,
 }))
@@ -268,7 +271,56 @@ describe('Course Builder Stripe webhook route', () => {
 			)
 		})
 
-		it('requests fulfillment when a bank transfer lands, keyed by the Stripe event', async () => {
+		it('does not dispatch fulfillment for a signed unpaid completion', async () => {
+			const event = asyncPaymentEvent('checkout.session.async_payment_failed')
+			const payload = JSON.stringify({
+				...event,
+				type: 'checkout.session.completed',
+			})
+
+			expect((await post(payload, sign(payload))).ok).toBe(true)
+			expect(mocks.inngestSend).not.toHaveBeenCalled()
+		})
+
+		it('dispatches core fulfillment once for a signed paid completion', async () => {
+			const event = asyncPaymentEvent('checkout.session.async_payment_succeeded')
+			const payload = JSON.stringify({
+				...event,
+				type: 'checkout.session.completed',
+				data: {
+					object: {
+						...event.data.object,
+						amount_subtotal: 29_900,
+						created: event.created,
+						currency: 'usd',
+						custom_fields: [],
+						customer_details: {
+							address: null,
+							email: 'buyer@example.test',
+							name: 'Fixture',
+						},
+						livemode: false,
+						payment_intent: 'pi_fixture',
+						payment_method_collection: 'always',
+						phone_number_collection: { enabled: false },
+						success_url: 'https://example.test/thanks',
+						total_details: {
+							amount_discount: 0,
+							amount_shipping: 0,
+							amount_tax: 0,
+						},
+					},
+				},
+			})
+
+			expect((await post(payload, sign(payload))).ok).toBe(true)
+			expect(mocks.inngestSend).toHaveBeenCalledTimes(1)
+			expect(mocks.inngestSend).toHaveBeenCalledWith(
+				expect.objectContaining({ name: 'stripe/checkout-session-completed' }),
+			)
+		})
+
+		it('dispatches only AI Hero fulfillment when a bank transfer lands', async () => {
 			const event = asyncPaymentEvent(
 				'checkout.session.async_payment_succeeded',
 			)

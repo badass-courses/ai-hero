@@ -226,3 +226,199 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..f9aa90fa49d538f9f2080ce76cb826c3
  				// We have credits but they weren't added - this shouldn't happen, but handle it
  				// by using stack path to preserve any credits that might exist
  				stackingPath = 'stack'
+diff --git a/dist/chunk-GQDR42LC.js b/dist/chunk-GQDR42LC.js
+index ef2fbd7..56992dc 100644
+--- a/dist/chunk-GQDR42LC.js
++++ b/dist/chunk-GQDR42LC.js
+@@ -231,6 +231,15 @@ async function processStripeWebhook(event, options) {
+     case "checkout.session.completed": {
+       const txnId = crypto.randomUUID();
+       const raw = event.data.object;
++      const unsettledCompletion = event.type === "checkout.session.completed" && raw.payment_status !== "paid" && raw.payment_status !== "no_payment_required";
++      if (unsettledCompletion) {
++        logger.info("stripe.checkout.payment-pending", {
++          stripeEventId: event.id,
++          sessionId: raw.id
++        });
++        if (!hold)
++          break;
++      }
+       let canonicalEvent = event;
+       if (hold) {
+         const identified = { ...hold, sessionId: raw.id };
+@@ -290,8 +299,9 @@ async function processStripeWebhook(event, options) {
+           subscriptionId: raw.subscription ?? void 0,
+           amount: raw.amount_total
+         });
+-        break;
+       }
++      if (event.type === "checkout.session.async_payment_succeeded" || unsettledCompletion)
++        break;
+       const stripeEvent = checkoutSessionCompletedEvent.parse(canonicalEvent);
+       const checkoutSession = stripeEvent.data.object;
+       logStripeWebhookInfo(event, {
+diff --git a/src/process-stripe-webhook.ts b/src/process-stripe-webhook.ts
+index a25faa3..222edf5 100644
+--- a/src/process-stripe-webhook.ts
++++ b/src/process-stripe-webhook.ts
+@@ -546,6 +546,17 @@ export async function processStripeWebhook(
+ 		case 'checkout.session.completed': {
+ 			const txnId = crypto.randomUUID()
+ 			const raw = event.data.object
++			const unsettledCompletion =
++				event.type === 'checkout.session.completed' &&
++				raw.payment_status !== 'paid' &&
++				raw.payment_status !== 'no_payment_required'
++			if (unsettledCompletion) {
++				logger.info('stripe.checkout.payment-pending', {
++					stripeEventId: event.id,
++					sessionId: raw.id,
++				})
++				if (!hold) break
++			}
+ 			let canonicalEvent = event
+ 			if (hold) {
+ 				const identified = { ...hold, sessionId: raw.id }
+@@ -620,8 +631,12 @@ export async function processStripeWebhook(
+ 					subscriptionId: raw.subscription ?? undefined,
+ 					amount: raw.amount_total,
+ 				})
+-				break
+ 			}
++			// Keep coupon-hold bookkeeping above, but AI Hero owns async fulfillment.
++			if (
++				event.type === 'checkout.session.async_payment_succeeded' ||
++				unsettledCompletion
++			) break
+ 			const stripeEvent = checkoutSessionCompletedEvent.parse(canonicalEvent)
+ 			const checkoutSession = stripeEvent.data.object
+ 			logStripeWebhookInfo(event, {
+diff --git a/dist/chunk-AABZQFMT.js b/dist/chunk-AABZQFMT.js
+index c03b99b..15c69e0 100644
+--- a/dist/chunk-AABZQFMT.js
++++ b/dist/chunk-AABZQFMT.js
+@@ -2,7 +2,8 @@ import {
+   getCalculatedPrice
+ } from "./chunk-O55YDDS7.js";
+ import {
+-  getOwnedUpgradePurchase
++  getOwnedUpgradePurchase,
++  isUpgradeCreditEligible
+ } from "./chunk-DXUCVUOG.js";
+ import {
+   AUTHORITATIVE_PPP_OFFER_ID,
+@@ -49,7 +50,7 @@ async function getFixedDiscountForIndividualUpgrade({
+   userId,
+   ctx
+ }) {
+-  if (purchaseToBeUpgraded === null || purchaseToBeUpgraded?.productId === void 0) {
++  if (purchaseToBeUpgraded === null || purchaseToBeUpgraded.productId === void 0 || !isUpgradeCreditEligible(purchaseToBeUpgraded.status)) {
+     return 0;
+   }
+   const transitioningToUnrestrictedAccess = purchaseToBeUpgraded.status === "Restricted" && !purchaseWillBeRestricted;
+@@ -59,7 +60,7 @@ async function getFixedDiscountForIndividualUpgrade({
+       ctx
+     });
+     const totalInDollars = sum(
+-      purchaseChain.map((purchase) => purchase.totalAmount)
++      purchaseChain.filter((purchase) => isUpgradeCreditEligible(purchase.status)).map((purchase) => purchase.totalAmount)
+     );
+     return totalInDollars;
+   }
+diff --git a/dist/chunk-DXUCVUOG.js b/dist/chunk-DXUCVUOG.js
+index 748d492..72acc19 100644
+--- a/dist/chunk-DXUCVUOG.js
++++ b/dist/chunk-DXUCVUOG.js
+@@ -1,12 +1,16 @@
+ // src/get-owned-upgrade-purchase.ts
++function isUpgradeCreditEligible(status) {
++  return status === "Valid" || status === "Restricted";
++}
+ async function getOwnedUpgradePurchase(adapter, purchaseId, userId) {
+   if (!purchaseId || !userId)
+     return null;
+   const purchase = await adapter.getPurchase(purchaseId);
+-  return purchase?.userId === userId ? purchase : null;
++  return purchase?.userId === userId && isUpgradeCreditEligible(purchase.status) ? purchase : null;
+ }
+ 
+ export {
+-  getOwnedUpgradePurchase
++  getOwnedUpgradePurchase,
++  isUpgradeCreditEligible
+ };
+ //# sourceMappingURL=chunk-DXUCVUOG.js.map
+\ No newline at end of file
+diff --git a/src/format-prices-for-product.ts b/src/format-prices-for-product.ts
+index 9a2c841..3aa3ca5 100644
+--- a/src/format-prices-for-product.ts
++++ b/src/format-prices-for-product.ts
+@@ -12,7 +12,10 @@ import {
+ 	PricingError,
+ } from './determine-coupon-to-apply.js'
+ import { getCalculatedPrice } from './get-calculated-price.js'
+-import { getOwnedUpgradePurchase } from './get-owned-upgrade-purchase.js'
++import {
++	getOwnedUpgradePurchase,
++	isUpgradeCreditEligible,
++} from './get-owned-upgrade-purchase.js'
+ import type { FormatPricesForProductOptions, FormattedPrice } from './types.js'
+ 
+ // 10% premium for an upgrade
+@@ -78,7 +81,8 @@ export async function getFixedDiscountForIndividualUpgrade({
+ 	// and the Fixed Discount should be 0.
+ 	if (
+ 		purchaseToBeUpgraded === null ||
+-		purchaseToBeUpgraded?.productId === undefined
++		purchaseToBeUpgraded.productId === undefined ||
++		!isUpgradeCreditEligible(purchaseToBeUpgraded.status)
+ 	) {
+ 		return 0
+ 	}
+@@ -96,7 +100,9 @@ export async function getFixedDiscountForIndividualUpgrade({
+ 		})
+ 
+ 		const totalInDollars = sum(
+-			purchaseChain.map((purchase) => purchase.totalAmount),
++			purchaseChain
++				.filter((purchase) => isUpgradeCreditEligible(purchase.status))
++				.map((purchase) => purchase.totalAmount),
+ 		)
+ 		return totalInDollars // totalAmount is already in dollars
+ 	}
+diff --git a/src/get-owned-upgrade-purchase.ts b/src/get-owned-upgrade-purchase.ts
+index 37ffc89..8eab482 100644
+--- a/src/get-owned-upgrade-purchase.ts
++++ b/src/get-owned-upgrade-purchase.ts
+@@ -3,12 +3,20 @@ import type { Purchase } from '@coursebuilder/core/schemas'
+ import type { CommerceAdapter } from './types'
+ 
+ /**
+- * Loads an upgrade purchase only for its owner.
++ * Checks whether a purchase status is eligible for upgrade credit.
++ * @example isUpgradeCreditEligible('Valid') // true
++ */
++export function isUpgradeCreditEligible(status: Purchase['status']): boolean {
++	return status === 'Valid' || status === 'Restricted'
++}
++
++/**
++ * Loads an eligible upgrade purchase only for its owner.
+  *
+  * @param adapter - The purchase lookup port.
+  * @param purchaseId - The requested upgrade source, if any.
+  * @param userId - The session user or server-resolved checkout user.
+- * @returns The owned purchase, or null for a missing or unowned purchase.
++ * @returns The eligible owned purchase, or null otherwise.
+  * @example
+  * ```ts
+  * const purchase = await getOwnedUpgradePurchase(adapter, purchaseId, viewer.id)
+@@ -22,5 +30,7 @@ export async function getOwnedUpgradePurchase(
+ 	if (!purchaseId || !userId) return null
+ 
+ 	const purchase = await adapter.getPurchase(purchaseId)
+-	return purchase?.userId === userId ? purchase : null
++	return purchase?.userId === userId && isUpgradeCreditEligible(purchase.status)
++		? purchase
++		: null
+ }

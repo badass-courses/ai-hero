@@ -1,19 +1,27 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-import { courseBuilderAdapter, db } from '@/db'
-import {
+import { BILLING_ADMIN_ROLE } from '@/lib/team-roles'
+import { and, asc, eq, isNotNull } from 'drizzle-orm'
+
+// Guard dry runs and writes before loading database configuration.
+if (!process.argv.slice(2).includes('--acknowledge-sec-20261214')) {
+	console.error('see sec-20261214 hygiene; do not run')
+	process.exit(1)
+}
+
+const { courseBuilderAdapter, db } = await import('@/db')
+const {
 	coupon,
 	organizationMembershipRoles,
 	organizationMemberships,
 	purchases,
 	roles,
-} from '@/db/schema'
-import { BILLING_ADMIN_ROLE } from '@/lib/team-roles'
-import { personalOrganizations } from '@/server/personal-organizations'
-import { and, asc, eq, isNotNull } from 'drizzle-orm'
-
-import { getPersonalOrganizationName } from '@coursebuilder/organizations'
+} = await import('@/db/schema')
+const { personalOrganizations } = await import(
+	'@/server/personal-organizations'
+)
+const { getPersonalOrganizationName } = await import('@coursebuilder/organizations')
 
 const DEFAULT_RECEIPT_DIRECTORY =
 	'/Users/joel/Code/badass-courses/aihero-support/.brain/data/crm/receipts'
