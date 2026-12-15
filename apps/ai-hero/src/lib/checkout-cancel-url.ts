@@ -15,9 +15,13 @@ export function resolveCheckoutCancelUrl(siteUrl: string, input: string) {
 		if (char < ' ' || char === '\\') return fallback
 	}
 
-	const destination = URL.parse(value, fallback)
+	let destination: URL
+	try {
+		destination = new URL(value, fallback)
+	} catch {
+		return fallback
+	}
 	if (
-		!destination ||
 		(destination.protocol !== 'https:' && destination.protocol !== 'http:') ||
 		destination.origin !== origin ||
 		destination.username ||

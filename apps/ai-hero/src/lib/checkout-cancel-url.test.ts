@@ -12,6 +12,7 @@ describe('resolveCheckoutCancelUrl', () => {
 		'javascript:void(0)',
 		'https://checkout.example.test.another.example.test/back',
 		'http://checkout.example.test/back',
+		'https://[invalid',
 		'',
 	])('uses the site root for disallowed or empty input (%s)', (value) => {
 		expect(resolveCheckoutCancelUrl(origin, value)).toBe(`${origin}/`)
