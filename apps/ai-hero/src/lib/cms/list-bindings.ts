@@ -245,11 +245,12 @@ export function createListBindings({
 			// Inline section edit — sections have no edit route, so persist their
 			// title/description in place. updateListItemFields routes a section
 			// (non-post/list) through updateContentResourceFields.
-			editSection: async (_resourceId, sectionId, fields) => {
-				await updateListItemFields(sectionId, {
-					title: fields.title,
-					description: fields.description,
-				})
+			editSection: async (listId, sectionId, fields) => {
+				await updateListItemFields(
+					sectionId,
+					{ title: fields.title, description: fields.description },
+					listId,
+				)
 			},
 			// Per-row external-link icon → the child's public view URL.
 			getItemHref,

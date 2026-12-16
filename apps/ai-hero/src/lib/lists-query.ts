@@ -13,7 +13,7 @@ import { log } from '@/server/logger'
 import { guid } from '@coursebuilder/utils/guid'
 import { subject } from '@casl/ability'
 import slugify from '@sindresorhus/slugify'
-import { and, asc, desc, eq, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import type { ContentResourceResource } from '@coursebuilder/core/schemas'
@@ -715,16 +715,56 @@ export async function deleteList(id: string) {
 export async function updateListItemFields(
 	itemId: string,
 	fields: Record<string, any>,
+	listId: string,
 ) {
-	const { ability } = await getServerAuthSession()
-	if (!ability.can('update', 'Content')) {
+	const { session, ability } = await getServerAuthSession()
+	if (!session?.user?.id || !ability.can('update', 'Content') || !listId) {
 		throw new Error('Unauthorized')
 	}
 	const item = await db.query.contentResource.findFirst({
-		where: eq(contentResource.id, itemId),
+		where: and(eq(contentResource.id, itemId), isNull(contentResource.deletedAt)),
 	})
 
-	if (!item) throw new Error('item not found')
+	if (!item || ability.cannot('update', subject('Content', item))) {
+		throw new Error('Unauthorized')
+	}
+
+	const list = await db.query.contentResource.findFirst({
+		where: and(
+			eq(contentResource.id, listId),
+			eq(contentResource.type, 'list'),
+			isNull(contentResource.deletedAt),
+		),
+		with: {
+			resources: {
+				where: isNull(contentResourceResource.deletedAt),
+				with: {
+					resource: {
+						columns: { type: true, deletedAt: true },
+						with: {
+							resources: {
+								columns: { resourceId: true },
+								where: isNull(contentResourceResource.deletedAt),
+							},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	if (!list || ability.cannot('update', subject('Content', list))) {
+		throw new Error('Unauthorized')
+	}
+
+	const isMember = list.resources.some(
+		({ resourceId, resource }) =>
+			resourceId === item.id ||
+			(resource?.type === 'section' &&
+				resource.deletedAt === null &&
+				resource.resources.some((child) => child.resourceId === item.id)),
+	)
+	if (!isMember) throw new Error('Resource not found in list')
 
 	let result
 	switch (item.type) {
