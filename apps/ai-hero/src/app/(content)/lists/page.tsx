@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import LayoutClient from '@/components/layout-client'
 import config from '@/config'
 import { env } from '@/env.mjs'
-import { getCachedAllLists } from '@/lib/lists-query'
+import { getCachedPublicListSummaries } from '@/lib/public-lists.server'
 
 import { PersonalizedLists } from './_components/personalized-lists'
 
@@ -21,7 +21,7 @@ export const metadata: Metadata = {
 }
 
 export default async function ListsPage() {
-	const lists = await getCachedAllLists()
+	const lists = await getCachedPublicListSummaries()
 	return (
 		<LayoutClient withContainer className="">
 			<main className="p-5">
