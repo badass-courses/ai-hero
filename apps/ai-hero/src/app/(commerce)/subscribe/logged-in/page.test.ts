@@ -286,6 +286,35 @@ describe('logged-in checkout coupon authorization', () => {
 		},
 	)
 
+	it('passes an absolute same-origin cancel destination to the provider', async () => {
+		await LoginPage({
+			searchParams: Promise.resolve({
+				...searchParams,
+				cancelUrl: '/products/test?tab=details#pricing',
+			}),
+		})
+
+		expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
+			expect.objectContaining({
+				cancelUrl: 'http://localhost:3000/products/test?tab=details#pricing',
+			}),
+			expect.anything(),
+			expect.anything(),
+		)
+	})
+
+	it('uses the site root when the callback has no cancel destination', async () => {
+		await LoginPage({
+			searchParams: Promise.resolve({ ...searchParams, cancelUrl: undefined }),
+		})
+
+		expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
+			expect.objectContaining({ cancelUrl: 'http://localhost:3000/' }),
+			expect.anything(),
+			expect.anything(),
+		)
+	})
+
 	it('does not trust an organization header without a matching membership', async () => {
 		mocks.headers.mockResolvedValue(new Headers({ 'x-organization-id': 'header-org' }))
 		await LoginPage({ searchParams: Promise.resolve(searchParams) })

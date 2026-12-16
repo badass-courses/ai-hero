@@ -1,4 +1,6 @@
 import { NextRequest } from 'next/server'
+import { env } from '@/env.mjs'
+import { resolveCheckoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { resolveCheckoutOrganization } from '@/lib/checkout-organization.server'
 import { isPrivateCompReference } from '@/lib/coupon-batches/namespace'
 import {
@@ -238,6 +240,13 @@ const protectCheckoutRequest = async (
 		'US'
 	const url = new URL(request.url)
 	normalizeSensitiveCheckoutParams(url)
+	url.searchParams.set(
+		'cancelUrl',
+		resolveCheckoutCancelUrl(
+			env.NEXT_PUBLIC_URL,
+			url.searchParams.get('cancelUrl') ?? '',
+		),
+	)
 	// Legacy checkout prefers query country, so never forward the caller value.
 	url.searchParams.delete('country')
 	if (verifiedUserId) url.searchParams.set('userId', verifiedUserId)

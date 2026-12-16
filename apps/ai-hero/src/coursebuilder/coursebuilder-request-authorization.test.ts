@@ -96,6 +96,27 @@ const protect = (
 	})
 
 describe('protectCourseBuilderRequest', () => {
+	it.each(['GET', 'POST', 'HEAD'])(
+		'passes a same-origin cancel destination for guest checkout (%s)',
+		async (method) => {
+			const url = new URL('https://example.test/api/coursebuilder/checkout/stripe')
+			url.searchParams.set('productId', 'product-test')
+			url.searchParams.set('cancelUrl', '/products/test?tab=details#pricing')
+			const request = new NextRequest(url, {
+				method,
+				body: method === 'POST' ? 'test-body' : undefined,
+			})
+			const protectedRequest = await protect(request)
+
+			expect(protectedRequest.nextUrl.searchParams.getAll('cancelUrl')).toEqual([
+				'http://localhost:3000/products/test?tab=details#pricing',
+			])
+			expect(protectedRequest.method).toBe(method)
+			if (method === 'POST') expect(await protectedRequest.text()).toBe('test-body')
+		},
+	)
+
+
 	it.each([undefined, entitlement.userId])(
 		'preserves regional pricing consent on a spent link (buyer: %s)',
 		async (verifiedUserId) => {
