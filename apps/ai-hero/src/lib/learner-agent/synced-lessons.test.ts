@@ -263,7 +263,7 @@ describe('course-synced lessons through the learner MCP capabilities', () => {
 					lesson: lesson.id,
 					workshop: WORKSHOP_ID,
 				}),
-			).toEqual({ _tag: 'Readable' })
+			).toEqual({ _tag: 'Readable', lessonId: lesson.id, workshopId: WORKSHOP_ID })
 		}
 	})
 

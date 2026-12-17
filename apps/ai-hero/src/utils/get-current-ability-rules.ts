@@ -210,6 +210,7 @@ const getAbilityForResourceCached = cache(
 		const canCreate = ability.can('create', 'Content')
 
 		return {
+			lessonId: lesson?.id,
 			canViewWorkshop,
 			canViewLesson,
 			canInviteTeam,
@@ -226,6 +227,7 @@ export async function getAbilityForResource(
 	timings: Timings<AbilityTimingPart> = noTimings,
 ): Promise<
 	Omit<AbilityForResource, 'canView'> & {
+		lessonId?: string
 		canViewWorkshop: boolean
 		canViewLesson: boolean
 		isPendingOpenAccess: boolean

@@ -243,8 +243,14 @@ export type WorkshopAccess =
 	| { readonly _tag: 'NotYetOpen'; readonly opensAt: string | null }
 	| { readonly _tag: 'NotEntitled' }
 
+/** Canonical IDs resolved together during the lesson access check. */
+export type ResolvedLesson = {
+	readonly lessonId: string
+	readonly workshopId: string
+}
+
 export type LessonAccess =
-	| { readonly _tag: 'Readable' }
+	| ({ readonly _tag: 'Readable' } & ResolvedLesson)
 	| {
 			readonly _tag: 'NotYetOpen'
 			readonly workshopTitle: string

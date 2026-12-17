@@ -257,7 +257,17 @@ export async function getLessons({
 		throw new LessonError('Unauthorized', 401)
 	}
 
-	return getAllLessons()
+	// This is the content-tool inventory, not the learner's workshop outline.
+	// A contextual read grant does not grant an inventory read of that record.
+	const inventoryRead = ability
+		.rulesFor('read', 'Content')
+		.find((rule) => !rule.conditions)
+	const lessons = await getAllLessons()
+	return lessons.filter((lesson) => {
+		const record = subject('Content', lesson)
+		if (ability.relevantRuleFor('read', record)?.inverted) return false
+		return Boolean(inventoryRead && !inventoryRead.inverted) || ability.can('update', record)
+	})
 }
 
 export async function updateLesson({

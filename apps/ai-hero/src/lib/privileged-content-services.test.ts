@@ -46,6 +46,7 @@ vi.mock('@/lib/typesense-query', () => ({
 vi.mock('@/lib/workshops-query', () => ({ getWorkshopsForLesson: vi.fn() }))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 
+import { createAppAbility } from '@/ability'
 import { getLessons } from '@/lib/lessons/lessons.service'
 import { getPosts } from '@/lib/posts/posts.service'
 import { buildPersonalAccessTokenAbility } from '@/server/pat-scopes'
@@ -75,5 +76,30 @@ describe('privileged content service lists', () => {
 			getLessons({ userId: 'attribution-user', ability }),
 		).resolves.toEqual([{ id: 'lesson_draft' }])
 		expect(mocks.getAllLessons).toHaveBeenCalledOnce()
+	})
+
+	it('returns an editable draft, not drafts visible only via a contextual read rule', async () => {
+		const owned = { id: 'editable', fields: { state: 'draft' }, createdById: 'editor' }
+		const other = { id: 'other', fields: { state: 'draft' }, createdById: 'other' }
+		mocks.getAllLessons.mockResolvedValue([owned, other])
+		const ability = createAppAbility([
+			{ action: 'read', subject: 'Content', conditions: { id: other.id } },
+			{ action: 'update', subject: 'Content', conditions: { createdById: 'editor' } },
+		])
+
+		await expect(getLessons({ ability })).resolves.toEqual([owned])
+	})
+
+	it('keeps globally readable drafts and respects explicit read denials', async () => {
+		const allowed = { id: 'allowed', fields: { state: 'draft' } }
+		const denied = { id: 'denied', fields: { state: 'draft' } }
+		mocks.getAllLessons.mockResolvedValue([allowed, denied])
+		const ability = createAppAbility([
+			{ action: 'read', subject: 'Content' },
+			{ action: 'read', subject: 'Content', conditions: { id: allowed.id } },
+			{ action: 'read', subject: 'Content', inverted: true, conditions: { id: denied.id } },
+		])
+
+		await expect(getLessons({ ability })).resolves.toEqual([allowed])
 	})
 })

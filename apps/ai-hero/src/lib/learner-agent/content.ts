@@ -129,7 +129,7 @@ function parseOfficeHours(value: unknown) {
 /**
  * Course content for the learner surface. Outline membership uses the
  * page's ability through readableResourceIds. The package gates lesson
- * reads through the entitlements port before calling this loader. Lesson
+ * reads through the entitlements port and passes the resolved IDs here. Lesson
  * reads go through `sanitizeResourcePayload`, the agent-content read path
  * that strips Mux ids at every depth.
  */
@@ -168,23 +168,19 @@ export function makeContentPort({
 			return { course: ref, workshops }
 		},
 
-		lesson: async (locator) => {
-			const lesson = await getLesson(locator.lesson)
-			if (!lesson) return null
-			const workshops = await getWorkshopsForLesson(lesson.id)
-			const workshop =
-				workshops.find(
-					(candidate) =>
-						candidate.id === locator.workshop ||
-						candidate.fields?.slug === locator.workshop,
-				) ?? workshops[0]
+		lesson: async ({ lessonId, workshopId }) => {
+			const lesson = await getLesson(lessonId)
+			// getLesson can fall back to a slug or suffix after an ID miss.
+			if (!lesson || lesson.id !== lessonId) return null
+			const workshops = await getWorkshopsForLesson(lessonId)
+			const workshop = workshops.find((candidate) => candidate.id === workshopId)
 			const workshopSlug = workshop?.fields?.slug
 			if (!workshop || !workshopSlug) return null
 
 			const [transcript, sessionExtract, exercise] = await Promise.all([
 				getLessonVideoTranscript(lesson.id),
 				getLessonSessionExtract(lesson.id),
-				getExerciseSolution(lesson.id),
+				getExerciseSolution(lessonId),
 			])
 			const solution = exercise?.solution ?? null
 			const lessonUrl = `${baseUrl}${lessonPath(workshopSlug, lesson.fields.slug)}`

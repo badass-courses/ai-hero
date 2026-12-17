@@ -114,7 +114,7 @@ describe('learner entitlements, as the lesson page decides them', () => {
 			_tag: 'Open',
 		})
 		expect(await port.lessonAccess(learner, { lesson: 'paid-lesson' })).toEqual(
-			{ _tag: 'Readable' },
+			{ _tag: 'Readable', lessonId: 'paid-lesson', workshopId: 'requested-workshop' },
 		)
 	})
 
