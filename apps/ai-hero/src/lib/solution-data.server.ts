@@ -15,7 +15,6 @@ import {
 	type NewSolutionInput,
 	type SolutionUpdate,
 } from '@/lib/solution'
-import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
 import { guid } from '@coursebuilder/utils/guid'
@@ -251,77 +250,6 @@ export async function getLessonForSolution(solutionId: string) {
 		})
 		return null
 	}
-}
-
-/**
- * Connect a video resource to a solution
- */
-export const addVideoResourceToSolution = async ({
-	videoResourceId,
-	solutionId,
-}: {
-	videoResourceId: string
-	solutionId: string
-}) => {
-	const { session, ability } = await getServerAuthSession()
-	const user = session?.user
-
-	if (!user || !ability.can('create', 'Content')) {
-		throw new Error('Unauthorized')
-	}
-
-	// Get the video resource
-	const videoResource = await db.query.contentResource.findFirst({
-		where: and(
-			eq(contentResource.id, videoResourceId),
-			eq(contentResource.type, 'videoResource'),
-		),
-		with: {
-			resources: true,
-		},
-	})
-
-	// Get the solution
-	const solution = await db.query.contentResource.findFirst({
-		where: and(
-			eq(contentResource.id, solutionId),
-			eq(contentResource.type, 'solution'),
-		),
-		with: {
-			resources: true,
-		},
-	})
-
-	if (!solution) {
-		throw new Error(`Solution with id ${solutionId} not found`)
-	}
-
-	if (!videoResource) {
-		throw new Error(`Video Resource with id ${videoResourceId} not found`)
-	}
-
-	// Create the resource join
-	await db.insert(contentResourceResource).values({
-		resourceOfId: solution.id,
-		resourceId: videoResource.id,
-		position: solution.resources.length,
-	})
-
-	log.info('solution.video.connected', {
-		solutionId: solution.id,
-		videoResourceId,
-		userId: user.id,
-	})
-
-	return db.query.contentResourceResource.findFirst({
-		where: and(
-			eq(contentResourceResource.resourceOfId, solution.id),
-			eq(contentResourceResource.resourceId, videoResource.id),
-		),
-		with: {
-			resource: true,
-		},
-	})
 }
 
 /**
