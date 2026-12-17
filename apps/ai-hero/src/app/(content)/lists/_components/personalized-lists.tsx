@@ -1,13 +1,13 @@
 'use client'
 
 import { createAppAbility } from '@/ability'
-import type { List } from '@/lib/lists'
+import type { PublicListSummary } from '@/lib/public-lists.server'
 import { api } from '@/trpc/react'
 
 import { CreateListForm } from './create-list-form'
 import { ListsTable } from './lists-table'
 
-export function PersonalizedLists({ lists }: { lists: List[] }) {
+export function PersonalizedLists({ lists }: { lists: PublicListSummary[] }) {
 	const { data: abilityRules, status } =
 		api.ability.getCurrentAbilityRules.useQuery()
 	const canCreateContent =

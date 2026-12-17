@@ -2,7 +2,7 @@
 
 import React from 'react'
 import Link from 'next/link'
-import type { List } from '@/lib/lists'
+import type { PublicListSummary } from '@/lib/public-lists.server'
 import { deleteList } from '@/lib/lists-query'
 import { Edit3, Trash } from 'lucide-react'
 
@@ -22,7 +22,7 @@ export function ListsTable({
 	lists,
 	canCreateContent,
 }: {
-	lists: List[]
+	lists: PublicListSummary[]
 	canCreateContent: boolean
 }) {
 	const [error, setError] = React.useState<string | null>(null)
@@ -54,7 +54,7 @@ export function ListsTable({
 								{list.fields.description}
 							</TableCell>
 							<TableCell>{list.fields.type}</TableCell>
-							<TableCell>{list.resources?.length || 0}</TableCell>
+							<TableCell>{list.resourceCount}</TableCell>
 							{canCreateContent && (
 								<TableCell className="flex gap-2">
 									<Button asChild title="Edit" size="icon" variant="outline">
@@ -64,17 +64,19 @@ export function ListsTable({
 									</Button>
 									<Button
 										title={
-											list.resources.length > 0
-												? 'Delete'
-												: 'Must be empty to delete'
+											list.resourceCount > 0
+												? 'Must be empty to delete'
+												: 'Delete'
 										}
-										disabled={list.resources.length > 0}
+										disabled={list.resourceCount > 0}
 										size="icon"
 										variant="outline"
 										onClick={async () => {
-											await deleteList(list.id).catch((e) => {
-												setError(e)
-											})
+											try {
+												await deleteList(list.id)
+											} catch {
+												setError('Could not delete this list.')
+											}
 										}}
 									>
 										<Trash className="h-3 w-3" />
