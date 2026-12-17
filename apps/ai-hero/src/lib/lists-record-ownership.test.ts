@@ -36,7 +36,12 @@ vi.mock('next/cache', () => ({
 	unstable_cache: (fn: unknown) => fn,
 }))
 
-import { addPostToList, removePostFromList, updateList } from './lists-query'
+import {
+	addPostToList,
+	removePostFromList,
+	updateList,
+	updateListItemFields,
+} from './lists-query'
 import { ListUpdateSchema } from './lists'
 
 const contributor = createMongoAbility([
@@ -63,7 +68,7 @@ const tx = {
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.findFirst.mockResolvedValue(othersList)
+	mocks.findFirst.mockReset().mockResolvedValue(othersList)
 })
 
 describe('updateList action and record permissions', () => {
@@ -113,6 +118,71 @@ describe('updateList action and record permissions', () => {
 		as(createMongoAbility([{ action: 'manage', subject: 'all' }]))
 		await updateList(input, 'save', false)
 		expect(mocks.write).toHaveBeenCalledOnce()
+	})
+})
+
+describe('list item field edits', () => {
+	const item = {
+		id: 'section_1',
+		type: 'section',
+		createdById: 'u1',
+		deletedAt: null,
+		fields: { title: 'Section' },
+	}
+	const fields = { description: 'Updated description' }
+	const member = {
+		resourceId: item.id,
+		deletedAt: null,
+		resource: { type: 'section', deletedAt: null, resources: [] },
+	}
+
+	it.each([
+		{ listOwner: 'someone-else', itemOwner: 'u1' },
+		{ listOwner: 'u1', itemOwner: 'someone-else' },
+	])(
+		'requires update permission on both records ($listOwner list, $itemOwner item)',
+		async ({ listOwner, itemOwner }) => {
+			as(contributor)
+			mocks.findFirst
+				.mockResolvedValueOnce({ ...item, createdById: itemOwner })
+				.mockResolvedValueOnce({
+					...othersList,
+					createdById: listOwner,
+					resources: [member],
+				})
+
+			await expect(
+				updateListItemFields(item.id, fields, othersList.id),
+			).rejects.toThrow('Unauthorized')
+			expect(mocks.write).not.toHaveBeenCalled()
+		},
+	)
+
+	it('refuses an item that is not in the supplied list', async () => {
+		as(contributor)
+		mocks.findFirst
+			.mockResolvedValueOnce(item)
+			.mockResolvedValueOnce({ ...othersList, createdById: 'u1' })
+
+		await expect(
+			updateListItemFields(item.id, fields, othersList.id),
+		).rejects.toThrow('Resource not found in list')
+		expect(mocks.write).not.toHaveBeenCalled()
+	})
+
+	it('saves inline edits to an owned section in an owned list', async () => {
+		as(contributor)
+		mocks.findFirst.mockResolvedValueOnce(item).mockResolvedValueOnce({
+			...othersList,
+			createdById: 'u1',
+			resources: [member],
+		})
+
+		await updateListItemFields(item.id, fields, othersList.id)
+		expect(mocks.write).toHaveBeenCalledWith({
+			id: item.id,
+			fields: { ...item.fields, ...fields },
+		})
 	})
 })
 
