@@ -17,10 +17,7 @@ import {
 } from '@/db/schema'
 import { RESOURCE_CREATED_EVENT } from '@/inngest/events/resource-management'
 import { inngest } from '@/inngest/inngest.server'
-import {
-	requireAttachableVideo,
-	requireContentUpdate,
-} from '@/lib/content-edit-guard'
+import { requireContentUpdate } from '@/lib/content-edit-guard'
 import {
 	NewPostInput,
 	NewPostInputSchema,
@@ -31,6 +28,7 @@ import {
 	type PostUpdate,
 } from '@/lib/posts'
 import { syncPostFromGithubSource } from '@/lib/github-source-sync'
+import { requireAttachableVideo } from '@/lib/video-attachment-guard'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { guid } from '@coursebuilder/utils/guid'

@@ -8,15 +8,13 @@ import {
 	VIDEO_DETACHED_EVENT,
 } from '@/inngest/events/video-attachment'
 import { inngest } from '@/inngest/inngest.server'
-import {
-	requireAttachableVideo,
-	requireContentUpdate,
-} from '@/lib/content-edit-guard'
+import { requireContentUpdate } from '@/lib/content-edit-guard'
 import {
 	invalidateLessonTranscript,
 	lessonTranscriptTag,
 } from '@/lib/lesson-transcript-cache'
 import { getVideoResource as readVideoResource } from '@/lib/video-resource-read'
+import { requireAttachableVideo } from '@/lib/video-attachment-guard'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { and, eq, notExists, notInArray, or, sql } from 'drizzle-orm'

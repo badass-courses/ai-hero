@@ -1,9 +1,9 @@
-import { canMutateOwnContent, type AppAbility } from '@/ability'
-import { db, type DbExecutor } from '@/db'
+import { canMutateOwnContent } from '@/ability'
+import { db } from '@/db'
 import { contentResource } from '@/db/schema'
 import { getServerAuthSession } from '@/server/auth'
 import { subject } from '@casl/ability'
-import { eq, inArray } from 'drizzle-orm'
+import { inArray } from 'drizzle-orm'
 
 /**
  * Refuses unless the signed-in caller may update every content resource named.
@@ -37,28 +37,5 @@ export async function requireContentUpdate(
 		if (ability.cannot('update', subject('Content', row))) {
 			throw new Error('Unauthorized')
 		}
-	}
-}
-
-/** A new video edge requires update access to the live video, not just its parent. */
-export async function requireAttachableVideo({
-	videoResourceId,
-	ability,
-	dbContext = db,
-}: {
-	videoResourceId: string
-	ability: AppAbility
-	dbContext?: DbExecutor
-}) {
-	const video = await dbContext.query.contentResource.findFirst({
-		where: eq(contentResource.id, videoResourceId),
-	})
-	if (
-		!video ||
-		video.type !== 'videoResource' ||
-		video.deletedAt !== null ||
-		ability.cannot('update', subject('Content', { ...video, resources: [] }))
-	) {
-		throw new Error('Unauthorized')
 	}
 }

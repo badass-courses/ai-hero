@@ -1,5 +1,8 @@
+import { NextRequest } from 'next/server'
 import { getAbility } from '@/ability'
+import { POST as createChangelog } from '@/app/api/(content)/skills/changelog/route'
 import { contentResource, contentResourceResource } from '@/db/schema'
+import { buildPersonalAccessTokenAbility } from '@/server/pat-scopes'
 import { createTRPCContext } from '@/trpc/api/trpc'
 import { videoResourceRouter } from '@/trpc/api/routers/videoResource'
 import type { SQL } from 'drizzle-orm'
@@ -7,11 +10,14 @@ import { MySqlDialect } from 'drizzle-orm/mysql-core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ZodError } from 'zod'
 
+import { createLesson } from './lessons/lessons.service'
 import { createPost } from './posts-query'
 import { attachVideoResourceToPost } from './video-resource-query'
 
 const mocks = vi.hoisted(() => ({
 	session: vi.fn(),
+	requestAuth: vi.fn(),
+	writeLesson: vi.fn(),
 	findFirst: vi.fn(),
 	findMany: vi.fn(),
 	findExistingVideos: vi.fn(),
@@ -20,8 +26,25 @@ const mocks = vi.hoisted(() => ({
 	send: vi.fn(),
 }))
 vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.session }))
+vi.mock('@/server/ability-for-request', () => ({
+	getUserAbilityForRequest: mocks.requestAuth,
+}))
+vi.mock('@/server/with-skill', () => ({
+	withSkill: (handler: unknown) => handler,
+}))
 vi.mock('@/server/logger', () => ({
-	log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+	log: { debug: vi.fn(), info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+}))
+vi.mock('@/lib/lesson-read-query', () => ({}))
+vi.mock('@/lib/lesson-update.server', () => ({}))
+vi.mock('@/lib/workshops-query', () => ({}))
+vi.mock('@/lib/lesson-write.server', () => ({
+	writeNewLessonToDatabase: mocks.writeLesson,
+}))
+vi.mock('@/lib/skill-changelog-query', () => ({
+	getSkillChangelogForEdit: vi.fn(),
+	SKILL_CHANGELOG_RESOURCE_TYPE: 'skill-changelog',
+	SKILL_CHANGELOG_SLUG_PREFIX: 'skill-changelog-',
 }))
 vi.mock('next/cache', () => ({
 	revalidatePath: vi.fn(),
@@ -81,6 +104,7 @@ function signIn(role: 'contributor' | 'admin') {
 		session: { user },
 		ability: getAbility({ user }),
 	})
+	return user
 }
 
 beforeEach(() => {
@@ -217,4 +241,76 @@ describe.each([
 			})
 		},
 	)
+})
+
+describe('createLesson video attachment', () => {
+	const data = {
+		title: 'New lesson',
+		lessonType: 'lesson',
+		videoResourceId: otherVideo.id,
+	}
+
+	it('refuses a contributor before invoking the writer', async () => {
+		const user = signIn('contributor')
+		await expect(
+			createLesson({ data, userId: user.id, ability: getAbility({ user }) }),
+		).rejects.toMatchObject({ statusCode: 403 })
+		expect(mocks.writeLesson).not.toHaveBeenCalled()
+	})
+
+	it('passes the video ID to the writer for an admin', async () => {
+		const user = signIn('admin')
+		mocks.writeLesson.mockResolvedValue(existingPost)
+		await createLesson({ data, userId: user.id, ability: getAbility({ user }) })
+		expect(mocks.writeLesson).toHaveBeenCalledWith({
+			...data,
+			createdById: user.id,
+		})
+	})
+})
+
+describe('POST /api/skills/changelog video attachment', () => {
+	function request() {
+		return new NextRequest('http://localhost/api/skills/changelog', {
+			method: 'POST',
+			body: JSON.stringify({
+				title: 'New changelog',
+				videoResourceId: otherVideo.id,
+			}),
+		})
+	}
+
+	function signInWithToken(role: 'admin' | 'contributor', scopes: string[]) {
+		mocks.requestAuth.mockResolvedValue({
+			user: signIn(role),
+			authMethod: 'personal-access-token',
+			ability: buildPersonalAccessTokenAbility(scopes),
+		})
+	}
+
+	it('refuses another user’s video even with the relation scope', async () => {
+		signInWithToken('contributor', ['content:write', 'content:relations'])
+		const response = await createChangelog(request())
+		expect(response.status).toBe(403)
+		expectNoWrites()
+	})
+
+	it('allows an admin token with the relation scope to attach the video', async () => {
+		signInWithToken('admin', ['content:write', 'content:relations'])
+		const response = await createChangelog(request())
+		expect(response.status).toBe(201)
+		const body = await response.json()
+		expect(insertEdge).toHaveBeenCalledWith({
+			resourceOfId: body.id,
+			resourceId: otherVideo.id,
+		})
+	})
+
+	it('still requires the relation scope for admins using a scoped token', async () => {
+		signInWithToken('admin', ['content:write'])
+		const response = await createChangelog(request())
+		expect(response.status).toBe(403)
+		expect(mocks.findFirst).not.toHaveBeenCalled()
+		expectNoWrites()
+	})
 })

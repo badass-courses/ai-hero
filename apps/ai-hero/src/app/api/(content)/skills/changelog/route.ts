@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getAbility } from '@/ability'
 import { db } from '@/db'
 import { contentResource, contentResourceResource } from '@/db/schema'
 import { SKILL_CHANGELOG_PUBLISHED_EVENT } from '@/inngest/events/skill-changelog'
@@ -12,6 +13,10 @@ import {
 } from '@/lib/skill-changelog-query'
 import { upsertPostToTypeSense } from '@/lib/typesense-query'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
+import {
+	requireAttachableVideo,
+	VideoAttachmentForbidden,
+} from '@/lib/video-attachment-guard'
 import { log } from '@/server/logger'
 import {
 	canCreateContentDraft,
@@ -255,6 +260,26 @@ const createSkillChangelogHandler = async (request: NextRequest) => {
 					code: 'INVALID_REQUEST_BODY',
 					fix: 'Send a valid MDX body.',
 					status: 400,
+				})
+			}
+		}
+
+		if (input.videoResourceId) {
+			try {
+				await requireAttachableVideo({
+					videoResourceId: input.videoResourceId,
+					// PAT scopes gate the operation above. Check the stored video
+					// against the authenticated token owner's current content rights.
+					ability:
+						authMethod === 'personal-access-token' ? getAbility({ user }) : ability,
+				})
+			} catch (error) {
+				if (!(error instanceof VideoAttachmentForbidden)) throw error
+				return jsonError({
+					message: 'Forbidden',
+					code: 'FORBIDDEN',
+					fix: 'Use a video resource that you can update.',
+					status: 403,
 				})
 			}
 		}

@@ -1,4 +1,5 @@
 import { revalidatePath, revalidateTag } from 'next/cache'
+import type { AppAbility } from '@/ability'
 import { courseBuilderAdapter, db } from '@/db'
 import {
 	contentResource,
@@ -13,6 +14,10 @@ import {
 	NewLessonInputSchema,
 	type LessonAction,
 } from '@/lib/lessons'
+import {
+	requireAttachableVideo,
+	VideoAttachmentForbidden,
+} from '@/lib/video-attachment-guard'
 import { log } from '@/server/logger'
 import {
 	canCreateContentDraft,
@@ -165,7 +170,7 @@ export async function createLesson({
 }: {
 	data: any
 	userId: string
-	ability: Ability
+	ability: AppAbility
 }) {
 	if (!canCreateContentDraft(ability)) {
 		throw new LessonError('Forbidden', 403)
@@ -180,10 +185,14 @@ export async function createLesson({
 		throw new LessonError('Invalid input', 400, validatedData.error)
 	}
 
+	const videoResourceId = validatedData.data.videoResourceId || undefined
 	try {
+		if (videoResourceId) {
+			await requireAttachableVideo({ videoResourceId, ability })
+		}
 		const lesson = await writeNewLessonToDatabase({
 			title: validatedData.data.title,
-			videoResourceId: validatedData.data.videoResourceId || undefined,
+			videoResourceId,
 			lessonType: validatedData.data.lessonType,
 			createdById: userId,
 		})
@@ -207,6 +216,9 @@ export async function createLesson({
 
 		return lesson
 	} catch (error) {
+		if (error instanceof VideoAttachmentForbidden) {
+			throw new LessonError('Forbidden', 403)
+		}
 		throw new LessonError('Failed to create lesson', 500, error)
 	}
 }
