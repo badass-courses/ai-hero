@@ -4,12 +4,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	LessonPage: vi.fn(() => null),
 	getLesson: vi.fn(),
+	getCachedExerciseSolution: vi.fn(),
 	getCachedMinimalWorkshop: vi.fn(),
+	notFound: vi.fn(() => {
+		throw new Error('NEXT_HTTP_ERROR_FALLBACK;404')
+	}),
 }))
 
+vi.mock('next/navigation', () => ({ notFound: mocks.notFound }))
 vi.mock('./shared-page', () => ({ LessonPage: mocks.LessonPage }))
 vi.mock('@/lib/lesson-read-query', () => ({
 	getLesson: mocks.getLesson,
+	getCachedExerciseSolution: mocks.getCachedExerciseSolution,
 }))
 vi.mock('@/lib/workshops-query', () => ({
 	getCachedMinimalWorkshop: mocks.getCachedMinimalWorkshop,
@@ -21,10 +27,11 @@ vi.mock('@/utils/get-og-image-url-for-resource', () => ({
 import LessonExercisePage from './exercise/page'
 import LessonSolutionPage from './solution/page'
 
-const lesson = {
-	id: 'lesson-1',
-	type: 'lesson',
-	fields: { body: 'PAID BODY' },
+const lesson = { id: 'lesson-1', type: 'lesson', fields: { body: 'PAID BODY' } }
+const solution = {
+	id: 'solution-1',
+	type: 'solution',
+	fields: { body: 'PAID SOLUTION' },
 }
 
 function props() {
@@ -37,6 +44,7 @@ function props() {
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.getLesson.mockResolvedValue(lesson)
+	mocks.getCachedExerciseSolution.mockResolvedValue({ solution, lesson })
 	mocks.getCachedMinimalWorkshop.mockResolvedValue({ id: 'workshop-1' })
 })
 
@@ -56,8 +64,15 @@ describe('lesson route wrappers', () => {
 
 		expect(isValidElement(element)).toBe(true)
 		expect(element.type).toBe(mocks.LessonPage)
-		expect(element.props).toMatchObject({ lessonType: 'solution' })
-		expect(element.props).not.toHaveProperty('lesson')
-		expect(element.props).not.toHaveProperty('problem')
+		expect(element.props).toMatchObject({ lesson: solution, problem: lesson })
+	})
+
+	it('/solution is a 404 for a lesson without a solution', async () => {
+		mocks.getCachedExerciseSolution.mockResolvedValue(null)
+
+		await expect(LessonSolutionPage(props())).rejects.toThrow(
+			'NEXT_HTTP_ERROR_FALLBACK;404',
+		)
+		expect(mocks.notFound).toHaveBeenCalled()
 	})
 })

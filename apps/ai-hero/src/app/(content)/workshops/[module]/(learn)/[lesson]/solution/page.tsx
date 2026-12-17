@@ -1,7 +1,11 @@
 import * as React from 'react'
 import type { Metadata, ResolvingMetadata } from 'next'
+import { notFound } from 'next/navigation'
 import { LessonPage } from '@/app/(content)/workshops/[module]/(learn)/[lesson]/shared-page'
-import { getLesson } from '@/lib/lesson-read-query'
+import {
+	getCachedExerciseSolution,
+	getLesson,
+} from '@/lib/lesson-read-query'
 import { getCachedMinimalWorkshop } from '@/lib/workshops-query'
 import { getOGImageUrlForResource } from '@/utils/get-og-image-url-for-resource'
 
@@ -38,12 +42,20 @@ export default async function LessonSolutionPage(props: {
 }) {
 	const searchParams = await props.searchParams
 	const params = await props.params
+	const data = await getCachedExerciseSolution(params.lesson)
 	const workshop = await getCachedMinimalWorkshop(params.module)
+
+	if (!data) {
+		notFound()
+	}
+
+	const { solution, lesson } = data
 
 	return (
 		<LessonPage
 			searchParams={searchParams}
-			lessonType="solution"
+			lesson={solution}
+			problem={lesson}
 			params={params}
 			workshop={workshop}
 		/>

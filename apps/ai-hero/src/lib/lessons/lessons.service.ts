@@ -257,19 +257,7 @@ export async function getLessons({
 		throw new LessonError('Unauthorized', 401)
 	}
 
-	const lessons = await getAllLessons()
-	return lessons.filter((lesson) => {
-		const record = subject('Content', lesson)
-		const readRule = ability.relevantRuleFor('read', record)
-		if (readRule?.inverted) return false
-		// A workspace-wide read grant (including content:read PATs) can still
-		// see drafts. A conditional read grant alone cannot expose them.
-		return (
-			(readRule && !readRule.conditions) ||
-			ability.can('update', record) ||
-			(lesson.fields.state === 'published' && lesson.fields.visibility === 'public')
-		)
-	})
+	return getAllLessons()
 }
 
 export async function updateLesson({
