@@ -1,5 +1,6 @@
 import { createMongoAbility, type AnyMongoAbility } from '@casl/ability'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ZodError } from 'zod'
 
 // addPostToList and removePostFromList must check the list record, not just
 // the type: contributor rules are createdById-conditioned (sec-034).
@@ -7,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	session: vi.fn(),
 	findFirst: vi.fn(),
+	txFindFirst: vi.fn(),
+	readEdge: vi.fn(),
 	insert: vi.fn(),
 	del: vi.fn(),
 	write: vi.fn(),
@@ -61,14 +64,20 @@ const othersList = {
 	createdByOrganizationMembershipId: null,
 	resources: [],
 }
+const myList = { ...othersList, createdById: 'u1' }
+const lesson = { id: 'lesson_1', type: 'lesson', createdById: 'someone-else' }
 const tx = {
-	query: { contentResource: { findFirst: mocks.findFirst } },
+	query: {
+		contentResource: { findFirst: mocks.txFindFirst },
+		contentResourceResource: { findFirst: mocks.readEdge },
+	},
 	insert: mocks.insert,
 } as any
 
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.findFirst.mockReset().mockResolvedValue(othersList)
+	mocks.txFindFirst.mockReset().mockResolvedValue(othersList)
 })
 
 describe('updateList action and record permissions', () => {
@@ -199,6 +208,67 @@ describe('list membership writes', () => {
 			}),
 		).rejects.toThrow('Unauthorized')
 		expect(mocks.insert).not.toHaveBeenCalled()
+	})
+
+	it('requires child update permission even on an owned list', async () => {
+		as(contributor)
+		mocks.txFindFirst.mockResolvedValueOnce(myList).mockResolvedValueOnce(lesson)
+		await expect(
+			addPostToList({
+				postId: lesson.id,
+				listId: myList.id,
+				metadata: { tier: 'standard' },
+				tx,
+				revalidate: false,
+			}),
+		).rejects.toThrow('Unauthorized')
+		expect(mocks.insert).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		{ tier: 'standard', extra: true },
+		{ tier: 'unknown' },
+	])('rejects invalid attach metadata: %j', async (metadata) => {
+		as(createMongoAbility([{ action: 'manage', subject: 'all' }]))
+		mocks.txFindFirst.mockResolvedValueOnce(myList).mockResolvedValueOnce(lesson)
+		await expect(
+			addPostToList({
+				postId: lesson.id,
+				listId: myList.id,
+				metadata,
+				tx,
+				revalidate: false,
+			}),
+		).rejects.toBeInstanceOf(ZodError)
+		expect(mocks.insert).not.toHaveBeenCalled()
+	})
+
+	it('uses the supplied transaction to authorize a newly created child', async () => {
+		as(contributor)
+		const ownedLesson = { ...lesson, createdById: 'u1' }
+		const metadata = { tier: 'standard' }
+		const edge = {
+			resourceOfId: myList.id,
+			resourceId: ownedLesson.id,
+			position: 0,
+			metadata,
+		}
+		const values = vi.fn()
+		mocks.insert.mockReturnValueOnce({ values })
+		mocks.txFindFirst.mockResolvedValueOnce(myList).mockResolvedValueOnce(ownedLesson)
+		mocks.readEdge.mockResolvedValueOnce(edge)
+		await expect(
+			addPostToList({
+				postId: ownedLesson.id,
+				listId: myList.id,
+				metadata,
+				tx,
+				revalidate: false,
+			}),
+		).resolves.toEqual(edge)
+		expect(mocks.txFindFirst).toHaveBeenCalledTimes(2)
+		expect(mocks.findFirst).not.toHaveBeenCalled()
+		expect(values).toHaveBeenCalledWith(edge)
 	})
 
 	it("refuses a contributor removing from someone else's list", async () => {

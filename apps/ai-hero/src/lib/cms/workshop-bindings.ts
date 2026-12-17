@@ -127,15 +127,8 @@ export function createWorkshopBindings({
 				const row = await addPostToList({
 					postId: childId,
 					listId: resourceId,
-					// Legacy parity: every add lands as 'standard'. addPostToList's
-					// metadata type omits 'free' (tier changes go through reorder's
-					// metadata carry-through instead), hence the narrow cast.
-					metadata: {
-						tier: (opts?.metadata?.tier ?? 'standard') as
-							| 'standard'
-							| 'premium'
-							| 'vip',
-					},
+					// New edges default to the standard tier.
+					metadata: { tier: opts?.metadata?.tier ?? 'standard' },
 				})
 				return { position: row?.position ?? 0 }
 			},

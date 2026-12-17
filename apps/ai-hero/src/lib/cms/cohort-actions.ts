@@ -15,11 +15,11 @@ import { updateResource } from '@/lib/resources-query'
 import { getServerAuthSession } from '@/server/auth'
 import { and, asc, eq, sql } from 'drizzle-orm'
 
-import type {
-	AttachedEmail,
-	ContentsItem,
-	ContentsTier,
-	ResourceAction,
+import {
+	contentsTierOf,
+	type AttachedEmail,
+	type ContentsItem,
+	type ResourceAction,
 } from '@coursebuilder/ui/cms/manifest'
 
 /**
@@ -98,7 +98,6 @@ export async function listCohortWorkshops(
 		.filter((row) => row.resource?.type === 'workshop' && !row.resource.deletedAt)
 		.map((row) => {
 			const fields = (row.resource.fields ?? {}) as Record<string, any>
-			const tier = (row.metadata as Record<string, any> | null)?.tier
 			return {
 				id: row.resource.id,
 				type: row.resource.type,
@@ -107,7 +106,7 @@ export async function listCohortWorkshops(
 				state: fields.state ?? 'draft',
 				visibility: fields.visibility ?? undefined,
 				position: row.position,
-				...(typeof tier === 'string' ? { tier: tier as ContentsTier } : {}),
+				tier: contentsTierOf(row.metadata),
 			}
 		})
 }
