@@ -1,7 +1,5 @@
 'use server'
 
-import { requireContentUpdate } from '@/lib/content-edit-guard'
-
 import { courseBuilderAdapter, db } from '@/db'
 import { contentResource, contentResourceResource } from '@/db/schema'
 import { env } from '@/env.mjs'
@@ -10,6 +8,10 @@ import {
 	VIDEO_DETACHED_EVENT,
 } from '@/inngest/events/video-attachment'
 import { inngest } from '@/inngest/inngest.server'
+import {
+	requireAttachableVideo,
+	requireContentUpdate,
+} from '@/lib/content-edit-guard'
 import {
 	invalidateLessonTranscript,
 	lessonTranscriptTag,
@@ -39,8 +41,8 @@ export async function getVideoResource(id: string | null | undefined) {
  * attach/detach events (PartyKit room = the owner's id) work identically for
  * posts, lessons, solutions, and skill changelogs.
  *
- * Ability-gated (`update Content`) because the cms Video tab calls it
- * directly as a server action.
+ * Requires update permission on both the owning resource and the incoming
+ * video. The CMS calls this directly, and tRPC delegates to the same action.
  *
  * @param postId - The ID of the owning resource (post/lesson/solution/…)
  * @param videoResourceId - The ID of the video resource to attach
@@ -51,11 +53,17 @@ export async function attachVideoResourceToPost(
 	videoResourceId: string,
 ) {
 	const { session, ability } = await getServerAuthSession()
-	if (!session?.user || !ability.can('update', 'Content')) {
+	if (
+		!session?.user ||
+		typeof postId !== 'string' ||
+		!postId ||
+		typeof videoResourceId !== 'string' ||
+		!videoResourceId
+	) {
 		throw new Error('Unauthorized')
 	}
-	// Per record, not per type (security desk sec-050).
 	await requireContentUpdate([postId])
+	await requireAttachableVideo({ videoResourceId, ability })
 
 	try {
 		// First, check if the post already has a video resource attached

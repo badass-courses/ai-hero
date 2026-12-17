@@ -4,6 +4,7 @@ import crypto from 'node:crypto'
 import { cache } from 'react'
 import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache'
 import { canMutateOwnContent } from '@/ability'
+import { hasRole } from '@/ability/has-role'
 import { courseBuilderAdapter, db, type DbExecutor } from '@/db'
 import {
 	contentContributions,
@@ -17,6 +18,10 @@ import {
 import { RESOURCE_CREATED_EVENT } from '@/inngest/events/resource-management'
 import { inngest } from '@/inngest/inngest.server'
 import {
+	requireAttachableVideo,
+	requireContentUpdate,
+} from '@/lib/content-edit-guard'
+import {
 	NewPostInput,
 	NewPostInputSchema,
 	Post,
@@ -25,7 +30,6 @@ import {
 	PostSchema,
 	type PostUpdate,
 } from '@/lib/posts'
-import { requireContentUpdate } from '@/lib/content-edit-guard'
 import { syncPostFromGithubSource } from '@/lib/github-source-sync'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
@@ -318,11 +322,15 @@ export async function createPost(
 	const { session, ability } = await getServerAuthSession()
 	const user = session?.user
 	if (!user || !ability.can('create', 'Content')) {
-		await log.error('post.create.unauthorized', {
-			userId: user?.id,
-			input,
-		})
+		await log.error('post.create.unauthorized', { userId: user?.id })
 		throw new Error('Unauthorized')
+	}
+
+	const { title, postType, videoResourceId, createdById } =
+		NewPostInputSchema.parse(input)
+	const dbContext = options?.tx || db
+	if (videoResourceId) {
+		await requireAttachableVideo({ videoResourceId, ability, dbContext })
 	}
 
 	const postGuid = guid()
@@ -331,24 +339,24 @@ export async function createPost(
 	const postValues = {
 		id: newPostId,
 		type: 'post',
-		createdById: input.createdById || user.id,
+		createdById: hasRole({ user, role: 'admin' })
+			? createdById || user.id
+			: user.id,
 		fields: {
-			title: input.title,
-			postType: input.postType || 'article',
+			title,
+			postType,
 			state: 'draft',
 			visibility: 'public',
-			slug: slugify(`${input.title}~${postGuid}`),
+			slug: slugify(`${title}~${postGuid}`),
 		},
 	}
-
-	const dbContext = options?.tx || db
 
 	try {
 		await dbContext.insert(contentResource).values(postValues)
 		await log.info('post.create.success', {
 			postId: newPostId,
 			userId: user.id,
-			title: input.title,
+			title,
 		})
 	} catch (error) {
 		await log.error('post.create.failed', {
@@ -381,21 +389,21 @@ export async function createPost(
 	const post = postParsed.success ? postParsed.data : null
 
 	if (post) {
-		if (input?.videoResourceId) {
+		if (videoResourceId) {
 			try {
 				await dbContext
 					.insert(contentResourceResource)
-					.values({ resourceOfId: post.id, resourceId: input.videoResourceId })
+					.values({ resourceOfId: post.id, resourceId: videoResourceId })
 				await log.info('post.video.attached', {
 					postId: post.id,
-					videoResourceId: input.videoResourceId,
+					videoResourceId,
 				})
 			} catch (error) {
 				await log.error('post.video.attach.failed', {
 					error: getErrorMessage(error),
 					stack: getErrorStack(error),
 					postId: post.id,
-					videoResourceId: input.videoResourceId,
+					videoResourceId,
 				})
 			}
 		}
