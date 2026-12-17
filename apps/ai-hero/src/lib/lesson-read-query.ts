@@ -12,7 +12,7 @@ import { LessonSchema, type Lesson } from '@/lib/lessons'
 import { log } from '@/server/logger'
 import { measureIfSlow } from '@/server/perf'
 import { Redis } from '@upstash/redis'
-import { and, asc, desc, eq, like, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, isNull, like, or, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 
 import {
@@ -23,7 +23,6 @@ import { VideoResourceSchema } from '@coursebuilder/core/schemas/video-resource'
 import { last } from '@coursebuilder/nodash'
 
 import { SolutionSchema } from './solution'
-import { getCachedSolution } from './solution-data.server'
 
 const redis = Redis.fromEnv()
 
@@ -194,30 +193,20 @@ export async function getLesson(lessonSlugOrId: string) {
 	})
 }
 
-export const getCachedExerciseSolution = unstable_cache(
-	async (slug: string) => getExerciseSolution(slug),
-	['solution'],
-	{ revalidate: 3600, tags: ['solution'] },
-)
-
-export async function getExerciseSolution(lessonSlugOrId: string) {
+// The caller has already authorized this lesson ID. Never re-resolve a slug here.
+export async function getExerciseSolution(lessonId: string) {
 	const lesson = await db.query.contentResource.findFirst({
 		where: and(
-			or(
-				eq(
-					sql`JSON_EXTRACT (${contentResource.fields}, "$.slug")`,
-					lessonSlugOrId,
-				),
-				eq(contentResource.id, lessonSlugOrId),
-			),
+			eq(contentResource.id, lessonId),
+			isNull(contentResource.deletedAt),
 			or(
 				eq(contentResource.type, 'lesson'),
 				eq(contentResource.type, 'exercise'),
-				eq(contentResource.type, 'solution'),
 			),
 		),
 		with: {
 			resources: {
+				where: isNull(contentResourceResource.deletedAt),
 				with: {
 					resource: {
 						columns: {
@@ -232,14 +221,14 @@ export async function getExerciseSolution(lessonSlugOrId: string) {
 	})
 
 	if (!lesson) {
-		await log.debug('lesson.not_found', { slug: lessonSlugOrId })
+		await log.debug('lesson.not_found', { lessonId })
 		return null
 	}
 
 	const parsedLesson = LessonSchema.safeParse(lesson)
 	if (!parsedLesson.success) {
 		await log.error('lesson.parse.error', {
-			lessonId: lesson?.id ?? lessonSlugOrId,
+			lessonId,
 			slug: lesson?.fields?.slug,
 			error: formatZodError(parsedLesson.error),
 			source: 'getExerciseSolution.lesson',
@@ -254,7 +243,16 @@ export async function getExerciseSolution(lessonSlugOrId: string) {
 	// Most lessons have no solution; the solution page turns null into a 404.
 	if (!partialSolution) return null
 
-	const solution = await getCachedSolution(partialSolution.id)
+	// Read the current row by ID so a cached body cannot outlive soft deletion.
+	const solution = await db.query.contentResource.findFirst({
+		where: and(
+			eq(contentResource.id, partialSolution.id),
+			eq(contentResource.type, 'solution'),
+			isNull(contentResource.deletedAt),
+		),
+		with: { resources: { with: { resource: { columns: { type: true } } } } },
+	})
+	if (!solution) return null
 
 	const parsedSolution = SolutionSchema.safeParse(solution)
 	if (!parsedSolution.success) {
@@ -266,6 +264,8 @@ export async function getExerciseSolution(lessonSlugOrId: string) {
 		})
 		return null
 	}
+	// Visibility comes from access to the parent in its workshop, not either
+	// row's editorial state. Live lessons and their solutions can be drafts.
 	return { solution: parsedSolution.data, lesson: parsedLesson.data }
 }
 

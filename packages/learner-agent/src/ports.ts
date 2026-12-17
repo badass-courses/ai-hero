@@ -7,6 +7,7 @@ import type {
 	NextOffer,
 	OwnedCourse,
 	PublicSearchHit,
+	ResolvedLesson,
 	WorkshopAccess,
 } from './domain.js'
 import type { SessionExtract } from './session-extract.js'
@@ -45,7 +46,7 @@ export interface EntitlementsPort {
  */
 export interface ContentPort {
 	readonly course: (idOrSlug: string) => Promise<CourseStructure | null>
-	readonly lesson: (lesson: LessonLocator) => Promise<LessonContent | null>
+	readonly lesson: (lesson: ResolvedLesson) => Promise<LessonContent | null>
 	readonly officeHours: (cohortId: string) => Promise<CohortOfficeHours | null>
 	/** The session extracts of these lessons, for those that have one. */
 	readonly sessionExtracts: (lessonIds: ReadonlyArray<string>) => Promise<

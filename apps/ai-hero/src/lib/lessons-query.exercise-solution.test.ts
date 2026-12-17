@@ -1,8 +1,8 @@
+import { MySqlDialect } from 'drizzle-orm/mysql-core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	findFirst: vi.fn(),
-	getCachedSolution: vi.fn(),
 }))
 
 vi.mock('@/db', () => ({
@@ -19,10 +19,6 @@ vi.mock('@upstash/redis', () => ({
 	Redis: {
 		fromEnv: () => ({ get: vi.fn().mockResolvedValue(null), set: vi.fn() }),
 	},
-}))
-vi.mock('./solution-data.server', () => ({
-	getCachedSolution: mocks.getCachedSolution,
-	getSolution: vi.fn(),
 }))
 
 import { log } from '@/server/logger'
@@ -47,10 +43,48 @@ function lesson(resources: unknown[]) {
 }
 
 beforeEach(() => {
-	vi.clearAllMocks()
+	vi.resetAllMocks()
 })
 
 describe('getExerciseSolution', () => {
+	it('excludes soft-deleted rows and links when loading by the authorized ID', async () => {
+		const parent = lesson([
+			{
+				resourceId: 'solution-1',
+				resourceOfId: 'lesson-1',
+				position: 0,
+				metadata: {},
+				createdAt: now,
+				updatedAt: now,
+				deletedAt: null,
+				resource: { id: 'solution-1', type: 'solution' },
+			},
+		])
+		const deleted = {
+			...lesson([]),
+			id: 'solution-1',
+			type: 'solution',
+			deletedAt: now,
+			fields: { slug: 'solution-1', title: 'Solution', state: 'published' },
+		}
+		const dialect = new MySqlDialect()
+		mocks.findFirst.mockResolvedValueOnce(parent).mockImplementationOnce(({ where }) =>
+			/deletedAt` is null/i.test(dialect.sqlToQuery(where).sql) ? undefined : deleted,
+		)
+
+		await expect(getExerciseSolution(parent.id)).resolves.toBeNull()
+		expect(mocks.findFirst).toHaveBeenCalledTimes(2)
+		const [[parentQuery], [solutionQuery]] = mocks.findFirst.mock.calls
+		expect(dialect.sqlToQuery(parentQuery.with.resources.where).sql).toMatch(/deletedAt` is null/i)
+		for (const [query, id] of [[parentQuery, parent.id], [solutionQuery, deleted.id]]) {
+			const { sql, params } = dialect.sqlToQuery(query.where)
+			expect(sql).toMatch(/`id` = \?/i)
+			expect(sql).toMatch(/deletedAt` is null/i)
+			expect(sql).not.toMatch(/JSON_EXTRACT|like/i)
+			expect(params[0]).toBe(id)
+		}
+	})
+
 	it('is null for a lesson without a solution, so the page can 404', async () => {
 		mocks.findFirst.mockResolvedValue(
 			lesson([
@@ -68,7 +102,7 @@ describe('getExerciseSolution', () => {
 		)
 
 		await expect(getExerciseSolution('lesson-1')).resolves.toBeNull()
-		expect(mocks.getCachedSolution).not.toHaveBeenCalled()
+		expect(mocks.findFirst).toHaveBeenCalledOnce()
 	})
 })
 

@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
 	getCurrentAbilityRules: vi.fn(),
 	abilitySeed: vi.fn(),
 	getCachedLesson: vi.fn(),
+	getExerciseSolution: vi.fn(),
+	findContent: vi.fn(),
 	getCachedMinimalWorkshop: vi.fn(),
 	getAiCodingDictionary: vi.fn(),
 	redirect: vi.fn(),
@@ -41,7 +43,13 @@ vi.mock('@/utils/get-current-ability-rules', () => ({
 }))
 vi.mock('@/lib/lesson-read-query', () => ({
 	getCachedLesson: mocks.getCachedLesson,
+	getExerciseSolution: mocks.getExerciseSolution,
 }))
+vi.mock('@/db', () => ({
+	db: { query: { contentResource: { findFirst: mocks.findContent } } },
+}))
+vi.mock('@upstash/redis', () => ({ Redis: { fromEnv: () => ({}) } }))
+vi.mock('@/utils/get-og-image-url-for-resource', () => ({ getOGImageUrlForResource: vi.fn() }))
 vi.mock('@/lib/workshops-query', () => ({
 	getCachedMinimalWorkshop: mocks.getCachedMinimalWorkshop,
 }))
@@ -131,6 +139,8 @@ vi.mock('../../../_components/lesson-body', () => ({
 }))
 
 import LessonPageWrapper, { dynamic } from './page'
+import LessonSolutionPage from './solution/page'
+import { MySqlDialect } from 'drizzle-orm/mysql-core'
 import { LessonPage, type LessonTimingPart } from './shared-page'
 import { sampleTimings } from '@/server/perf'
 import { createAppAbility, defineRulesForPurchases } from '@/ability'
@@ -196,6 +206,7 @@ function renderLessonPage(timings?: Parameters<typeof LessonPage>[0]['timings'])
 describe('LessonPage office-hours authorization context', () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		mocks.getExerciseSolution.mockReset().mockResolvedValue(null)
 		mocks.redirect.mockImplementation(() => {
 			throw new Error('NEXT_REDIRECT')
 		})
@@ -226,14 +237,20 @@ describe('LessonPage office-hours authorization context', () => {
 			mocks.getAbilityForResource.mockResolvedValue({
 				...baseAbility,
 				canViewWorkshop: owner,
+				lessonId: preview.lessonId,
 			})
 			const exercise = { ...lesson, id: preview.lessonId }
 			const solution = { ...lesson, type: 'solution', id: preview.solutionId }
+			mocks.getExerciseSolution.mockResolvedValue({
+				lesson: exercise,
+				solution,
+			})
 			await resolveServerTree(
 				await LessonPage({
 					workshop: { ...workshop, id: preview.workshopId },
-					lesson: step === 'solution' ? solution : exercise,
-					problem: step === 'solution' ? exercise : undefined,
+					...(step === 'solution'
+						? { lessonType: 'solution' }
+						: { lesson: exercise }),
 					params: {
 						module: 'ai-coding-crash-course',
 						lesson: 'the-grill-execute-clear-loop-fac85414',
@@ -254,12 +271,18 @@ describe('LessonPage office-hours authorization context', () => {
 	)
 
 	it('does not substitute another solution for the approved walkthrough', async () => {
-		mocks.getAbilityForResource.mockResolvedValue(baseAbility)
+		mocks.getAbilityForResource.mockResolvedValue({
+			...baseAbility,
+			lessonId: preview.lessonId,
+		})
+		mocks.getExerciseSolution.mockResolvedValue({
+			lesson: { ...lesson, id: preview.lessonId },
+			solution: { ...lesson, type: 'solution', id: 'other' },
+		})
 		await expect(
 			LessonPage({
 				workshop: { ...workshop, id: preview.workshopId },
-				lesson: { ...lesson, type: 'solution', id: 'other' },
-				problem: { ...lesson, id: preview.lessonId },
+				lessonType: 'solution',
 				params: {
 					module: 'ai-coding-crash-course',
 					lesson: 'the-grill-execute-clear-loop-fac85414',
@@ -269,6 +292,117 @@ describe('LessonPage office-hours authorization context', () => {
 		).rejects.toThrow('NEXT_NOT_FOUND')
 		expect(mocks.getLessonVideoPlaybackResource).not.toHaveBeenCalled()
 	})
+
+	it.each([false, true])(
+		'does not render a missing solution (parent access: %s)',
+		async (canViewLesson) => {
+			mocks.getAbilityForResource.mockResolvedValue({
+				...baseAbility,
+				canViewLesson,
+				lessonId: lesson.id,
+			})
+			await expect(
+				LessonPage({
+					lessonType: 'solution',
+					workshop,
+					params: { module: 'workshop-1', lesson: 'lesson-1' },
+					searchParams: {},
+				}),
+			).rejects.toThrow(canViewLesson ? 'NEXT_NOT_FOUND' : 'NEXT_REDIRECT')
+			if (!canViewLesson)
+				expect(mocks.getExerciseSolution).not.toHaveBeenCalled()
+			expect(mocks.compileMDX).not.toHaveBeenCalled()
+		},
+	)
+
+	it.each(['entitled', 'unentitled', 'signed out'] as const)(
+		'only renders a draft solution from a live workshop for an entitled learner (%s)',
+		async (viewer) => {
+			const fixture = cohortAbilityFixture({
+				contentIds: viewer === 'entitled' ? ['requested-workshop'] : [],
+				startsAt: '2000-01-01T00:00:00.000Z',
+			})
+			const liveWorkshop = {
+				...fixture.module,
+				fields: { ...fixture.module.fields, state: 'published' as const },
+			}
+			const body = 'Synthetic draft solution body'
+			const solution = {
+				...fixture.lesson,
+				id: 'draft-solution',
+				type: 'solution',
+				fields: { slug: 'draft-solution', title: 'Solution', body, state: 'draft' },
+			}
+			const draftLesson = {
+				...fixture.lesson,
+				fields: { ...fixture.lesson.fields, slug: 'shared-slug', state: 'draft' as const },
+				resources: [{
+					resourceId: solution.id,
+					resourceOfId: fixture.lesson.id,
+					position: 0,
+					metadata: {},
+					createdAt: null,
+					updatedAt: null,
+					deletedAt: null,
+					resource: solution,
+				}],
+			}
+			const user = viewer === 'signed out' ? { ...fixture.user, id: '' } : fixture.user
+			const ability = createAppAbility(defineRulesForPurchases({
+				...fixture.input,
+				user,
+				module: liveWorkshop,
+				lesson: draftLesson,
+			}))
+			mocks.getAbilityForResource.mockResolvedValue({
+				...baseAbility,
+				lessonId: draftLesson.id,
+				canViewWorkshop: ability.can('read', subject('Content', { id: liveWorkshop.id })),
+				canViewLesson: ability.can('read', subject('Content', { id: draftLesson.id })),
+			})
+			vi.mocked(getServerAuthSession).mockResolvedValueOnce({
+				session: viewer === 'signed out' ? null : {
+					expires: '2099-01-01T00:00:00.000Z',
+					user: {
+						id: user.id,
+						email: 'viewer@example.test',
+						role: 'user',
+						memberships: null,
+						roles: [],
+						organizationRoles: [],
+					},
+				},
+				ability,
+			})
+			mocks.getCachedMinimalWorkshop.mockResolvedValueOnce(liveWorkshop)
+			const { getExerciseSolution } =
+				await vi.importActual<typeof import('@/lib/lesson-read-query')>('@/lib/lesson-read-query')
+			mocks.getExerciseSolution.mockImplementationOnce(getExerciseSolution)
+			const dialect = new MySqlDialect()
+			// Only the authorized ID matches, even if another lesson shares the slug.
+			mocks.findContent.mockImplementation(({ where }) => {
+				const { sql, params } = dialect.sqlToQuery(where)
+				if (/JSON_EXTRACT/i.test(sql)) return { ...draftLesson, id: 'duplicate-slug' }
+				if (params[0] === draftLesson.id) return draftLesson
+				if (params[0] === solution.id) return solution
+			})
+			const tree = await LessonSolutionPage({
+				params: Promise.resolve({ module: liveWorkshop.fields.slug, lesson: 'shared-slug' }),
+				searchParams: Promise.resolve({}),
+			})
+			if (viewer === 'entitled') {
+				await resolveServerTree(tree)
+				await vi.waitFor(() => expect(mocks.compileMDX).toHaveBeenCalledOnce())
+				expect(mocks.compileMDX.mock.calls[0]?.[0]).toBe(body)
+				expect(mocks.getExerciseSolution).toHaveBeenCalledWith(draftLesson.id)
+			} else {
+				await expect(resolveServerTree(tree)).rejects.toThrow('NEXT_REDIRECT')
+				expect(mocks.getExerciseSolution).not.toHaveBeenCalled()
+				expect(mocks.findContent).not.toHaveBeenCalled()
+				expect(mocks.compileMDX).not.toHaveBeenCalled()
+			}
+		},
+	)
 
 	it('keeps personalized rule seeding on a force-dynamic page', () => {
 		expect(dynamic).toBe('force-dynamic')

@@ -9,6 +9,7 @@ import type {
 	NextOffer,
 	OwnedCourse,
 	PublicSearchHit,
+	ResolvedLesson,
 	WorkshopAccess,
 } from './domain.js'
 import { RateLimited, Unavailable } from './errors.js'
@@ -50,7 +51,7 @@ export class LearnerContent extends Context.Service<
 			idOrSlug: string,
 		) => Effect.Effect<CourseStructure | null, Unavailable>
 		readonly lesson: (
-			lesson: LessonLocator,
+			lesson: ResolvedLesson,
 		) => Effect.Effect<LessonContent | null, Unavailable>
 		readonly officeHours: (
 			cohortId: string,

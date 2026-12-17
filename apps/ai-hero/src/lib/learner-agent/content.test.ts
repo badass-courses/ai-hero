@@ -159,7 +159,8 @@ describe('lesson content', () => {
 			baseUrl: BASE,
 			readableResourceIds: async () => new Set(),
 		}).lesson({
-			lesson: 'first',
+			lessonId: 'lesson-1',
+			workshopId: 'w1',
 		})
 		expect(content).toEqual({
 			lesson: { id: 'lesson-1', slug: 'first', title: 'First', type: 'lesson' },
@@ -177,7 +178,7 @@ describe('lesson content', () => {
 		expect(JSON.stringify(content)).not.toMatch(/secret|mux/i)
 	})
 
-	it('prefers the workshop the caller named', async () => {
+	it('uses the workshop ID resolved by the access check', async () => {
 		mocks.getWorkshopsForLesson.mockResolvedValue([
 			{ id: 'w1', fields: { slug: 'week-one', title: 'Week One' } },
 			{ id: 'w2', fields: { slug: 'week-two', title: 'Week Two' } },
@@ -186,9 +187,18 @@ describe('lesson content', () => {
 			baseUrl: BASE,
 			readableResourceIds: async () => new Set(),
 		}).lesson({
-			lesson: 'first',
-			workshop: 'week-two',
+			lessonId: 'lesson-1',
+			workshopId: 'w2',
 		})
 		expect(content?.workshop.slug).toBe('week-two')
+	})
+
+	it('does not read a solution if the authorized ID resolves to a different lesson', async () => {
+		const content = await makeContentPort({
+			baseUrl: BASE,
+			readableResourceIds: async () => new Set(),
+		}).lesson({ lessonId: 'missing-authorized-id', workshopId: 'w1' })
+		expect(content).toBeNull()
+		expect(mocks.getExerciseSolution).not.toHaveBeenCalled()
 	})
 })

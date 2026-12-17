@@ -15,6 +15,7 @@ import { ContentReadTracker } from '@/components/content-read-tracker'
 import { env } from '@/env.mjs'
 import { ActiveHeadingProvider } from '@/hooks/use-active-heading'
 import { getAiCodingDictionary } from '@/lib/ai-coding-dictionary'
+import { getExerciseSolution } from '@/lib/lesson-read-query'
 import { getCachedLessonVideoTranscript } from '@/lib/lesson-transcript-cache'
 import { getLessonVideoPlaybackResource } from '@/lib/lesson-video-query'
 import type { Lesson } from '@/lib/lessons'
@@ -60,8 +61,7 @@ export type LessonTimingPart =
 type LessonTimings = Timings<LessonTimingPart>
 
 export async function LessonPage({
-	lesson,
-	problem,
+	lesson: requestedLesson,
 	params,
 	lessonType = 'lesson',
 	workshop,
@@ -70,15 +70,15 @@ export async function LessonPage({
 }: {
 	params: { module: string; lesson: string }
 	exerciseLoader?: Promise<Lesson | null> | null | undefined
-	lesson: Lesson | null
-	problem?: Lesson | null
 	searchParams: { [key: string]: string | string[] | undefined }
-	lessonType?: 'lesson' | 'exercise' | 'solution'
 	workshop: MinimalWorkshop | null
 	abilitySeed?: ReactNode
 	timings?: LessonTimings
-}) {
-	if (!lesson) {
+} & (
+	| { lessonType: 'solution'; lesson?: never }
+	| { lessonType?: 'lesson' | 'exercise'; lesson: Lesson | null }
+)) {
+	if (lessonType !== 'solution' && !requestedLesson) {
 		notFound()
 	}
 
@@ -108,6 +108,15 @@ export async function LessonPage({
 			),
 		)
 	}
+
+	const solutionData =
+		lessonType === 'solution' && ability.lessonId
+			? await getExerciseSolution(ability.lessonId)
+			: null
+	const lesson =
+		lessonType === 'solution' ? solutionData?.solution : requestedLesson
+	if (!lesson) notFound()
+	const problem = solutionData?.lesson
 
 	const preview =
 		!ability.canViewWorkshop &&

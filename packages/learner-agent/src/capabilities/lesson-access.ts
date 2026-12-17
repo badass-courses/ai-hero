@@ -51,7 +51,10 @@ export const readableLesson = (learner: Learner, locator: LessonLocator) =>
 				break
 		}
 
-		const lesson = yield* content.lesson(locator)
+		const lesson = yield* content.lesson({
+			lessonId: access.lessonId,
+			workshopId: access.workshopId,
+		})
 		if (!lesson) {
 			return yield* new NotFound({
 				message: `No lesson matches "${locator.lesson}".`,

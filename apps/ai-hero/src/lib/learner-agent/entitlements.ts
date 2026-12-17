@@ -322,7 +322,9 @@ export function makeEntitlementsPort({
 			})
 			const canRead = ability.can('read', subject('Content', { id: lesson.id }))
 
-			if (canRead && isPublished(workshop)) return { _tag: 'Readable' }
+			if (canRead && isPublished(workshop)) {
+				return { _tag: 'Readable', lessonId: lesson.id, workshopId: workshop.id }
+			}
 			if (canRead || ability.can('read', 'PendingOpenAccess')) {
 				return {
 					_tag: 'NotYetOpen',

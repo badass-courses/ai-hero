@@ -379,7 +379,7 @@ export function fakePorts(
 						opensAt: '2099-01-01T00:00:00.000Z',
 					}
 				}
-				return { _tag: 'Readable' }
+				return { _tag: 'Readable', lessonId: id, workshopId: 'w1' }
 			},
 		},
 		content: {
@@ -391,8 +391,8 @@ export function fakePorts(
 						: idOrSlug === 'big'
 							? bigCohort
 							: null,
-			lesson: async (locator) => {
-				if (lessonIds[locator.lesson] !== 'lesson-1') return null
+			lesson: async ({ lessonId }) => {
+				if (lessonId !== 'lesson-1') return null
 				if (!options.leakMux) return lessonOne
 				// An adapter that over-returns: the output schema must drop this.
 				return {
