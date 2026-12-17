@@ -767,7 +767,7 @@ Typesense operations are non-fatal:
 - `updatePost(input, action)`: Update post
 - `deletePost(id)`: Delete post
 - `addTagToPost(postId, tagId)`: Add tag
-- `updatePostTags(postId, tags)`: Replace tags
+- `removeTagFromPost(postId, tagId)`: Remove tag
 - `writeNewPostToDatabase(input)`: Low-level post creation
 - `writePostUpdateToDatabase(input)`: Low-level post update
 

@@ -759,24 +759,6 @@ export async function addTagToPost(postId: string, tagId: string) {
 	return insertPostTag(postId, tagId)
 }
 
-export async function updatePostTags(postId: string, tags: Tag[]) {
-	await db.transaction(async (trx) => {
-		await trx
-			.delete(contentResourceTagTable)
-			.where(eq(contentResourceTagTable.contentResourceId, postId))
-
-		await trx.insert(contentResourceTagTable).values(
-			tags.map((tag) => ({
-				contentResourceId: postId,
-				tagId: tag.id,
-			})),
-		)
-	})
-
-	revalidateTag('posts', 'max')
-	revalidateTag('tags', 'max')
-}
-
 export async function removeTagFromPost(postId: string, tagId: string) {
 	if (!postId) throw new Error('Unauthorized')
 	await requireContentUpdate([postId])
