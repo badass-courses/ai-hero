@@ -6,9 +6,14 @@ import {
 } from '@/lib/workshop-access-tree'
 import {
 	AbilityBuilder,
-	createMongoAbility,
+	fieldPatternMatcher,
+	mongoQueryMatcher,
+	PureAbility,
+	subject,
+	type CanParameters,
 	type CreateAbility,
 	type MongoAbility,
+	type MongoQuery,
 } from '@casl/ability'
 import z from 'zod'
 
@@ -140,7 +145,49 @@ type Subjects =
 
 export type AppAbility = MongoAbility<[Actions, Subjects]>
 
-export const createAppAbility = createMongoAbility as CreateAbility<AppAbility>
+class ContentAbility extends PureAbility<[Actions, Subjects], MongoQuery> {
+	override relevantRuleFor(...args: CanParameters<[Actions, Subjects]>) {
+		const [action, target, field] = args
+		if (target === 'Content' && action !== 'read' && action !== 'create') {
+			// A record predicate can't grant workspace-wide access. Keep CASL's
+			// normal checks for concrete records and other subjects.
+			return (
+				this.rulesFor(action, target, field).find((rule) =>
+					rule.inverted ? rule.matchesConditions(target) : !rule.conditions,
+				) ?? null
+			)
+		}
+		return super.relevantRuleFor(...args)
+	}
+}
+
+export const createAppAbility: CreateAbility<AppAbility> = (rules, options) =>
+	new ContentAbility(rules, {
+		conditionsMatcher: mongoQueryMatcher,
+		fieldMatcher: fieldPatternMatcher,
+		...options,
+	})
+
+/** Coarse entry check only; mutations must recheck the persisted record. */
+export function canMutateOwnContent(
+	ability: { can(action: 'update' | 'delete', target: unknown): boolean },
+	userId: string,
+	action: 'update' | 'delete' = 'update',
+) {
+	return ability.can(action, subject('Content', { createdById: userId }))
+}
+
+function grantContributorContent(
+	{ can, cannot }: AbilityBuilder<AppAbility>,
+	user: User,
+) {
+	can('create', 'Content')
+	// Keep existing record-level editor/manager checks working for owned content.
+	can('manage', 'Content', { createdById: { $eq: user.id } })
+	if (!hasRole({ user, role: 'admin' })) {
+		cannot('read_privileged', 'Content')
+	}
+}
 
 type GetAbilityOptions = {
 	user?: User
@@ -153,7 +200,8 @@ type GetAbilityOptions = {
  * @param options
  */
 export function getAbilityRules(options: GetAbilityOptions = {}) {
-	const { can, rules } = new AbilityBuilder<AppAbility>(createMongoAbility)
+	const builder = new AbilityBuilder<AppAbility>(createAppAbility)
+	const { can, rules } = builder
 
 	if (options.user) {
 		if (hasRole({ user: options.user, role: 'admin' })) {
@@ -165,12 +213,7 @@ export function getAbilityRules(options: GetAbilityOptions = {}) {
 		}
 
 		if (hasRole({ user: options.user, role: 'contributor' })) {
-			can('create', 'Content')
-			can('manage', 'Content', { createdById: { $eq: options.user.id } })
-			can('save', 'Content', { createdById: { $eq: options.user.id } })
-			can('publish', 'Content', { createdById: { $eq: options.user.id } })
-			can('archive', 'Content', { createdById: { $eq: options.user.id } })
-			can('unpublish', 'Content', { createdById: { $eq: options.user.id } })
+			grantContributorContent(builder, options.user)
 		}
 
 		if (hasRole({ user: options.user, role: 'reviewer' })) {
@@ -270,7 +313,8 @@ type ViewerAbilityInput = {
 export function defineRulesForPurchases(
 	viewerAbilityInput: ViewerAbilityInput,
 ) {
-	const { can, rules } = new AbilityBuilder<AppAbility>(createMongoAbility)
+	const builder = new AbilityBuilder<AppAbility>(createAppAbility)
+	const { can, rules } = builder
 	const {
 		user,
 		country,
@@ -293,8 +337,7 @@ export function defineRulesForPurchases(
 		}
 
 		if (hasRole({ user, role: 'contributor' })) {
-			can('create', 'Content')
-			can('manage', 'Content', { createdById: { $eq: user.id } })
+			grantContributorContent(builder, user)
 		}
 
 		if (hasRole({ user, role: 'reviewer' })) {

@@ -15,6 +15,7 @@ import {
 	type PostAction,
 } from '@/lib/posts'
 import { getContentReadFilters } from '@/lib/content-read-policy'
+import { contentReadWhere } from '@/lib/content-read-query'
 import { log } from '@/server/logger'
 import {
 	canCreateContentDraft,
@@ -22,7 +23,7 @@ import {
 	canPublishContent,
 } from '@/server/pat-scopes'
 import { Ability, subject } from '@casl/ability'
-import { and, asc, eq, inArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, or, sql } from 'drizzle-orm'
 
 import { getAllPostsForUser } from '../post-author-read-query'
 import {
@@ -42,13 +43,11 @@ export class PostError extends Error {
 	}
 }
 
-async function getPost(slugOrId: string, ability: Ability) {
+async function getPost(slugOrId: string, ability: Ability, userId?: string) {
 	void log.debug('post.query', {
 		phase: 'start',
 		slugOrId,
 	})
-
-	const { states, visibility } = getContentReadFilters(ability)
 
 	const post = await db.query.contentResource.findFirst({
 		where: and(
@@ -58,11 +57,7 @@ async function getPost(slugOrId: string, ability: Ability) {
 				eq(contentResource.id, `post_${slugOrId.split('~')[1]}`),
 			),
 			eq(contentResource.type, 'post'),
-			inArray(
-				sql`JSON_EXTRACT (${contentResource.fields}, "$.visibility")`,
-				visibility,
-			),
-			inArray(sql`JSON_EXTRACT (${contentResource.fields}, "$.state")`, states),
+			contentReadWhere(ability, userId),
 		),
 		with: {
 			resources: {
@@ -197,7 +192,7 @@ export async function getPosts({
 			phase: 'get-by-slug',
 			slugOrId: slug,
 		})
-		const post = await getPost(slug, ability)
+		const post = await getPost(slug, ability, userId)
 
 		if (!post) {
 			void log.warn('post.query.not-found', {
@@ -268,8 +263,16 @@ export async function updatePost({
 		action: actionResult.data,
 		userId,
 	})
-	const originalPost = await getPost(id, ability)
+	const originalPost = await getPost(id, ability, userId)
 	if (!originalPost) {
+		// An owner-scoped caller can't distinguish a hidden post from a missing
+		// one. Return the same denial for both when asked to publish.
+		if (
+			actionResult.data === 'publish' &&
+			!getContentReadFilters(ability).states.includes('draft')
+		) {
+			throw new PostError('Forbidden', 403)
+		}
 		void log.warn('post.update.not-found', {
 			postId: id,
 			action: actionResult.data,

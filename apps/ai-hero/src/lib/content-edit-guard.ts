@@ -1,3 +1,4 @@
+import { canMutateOwnContent } from '@/ability'
 import { db } from '@/db'
 import { contentResource } from '@/db/schema'
 import { getServerAuthSession } from '@/server/auth'
@@ -9,9 +10,8 @@ import { inArray } from 'drizzle-orm'
  *
  * Server actions are callable by anyone who holds their action id, so each one
  * that writes content structure must check the session and the ability itself.
- * The check is per record, not per type: a contributor's rules are conditioned
- * on `createdById`, so `can('update', 'Content')` alone passes for any
- * contributor on anyone's content (security desk, sec-033/034, 2026-11-21).
+ * Workspace-wide update isn't required to edit owned content. The entry
+ * check is coarse; each loaded row must still authorize the write.
  *
  * Fails closed: an id that doesn't resolve to a resource is refused.
  */
@@ -19,7 +19,7 @@ export async function requireContentUpdate(
 	resourceIds: Array<string | null | undefined>,
 ) {
 	const { session, ability } = await getServerAuthSession()
-	if (!session?.user || ability.cannot('update', 'Content')) {
+	if (!session?.user || !canMutateOwnContent(ability, session.user.id)) {
 		throw new Error('Unauthorized')
 	}
 	const ids = [

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { canMutateOwnContent } from '@/ability'
 import {
 	createPost,
 	deletePost,
@@ -188,7 +189,7 @@ const updatePostHandler = async (request: NextRequest) => {
 					: action === null || action === 'save'
 						? canUpdateContentDraft(ability)
 						: false
-				: ability.can('update', 'Content')
+				: canMutateOwnContent(ability, user.id)
 		if (!canApplyAction) {
 			return NextResponse.json(
 				{ error: 'Forbidden', docs: '/api' },
@@ -299,7 +300,7 @@ const deletePostHandler = async (request: NextRequest) => {
 				{ status: 401, headers: corsHeaders },
 			)
 		}
-		if (ability.cannot('delete', 'Content')) {
+		if (!canMutateOwnContent(ability, user.id, 'delete')) {
 			return NextResponse.json(
 				{ error: 'Forbidden', docs: '/api' },
 				{ status: 403, headers: corsHeaders },
