@@ -3,6 +3,7 @@
 import crypto from 'node:crypto'
 import { cache } from 'react'
 import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache'
+import { canMutateOwnContent } from '@/ability'
 import { courseBuilderAdapter, db, type DbExecutor } from '@/db'
 import {
 	contentContributions,
@@ -644,8 +645,13 @@ export async function getCachedPost(slug: string) {
  * keeps it off the action manifest.
  */
 export async function getPost(slugOrId: string) {
-	const { ability } = await getServerAuthSession()
-	return getPostWithAccess(slugOrId, ability.can('update', 'Content'))
+	const { ability, session } = await getServerAuthSession()
+	const userId = session?.user?.id
+	return getPostWithAccess(
+		slugOrId,
+		ability.can('update', 'Content'),
+		userId && canMutateOwnContent(ability, userId) ? userId : undefined,
+	)
 }
 
 /**
@@ -658,16 +664,28 @@ export async function getPost(slugOrId: string) {
  * request-memoised and whichever call ran first decided whether a dynamic
  * access occurred.
  */
-async function getPostWithAccess(slugOrId: string, canEditContent: boolean) {
-	const visibility: ('public' | 'private' | 'unlisted')[] = canEditContent
-		? ['public', 'private', 'unlisted']
-		: ['public', 'unlisted']
-	// Editors also see archived posts — otherwise archiving is a one-way door
-	// (the edit route itself would 404, leaving no way to restore). The public
-	// "archived 404s for everyone" rule is enforced by the view routes.
-	const states: ('draft' | 'published' | 'archived')[] = canEditContent
-		? ['draft', 'published', 'archived']
-		: ['published']
+async function getPostWithAccess(
+	slugOrId: string,
+	canEditContent: boolean,
+	ownedBy?: string,
+) {
+	const visibility = sql`JSON_EXTRACT (${contentResource.fields}, "$.visibility")`
+	const state = sql`JSON_EXTRACT (${contentResource.fields}, "$.state")`
+	const ordinary = and(
+		inArray(visibility, ['public', 'unlisted']),
+		eq(state, 'published'),
+	)
+	// Editors need to load archived posts to restore them. Public view routes
+	// still enforce their archived-post 404 rule.
+	const editable = and(
+		inArray(visibility, ['public', 'private', 'unlisted']),
+		inArray(state, ['draft', 'published', 'archived']),
+	)
+	const readable = canEditContent
+		? editable
+		: ownedBy
+			? or(ordinary, and(eq(contentResource.createdById, ownedBy), editable))
+			: ordinary
 
 	const post = await db.query.contentResource.findFirst({
 		where: and(
@@ -677,11 +695,7 @@ async function getPostWithAccess(slugOrId: string, canEditContent: boolean) {
 				eq(contentResource.id, `post_${slugOrId.split('~')[1]}`),
 			),
 			eq(contentResource.type, 'post'),
-			inArray(
-				sql`JSON_EXTRACT (${contentResource.fields}, "$.visibility")`,
-				visibility,
-			),
-			inArray(sql`JSON_EXTRACT (${contentResource.fields}, "$.state")`, states),
+			readable,
 		),
 		with: {
 			resources: {

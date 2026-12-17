@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { canMutateOwnContent } from '@/ability'
 import {
 	getLessons,
 	LessonError,
@@ -109,7 +110,7 @@ const updateLessonHandler = async (request: NextRequest) => {
 		}
 		if (
 			authMethod !== 'personal-access-token' &&
-			ability.cannot('update', 'Content')
+			!canMutateOwnContent(ability, user.id)
 		) {
 			return NextResponse.json(
 				{ error: 'Forbidden', docs: '/api' },

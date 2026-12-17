@@ -5,6 +5,7 @@ import { getPage } from '@/lib/pages-query'
 import { PageSchema, UpdatePageSchema } from '@/lib/pages'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log } from '@/server/logger'
+import { canMutateOwnContent } from '@/ability'
 import { canPublishContent, canUpdateContentDraft } from '@/server/pat-scopes'
 import { withSkill } from '@/server/with-skill'
 import { subject } from '@casl/ability'
@@ -105,7 +106,7 @@ const updatePageHandler = async (request: NextRequest) => {
 
 		if (
 			authMethod !== 'personal-access-token' &&
-			ability.cannot('update', 'Content')
+			!canMutateOwnContent(ability, user.id)
 		) {
 			await log.warn('api.pages.put.forbidden', {
 				userId: user.id,
@@ -142,10 +143,8 @@ const updatePageHandler = async (request: NextRequest) => {
 		}
 
 		if (authMethod !== 'personal-access-token') {
-			// Session callers: check this page, not just the type. Contributor
-			// rules are createdById-conditioned, so the type-level check above
-			// passes everyone, and a state change needs its own gate
-			// (security desk, sec-034, 2026-11-21).
+			// The entry check does not authorize this page. Ownership and state
+			// transitions are checked against the stored record.
 			const nextState = parsed.data.fields.state
 			const stateChanges =
 				nextState !== undefined && nextState !== currentPage.fields.state

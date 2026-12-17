@@ -108,11 +108,9 @@ export function canPublishContent(
 	ability: ScopeAbility,
 	content?: Record<string, unknown>,
 ) {
-	return (
-		(content
-			? ability.can('manage', subject('Content', content))
-			: ability.can('update', 'Content')) || ability.can('publish', 'Content')
-	)
+	// A missing record is only used by PAT scope preflights. Once a record
+	// is loaded, the publish rule must match that record.
+	return ability.can('publish', content ? subject('Content', content) : 'Content')
 }
 
 export function canCreateContentRelation(ability: ScopeAbility) {

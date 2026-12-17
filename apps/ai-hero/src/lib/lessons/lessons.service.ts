@@ -5,7 +5,7 @@ import {
 	contentResourceResource,
 	contentResourceTag,
 } from '@/db/schema'
-import { getContentReadFilters } from '@/lib/content-read-policy'
+import { contentReadWhere } from '@/lib/content-read-query'
 import {
 	LessonActionSchema,
 	LessonSchema,
@@ -20,7 +20,7 @@ import {
 	canPublishContent,
 } from '@/server/pat-scopes'
 import { Ability, subject } from '@casl/ability'
-import { and, asc, eq, inArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, or, sql } from 'drizzle-orm'
 
 import { getResourcePath } from '@coursebuilder/utils/resource-paths'
 
@@ -46,13 +46,15 @@ export class LessonError extends Error {
 	}
 }
 
-export async function getLesson(slugOrId: string, ability: Ability) {
+export async function getLesson(
+	slugOrId: string,
+	ability: Ability,
+	userId?: string,
+) {
 	void log.debug('lesson.query', {
 		phase: 'start',
 		slugOrId,
 	})
-
-	const { states, visibility } = getContentReadFilters(ability)
 
 	const lesson = await db.query.contentResource.findFirst({
 		where: and(
@@ -62,11 +64,7 @@ export async function getLesson(slugOrId: string, ability: Ability) {
 				eq(contentResource.id, `lesson_${slugOrId.split('~')[1]}`),
 			),
 			eq(contentResource.type, 'lesson'),
-			inArray(
-				sql`JSON_EXTRACT (${contentResource.fields}, "$.visibility")`,
-				visibility,
-			),
-			inArray(sql`JSON_EXTRACT (${contentResource.fields}, "$.state")`, states),
+			contentReadWhere(ability, userId),
 		),
 		with: {
 			resources: {
@@ -227,7 +225,7 @@ export async function getLessons({
 			phase: 'get-by-slug',
 			slugOrId: slug,
 		})
-		const lesson = await getLesson(slug, ability)
+		const lesson = await getLesson(slug, ability, userId)
 
 		if (!lesson) {
 			void log.warn('lesson.query.not-found', {
@@ -306,7 +304,7 @@ export async function updateLesson({
 		action: actionResult.data,
 		userId,
 	})
-	const originalLesson = await getLesson(id, ability)
+	const originalLesson = await getLesson(id, ability, userId)
 	if (!originalLesson) {
 		void log.warn('lesson.update.not-found', {
 			lessonId: id,
