@@ -5,6 +5,7 @@ import { courseBuilderAdapter, db } from '@/db'
 import { contentResource, contentResourceResource } from '@/db/schema'
 import { requireContentUpdate } from '@/lib/content-edit-guard'
 import { ModuleSchema, type Module } from '@/lib/module'
+import { ResourceEdgeMetadataSchema } from '@/lib/resource-edge-metadata'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { and, asc, desc, eq, inArray, like, or, sql } from 'drizzle-orm'
@@ -243,18 +244,30 @@ export const batchUpdateResourcePositions = async (
 		resourceOfId: string
 		currentParentResourceId: string
 		position: number
-		metadata?: any
+		metadata?: unknown
 	}[],
 ) => {
 	if (!updates.length) return
-	// Before anything else: this action writes positions, parents and tier
-	// metadata, so the caller must be able to edit every parent it touches.
+	if (
+		updates.some(
+			({ resourceId, resourceOfId, currentParentResourceId }) =>
+				!resourceId || !resourceOfId || !currentParentResourceId,
+		)
+	) {
+		throw new Error('Unauthorized')
+	}
+	// Authorize both parents and every child before any edge is written.
 	await requireContentUpdate(
 		updates.flatMap((update) => [
 			update.currentParentResourceId,
 			update.resourceOfId,
+			update.resourceId,
 		]),
 	)
+	const parsedUpdates = updates.map((update) => ({
+		...update,
+		metadata: ResourceEdgeMetadataSchema.parse(update.metadata),
+	}))
 
 	try {
 		await log.info('tutorial.batch-update.start', {
@@ -264,7 +277,7 @@ export const batchUpdateResourcePositions = async (
 		const startTime = performance.now()
 
 		const result = await db.transaction(async (trx) => {
-			for (const update of updates) {
+			for (const update of parsedUpdates) {
 				await trx
 					.update(contentResourceResource)
 					.set({
@@ -315,13 +328,17 @@ export const updateResourcePosition = async ({
 	parentResourceId: string
 	resourceId: string
 	position: number
-	metadata?: any
+	metadata?: unknown
 }) => {
 	const parentIdToLookup = currentParentResourceId ?? parentResourceId
-	await requireContentUpdate([parentIdToLookup, parentResourceId])
+	if (!parentIdToLookup || !parentResourceId || !resourceId) {
+		throw new Error('Unauthorized')
+	}
+	await requireContentUpdate([parentIdToLookup, parentResourceId, resourceId])
+	const parsedMetadata = ResourceEdgeMetadataSchema.parse(metadata)
 	const result = await db
 		.update(contentResourceResource)
-		.set({ position, resourceOfId: parentResourceId, metadata })
+		.set({ position, resourceOfId: parentResourceId, metadata: parsedMetadata })
 		.where(
 			and(
 				eq(contentResourceResource.resourceOfId, parentIdToLookup),

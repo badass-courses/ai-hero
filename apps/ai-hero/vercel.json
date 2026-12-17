@@ -5,6 +5,11 @@
 			"schedule": "0 5 * * *"
 		}
 	],
+	"git": {
+		"deploymentEnabled": {
+			"worker/aih-sec-065-list-child": false
+		}
+	},
 "ignoreCommand": "node scripts/ignore-build.mjs",
 "installCommand": "npx -y pnpm@11.1.2 install --frozen-lockfile"
 }

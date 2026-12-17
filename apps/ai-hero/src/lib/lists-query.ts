@@ -23,6 +23,7 @@ import { filterSectionedResources } from './list-sections'
 import { ListSchema, type List, type ListUpdate } from './lists'
 import { PostActionSchema, PostSchema, type PostAction } from './posts'
 import { updatePost } from './posts-query'
+import { ResourceEdgeMetadataSchema } from './resource-edge-metadata'
 import { retryTransientDatabaseRead } from './transient-database-read'
 import { deletePostInTypeSense, upsertPostToTypeSense } from './typesense-query'
 
@@ -484,14 +485,12 @@ export async function addPostToList({
 }: {
 	postId: string
 	listId: string
-	metadata?: {
-		tier?: 'standard' | 'premium' | 'vip'
-	}
+	metadata?: unknown
 	tx?: DbExecutor
 	revalidate?: boolean
 }) {
-	const { ability } = await getServerAuthSession()
-	if (!ability.can('update', 'Content')) {
+	const { session, ability } = await getServerAuthSession()
+	if (!session?.user || !ability.can('update', 'Content')) {
 		throw new Error('Unauthorized')
 	}
 
@@ -510,11 +509,20 @@ export async function addPostToList({
 		throw new Error('Unauthorized')
 	}
 
+	const parsedMetadata = ResourceEdgeMetadataSchema.parse(metadata)
+	// Quick-create attaches the new child before its transaction commits.
+	const child = await dbContext.query.contentResource.findFirst({
+		where: eq(contentResource.id, postId),
+	})
+	if (!child || ability.cannot('update', subject('Content', child))) {
+		throw new Error('Unauthorized')
+	}
+
 	await dbContext.insert(contentResourceResource).values({
 		resourceOfId: list.id,
 		resourceId: postId,
 		position: list.resources.length,
-		metadata,
+		metadata: parsedMetadata,
 	})
 
 	if (revalidate) {

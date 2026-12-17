@@ -1,5 +1,8 @@
 import { createMongoAbility, type AnyMongoAbility } from '@casl/ability'
+import type { SQL } from 'drizzle-orm'
+import { MySqlDialect } from 'drizzle-orm/mysql-core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ZodError } from 'zod'
 
 const mocks = vi.hoisted(() => ({
 	session: vi.fn(),
@@ -7,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	findFirst: vi.fn(),
 	transaction: vi.fn(),
 	update: vi.fn(),
+	set: vi.fn(),
 	insert: vi.fn(),
 }))
 vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.session }))
@@ -52,6 +56,9 @@ const as = (ability: AnyMongoAbility | null) =>
 
 const theirs = { id: 'workshop-theirs', type: 'workshop', createdById: 'other' }
 const mine = { id: 'workshop-mine', type: 'workshop', createdById: 'u1' }
+const lesson = { id: 'lesson-1', type: 'lesson', createdById: 'other' }
+const ownedLesson = { id: 'lesson-2', type: 'lesson', createdById: 'u1' }
+const dialect = new MySqlDialect()
 
 const unlock = [
 	{
@@ -63,13 +70,26 @@ const unlock = [
 	},
 ]
 
+const ownedParent = {
+	resourceId: lesson.id,
+	resourceOfId: mine.id,
+	currentParentResourceId: mine.id,
+	position: 1,
+}
+
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.transaction.mockResolvedValue(undefined)
-	mocks.findMany.mockImplementation(async () => [theirs])
-	mocks.update.mockReturnValue({
-		set: () => ({ where: async () => undefined }),
+	mocks.transaction.mockImplementation(async (run) =>
+		run({ update: mocks.update }),
+	)
+	mocks.findMany.mockImplementation(async ({ where }: { where: SQL }) => {
+		const { params } = dialect.sqlToQuery(where)
+		return [theirs, mine, lesson, ownedLesson].filter(({ id }) =>
+			params.includes(id),
+		)
 	})
+	mocks.set.mockReturnValue({ where: async () => undefined })
+	mocks.update.mockReturnValue({ set: mocks.set })
 })
 
 describe('reorder and reparent server actions', () => {
@@ -117,23 +137,81 @@ describe('reorder and reparent server actions', () => {
 		expect(mocks.insert).not.toHaveBeenCalled()
 	})
 
-	it('lets a contributor reorder their own workshop', async () => {
+	it('requires update permission on every child before saving any batch entry', async () => {
 		as(contributor('u1'))
-		mocks.findMany.mockImplementation(async () => [mine])
-		await batchUpdateResourcePositions([
-			{
-				...unlock[0]!,
-				resourceOfId: mine.id,
-				currentParentResourceId: mine.id,
-			},
-		])
-		expect(mocks.transaction).toHaveBeenCalledTimes(1)
+		await expect(
+			batchUpdateResourcePositions([
+				{ ...ownedParent, resourceId: ownedLesson.id },
+				{ ...ownedParent, metadata: { tier: 'free' } },
+			]),
+		).rejects.toThrow('Unauthorized')
+		expect(mocks.transaction).not.toHaveBeenCalled()
 	})
 
-	it('lets an admin reorder anything', async () => {
+	it('requires update permission on the child for a single tier edit', async () => {
+		as(contributor('u1'))
+		await expect(
+			updateResourcePosition({
+				...ownedParent,
+				parentResourceId: mine.id,
+				metadata: { tier: 'free' },
+			}),
+		).rejects.toThrow('Unauthorized')
+		expect(mocks.update).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		{ tier: 'standard', extra: true },
+		{ tier: 'unknown' },
+	])('rejects invalid edge metadata on both position actions: %j', async (metadata) => {
+		as(createMongoAbility([{ action: 'manage', subject: 'all' }]))
+		await expect(
+			batchUpdateResourcePositions([
+				{ ...ownedParent, resourceId: ownedLesson.id },
+				{ ...ownedParent, metadata },
+			]),
+		).rejects.toBeInstanceOf(ZodError)
+		await expect(
+			updateResourcePosition({
+				...ownedParent,
+				parentResourceId: mine.id,
+				metadata,
+			}),
+		).rejects.toBeInstanceOf(ZodError)
+		expect(mocks.transaction).not.toHaveBeenCalled()
+		expect(mocks.update).not.toHaveBeenCalled()
+	})
+
+	it('lets a contributor reorder an owned child without replacing metadata', async () => {
+		as(contributor('u1'))
+		await batchUpdateResourcePositions([
+			{ ...ownedParent, resourceId: ownedLesson.id },
+		])
+		expect(mocks.set).toHaveBeenCalledWith({
+			position: ownedParent.position,
+			resourceOfId: mine.id,
+			metadata: undefined,
+		})
+	})
+
+	it('lets an admin reorder and change tiers across owners', async () => {
 		as(createMongoAbility([{ action: 'manage', subject: 'all' }]))
 		await batchUpdateResourcePositions(unlock)
-		expect(mocks.transaction).toHaveBeenCalledTimes(1)
+		await updateResourcePosition({
+			...ownedParent,
+			parentResourceId: mine.id,
+			metadata: { tier: 'vip' },
+		})
+		expect(mocks.set).toHaveBeenNthCalledWith(1, {
+			position: 0,
+			resourceOfId: theirs.id,
+			metadata: { tier: 'free' },
+		})
+		expect(mocks.set).toHaveBeenNthCalledWith(2, {
+			position: ownedParent.position,
+			resourceOfId: mine.id,
+			metadata: { tier: 'vip' },
+		})
 	})
 })
 
