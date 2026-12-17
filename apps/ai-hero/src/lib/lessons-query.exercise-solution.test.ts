@@ -1,8 +1,9 @@
+import { createAppAbility } from '@/ability'
+import { MySqlDialect } from 'drizzle-orm/mysql-core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	findFirst: vi.fn(),
-	getCachedSolution: vi.fn(),
 }))
 
 vi.mock('@/db', () => ({
@@ -19,10 +20,6 @@ vi.mock('@upstash/redis', () => ({
 	Redis: {
 		fromEnv: () => ({ get: vi.fn().mockResolvedValue(null), set: vi.fn() }),
 	},
-}))
-vi.mock('./solution-data.server', () => ({
-	getCachedSolution: mocks.getCachedSolution,
-	getSolution: vi.fn(),
 }))
 
 import { log } from '@/server/logger'
@@ -47,10 +44,64 @@ function lesson(resources: unknown[]) {
 }
 
 beforeEach(() => {
-	vi.clearAllMocks()
+	vi.resetAllMocks()
 })
 
 describe('getExerciseSolution', () => {
+	it('only returns an unpublished solution to an editor of that solution', async () => {
+		const parent = lesson([
+			{
+				resourceId: 'solution-1',
+				resourceOfId: 'lesson-1',
+				position: 0,
+				metadata: {},
+				createdAt: now,
+				updatedAt: now,
+				deletedAt: null,
+				resource: { id: 'solution-1', type: 'solution' },
+			},
+		])
+		const solution = {
+			...lesson([]),
+			id: 'solution-1',
+			type: 'solution',
+			fields: {
+				title: 'Solution',
+				slug: 'solution-1',
+				body: 'Draft',
+				state: 'draft',
+			},
+		}
+		const learner = createAppAbility([{ action: 'read', subject: 'Content' }])
+		const editor = createAppAbility([
+			{
+				action: 'update',
+				subject: 'Content',
+				conditions: { createdById: 'user-1' },
+			},
+		])
+		mocks.findFirst
+			.mockResolvedValueOnce(parent)
+			.mockResolvedValueOnce(solution)
+			.mockResolvedValueOnce(parent)
+			.mockResolvedValueOnce(solution)
+
+		await expect(getExerciseSolution(parent.id, learner)).resolves.toBeNull()
+		await expect(getExerciseSolution(parent.id, editor)).resolves.toMatchObject(
+			{
+				solution: { id: solution.id, fields: { state: 'draft' } },
+			},
+		)
+		const dialect = new MySqlDialect()
+		const queries = mocks.findFirst.mock.calls.map(([options]) =>
+			dialect.sqlToQuery(options.where),
+		)
+		expect(queries.map(({ params }) => params[0])).toEqual([
+			parent.id, solution.id, parent.id, solution.id,
+		])
+		for (const { sql } of queries) expect(sql).not.toMatch(/JSON_EXTRACT|like/i)
+	})
+
 	it('is null for a lesson without a solution, so the page can 404', async () => {
 		mocks.findFirst.mockResolvedValue(
 			lesson([
@@ -68,7 +119,7 @@ describe('getExerciseSolution', () => {
 		)
 
 		await expect(getExerciseSolution('lesson-1')).resolves.toBeNull()
-		expect(mocks.getCachedSolution).not.toHaveBeenCalled()
+		expect(mocks.findFirst).toHaveBeenCalledOnce()
 	})
 })
 
