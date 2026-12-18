@@ -4,6 +4,19 @@ import { createHash } from 'node:crypto'
 
 import { isSyntheticPrincipalId } from '@/lib/synthetic-principal'
 
+import {
+	CONSENT_IDENTITY_CHANGED_HOLD,
+	CONSENT_RECORD_MISSING_HOLD,
+	CONSENT_SCHEMA_MISSING_HOLD,
+	consentStillBound,
+	isConsentSchemaMissing,
+	isPurchaseInitEventId,
+	PURCHASE_CONSENT_UNPROVED_HOLD,
+	toProfileConsent,
+	type ConsentSchemaMissing,
+	type ContactPurchaseConsent,
+	type ProfileConsent,
+} from './contact-consent'
 import type { ContactProfileVersion } from './contact-profile-version'
 import type { ContactEventRecord } from './types'
 import {
@@ -74,10 +87,50 @@ export function contactProfileHolds(reasons: readonly string[]): string[] {
 	return CONTACT_PROFILE_HOLDS.filter((hold) => reasons.includes(hold))
 }
 
+/**
+ * The hold a buyer-only identity profile carries instead of `stale-state`
+ * when the contact has no ContactState at all. Buyer births create no
+ * consent and no marketing state on purpose (ensureBuyerContact), so the
+ * profile says that, rather than claiming a stale classification. drovr
+ * holds a send on any non-empty holds list, so this still stops every send;
+ * omitting the hold would release them.
+ */
+export const NO_MARKETING_STATE_HOLD = 'no-marketing-state' as const
+
+/**
+ * A fact holder outside every sending journey: identity only (no links, no
+ * offers), and an absent marketing state named as such.
+ */
+export function buyerOnlyProfileSnapshot(
+	snapshot: ContactProfileSnapshot,
+): ContactProfileSnapshot {
+	const holds = snapshot.noMarketingState
+		? [
+				...new Set(
+					snapshot.profile.holds.map((hold) =>
+						hold === 'stale-state' ? NO_MARKETING_STATE_HOLD : hold,
+					),
+				),
+			]
+		: snapshot.profile.holds
+	return {
+		...snapshot,
+		profile: { ...snapshot.profile, holds },
+		links: [],
+		offers: [],
+	}
+}
+
 export type ContactProfile = {
 	email: string
 	firstName: string | null
 	holds: string[]
+	/**
+	 * The recorded consent basis with its provenance. Present only for a
+	 * purchase-basis state, so every other profile (and its content hash) is
+	 * unchanged.
+	 */
+	consent?: ProfileConsent
 }
 
 export type ContactLinksIssue = {
@@ -250,6 +303,8 @@ export type ContactProfileSnapshot = {
 	 * links and offers forever, so the sync holds them (stops still flow).
 	 */
 	unsubscribed?: true
+	/** `stale-state` comes only from a missing ContactState (never classified). */
+	noMarketingState?: true
 	occurredAt: string
 	profile: ContactProfile
 	links: ContactLinksIssue[]
@@ -273,6 +328,12 @@ export async function readContactProfileSnapshot(args: {
 	linkAnchors: ValuePathLinkAnchorStore
 	now: string
 	warn?: (event: string, fields: Record<string, unknown>) => unknown
+	/** Read only for a purchase-init state. Unwired, such a state stays held. */
+	readPurchaseConsent?: (
+		contactId: string,
+	) => Promise<ContactPurchaseConsent | undefined | ConsentSchemaMissing>
+	/** drovr persists and reads back the purchase basis (reviewed code constant). */
+	purchaseConsentReceiverProved?: boolean
 }): Promise<ContactProfileSnapshot | undefined> {
 	const standing = await readContactSendStanding({
 		repository: args.repository,
@@ -280,6 +341,31 @@ export async function readContactProfileSnapshot(args: {
 		identityConflict: args.kitIdentity.identityConflict,
 	})
 	if (!standing) return undefined
+	const holds = contactProfileHolds(standing.reasons)
+	let consent: ProfileConsent | undefined
+	if (isPurchaseInitEventId(standing.stateEventId)) {
+		// Fail closed: the basis is attached only when its row is present,
+		// is this state's, and still names the contact's user and address.
+		const record = await args.readPurchaseConsent?.(standing.contact.id)
+		const failed = isConsentSchemaMissing(record)
+			? CONSENT_SCHEMA_MISSING_HOLD
+			: !record || record.stateEventId !== standing.stateEventId
+				? CONSENT_RECORD_MISSING_HOLD
+				: !consentStillBound(record, standing.contact)
+					? CONSENT_IDENTITY_CHANGED_HOLD
+					: undefined
+		if (failed || !record || isConsentSchemaMissing(record)) {
+			holds.push(failed ?? CONSENT_RECORD_MISSING_HOLD)
+			args.warn?.('drovr.profile_sync.consent_unusable', {
+				contactId: standing.contact.id,
+				hold: failed,
+			})
+		} else {
+			consent = toProfileConsent(record)
+			if (!args.purchaseConsentReceiverProved)
+				holds.push(PURCHASE_CONSENT_UNPROVED_HOLD)
+		}
+	}
 	const links =
 		args.valuePathSlug && standing.reasons.length === 0
 			? await buildValuePathJourneyLinks({
@@ -303,11 +389,13 @@ export async function readContactProfileSnapshot(args: {
 		...(standing.reasons.includes('unsubscribed')
 			? { unsubscribed: true as const }
 			: {}),
+		...(standing.noMarketingState ? { noMarketingState: true as const } : {}),
 		occurredAt: args.now,
 		profile: {
 			email: standing.email,
 			firstName: standing.firstName,
-			holds: contactProfileHolds(standing.reasons),
+			holds,
+			...(consent ? { consent } : {}),
 		},
 		links,
 		offers: offer
@@ -491,7 +579,7 @@ export async function runContactProfileSync(args: {
 				? (valuePathSlug ?? (await args.ownedPath(contactId)))
 				: undefined,
 		})
-		return read && !inScope ? { ...read, links: [], offers: [] } : read
+		return read && !inScope ? buyerOnlyProfileSnapshot(read) : read
 	})) as ContactProfileSnapshot | undefined
 	if (!snapshot) return { status: 'skipped', reason: 'contact-missing' }
 	// Held, not pushed: no send, no birth, no retry chain. The stop and

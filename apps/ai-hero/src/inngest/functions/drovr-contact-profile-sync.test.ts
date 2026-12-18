@@ -185,6 +185,55 @@ describe('drovr contact profile sync function', () => {
 		])
 	})
 
+	it('names a buyer-only profile without marketing state no-marketing-state, still held', async () => {
+		const stateless: ContactProfileSnapshot = {
+			...snapshot,
+			noMarketingState: true,
+			profile: { ...snapshot.profile, holds: ['stale-state'] },
+		}
+		const h = harness({
+			onSendingJourney: false,
+			hasBuyerFact: true,
+			snapshot: stateless,
+		})
+		await expect(h.run()).resolves.toMatchObject({ status: 'sent' })
+		expect(h.deliver).toHaveBeenCalledWith([
+			expect.objectContaining({
+				type: 'contact.profile.updated',
+				payload: {
+					profileVersion: 4,
+					...snapshot.profile,
+					holds: ['no-marketing-state'],
+				},
+			}),
+		])
+	})
+
+	it('keeps stale-state for a classified-then-stale buyer and for any journey contact', async () => {
+		const stale: ContactProfileSnapshot = {
+			...snapshot,
+			profile: { ...snapshot.profile, holds: ['stale-state'] },
+		}
+		const buyer = harness({
+			onSendingJourney: false,
+			hasBuyerFact: true,
+			snapshot: stale,
+		})
+		await buyer.run()
+		const journey = harness({
+			snapshot: { ...stale, noMarketingState: true },
+		})
+		await journey.run()
+		for (const h of [buyer, journey]) {
+			expect(h.deliver).toHaveBeenCalledWith([
+				expect.objectContaining({
+					type: 'contact.profile.updated',
+					payload: expect.objectContaining({ holds: ['stale-state'] }),
+				}),
+			])
+		}
+	})
+
 	it.each([
 		{
 			snapshot: { ...snapshot, unsubscribed: true as const },

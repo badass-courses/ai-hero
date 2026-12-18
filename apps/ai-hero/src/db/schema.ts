@@ -799,6 +799,40 @@ export const contactState = mysqlTable(
 	}),
 )
 
+/**
+ * A contact's recorded consent basis with its provenance, written in the
+ * same transaction as the ContactState it justifies (stale-state ruling
+ * 3n3ql6tzzof5s). Today only basis `purchase`: the verified Purchase (own
+ * or seat claim) bound to the contact's user and address. Read only for
+ * states whose lastEventId says purchase-init, so no other path touches it.
+ */
+export const contactConsent = mysqlTable(
+	'ContactConsent',
+	{
+		id: varchar('id', { length: 255 }).notNull().primaryKey(),
+		contactId: varchar('contactId', { length: 255 }).notNull(),
+		basis: varchar('basis', { length: 32 }).notNull(),
+		source: varchar('source', { length: 32 }).notNull(),
+		productId: varchar('productId', { length: 191 }).notNull(),
+		purchaseId: varchar('purchaseId', { length: 191 }).notNull(),
+		bulkPurchaseId: varchar('bulkPurchaseId', { length: 191 }),
+		purchasedAt: timestamp('purchasedAt', { mode: 'date', fsp: 3 }).notNull(),
+		userId: varchar('userId', { length: 191 }).notNull(),
+		email: varchar('email', { length: 255 }).notNull(),
+		stateEventId: varchar('stateEventId', { length: 255 }).notNull(),
+		recordedAt: timestamp('recordedAt', { mode: 'date', fsp: 3 }).notNull(),
+	},
+	(table) => ({
+		contactIdUq: uniqueIndex('ContactConsent_contactId_uq').on(
+			table.contactId,
+		),
+		stateEventIdIdx: index('ContactConsent_stateEventId_idx').on(
+			table.stateEventId,
+		),
+		userIdIdx: index('ContactConsent_userId_idx').on(table.userId),
+	}),
+)
+
 export const stateTransition = mysqlTable(
 	'StateTransition',
 	{

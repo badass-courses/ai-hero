@@ -51,6 +51,19 @@ describe('awaited profile sync requests (writers without a scanned ContactEvent)
 			}),
 		)
 	})
+
+	it('keys the request by a stable event id when the writer names one', async () => {
+		const send = vi.fn(async () => undefined)
+		await requestContactProfileSync(
+			{ contactId: 'c1', reason: 'state-initialized' },
+			{ env: on, send, eventId: 'stale-state-init:r1:kit-only:c1' },
+		)
+		expect(send).toHaveBeenCalledWith({
+			id: 'stale-state-init:r1:kit-only:c1',
+			name: DROVR_CONTACT_PROFILE_SYNC_EVENT,
+			data: { contactId: 'c1', reason: 'state-initialized' },
+		})
+	})
 })
 
 describe('linking a contact to its first Kit subscriber', () => {
