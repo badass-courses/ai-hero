@@ -26,6 +26,10 @@ describe('training partners lead form', () => {
 		for (const partner of ['inovex logo', 'This Dot Labs logo']) {
 			expect(html).toContain(partner)
 		}
+		expect(html).toContain('Live, instructor-led AI Hero trainings in Europe.')
+		expect(html).toContain(
+			'Live, instructor-led AI Hero trainings outside Europe.',
+		)
 		// The form is the only path to a partner: no outbound links or contact
 		// details on the page.
 		for (const outbound of [

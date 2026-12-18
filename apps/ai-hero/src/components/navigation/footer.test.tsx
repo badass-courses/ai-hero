@@ -62,6 +62,8 @@ it('renders anonymous account links when the session context is unavailable', as
 
 	expect(footer.querySelector('a[href="/login"]')?.textContent).toContain('Log in')
 	expect(footer.querySelector('a[href="/profile#my-courses"]')).toBeNull()
+	expect(footer.querySelector('a[href="/for-your-team"]')?.textContent).toContain('For teams')
+	expect(footer.querySelector('a[href="/training-partners"]')?.textContent).toContain('Training partners')
 })
 
 describe('footer link prefetch', () => {

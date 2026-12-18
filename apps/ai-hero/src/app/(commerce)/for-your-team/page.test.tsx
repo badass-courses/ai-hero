@@ -85,11 +85,16 @@ describe('team hub C5 card', () => {
 		)
 		expect(html).toContain('Join with your team')
 	})
-	it('keeps organizational pricing available after enrollment, without replacing the older offers', async () => {
+	it('keeps Software Factories always open with org pricing, Org License, and Training Partners links', async () => {
 		const html = await render()
+		expect(html).not.toContain('<details')
+		expect(html).toContain('id="software-factories"')
 		expect(html).toContain('AI Coding Crash Course')
 		expect(html).toContain('AI Coding for Real Engineers')
 		expect(html).toContain('Software Factories for Real Engineers')
+		expect(html).toContain('Annual Organization License')
+		expect(html).toContain('href="/training-partners"')
+		expect(html).toContain('inovex in Europe and This Dot Labs outside Europe')
 		expect(html).not.toContain('November 9, 2026')
 		for (const text of [
 			'1 to 4',
@@ -157,7 +162,7 @@ describe('team hub C5 card', () => {
 		},
 	)
 
-	it('redirects the short team address to the existing hub', async () => {
+	it('redirects the short team address and Software Factories team aliases to the hub', async () => {
 		const config = await readFile(
 			new URL('../../../../next.config.mjs', import.meta.url),
 			'utf8',
@@ -165,5 +170,16 @@ describe('team hub C5 card', () => {
 		expect(config).toMatch(
 			/source: '\/for-teams',\s+destination: '\/for-your-team',\s+permanent: true/,
 		)
+		for (const alias of [
+			'/software-factories-for-real-engineers/for-teams',
+			'/cohorts/software-factories-for-real-engineers/for-teams',
+			'/cohorts/software-factories-for-real-engineers-xdy1m/for-teams',
+		]) {
+			expect(config).toMatch(
+				new RegExp(
+					`source:\\s*'${alias.replaceAll('/', '\\/')}',\\s+destination: '\\/for-your-team#software-factories',\\s+permanent: false`,
+				),
+			)
+		}
 	})
 })

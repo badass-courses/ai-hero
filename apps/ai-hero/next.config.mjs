@@ -105,12 +105,18 @@ const config = {
 			},
 			{
 				source: '/software-factories-for-real-engineers/for-teams',
-				destination: '/cohorts/software-factories-for-real-engineers-xdy1m',
+				destination: '/for-your-team#software-factories',
 				permanent: false,
 			},
 			{
 				source: '/cohorts/software-factories-for-real-engineers/for-teams',
-				destination: '/cohorts/software-factories-for-real-engineers-xdy1m',
+				destination: '/for-your-team#software-factories',
+				permanent: false,
+			},
+			{
+				source:
+					'/cohorts/software-factories-for-real-engineers-xdy1m/for-teams',
+				destination: '/for-your-team#software-factories',
 				permanent: false,
 			},
 			{

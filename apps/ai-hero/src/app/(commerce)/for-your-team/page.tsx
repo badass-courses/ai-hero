@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 import { getCrashCourseOfferCopy } from '@/app/boss/[resourceSlug]/components/crash-course-offer'
-import { isC5OnSale } from '@/lib/c5-pricing/c5-on-sale'
 import { ProductPageView } from '@/components/product-page-view'
 import Link from 'next/link'
 import { CompanyLogoGrid } from '@/components/landing/company-logo-grid'
@@ -24,12 +23,14 @@ import { getCachedMinimalWorkshop } from '@/lib/workshops-query'
 import {
 	ArrowRight,
 	ArrowUpRight,
+	BarChart3,
+	Building2,
 	CalendarOff,
-	FileText,
+	GraduationCap,
+	Layers,
 	PlayCircle,
 	Receipt,
 	User,
-	Users,
 } from 'lucide-react'
 
 import { cn } from '@coursebuilder/ui/utils/cn'
@@ -42,7 +43,7 @@ export const dynamic = 'force-static'
 
 const TITLE = 'AI Hero for your team'
 const DESCRIPTION =
-	'Compare courses, get a printable Crash Course quote or request an invoice for your team.'
+	'Self-paced team seats buyable anytime, team progress tracking, annual organization licenses, and certified live training partners.'
 
 export const metadata: Metadata = {
 	title: TITLE,
@@ -54,9 +55,15 @@ export const metadata: Metadata = {
 /** The four facts a champion forwards to whoever signs off. */
 const TEAM_FACTS = [
 	{ icon: User, text: 'One licence per engineer, assigned from your account' },
-	{ icon: Receipt, text: 'An invoice with your company details and tax ID' },
-	{ icon: FileText, text: 'Printable quotes for 2 to 100 Crash Course seats' },
-	{ icon: CalendarOff, text: 'Self-paced, so nobody waits for a cohort date' },
+	{
+		icon: BarChart3,
+		text: 'Track seat claims and learner progress in your team dashboard',
+	},
+	{ icon: Receipt, text: 'Pay by card, printable quote, or Net 30 invoice' },
+	{
+		icon: CalendarOff,
+		text: 'Self-paced seats buyable anytime, no waiting for a cohort date',
+	},
 ] as const
 
 /**
@@ -287,20 +294,164 @@ export default async function TeamPage() {
 							)}
 						</article>
 						<article
-							className={cn('bg-background flex flex-col', INNER)}
-							aria-labelledby="offer-cohort"
+							id="software-factories"
+							className={cn(
+								'bg-background flex scroll-mt-(--nav-height) flex-col',
+								INNER,
+							)}
+							aria-labelledby="offer-c5"
 						>
 							<span className="border-border bg-background mb-5 flex size-11 items-center justify-center rounded-lg border text-[color:var(--ah-fg-muted)]">
-								<Users className="size-5" aria-hidden="true" />
+								<Layers className="size-5" aria-hidden="true" />
 							</span>
 							<div className="mb-4 flex flex-wrap items-center gap-3">
-								<p className={cn(TYPE.groupLabel)}>02 / Completed cohort</p>
+								<p className={cn(TYPE.groupLabel)}>
+									02 / Self-paced team seats
+								</p>
 								<span className={cn(TYPE.badge, BADGE_NEUTRAL)}>
-									Quoted per team
+									Buy anytime
 								</span>
 							</div>
-							<h2 id="offer-cohort" className={cn(TYPE.heading)}>
-								AI Coding for Real Engineers
+							<h2 id="offer-c5" className={cn(TYPE.heading, 'text-balance')}>
+								Software Factories for Real Engineers
+							</h2>
+							<p className={cn(TYPE.meta, 'text-muted-foreground mt-3')}>
+								$1,295 list price. Organizations can buy self-paced team seats
+								anytime, including all lessons, exercises, and recorded office
+								hours.
+							</p>
+							<table
+								className={cn(TYPE.meta, 'mt-6 w-full max-w-2xl text-left')}
+							>
+								<caption className="sr-only">
+									Software Factories team pricing
+								</caption>
+								<thead>
+									<tr className="border-b border-[color:var(--ah-line-soft)]">
+										<th scope="col" className="pb-3 pr-3">
+											Seats
+										</th>
+										<th scope="col" className="pb-3 pr-3">
+											Discount
+										</th>
+										<th scope="col" className="pb-3">
+											Per seat
+										</th>
+									</tr>
+								</thead>
+								<tbody>
+									{[
+										// Standard bands from the live policy (teamBands.standard). The
+										// early 30/35/40/45 ladder ended 2026-11-03 08:00Z.
+										['1 to 4', 'List', '$1,295.00'],
+										['5 to 9', '15%', '$1,100.75'],
+										['10 to 29', '25%', '$971.25'],
+										['30+', '35%', '$841.75'],
+									].map(([seats, discount, price]) => (
+										<tr
+											key={seats}
+											className="border-b border-[color:var(--ah-line-soft)]"
+										>
+											<th scope="row" className="py-3 pr-3 font-normal">
+												{seats}
+											</th>
+											<td className="py-3 pr-3">{discount}</td>
+											<td className="py-3 font-mono">{price}</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+							<C5TeamCheckout
+								cancelUrl={checkoutCancelUrl(
+									env.NEXT_PUBLIC_URL,
+									'/for-your-team',
+									isPreviewDeployment(),
+								)}
+							/>
+							<div
+								className={cn(
+									TYPE.meta,
+									'mt-5 flex flex-wrap gap-x-6 gap-y-3',
+								)}
+							>
+								<a
+									href="#c5-team-invoice"
+									className="underline underline-offset-4"
+								>
+									Need an invoice?
+								</a>
+								<a
+									href="mailto:team@aihero.dev"
+									className="underline underline-offset-4"
+								>
+									team@aihero.dev
+								</a>
+								<a href="#contact" className="underline underline-offset-4">
+									Get a quote for your team
+								</a>
+							</div>
+							<p
+								className={cn(
+									TYPE.meta,
+									'text-muted-foreground mt-5 max-w-[65ch]',
+								)}
+							>
+								Already bought Crash Course team seats for your organization?{' '}
+								<a
+									href="mailto:team@aihero.dev"
+									className="text-foreground underline underline-offset-4"
+								>
+									Email us for a quote
+								</a>
+								. That credit is handled manually.
+							</p>
+						</article>
+					</div>
+				</section>
+
+				<section
+					id="c5-team-invoice"
+					aria-labelledby="c5-invoice-title"
+					className="scroll-mt-(--nav-height) border-b"
+				>
+					<div className={INNER}>
+						<p className={cn(TYPE.groupLabel, 'mb-3')}>
+							Software Factories · Net 30 or due on receipt
+						</p>
+						<h2 id="c5-invoice-title" className={cn(TYPE.heading, 'mb-6')}>
+							Software Factories team invoice
+						</h2>
+						<TeamInvoiceForm
+							productId="product-s00zs"
+							location="/for-your-team#c5-team-invoice"
+						/>
+					</div>
+				</section>
+
+				<section
+					aria-label="Organization licenses and live training partners"
+					className="border-b"
+				>
+					<div className="border-border bg-border grid grid-cols-1 gap-px md:grid-cols-2">
+						<article
+							id="org-license"
+							className={cn(
+								'bg-background flex scroll-mt-(--nav-height) flex-col',
+								INNER,
+							)}
+							aria-labelledby="offer-org-license"
+						>
+							<span className="border-border bg-background mb-5 flex size-11 items-center justify-center rounded-lg border text-[color:var(--ah-fg-muted)]">
+								<Building2 className="size-5" aria-hidden="true" />
+							</span>
+							<div className="mb-4 flex flex-wrap items-center gap-3">
+								<p className={cn(TYPE.groupLabel)}>03 / Enterprise</p>
+								<span className={cn(TYPE.badge, BADGE_NEUTRAL)}>
+									100+ seats · Custom quote
+								</span>
+							</div>
+							<h2 id="offer-org-license" className={cn(TYPE.heading)}>
+								Annual Organization License
 							</h2>
 							<p
 								className={cn(
@@ -308,22 +459,103 @@ export default async function TeamPage() {
 									'text-foreground/80 mt-4 max-w-[46ch]',
 								)}
 							>
-								Team access to the completed cohort: the self-paced lessons and
-								exercises, plus the recorded office hours from the live run.
-								Specification-driven development, agent workflows and shared
-								practices. Quoted per team.
-							</p>
-							<p className={cn(TYPE.metaSm, 'text-muted-foreground mb-8 mt-3')}>
-								<Link
-									href={`/cohorts/${AI_CODING_COHORT_SLUG}`}
-									className="underline-offset-4 hover:underline"
-								>
-									What the cohort covered
-								</Link>
+								Keep your engineering org current across the full AI Hero
+								catalog and upcoming releases, with team progress reporting and
+								direct input on future curriculum. Prior team seat purchases
+								credit toward an organization license upgrade.
 							</p>
 							<a
 								href="#contact"
-								className={cn(TYPE.meta, OFFER_LINK, 'h-[46px]')}
+								className={cn(TYPE.meta, OFFER_LINK, 'mt-8 h-[46px] md:mt-auto')}
+							>
+								Ask about an Org License
+								<ArrowRight
+									className="ease-out-quart size-4 transition-transform duration-300 group-hover:translate-x-1 motion-reduce:transform-none"
+									aria-hidden="true"
+								/>
+							</a>
+						</article>
+						<article
+							id="live-training"
+							className={cn(
+								'bg-background flex scroll-mt-(--nav-height) flex-col',
+								INNER,
+							)}
+							aria-labelledby="offer-partners"
+						>
+							<span className="border-border bg-background mb-5 flex size-11 items-center justify-center rounded-lg border text-[color:var(--ah-fg-muted)]">
+								<GraduationCap className="size-5" aria-hidden="true" />
+							</span>
+							<div className="mb-4 flex flex-wrap items-center gap-3">
+								<p className={cn(TYPE.groupLabel)}>04 / Live instruction</p>
+								<span className={cn(TYPE.badge, BADGE_NEUTRAL)}>
+									Certified partners
+								</span>
+							</div>
+							<h2 id="offer-partners" className={cn(TYPE.heading)}>
+								Live Instructor-Led Training
+							</h2>
+							<p
+								className={cn(
+									TYPE.lead,
+									'text-foreground/80 mt-4 max-w-[46ch]',
+								)}
+							>
+								Want live workshops or a facilitated internal rollout? Our
+								licensed training partners (inovex in Europe and This Dot Labs
+								outside Europe) deliver AI Hero training remotely or on site.
+							</p>
+							<Link
+								href="/training-partners"
+								className={cn(TYPE.meta, OFFER_LINK, 'mt-8 h-[46px] md:mt-auto')}
+							>
+								Explore training partners
+								<ArrowUpRight
+									className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+									aria-hidden="true"
+								/>
+							</Link>
+						</article>
+					</div>
+				</section>
+
+				<section aria-labelledby="offer-cohort" className="border-b">
+					<div
+						className={cn(
+							'flex flex-col justify-between gap-6 md:flex-row md:items-center',
+							INNER,
+							'md:py-9',
+						)}
+					>
+						<div className="max-w-[60ch]">
+							<p className={cn(TYPE.groupLabel, 'mb-2')}>
+								Completed cohort · Quoted per team
+							</p>
+							<h2 id="offer-cohort" className={cn(TYPE.subhead)}>
+								AI Coding for Real Engineers
+							</h2>
+							<p className={cn(TYPE.meta, 'text-muted-foreground mt-2')}>
+								Self-paced lessons, exercises, and recorded office hours from
+								our completed cohort on specification-driven development and
+								agent workflows.
+							</p>
+						</div>
+						<div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+							<Link
+								href={`/cohorts/${AI_CODING_COHORT_SLUG}`}
+								className={cn(
+									TYPE.meta,
+									'text-muted-foreground underline-offset-4 hover:underline',
+								)}
+							>
+								What the cohort covered
+							</Link>
+							<a
+								href="#contact"
+								className={cn(
+									TYPE.meta,
+									'group inline-flex items-center gap-2 text-foreground underline-offset-4 hover:underline',
+								)}
 							>
 								Get a quote for your team
 								<ArrowRight
@@ -331,134 +563,9 @@ export default async function TeamPage() {
 									aria-hidden="true"
 								/>
 							</a>
-						</article>
+						</div>
 					</div>
 				</section>
-
-				{/* Organizations can still purchase after individual enrollment closes.
-				    Keep both paths together, separate from Crash Course billing. */}
-				<details open={isC5OnSale()} className="border-b">
-					<summary
-						className={cn(
-							TYPE.subhead,
-							'cursor-pointer px-[18px] py-6 sm:px-11',
-						)}
-					>
-						Software Factories for Real Engineers · Team seats and invoices
-					</summary>
-					<article
-						className={cn('bg-background flex flex-col border-t', INNER)}
-						aria-labelledby="offer-c5"
-					>
-						<div className="mb-4 flex flex-wrap items-center gap-3">
-							<p className={cn(TYPE.groupLabel)}>
-								Cohort access for organizations
-							</p>
-						</div>
-						<h2 id="offer-c5" className={cn(TYPE.heading, 'text-balance')}>
-							Software Factories for Real Engineers
-						</h2>
-						<p className={cn(TYPE.meta, 'text-muted-foreground mt-3')}>
-							$1,295 list price. Team pricing applies to the number of seats you
-							buy.
-						</p>
-						<table className={cn(TYPE.meta, 'mt-6 w-full max-w-2xl text-left')}>
-							<caption className="sr-only">
-								Software Factories team pricing
-							</caption>
-							<thead>
-								<tr className="border-b border-[color:var(--ah-line-soft)]">
-									<th scope="col" className="pb-3 pr-3">
-										Seats
-									</th>
-									<th scope="col" className="pb-3 pr-3">
-										Discount
-									</th>
-									<th scope="col" className="pb-3">
-										Per seat
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								{[
-									// Standard bands from the live policy (teamBands.standard). The
-									// early 30/35/40/45 ladder ended 2026-11-03 08:00Z.
-									['1 to 4', 'List', '$1,295.00'],
-									['5 to 9', '15%', '$1,100.75'],
-									['10 to 29', '25%', '$971.25'],
-									['30+', '35%', '$841.75'],
-								].map(([seats, discount, price]) => (
-									<tr
-										key={seats}
-										className="border-b border-[color:var(--ah-line-soft)]"
-									>
-										<th scope="row" className="py-3 pr-3 font-normal">
-											{seats}
-										</th>
-										<td className="py-3 pr-3">{discount}</td>
-										<td className="py-3 font-mono">{price}</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-						<C5TeamCheckout
-							cancelUrl={checkoutCancelUrl(
-								env.NEXT_PUBLIC_URL,
-								'/for-your-team',
-								isPreviewDeployment(),
-							)}
-						/>
-						<div
-							className={cn(TYPE.meta, 'mt-5 flex flex-wrap gap-x-6 gap-y-3')}
-						>
-							<a
-								href="#c5-team-invoice"
-								className="underline underline-offset-4"
-							>
-								Need an invoice?
-							</a>
-							<a
-								href="mailto:team@aihero.dev"
-								className="underline underline-offset-4"
-							>
-								team@aihero.dev
-							</a>
-							<a href="#contact" className="underline underline-offset-4">
-								Get a quote for your team
-							</a>
-						</div>
-						<p
-							className={cn(
-								TYPE.meta,
-								'text-muted-foreground mt-5 max-w-[65ch]',
-							)}
-						>
-							Already bought Crash Course team seats for your organization?{' '}
-							<a
-								href="mailto:team@aihero.dev"
-								className="text-foreground underline underline-offset-4"
-							>
-								Email us for a quote
-							</a>
-							. That credit is handled manually.
-						</p>
-					</article>
-					<section
-						id="c5-team-invoice"
-						aria-labelledby="c5-invoice-title"
-						className="scroll-mt-(--nav-height) border-b"
-					>
-						<div className={INNER}>
-							<h2 id="c5-invoice-title" className={cn(TYPE.heading, 'mb-6')}>
-								Software Factories team invoice
-							</h2>
-							<TeamInvoiceForm
-								productId="product-s00zs"
-								location="/for-your-team#c5-team-invoice"
-							/>
-						</div>
-					</section>
-				</details>
 
 				{nextCohort && nextCohortTeamHref ? (
 					<section aria-labelledby="next-cohort" className="border-b">

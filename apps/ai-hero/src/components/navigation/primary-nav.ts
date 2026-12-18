@@ -35,4 +35,5 @@ export const PRIMARY_NAV_ITEMS: PrimaryNavItem[] = [
 	{ label: 'Skills', href: '/skills' },
 	{ label: 'Open source', href: '/open-source' },
 	COURSES_NAV_ITEM,
+	{ label: 'For teams', href: '/for-your-team' },
 ]
