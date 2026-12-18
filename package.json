@@ -9,6 +9,7 @@
 		"clean": "turbo clean && find . -name 'node_modules' -not -path '*/node_modules/node_modules' -exec rm -rf {} + 2>/dev/null; true"
 	},
 	"devDependencies": {
+		"@yielded/effect-tsrs": "0.2.3",
 		"turbo": "^2.5.4"
 	},
 	"engines": {

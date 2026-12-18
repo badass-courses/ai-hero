@@ -117,9 +117,12 @@ describe('AI Hero discovery surfaces', () => {
 		expect(payload.agentTokens.scopes).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ name: 'content:read', status: 'active' }),
-				expect.objectContaining({ name: 'analytics:read', status: 'reserved' }),
+				expect.objectContaining({ name: 'analytics:read', status: 'active' }),
 			]),
 		)
+		for (const path of ['/api/mcp', '/api/capabilities', '/api/analytics'])
+			expect(JSON.stringify(payload.authenticated)).toContain(path)
+		expect(JSON.stringify(payload)).not.toContain('analytics__')
 		expect(payload.agentTokens.management.curl.mint).toContain(
 			'Authorization: Bearer ADMIN_DEVICE_TOKEN',
 		)
@@ -168,14 +171,31 @@ describe('AI Hero discovery surfaces', () => {
 			.filter(
 				([path]) =>
 					!path.startsWith('/api/personal-access-tokens') &&
-					!path.startsWith('/api/learner/'),
+					!path.startsWith('/api/learner/') &&
+					!path.startsWith('/api/capabilities') &&
+					path !== '/api/mcp' &&
+					path !== '/api/analytics',
 			)
 			.flatMap(([, pathItem]) =>
 				Object.keys(pathItem as Record<string, unknown>).filter((key) =>
 					['get', 'post', 'put', 'patch', 'delete', 'options'].includes(key),
 				),
 			).length
-		expect(contentOperationCount).toBe(65)
+		expect(contentOperationCount).toBe(67)
+		for (const [path, method] of [
+			['/api/mcp', 'post'],
+			['/api/capabilities', 'get'],
+			['/api/capabilities/{name}', 'post'],
+			['/api/analytics', 'get'],
+		] as const) {
+			expect(document.paths[path][method].security).toEqual([
+				{ bearerAuth: [] },
+			])
+			expect(document.paths[path][method]['x-required-scopes']).toContain(
+				'analytics:read',
+			)
+		}
+		expect(JSON.stringify(document)).not.toContain('analytics__')
 		// List membership is a relations write: content:read must see it as
 		// excluded, while a content:relations PAT (or update Content) may act.
 		expect(document.paths['/api/lists/{listId}/resources'].post).toMatchObject({
@@ -290,6 +310,7 @@ describe('AI Hero discovery surfaces', () => {
 
 	it('no longer points agents at /mcp from llms.txt, /api or the homepage', async () => {
 		const llms = await (await getLlmsTxt()).text()
+		expect(llms).toContain('http://localhost:3000/api/mcp')
 		expect(llms).not.toContain('http://localhost:3000/mcp')
 		expect(llms).not.toContain('http://localhost:3000/api/learner')
 		expect(llms).not.toContain('scope=learner:read')

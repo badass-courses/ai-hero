@@ -248,10 +248,42 @@ interface ApiDiscoveryAuthedCapability {
  */
 const AGENT_API_CAPABILITIES = [
 	{
+		name: 'read-only-capabilities',
+		auth: 'Bearer aih_pat_* with analytics:read, content:read or both',
+		description:
+			'One read-only catalog. Use GET /api/capabilities or MCP tools/list to discover the reads granted to this token.',
+		endpoints: [
+			{
+				method: 'POST',
+				path: '/api/capabilities/{name}',
+				description:
+					'POST the JSON arguments to a path returned by discovery. Read the result from data.',
+			},
+			{
+				method: 'GET',
+				path: '/api/capabilities',
+				description:
+					'List names, HTTP paths and input schemas available to this token.',
+			},
+			{
+				method: 'GET',
+				path: '/api/analytics',
+				description:
+					'Use analytics:read to list aggregate surfaces or pass surface and its query parameters.',
+			},
+			{
+				method: 'POST',
+				path: '/api/mcp',
+				description:
+					'Initialize Streamable HTTP MCP with 2025-11-25 or 2025-06-18. Send JSON-RPC as application/json. Accept application/json and text/event-stream. No session cookie or device token.',
+			},
+		],
+	},
+	{
 		name: 'calendar-attendees',
 		auth: 'device token (Authorization: Bearer) with `update` on Content',
 		description:
-			"Manage the Google Calendar guest list for an event — addressed by slug OR id. Add emails the guest a calendar invite; remove emails a cancellation. 409 if the event isn't synced to Google Calendar yet.",
+			"Manage the Google Calendar guest list for an event - addressed by slug OR id. Add emails the guest a calendar invite; remove emails a cancellation. 409 if the event isn't synced to Google Calendar yet.",
 		endpoints: [
 			{
 				method: 'GET',
@@ -269,7 +301,7 @@ const AGENT_API_CAPABILITIES = [
 				method: 'DELETE',
 				path: '/api/calendar/attendees',
 				description:
-					'Remove a person from the guest list ({ slugOrId, email }); Google emails them a cancellation. Idempotent — returns { removed: false } if they were not on the list.',
+					'Remove a person from the guest list ({ slugOrId, email }); Google emails them a cancellation. Idempotent - returns { removed: false } if they were not on the list.',
 			},
 		],
 	},
@@ -277,7 +309,7 @@ const AGENT_API_CAPABILITIES = [
 		name: 'list-membership',
 		auth: 'bearer with `update` on Content, or an aih_pat_* token with content:relations',
 		description:
-			"Edit what a list holds — addressed by the list's slug OR id. Sections are ordinary resources: create one with POST /api/resources (type: section), add it here, then nest items under it with parentId. Editing a section's own title or description is PUT /api/resources?id=<sectionId>.",
+			"Edit what a list holds - addressed by the list's slug OR id. Sections are ordinary resources: create one with POST /api/resources (type: section), add it here, then nest items under it with parentId. Editing a section's own title or description is PUT /api/resources?id=<sectionId>.",
 		endpoints: [
 			{
 				method: 'POST',
@@ -340,9 +372,9 @@ const AGENT_TOKEN_SCOPES = [
 	},
 	{
 		name: 'analytics:read',
-		status: 'reserved',
+		status: 'active',
 		grants:
-			'Accepted when minting, but currently grants no endpoint access. Do not assume analytics access.',
+			'Aggregate reads through /api/analytics, /api/capabilities and /api/mcp. Drovr requires an active tenant owner. No individual purchases, contact lookups or respondent rows.',
 	},
 	{
 		name: 'analytics:chat',
@@ -406,13 +438,13 @@ function toAbsoluteDiscoveryPath(baseUrl: string, path: string) {
 function formatSurfaceHints(
 	baseUrl: string,
 	surfaceHints: readonly DiscoverySurfaceHint[],
-	connector: '—' | '->',
+	connector: '-' | '->',
 ) {
 	return surfaceHints
 		.map(({ path, description }) => {
 			const absolutePath = toAbsoluteDiscoveryPath(baseUrl, path)
-			return connector === '—'
-				? `- \`${absolutePath}\` — ${description}`
+			return connector === '-'
+				? `- \`${absolutePath}\` - ${description}`
 				: `- ${absolutePath} -> ${description}`
 		})
 		.join('\n')
@@ -658,12 +690,14 @@ Agent tokens:
 - Scoped agent tokens start with aih_pat_. Admin device tokens are separate opaque bearer credentials.
 - Admin device tokens can POST/GET ${normalizedBaseUrl}/api/personal-access-tokens and DELETE ${normalizedBaseUrl}/api/personal-access-tokens/TOKEN_ID.
 - Mint returns the complete agent token once. Optional expiresAt defaults to no automatic expiry; revocation is the kill switch.
-- Active scopes: content:read, content:write, content:publish, content:relations, media:upload, and shortlinks:manage.
+- Active scopes: analytics:read, content:read, content:write, content:publish, content:relations, media:upload, and shortlinks:manage.
 - content:read includes approved draft, unpublished, private, and unlisted CMS reads.
 - Combine scopes for a job. For example, upload, attach, and publish a video-backed entry with media:upload, content:relations, content:write, and content:publish.
 - media:upload covers multipart upload and processing routes; raw Mux/video payloads and the legacy signed URL route remain excluded.
-- Reserved scopes analytics:read and analytics:chat currently grant no endpoint access.
-- Every PAT excludes user administration, purchases, survey responses, support memory, PAT administration, and unrelated CMS/admin routes.
+- Connect a Streamable HTTP MCP client to ${normalizedBaseUrl}/api/mcp with an aih_pat_ bearer token. Use tools/list after initialization.
+- GET ${normalizedBaseUrl}/api/capabilities with the same bearer token. POST JSON arguments to the returned paths.
+- analytics:read grants aggregate reads, including GET ${normalizedBaseUrl}/api/analytics. Drovr also requires active tenant ownership. content:read includes drafts. Cross-domain reads require both. analytics:chat remains reserved.
+- Every PAT excludes user administration, individual purchases, individual survey responses, support memory, PAT administration, and unrelated CMS/admin routes.
 - 401 usually means the credential is missing, invalid, expired, or revoked; legacy content reads may also use 401 when a valid token lacks Content read ability. 403 means the credential is valid but excluded from that operation. Read the docs field and ${normalizedBaseUrl}/api before retrying.
 
 Mint example (placeholder credential):
@@ -699,7 +733,7 @@ export function buildSitemapMarkdownDocument({
 	const publicJsonApis = formatSurfaceHints(
 		normalizedBaseUrl,
 		PUBLIC_JSON_API_HINTS,
-		'—',
+		'-',
 	)
 	const indexedPublicExamples = formatPublicDiscoveryResources(resources)
 
@@ -711,10 +745,10 @@ AI Hero exposes public content in HTML by default, explicit \`.md\` twins for su
 
 ## Discovery surfaces
 
-- [\`/api\`](${normalizedBaseUrl}/api) — stable public JSON discovery document
-- [\`/llms.txt\`](${normalizedBaseUrl}/llms.txt) — lightweight operator hint surface
-- [\`/sitemap.xml\`](${normalizedBaseUrl}/sitemap.xml) — XML sitemap for crawlers
-- [\`/sitemap.md\`](${normalizedBaseUrl}/sitemap.md) — markdown discovery index
+- [\`/api\`](${normalizedBaseUrl}/api) - stable public JSON discovery document
+- [\`/llms.txt\`](${normalizedBaseUrl}/llms.txt) - lightweight operator hint surface
+- [\`/sitemap.xml\`](${normalizedBaseUrl}/sitemap.xml) - XML sitemap for crawlers
+- [\`/sitemap.md\`](${normalizedBaseUrl}/sitemap.md) - markdown discovery index
 
 ## Human URLs
 

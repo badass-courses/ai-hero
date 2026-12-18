@@ -98,7 +98,7 @@ const known = <Shape extends z.ZodRawShape>(shape: Shape) =>
 		UnknownSection,
 	])
 const Rate = z.number().nonnegative().nullable()
-const EngagementRow = z.discriminatedUnion('status', [
+export const EngagementRow = z.discriminatedUnion('status', [
 	z.object({
 		status: z.literal('known'),
 		broadcastId: z.string(),

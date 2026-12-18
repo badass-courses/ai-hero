@@ -251,10 +251,20 @@ export const GET = withSkill(async (request: NextRequest) => {
 	let user: Awaited<ReturnType<typeof getUserAbilityForRequest>>['user']
 
 	const deviceAuth = await getUserAbilityForRequest(request)
+	// A failed PAT must never fall through to an ambient admin session.
+	const isPat =
+		deviceAuth.authMethod === 'personal-access-token' ||
+		/(?:^|\s)aih_pat_/i.test(request.headers.get('authorization') ?? '')
+	const pat = isPat
+		? await (
+				await import('../mcp/analytics-http')
+			).analyticsView(request, deviceAuth, corsHeaders)
+		: undefined
+	if (pat instanceof Response) return pat
 	const canAccessAnalytics = (a: typeof ability) =>
 		a?.can('manage', 'all') || a?.can('view', 'Analytics')
 
-	if (deviceAuth.ability && canAccessAnalytics(deviceAuth.ability)) {
+	if (pat || (deviceAuth.ability && canAccessAnalytics(deviceAuth.ability))) {
 		ability = deviceAuth.ability
 		user = deviceAuth.user
 	} else {
@@ -264,7 +274,7 @@ export const GET = withSkill(async (request: NextRequest) => {
 		user = sessionAuth.session?.user ?? null
 	}
 
-	if (!ability || !canAccessAnalytics(ability)) {
+	if (!pat && (!ability || !canAccessAnalytics(ability))) {
 		void log.warn('api.analytics.access-denied', {
 			userId: (user as any)?.id ?? null,
 			email: (user as any)?.email ?? null,
@@ -300,6 +310,51 @@ export const GET = withSkill(async (request: NextRequest) => {
 	const { searchParams } = requestUrl
 	const rawSurface = searchParams.get('surface')
 
+	if (pat) {
+		if (!rawSurface) {
+			const surfaces = pat.catalog(catalog)
+			const names = surfaces.map((e) => e.name)
+			const base = getAnalyticsAgentSchema(names)
+			return NextResponse.json(
+				{
+					ok: true,
+					endpoint: '/api/analytics',
+					description: 'Aggregate analytics available to this token',
+					notes: pat.instructions,
+					surfaces,
+					agent_instructions: pat.instructions,
+					schema: {
+						version: base.version,
+						dialect: base.dialect,
+						query: {
+							type: 'object',
+							required: ['surface'],
+							properties: { surface: base.query.properties.surface },
+						},
+						surfaces: Object.fromEntries(
+							names.map((name) => [name, pat.schema(name)]),
+						),
+					},
+					_links: { self: { href: requestUrl.origin + requestUrl.pathname } },
+					next_actions: [
+						{
+							command: 'GET /api/analytics?surface=summary&range=30d',
+							description: 'Read paid purchase totals',
+							params: { surface: { required: true, enum: names } },
+						},
+					],
+				},
+				{
+					headers: {
+						...corsHeaders,
+						'Cache-Control': 'private, no-store',
+						Vary: 'Authorization',
+					},
+				},
+			)
+		}
+		if (!pat.has(rawSurface)) return pat.reject(403, 'FORBIDDEN')
+	}
 	if (!rawSurface) {
 		return NextResponse.json(
 			{
@@ -541,7 +596,7 @@ export const GET = withSkill(async (request: NextRequest) => {
 			{ status: 400, headers: corsHeaders },
 		)
 	}
-	if (surface === 'learning/team-members') {
+	if (!pat && surface === 'learning/team-members') {
 		return learningTeamMembersResponse({
 			isAdmin: Boolean(ability.can('manage', 'all')),
 			actorId: (user as any)?.id ?? null,
@@ -572,36 +627,40 @@ export const GET = withSkill(async (request: NextRequest) => {
 		if (value !== undefined) normalizedSearchParams.set(name, value)
 	}
 
-	await log.info('api.analytics.query', {
-		userId: (user as any)?.id ?? null,
-		email: (user as any)?.email ?? null,
-		authMethod: deviceAuth.user ? 'device_token' : 'session',
-		surface,
-		range,
-		limit,
-		offset,
-		productId,
-		teamId,
-		purchaseId,
-		surveyId,
-		surveySlug,
-		questionId,
-	})
+	if (!pat)
+		await log.info('api.analytics.query', {
+			userId: (user as any)?.id ?? null,
+			email: (user as any)?.email ?? null,
+			authMethod: deviceAuth.user ? 'device_token' : 'session',
+			surface,
+			range,
+			limit,
+			offset,
+			productId,
+			teamId,
+			purchaseId,
+			surveyId,
+			surveySlug,
+			questionId,
+		})
 
-	const result = await analytics.query(surface, {
-		...(from !== undefined ? { from } : {}),
-		...(to !== undefined ? { to } : {}),
-		range: range as AnalyticsRange,
-		limit,
-		offset,
-		productId,
-		teamId,
-		purchaseId,
-		surveyId,
-		surveySlug,
-		questionId,
-	})
+	const result = pat
+		? await pat.query(surface, normalizedSearchParams)
+		: await analytics.query(surface, {
+				...(from !== undefined ? { from } : {}),
+				...(to !== undefined ? { to } : {}),
+				range: range as AnalyticsRange,
+				limit,
+				offset,
+				productId,
+				teamId,
+				purchaseId,
+				surveyId,
+				surveySlug,
+				questionId,
+			})
 
+	if (result instanceof Response) return result
 	if (!result.ok) {
 		await log.error('api.analytics.error', {
 			userId: user?.id,
@@ -636,7 +695,7 @@ export const GET = withSkill(async (request: NextRequest) => {
 	}
 
 	let totalMatchingRows: number | undefined
-	if (surface === 'purchases/recent') {
+	if (!pat && surface === 'purchases/recent') {
 		const summaryResult = await analytics.query('summary', {
 			range: range as AnalyticsRange,
 			productId,
@@ -716,9 +775,10 @@ export const GET = withSkill(async (request: NextRequest) => {
 				: { range }),
 			offset,
 			productId,
-			description: catalogByName[surface].description,
-			agent_instructions: ANALYTICS_AGENT_INSTRUCTIONS,
-			schema: getRevenueSurfaceSchema(surface),
+			description:
+				pat?.description(surface) ?? catalogByName[surface].description,
+			agent_instructions: pat?.instructions ?? ANALYTICS_AGENT_INSTRUCTIONS,
+			schema: pat ? pat.schema(surface) : getRevenueSurfaceSchema(surface),
 			data: result.data,
 			meta,
 			_links: {
@@ -740,13 +800,28 @@ export const GET = withSkill(async (request: NextRequest) => {
 						}
 					: {}),
 			},
-			next_actions: buildContextualNextActions(surface, range, {
-				limit,
-				offset,
-				nextOffset: meta.pagination?.nextOffset,
-				productId,
-			}),
+			next_actions: pat
+				? [
+						{
+							command: 'GET /api/analytics',
+							description: 'List permitted analytics reads',
+						},
+					]
+				: buildContextualNextActions(surface, range, {
+						limit,
+						offset,
+						nextOffset: meta.pagination?.nextOffset,
+						productId,
+					}),
 		},
-		{ headers: corsHeaders },
+		{
+			headers: pat
+				? {
+						...corsHeaders,
+						'Cache-Control': 'private, no-store',
+						Vary: 'Authorization',
+					}
+				: corsHeaders,
+		},
 	)
 })
