@@ -94,6 +94,17 @@ describe('/workshops/[module]/for-teams', () => {
 		vi.clearAllMocks()
 	})
 
+	it.each([
+		['ai-coding-crash-course', 'ai_coding_crash_course'],
+		['software-factories', 'software_factories'],
+		['ai-coding-for-real-engineers', 'ai_coding_completed_cohort'],
+		['another-workshop', 'unsure'],
+	])('preselects the matching course for %s', async (module, expected) => {
+		mocks.workshop = workshop('## Team story')
+		const page = await WorkshopForTeamsPage({ params: Promise.resolve({ module }) })
+		expect(page.props.defaultProducts).toEqual([expected])
+	})
+
 	it('404s without a team story', async () => {
 		mocks.workshop = workshop()
 		await expect(render()).rejects.toThrow('NEXT_NOT_FOUND')

@@ -635,9 +635,9 @@ export default async function TeamPage() {
 									'text-foreground/80 mt-5 max-w-[40ch]',
 								)}
 							>
-								For a custom quote, tell us which course you’re considering, how
-								many seats you need and what your company requires. We’ll reply
-								within a working day.
+								Tell us how many people need seats and what they want to learn.
+								You can also ask about an annual license, live training, or a
+								speaking or event inquiry. We will reply within a working day.
 							</p>
 						</div>
 						<div
@@ -649,7 +649,10 @@ export default async function TeamPage() {
 							)}
 						>
 							<div>
-								<TeamInquiryForm location="/for-your-team" />
+								<TeamInquiryForm
+									location="/for-your-team"
+									defaultIntent="self_paced_seats"
+								/>
 							</div>
 						</div>
 					</div>

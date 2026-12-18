@@ -16,12 +16,16 @@ import TrainingPartnersPage from './page'
 describe('training partners lead form', () => {
 	it('renders required routing fields and makes the form the main CTA', () => {
 		const html = renderToStaticMarkup(<TrainingPartnersPage />)
-		expect(html).toContain('Country')
-		expect(html).toMatch(/<input[^>]*id="country"[^>]*required=""/)
+		expect(html).toMatch(/<select[^>]*id="companyCountryIso"[^>]*required=""/)
 		expect(html).toContain('What do you need?')
-		expect(html.match(/type="radio"[^>]*required=""/g)).toHaveLength(2)
-		expect(html).toContain('Live training for my team')
-		expect(html).toContain('Self-paced seats for my team')
+		expect(html.match(/type="radio"/g)).toHaveLength(2)
+		expect(html).toContain('Live Partner Training')
+		expect(html).toContain('Team Seats')
+		expect(html).toContain('id="learnerCountBand"')
+		expect(html).not.toContain('id="learnerSeats"')
+		expect(html).not.toContain('id="teamSize"')
+		expect(html).toContain('value="CH"')
+		expect(html).toContain('value="GB"')
 		expect(html.indexOf('<form')).toBeLessThan(html.indexOf('inovex logo'))
 		for (const partner of ['inovex logo', 'This Dot Labs logo']) {
 			expect(html).toContain(partner)
@@ -45,45 +49,28 @@ describe('training partners lead form', () => {
 		const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1] ?? '')
 		expect(hrefs.every((href) => href.startsWith('/'))).toBe(true)
 		expect(hrefs).toContain('/for-your-team')
-		for (const forbidden of ['Cohort', 'C5', 'Software Factories', '—']) {
+		for (const forbidden of [
+			'Cohort',
+			'C5',
+			'Software Factories',
+			'\u2014',
+			'\u2013',
+		]) {
 			expect(html).not.toContain(forbidden)
 		}
 	})
 
-	it('keeps the real team-size and partner fields without invoice fields', () => {
-		const html = renderToStaticMarkup(<TrainingPartnersPage />)
-		expect(html).toContain('id="teamSize"')
-		expect(html).toContain('for="teamSize">Team Size</label>')
-		expect(html).toContain('id="country"')
-		expect(html).toContain('Send inquiry')
-		expect(html).not.toContain('id="invoiceSeatCount"')
-	})
-
-	it('uses Send inquiry for the training partners submit button', () => {
+	it('keeps the self-paced option on the same page without partner fields', () => {
 		const html = renderToStaticMarkup(
 			<TeamInquiryForm
 				location="/training-partners"
 				source="training-partners"
+				allowedIntents={['partner_live_training', 'self_paced_seats']}
+				defaultIntent="self_paced_seats"
 			/>,
 		)
-		const button = html.match(
-			/<button[^>]*type="submit"[^>]*>(.*?)<\/button>/s,
-		)?.[1]
-		expect(button).toContain('Send inquiry')
-		expect(button).not.toContain('Get team pricing')
-	})
-
-	it('does not render partner fields in the existing for-your-team form', () => {
-		const html = renderToStaticMarkup(
-			<TeamInquiryForm location="/for-your-team" />,
-		)
-		const button = html.match(
-			/<button[^>]*type="submit"[^>]*>(.*?)<\/button>/s,
-		)?.[1]
-		expect(button).toContain('Get team pricing')
-		expect(button).not.toContain('Send inquiry')
-		for (const field of ['country', 'trainingType', 'What do you need?']) {
-			expect(html).not.toContain(field)
-		}
+		expect(html).toContain('id="learnerSeats"')
+		expect(html).not.toContain('id="companyCountryIso"')
+		expect(html).not.toMatch(/Cohort|C5|Software Factories|[\u2013\u2014]/)
 	})
 })

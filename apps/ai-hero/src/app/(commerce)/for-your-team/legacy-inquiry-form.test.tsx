@@ -36,10 +36,25 @@ vi.mock(
 
 import TeamPage from './page'
 
-it('renders the legacy team-size quote form on /for-your-team', async () => {
+it('starts with learner seats and lets visitors choose any of the four requests', async () => {
 	const html = renderToStaticMarkup(await TeamPage())
-	expect(html).toContain('id="teamSize"')
-	expect(html).toContain('Get team pricing')
-	expect(html).not.toContain('id="invoiceSeatCount"')
-	expect(html).not.toContain('Request team invoice')
+	for (const label of [
+		'Team Seats',
+		'Annual Org License',
+		'Live Partner Training',
+		'Speaking / Events',
+	]) {
+		expect(html).toContain(label)
+	}
+	expect(html).toContain('id="learnerSeats"')
+	expect(html).toContain('name="products"')
+	for (const field of [
+		'teamSize',
+		'invoiceSeatCount',
+		'companyCountryIso',
+		'eventDate',
+		'seatTier',
+	]) {
+		expect(html).not.toContain('id="' + field + '"')
+	}
 })

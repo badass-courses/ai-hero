@@ -5,6 +5,7 @@ import { CompanyLogoGrid } from '@/components/landing/company-logo-grid'
 import { BADGE_NEUTRAL, TYPE } from '@/components/landing/type'
 import LayoutClient from '@/components/layout-client'
 import { TeamInquiryForm } from '@/components/team-inquiry/team-inquiry-form'
+import type { InquiryProduct } from '@/components/team-inquiry/team-inquiry-schema'
 import { TeamInvoiceForm } from '@/components/team-invoice/team-invoice-form'
 import { WORKSHOP_CTA_BUTTON } from '@/app/(content)/workshops/_components/workshop-cta-button'
 import { ArrowLeft, ArrowRight, Percent, Receipt, User } from 'lucide-react'
@@ -67,6 +68,7 @@ export type ForTeamsPageProps = {
 	location: string
 	/** Names the product in the inquiry email, e.g. a slug. */
 	source: string
+	defaultProducts?: InquiryProduct[]
 	/**
 	 * A flat per-seat sale, verified by the caller against the live coupon.
 	 * Puts the terms by the first buttons and drops the volume-pricing claim,
@@ -114,6 +116,7 @@ export function ForTeamsPage({
 	quoteHref,
 	location,
 	source,
+	defaultProducts,
 	sale,
 	showVolumePricing = true,
 }: ForTeamsPageProps) {
@@ -438,7 +441,12 @@ export function ForTeamsPage({
 							)}
 						>
 							<div>
-								<TeamInquiryForm location={location} source={source} />
+								<TeamInquiryForm
+									location={location}
+									source={source}
+									allowedIntents={['self_paced_seats']}
+									defaultProducts={defaultProducts}
+								/>
 							</div>
 						</div>
 					</div>
