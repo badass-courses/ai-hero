@@ -65,6 +65,7 @@ import {
 } from './cohort-static-client'
 import { PrivateCompOffer } from './private-comp-offer'
 import { redactCompBearer } from '@/lib/coupon-batches/telemetry'
+import { cohortTeamOptionsHref } from './cohort-team-href'
 import { CohortTeamLink } from './cohort-team-link'
 import { metaDescription } from '@/lib/meta-description'
 import { OfficeHoursSchedule } from '@/components/office-hours-schedule'
@@ -319,9 +320,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 		title: workshop.fields.title,
 		slug: workshop.fields.slug,
 	}))
-	const teamOptionsHref = fields.forTeamsBody
-		? `/cohorts/${fields.slug}/for-teams`
-		: undefined
+	const teamOptionsHref = cohortTeamOptionsHref(cohort)
 	const displayCohort = hasCohortAccess
 		? cohort
 		: {

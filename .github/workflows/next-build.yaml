@@ -94,6 +94,7 @@ jobs:
           pnpm --filter @ai-hero/course-sync-schema build
           pnpm --filter @ai-hero/front-desk-support build
           pnpm --filter @ai-hero/learner-agent build
+          pnpm --filter @ai-hero/team-telemetry build
           pnpm --filter @rat-stack/capability build
 
       # `drizzle-kit push` stops at the first timestamp(3) column with an

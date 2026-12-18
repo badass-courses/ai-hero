@@ -1,6 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { SQL } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 
+import {
+	filterOrganizationlessTeamIds,
+	listTelemetryTeams,
+	readTeamTelemetry,
+} from './team-telemetry-query'
 import { LEARNING_AS_OF, learningFixture } from './learning-progress.fixtures'
 import { createLearningDatabase } from './learning-progress.mysql-fixture'
 import {
@@ -31,6 +36,57 @@ describe.skipIf(!url)('learning team SQL (synthetic MySQL)', () => {
 
 	afterAll(async () => {
 		await database?.close()
+	})
+
+	it('exports only managed pools and never resolves a purchase alias', async () => {
+		const teams = await listTelemetryTeams(execute, ['bulk-coupon'])
+		expect(teams.map((team) => team.teamId)).toEqual(['bulk-coupon'])
+		expect(teams[0]).toMatchObject({
+			seatsBought: 5,
+			seatsRedeemed: 3,
+			seatsUnredeemed: 2,
+		})
+		await expect(
+			readTeamTelemetry(execute, 'p-team', LEARNING_AS_OF),
+		).rejects.toBeInstanceOf(LearningTeamNotFoundError)
+	})
+
+	it('exports only open workshops in curriculum order and excludes refunded members', async () => {
+		const first = await readTeamTelemetry(
+			execute,
+			'bulk-coupon',
+			LEARNING_AS_OF,
+		)
+		expect(first.rows.map((row) => row.email)).toEqual(
+			expectedTeamAMembers.map((row) => row.email),
+		)
+		expect(first.rows[1]).toMatchObject({
+			lastActiveAt: null,
+			signedIn: false,
+			completionPercent: 0,
+		})
+		const second = await readTeamTelemetry(
+			execute,
+			'bulk-coupon-b',
+			LEARNING_AS_OF,
+		)
+		expect(second.modules.map((module) => module.slug)).toEqual([
+			'before',
+			'domain',
+		])
+		expect(second.rows).toEqual([
+			expect.objectContaining({
+				email: 'member-b@example.test',
+				lessonsCompleted: 2,
+				openRequiredLessons: 5,
+				completionPercent: 40,
+				byModule: {
+					before: { completed: 2, total: 2, percent: 100 },
+					domain: { completed: 0, total: 3, percent: 0 },
+				},
+			}),
+		])
+		expect(second.rows[0]).not.toHaveProperty('userId')
 	})
 
 	it('lists every team newest first, aggregate only', async () => {
@@ -170,5 +226,34 @@ describe.skipIf(!url)('learning team SQL (synthetic MySQL)', () => {
 		expect(result.members.map((member) => member.email)).toEqual([
 			'u-seat@example.test',
 		])
+	})
+
+	it('excludes organization-owned pools from organizationless unlinked grants', async () => {
+		await execute(
+			sql`INSERT INTO AI_Coupon (id, maxUses, usedCount, organizationId) VALUES
+				('bulk-coupon-org-only', 2, 0, 'org-a'),
+				('bulk-coupon-standalone', 2, 0, NULL)`,
+		)
+		await execute(
+			sql`INSERT INTO AI_Purchase (id, userId, organizationId, productId, status, totalAmount, bulkCouponId) VALUES
+				('p-unlinked-add-seat', 'u-team-buyer', NULL, ${teamFixture.productId}, 'Valid', 199, 'bulk-coupon'),
+				('p-standalone-pool', 'u-team-buyer', NULL, ${teamFixture.productId}, 'Valid', 199, 'bulk-coupon-standalone')`,
+		)
+		try {
+			const standalone = await filterOrganizationlessTeamIds(execute, [
+				'bulk-coupon',
+				'bulk-coupon-b',
+				'bulk-coupon-org-only',
+				'bulk-coupon-standalone',
+			])
+			expect(standalone).toEqual(['bulk-coupon-standalone'])
+		} finally {
+			await execute(
+				sql`DELETE FROM AI_Purchase WHERE id IN ('p-unlinked-add-seat', 'p-standalone-pool')`,
+			)
+			await execute(
+				sql`DELETE FROM AI_Coupon WHERE id IN ('bulk-coupon-org-only', 'bulk-coupon-standalone')`,
+			)
+		}
 	})
 })

@@ -157,6 +157,14 @@ jobs:
           pnpm --filter @ai-hero/learner-agent test
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts src/lib/learner-agent src/app/mcp src/app/api/learner src/app/oauth/token src/test/server-action-export-boundary.test.ts
 
+      - name: Team telemetry package, routes and progress cards
+        env:
+          VITEST_MAX_WORKERS: '4'
+        run: |
+          pnpm --filter @ai-hero/team-telemetry build
+          pnpm --filter @ai-hero/team-telemetry test
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --minWorkers=1 --maxWorkers=4 src/app/api/team-telemetry/ src/lib/analytics/learning-teams.test.ts src/lib/team-progress.test.ts src/components/team-progress/
+
   pricing-e2e:
     # Real browser, real workshop CTAs and pricing actor; every API response is
     # an in-memory Playwright route fixture (no DB, coupon, session or Stripe).
