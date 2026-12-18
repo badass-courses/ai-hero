@@ -17,6 +17,12 @@ type Minted = Pick<Token, 'id' | 'expiresAt'> & {
 	mcpUrl: string
 }
 
+const STATUS_LABEL: Record<Token['status'], string> = {
+	active: 'Active',
+	expired: 'Expired',
+	revoked: 'Revoked',
+}
+
 export function TeamTelemetryAccess() {
 	const [open, setOpen] = useState(false)
 	return (
@@ -27,7 +33,7 @@ export function TeamTelemetryAccess() {
 			<summary
 				className={`${TYPE.cardTitle} focus-visible:ring-ring min-h-11 cursor-pointer py-3 focus-visible:ring-2`}
 			>
-				API, CLI, and MCP access
+				API and MCP access
 			</summary>
 			{open && <TokenPanel />}
 		</details>
@@ -123,8 +129,7 @@ function TokenPanel() {
 			{created ? (
 				<div className="bg-muted w-full space-y-3 rounded-lg p-4">
 					<p role="status">
-						Save this token now. You can’t see it again after closing this
-						section.
+						Save this token now. You can’t see it again once you dismiss it.
 					</p>
 					<code className={`${TYPE.metaMono} block select-all break-all`}>
 						{created.token}
@@ -142,7 +147,7 @@ function TokenPanel() {
 							className={button}
 							onClick={() => setCreated(null)}
 						>
-							Hide token
+							I’ve saved it
 						</button>
 					</div>
 					<p>
@@ -152,10 +157,10 @@ function TokenPanel() {
 					</p>
 					<p>
 						Set <code className="break-all">AI_HERO_TEAM_TELEMETRY_TOKEN</code>{' '}
-						in your environment, then list your teams.
+						in your environment, then fetch your teams over HTTP.
 					</p>
 					<pre className={`${TYPE.command} whitespace-pre-wrap break-all`}>
-						<code>{`ai-hero-team-stats list\n\ncurl -H "Authorization: Bearer $AI_HERO_TEAM_TELEMETRY_TOKEN" ${created.apiUrl}`}</code>
+						<code>{`curl -H "Authorization: Bearer $AI_HERO_TEAM_TELEMETRY_TOKEN" ${created.apiUrl}`}</code>
 					</pre>
 				</div>
 			) : (
@@ -180,9 +185,15 @@ function TokenPanel() {
 							className="flex flex-wrap items-center justify-between gap-2 py-2"
 						>
 							<span>
-								<code className={TYPE.metaMono}>{id}</code> · {status} ·{' '}
-								{status === 'expired' ? 'Expired' : 'Expires'}{' '}
-								{new Date(expiresAt).toLocaleDateString()}
+								<code className={TYPE.metaMono}>{id}</code> ·{' '}
+								{STATUS_LABEL[status]}
+								{status !== 'revoked' && (
+									<>
+										{' · '}
+										{status === 'expired' ? 'Expired' : 'Expires'}{' '}
+										{new Date(expiresAt).toLocaleDateString()}
+									</>
+								)}
 							</span>
 							{status === 'active' && (
 								<button

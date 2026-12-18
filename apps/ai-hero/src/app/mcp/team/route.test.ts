@@ -55,10 +55,17 @@ const rpc = (method: string, params: unknown = {}, id = 1) => ({
 })
 const tool = (args: unknown) =>
 	rpc('tools/call', { name: 'get_team_progress', arguments: args })
-const request = (body: unknown, authorization = auth) =>
+const request = (
+	body: unknown,
+	authorization = auth,
+	extraHeaders: Record<string, string> = {},
+) =>
 	new Request(url, {
 		method: 'POST',
-		headers: authorization ? { authorization } : {},
+		headers: {
+			...(authorization ? { authorization } : {}),
+			...extraHeaders,
+		},
 		body: JSON.stringify(body),
 	})
 function check(response: Response, status: number) {
@@ -98,9 +105,7 @@ describe('/mcp/team', () => {
 			expect(handler().headers.get('allow')).toBe('POST')
 		}
 		check(OPTIONS(), 204)
-		expect(OPTIONS().headers.get('allow')).toBe(
-			'DELETE, GET, HEAD, OPTIONS, POST',
-		)
+		expect(OPTIONS().headers.get('allow')).toBe('OPTIONS, POST')
 		vi.stubEnv('VERCEL_ENV', 'preview')
 		for (const handler of [GET, DELETE, OPTIONS]) check(handler(), 404)
 		check(await POST(request(rpc('initialize'))), 404)
@@ -165,7 +170,11 @@ describe('/mcp/team', () => {
 	it('negotiates a protocol and advertises exactly two read-only tools', async () => {
 		const notification = { jsonrpc: '2.0', method: 'notifications/initialized' }
 		const replies = await post([
-			rpc('initialize', { protocolVersion: '2025-06-18' }),
+			rpc('initialize', {
+				protocolVersion: '2025-06-18',
+				capabilities: {},
+				clientInfo: { name: 'example-client', version: '1.0.0' },
+			}),
 			notification,
 			rpc('ping', {}, 2),
 			rpc('tools/list', {}, 3),
@@ -187,6 +196,50 @@ describe('/mcp/team', () => {
 			})
 		check(await POST(request(notification)), 202)
 		expect(mocks.info).not.toHaveBeenCalled()
+	})
+
+	it('enforces MCP Origin, protocol version header, request ids and initialize params', async () => {
+		const crossOrigin = await POST(
+			request(rpc('ping'), auth, { origin: 'https://evil.example' }),
+		)
+		check(crossOrigin, 403)
+		expect((await crossOrigin.json()).error.code).toBe(-32003)
+		expect(mocks.findFirst).not.toHaveBeenCalled()
+
+		const sameOrigin = await POST(
+			request(rpc('ping'), auth, { origin: 'https://example.test' }),
+		)
+		check(sameOrigin, 200)
+
+		const badProtocol = await POST(
+			request(rpc('ping'), auth, { 'mcp-protocol-version': '2099-01-01' }),
+		)
+		check(badProtocol, 400)
+		expect((await badProtocol.json()).error.code).toBe(-32600)
+
+		const goodProtocol = await POST(
+			request(rpc('ping'), auth, { 'mcp-protocol-version': '2025-11-25' }),
+		)
+		check(goodProtocol, 200)
+
+		for (const badId of [null, 1.5, true]) {
+			const reply = await post({ jsonrpc: '2.0', id: badId, method: 'ping' })
+			expect(reply.error.code).toBe(-32600)
+		}
+
+		for (const badInit of [
+			{},
+			{ protocolVersion: '2025-11-25' },
+			{ protocolVersion: '2025-11-25', capabilities: {} },
+			{
+				protocolVersion: '2025-11-25',
+				capabilities: {},
+				clientInfo: { name: 'only-name' },
+			},
+		]) {
+			const reply = await post(rpc('initialize', badInit))
+			expect(reply.error.code).toBe(-32602)
+		}
 	})
 
 	it('lists teams and returns structured progress or RFC 4180 CSV with metadata-only audits', async () => {

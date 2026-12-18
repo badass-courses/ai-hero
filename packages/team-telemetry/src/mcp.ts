@@ -51,6 +51,9 @@ const tools = [
 ]
 
 type Id = string | number | null
+const isValidRequestId = (value: unknown): value is string | number =>
+	typeof value === 'string' ||
+	(typeof value === 'number' && Number.isInteger(value))
 const fail = (id: Id, code: number, message: string) => ({
 	jsonrpc: '2.0',
 	id,
@@ -136,6 +139,36 @@ function callTool(
 	)
 }
 
+function isValidInitializeParams(params: Record<string, unknown>): boolean {
+	if (
+		typeof params.protocolVersion !== 'string' ||
+		!params.protocolVersion.trim()
+	)
+		return false
+	if (!record(params.capabilities)) return false
+	if (!record(params.clientInfo)) return false
+	return (
+		typeof params.clientInfo.name === 'string' &&
+		params.clientInfo.name.trim().length > 0 &&
+		typeof params.clientInfo.version === 'string' &&
+		params.clientInfo.version.trim().length > 0
+	)
+}
+
+function isOriginAllowed(
+	request: Request,
+	allowedOrigins?: readonly string[],
+): boolean {
+	const origin = request.headers.get('origin')
+	if (origin === null) return true
+	if (allowedOrigins) return allowedOrigins.includes(origin)
+	try {
+		return origin === new URL(request.url).origin
+	} catch {
+		return false
+	}
+}
+
 function message(value: unknown, principal: TelemetryPrincipal) {
 	return Effect.gen(function* () {
 		if (
@@ -147,11 +180,12 @@ function message(value: unknown, principal: TelemetryPrincipal) {
 		const { id, method, params = {} } = value
 		// Notifications, including notifications/initialized, have no response.
 		if (id === undefined) return null
-		if (id !== null && typeof id !== 'string' && typeof id !== 'number')
-			return fail(null, -32600, 'Invalid request')
+		if (!isValidRequestId(id)) return fail(null, -32600, 'Invalid request')
 		if (!record(params)) return fail(id, -32602, 'Invalid parameters')
 		switch (method) {
 			case 'initialize':
+				if (!isValidInitializeParams(params))
+					return fail(id, -32602, 'Invalid initialize parameters')
 				return ok(id, {
 					protocolVersion:
 						versions.find((v) => v === params.protocolVersion) ?? versions[0],
@@ -176,9 +210,15 @@ export function handleTeamTelemetryMcp(
 		ports: Layer.Layer<
 			TelemetryAuthPort | TelemetryReadPort | TelemetryAuditPort
 		>
+		allowedOrigins?: readonly string[]
 	},
 ) {
 	return Effect.gen(function* () {
+		if (!isOriginAllowed(request, options.allowedOrigins))
+			return Response.json(fail(null, -32003, 'Origin not allowed'), {
+				status: 403,
+				headers,
+			})
 		const auth = yield* TelemetryAuthPort
 		const principal = yield* auth.resolve()
 		if (!principal)
@@ -186,6 +226,15 @@ export function handleTeamTelemetryMcp(
 				status: 401,
 				headers: { ...headers, 'WWW-Authenticate': 'Bearer' },
 			})
+		const protocolHeader = request.headers.get('mcp-protocol-version')
+		if (protocolHeader !== null && !versions.includes(protocolHeader))
+			return Response.json(
+				fail(null, -32600, 'Unsupported MCP-Protocol-Version'),
+				{
+					status: 400,
+					headers,
+				},
+			)
 		const body: unknown = yield* Effect.promise(() =>
 			request.json().catch(() => undefined),
 		)

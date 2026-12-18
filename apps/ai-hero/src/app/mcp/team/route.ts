@@ -29,4 +29,4 @@ export const GET = methodResponse(405, 'POST')
 export const DELETE = GET
 export const PUT = GET
 export const PATCH = GET
-export const OPTIONS = methodResponse(204, 'DELETE, GET, HEAD, OPTIONS, POST')
+export const OPTIONS = methodResponse(204, 'OPTIONS, POST')

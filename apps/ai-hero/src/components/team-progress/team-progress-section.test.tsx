@@ -52,7 +52,7 @@ describe('/team progress section', () => {
 		const html = renderToStaticMarkup(
 			<TeamProgressSection teamProgress={[managed]} />,
 		)
-		expect(html).toContain('API, CLI, and MCP access')
+		expect(html).toContain('API and MCP access')
 		expect(html).toContain('Download CSV')
 		expect(html).toContain('href="/api/team-telemetry/bulk-coupon?format=csv"')
 		expect(html).toContain('Learner progress')
@@ -77,7 +77,7 @@ describe('/team progress section', () => {
 		const html = renderToStaticMarkup(
 			<TeamProgressSection teamProgress={[self]} />,
 		)
-		expect(html).not.toContain('API, CLI, and MCP access')
+		expect(html).not.toContain('API and MCP access')
 		expect(html).not.toContain('Download CSV')
 		expect(html).not.toContain('/api/team-telemetry')
 		expect(html).toContain('Your progress')
