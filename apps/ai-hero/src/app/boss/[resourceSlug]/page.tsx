@@ -8,6 +8,7 @@ import { DiscountCountdown } from '@/components/mdx/mdx-components'
 import { DiscountDeadline } from '@/components/pricing/discount-deadline'
 import { getCachedDefaultCoupon } from '@/lib/default-coupon'
 import { env } from '@/env.mjs'
+import { C5_COHORT_SLUG } from '@/lib/c5-pricing/products'
 import { getCachedCohort } from '@/lib/cohorts-query'
 import { readCrashCoursePricing } from '@/lib/crash-course-pricing'
 import { getPage } from '@/lib/pages-query'
@@ -24,6 +25,10 @@ import {
 	getCrashCourseOfferCopy,
 } from './components/crash-course-offer'
 import { SoloLetter } from './components/solo-letter'
+import {
+	SoftwareFactoriesLetter,
+	softwareFactoriesTitle,
+} from './components/software-factories-letter'
 
 const GENERIC_SLUG = 'boss-letter'
 
@@ -62,6 +67,13 @@ export async function generateMetadata(
 	parent: ResolvingMetadata,
 ): Promise<Metadata> {
 	const params = await props.params
+	if (params.resourceSlug === C5_COHORT_SLUG) {
+		return {
+			title: softwareFactoriesTitle,
+			description:
+				'Ask for self-paced Software Factories team seats, get a printable quote, or request a Net 30 invoice.',
+		}
+	}
 	const page = await getPageWithFallback(params.resourceSlug)
 
 	if (!page) {
@@ -87,6 +99,8 @@ export default async function BossPage(props: {
 	params: Promise<{ resourceSlug: string }>
 }) {
 	const params = await props.params
+	// The CMS letter describes the closed cohort. Team seats are self-paced.
+	if (params.resourceSlug === C5_COHORT_SLUG) return <SoftwareFactoriesLetter />
 	const page = await getPageWithFallback(params.resourceSlug)
 
 	if (!page || !page.fields?.body) {

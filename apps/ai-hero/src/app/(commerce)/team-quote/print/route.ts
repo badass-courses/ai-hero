@@ -33,7 +33,12 @@ async function readQuoteForm(request: Request) {
 	const fields = new URLSearchParams(
 		new TextDecoder().decode(bytes.subarray(0, size)),
 	)
-	return { companyName: fields.get('companyName'), seats: fields.get('seats') }
+	if (fields.getAll('product').length > 1) return null
+	return {
+		product: fields.get('product') ?? undefined,
+		companyName: fields.get('companyName'),
+		seats: fields.get('seats'),
+	}
 }
 
 export async function POST(request: Request): Promise<Response> {

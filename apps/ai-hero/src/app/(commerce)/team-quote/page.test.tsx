@@ -8,8 +8,13 @@ vi.mock('@/components/layout-client', () => ({
 	default: ({ children }: React.PropsWithChildren) => children,
 }))
 
-it('renders a native quote form with only company and seats, and a link back to the invoice band', () => {
-	const html = renderToStaticMarkup(<TeamQuotePage />)
+it('defaults to Crash Course and keeps the native quote form and invoice links', async () => {
+	const html = renderToStaticMarkup(await TeamQuotePage({}))
+	expect(html).toContain('name="product"')
+	expect(html).toMatch(
+		/<option[^>]*value="crash-course"[^>]*selected=""[^>]*>AI Coding Crash Course/,
+	)
+	expect(html).toContain('href="/for-your-team#c5-team-invoice"')
 	expect(html).toMatch(
 		/<form(?=[^>]*method="post")(?=[^>]*action="\/team-quote\/print")/,
 	)
@@ -20,5 +25,16 @@ it('renders a native quote form with only company and seats, and a link back to 
 	expect(html).not.toContain('name="email"')
 	expect(html).toContain(
 		'href="/workshops/ai-coding-crash-course/for-teams#invoice"',
+	)
+})
+
+it('preselects Software Factories from the team hub link', async () => {
+	const html = renderToStaticMarkup(
+		await TeamQuotePage({
+			searchParams: Promise.resolve({ product: 'software-factories' }),
+		}),
+	)
+	expect(html).toMatch(
+		/<option[^>]*value="software-factories"[^>]*selected=""[^>]*>Software Factories for Real Engineers/,
 	)
 })

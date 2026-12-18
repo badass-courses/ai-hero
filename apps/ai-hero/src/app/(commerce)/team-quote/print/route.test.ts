@@ -1,11 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { syntheticPolicy } from '@/lib/c5-pricing/synthetic-policy.test-fixture'
+import {
+	enginePriceSource,
+	teamPriceSourceFor,
+} from '@/lib/team-invoice/team-price-source'
+import { price } from '@ai-hero/front-desk-support/pricing'
+
 import { POST } from './route'
 
 const deps = vi.hoisted(() => ({
 	now: vi.fn(() => new Date('2026-12-21T20:00:00Z')),
 	loadProduct: vi.fn(),
 	price: vi.fn(),
+	priceSource: vi.fn(),
 	rateLimitIp: vi.fn(),
 	invoicingEnabled: vi.fn(),
 	buyer: vi.fn(),
@@ -13,18 +21,19 @@ const deps = vi.hoisted(() => ({
 	sendConfirmation: vi.fn(),
 }))
 vi.mock('@/lib/team-invoice/team-invoice-server', () => ({
-	teamQuoteServerDeps: () => ({
-		...deps,
-		priceSource: () => ({ price: deps.price }),
-	}),
+	teamQuoteServerDeps: () => deps,
 }))
 
 const url = 'https://example.test/team-quote/print'
-const request = (companyName: string, seats = '5') =>
+const request = (companyName: string, seats = '5', course?: string) =>
 	new Request(url, {
 		method: 'POST',
 		headers: { 'x-forwarded-for': '203.0.113.10, 192.0.2.10' },
-		body: new URLSearchParams({ companyName, seats }),
+		body: new URLSearchParams({
+			companyName,
+			seats,
+			...(course !== undefined && { product: course }),
+		}),
 	})
 const product = {
 	product: {
@@ -58,6 +67,7 @@ beforeEach(() => {
 	deps.rateLimitIp.mockResolvedValue(true)
 	deps.invoicingEnabled.mockReturnValue(true)
 	deps.loadProduct.mockResolvedValue(product)
+	deps.priceSource.mockReturnValue({ price: deps.price })
 	deps.price.mockResolvedValue(salePrice)
 })
 
@@ -109,6 +119,15 @@ describe('printable public team quote', () => {
 		expect(deps.buyer).not.toHaveBeenCalled()
 		expect(deps.createInvoice).not.toHaveBeenCalled()
 		expect(deps.sendConfirmation).not.toHaveBeenCalled()
+	})
+
+	it('keeps the same sale and invoice link for an explicit Crash Course choice', async () => {
+		const response = await POST(request('Example Co', '5', 'crash-course'))
+		expect(deps.priceSource).toHaveBeenCalledWith('product-ma254')
+		const html = await response.text()
+		expect(html).toContain('December 21, 2026 at 11:59 PM')
+		expect(html).toContain('for-teams?quoteSeats=5#invoice')
+		expect(html).toContain('$745.00')
 	})
 
 	it.each([
@@ -208,4 +227,120 @@ describe('printable public team quote', () => {
 		expect(html).toContain('December 28, 2026 at 11:59 PM')
 		expect(html).toContain('$159.00')
 	})
+})
+
+describe('Software Factories team quotes', () => {
+	const course = 'software-factories'
+	const productId = 'product-s00zs'
+	const now = new Date('2031-01-01T20:00:00Z')
+
+	beforeEach(() => {
+		deps.now.mockReturnValue(now)
+		deps.loadProduct.mockResolvedValue({
+			...product,
+			product: {
+				id: productId,
+				status: 1,
+				type: 'cohort',
+				fields: {
+					state: 'published',
+					visibility: 'unlisted',
+					closeEnrollment: '2030-03-01',
+				},
+			},
+			listUnitAmount: 129_500,
+		})
+		// Exercise the invoice engine after enrollment, using the public team table.
+		const { teamBands } = syntheticPolicy()
+		if (!('value' in teamBands)) throw new Error('Missing test bands')
+		const policy = syntheticPolicy({
+			list: 129_500,
+			teamOrdersAfterClose: { value: true, source: 'test:team-after-close' },
+			teamBands: {
+				...teamBands,
+				value: {
+					...teamBands.value,
+					standard: [
+						{ minSeats: 1, percent: 0 },
+						{ minSeats: 5, percent: 15 },
+						{ minSeats: 10, percent: 25 },
+						{ minSeats: 30, percent: 35 },
+					],
+				},
+			},
+		})
+		const engine = enginePriceSource({
+			policy: async () => ({
+				ok: true,
+				value: { version: policy.version, policy },
+			}),
+			quotes: async () => {
+				throw new Error('Unexpected buyer lookup')
+			},
+			price,
+			now: () => now,
+			disabled: () => false,
+		})
+		deps.priceSource.mockImplementation((id: string) =>
+			teamPriceSourceFor(id, { engine, appBulk: { price: deps.price } }),
+		)
+	})
+
+	it.each([
+		[2, '$1,295.00', '$2,590.00'],
+		[4, '$1,295.00', '$5,180.00'],
+		[5, '$1,100.75', '$5,503.75'],
+		[9, '$1,100.75', '$9,906.75'],
+		[10, '$971.25', '$9,712.50'],
+		[29, '$971.25', '$28,166.25'],
+		[30, '$841.75', '$25,252.50'],
+		[100, '$841.75', '$84,175.00'],
+	] as const)(
+		'prints the standard band for %i seats',
+		async (seats, unit, total) => {
+			const response = await POST(request('Example Co', String(seats), course))
+			expect(response.status).toBe(200)
+			expect(deps.invoicingEnabled).toHaveBeenCalledWith(productId)
+			expect(deps.loadProduct).toHaveBeenCalledWith(productId)
+			expect(deps.priceSource).toHaveBeenCalledWith(productId)
+			expect(deps.price).not.toHaveBeenCalled()
+			const html = await response.text()
+			expect(html).toContain('Software Factories for Real Engineers')
+			expect(html).toContain(unit)
+			expect(html).toContain(total)
+			expect(html).toContain('January 8, 2031 at 12:00 PM')
+			expect(html).toContain(
+				'https://www.aihero.dev/for-your-team#software-factories',
+			)
+			expect(html).toContain('href="/for-your-team#c5-team-invoice"')
+			expect(html).toContain('href="/team-quote?product=software-factories"')
+			expect(html).not.toMatch(/crash.course|December 21|sale ends/i)
+		},
+	)
+
+	it('offers assisted pricing above 100 seats and keeps the course on retry', async () => {
+		const large = await POST(request('Example Co', '101', course))
+		expect(await large.text()).toContain('href="/for-your-team#contact"')
+		const single = await POST(request('Example Co', '1', course))
+		expect(single.status).toBe(400)
+		expect(await single.text()).toContain(
+			'/team-quote?product=software-factories',
+		)
+		expect(deps.loadProduct).not.toHaveBeenCalled()
+	})
+
+	it('refuses a mismatched catalog product or an app sale instead of an engine price', async () => {
+		deps.loadProduct.mockResolvedValueOnce(product)
+		expect((await POST(request('Example Co', '5', course))).status).toBe(503)
+		deps.priceSource.mockReturnValueOnce({ price: deps.price })
+		expect((await POST(request('Example Co', '5', course))).status).toBe(503)
+	})
+
+	it.each(['', 'other', 'product-s00zs'])(
+		'rejects unknown selections before pricing (%s)',
+		async (value) => {
+			expect((await POST(request('Example Co', '5', value))).status).toBe(400)
+			expect(deps.loadProduct).not.toHaveBeenCalled()
+		},
+	)
 })

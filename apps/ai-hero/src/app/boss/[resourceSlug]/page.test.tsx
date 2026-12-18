@@ -640,3 +640,51 @@ describe('Crash Course one-seat letter', () => {
 		})
 	})
 })
+
+describe('Software Factories team letter', () => {
+	const factories = 'software-factories-for-real-engineers-xdy1m'
+
+	it('keeps the self-paced request and full team URL in the copyable letter', async () => {
+		const html = await render(factories)
+		const container = document.createElement('div')
+		container.innerHTML = html
+		const letter = container.querySelector('[data-letter-body]')?.textContent
+		expect(letter).toContain('Software Factories for Real Engineers')
+		expect(letter).toContain('start anytime')
+		expect(letter).toContain('self-paced')
+		expect(letter).toContain('lessons, exercises, and recorded office hours')
+		expect(letter).toContain('Volume pricing starts at five seats')
+		expect(letter).toContain(
+			'https://www.aihero.dev/for-your-team#software-factories',
+		)
+		expect(letter).not.toContain('For managers')
+		expect(html).not.toMatch(
+			/live office hours|waitlist|cohort|Countdown|Crash Course/i,
+		)
+		expect(mocks.getPage).not.toHaveBeenCalled()
+		expect(mocks.getCachedDefaultCoupon).not.toHaveBeenCalled()
+		expect(mocks.getDefaultCoupon).not.toHaveBeenCalled()
+	})
+
+	it('links managers to card checkout, quotes, invoicing and reporting', async () => {
+		const container = document.createElement('div')
+		container.innerHTML = await render(factories)
+		expect(container.querySelector('a[href="#manager-heading"]')).toBeTruthy()
+		const manager = container.querySelector(
+			'section[aria-labelledby="manager-heading"]',
+		)
+		expect(manager?.textContent).toContain(
+			'Track learner progress and download CSV reports',
+		)
+		for (const [href, label] of [
+			['/for-your-team#software-factories', 'pay by card'],
+			['/team-quote?product=software-factories', 'printable quote'],
+			['/for-your-team#c5-team-invoice', 'Net 30 invoice'],
+			['/team', 'team dashboard'],
+		]) {
+			expect(
+				manager?.querySelector(`a[href="${href}"]`)?.textContent,
+			).toContain(label)
+		}
+	})
+})

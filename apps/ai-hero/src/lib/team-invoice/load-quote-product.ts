@@ -18,7 +18,7 @@ export async function loadTeamQuoteProduct(
 		adapter.getPriceForProduct(productId),
 	])
 	// Limited products need open-invoice inventory from Stripe. The public quote
-	// surface does not consult Stripe and only offers unlimited Crash Course seats.
+	// surface does not consult Stripe, so only unlimited seats qualify.
 	if (!product || (product.quantityAvailable ?? -1) >= 0 || price?.status !== 1)
 		return null
 	if (!/^\d+(?:\.\d{1,2})?$/.test(String(price.unitAmount))) return null
