@@ -25,17 +25,24 @@ import {
 } from '@ai-hero/team-telemetry'
 import { Effect, Layer } from 'effect'
 
-const unavailable = () => new TeamTelemetryUnavailableError()
+import { resolveTeamTelemetryBearer } from './token'
 
-async function sessionPrincipal(): Promise<TelemetryPrincipal | null> {
-	const { session } = await getServerAuthSession()
-	const userId = session?.user?.id
-	if (!userId) return null
+export const unavailable = () => new TeamTelemetryUnavailableError()
 
-	const managed = await getTeamPurchasesForMember(userId)
+export async function resolveManagedTeamIdsForUser(
+	userId: string,
+	purchases?: {
+		managed: Awaited<ReturnType<typeof getTeamPurchasesForMember>>
+		unlinked: Awaited<ReturnType<typeof getUnlinkedBulkPurchasesForUser>>
+	},
+) {
+	const managed =
+		purchases?.managed ?? (await getTeamPurchasesForMember(userId))
 	const managedIds = managedTeamIds(managed)
 	const managedSet = new Set(managedIds)
-	const unlinked = await getUnlinkedBulkPurchasesForUser(userId, managed)
+	const unlinked =
+		purchases?.unlinked ??
+		(await getUnlinkedBulkPurchasesForUser(userId, managed))
 	// Match /team, resolved per canonical seat pool. An unlinked add-seat
 	// purchase never grants access to a pool owned by an organization.
 	const unlinkedCandidates = managedTeamIds(
@@ -49,20 +56,45 @@ async function sessionPrincipal(): Promise<TelemetryPrincipal | null> {
 				unlinkedCandidates,
 			)
 		: []
-	return {
-		kind: 'team_manager',
-		userId,
-		managedTeamIds: [...managedIds, ...standaloneIds],
-	}
+	return [...managedIds, ...standaloneIds]
 }
 
-function sessionAuth(request: Request) {
+export async function resolvePrincipalForUserId(
+	userId: string,
+): Promise<TelemetryPrincipal> {
+	const ids = await resolveManagedTeamIdsForUser(userId)
+	return ids.length
+		? { kind: 'team_manager', userId, managedTeamIds: ids }
+		: { kind: 'seat_holder', userId, ownTeamIds: [] }
+}
+
+export function bearerOnlyAuth(request: Request) {
 	return Layer.succeed(TelemetryAuthPort, {
-		// Bearer credentials need their own team scope. Never fall back to a cookie.
 		resolve: () =>
-			request.headers.has('authorization')
-				? Effect.succeed(null)
-				: Effect.tryPromise({ try: sessionPrincipal, catch: unavailable }),
+			Effect.tryPromise({
+				try: async () => {
+					const caller = await resolveTeamTelemetryBearer(request)
+					return typeof caller === 'string'
+						? null
+						: resolvePrincipalForUserId(caller.userId)
+				},
+				catch: unavailable,
+			}),
+	})
+}
+
+export function sessionOrBearerAuth(request: Request) {
+	if (request.headers.has('authorization')) return bearerOnlyAuth(request)
+	return Layer.succeed(TelemetryAuthPort, {
+		resolve: () =>
+			Effect.tryPromise({
+				try: async () => {
+					const { session } = await getServerAuthSession()
+					const userId = session?.user?.id
+					return userId ? resolvePrincipalForUserId(userId) : null
+				},
+				catch: unavailable,
+			}),
 	})
 }
 
@@ -109,7 +141,7 @@ export const teamTelemetryAudit = Layer.succeed(TelemetryAuditPort, {
 
 export function teamTelemetryLive(request: Request) {
 	return Layer.mergeAll(
-		sessionAuth(request),
+		sessionOrBearerAuth(request),
 		teamTelemetryReads,
 		teamTelemetryAudit,
 	)

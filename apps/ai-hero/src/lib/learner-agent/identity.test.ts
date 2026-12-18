@@ -51,6 +51,8 @@ describe('which tokens may act as a learner', () => {
 		['an empty scope', '', null],
 		['a whitespace scope', '  ', null],
 		['mixed privileged scope', 'learner:read admin:all', null],
+		['a team telemetry token', 'team:telemetry:read', null],
+		['mixed team and learner', 'team:telemetry:read learner:read', null],
 		['an analytics token', 'analytics:read', null],
 		['an unknown scope', 'admin:all', null],
 	] as const)('%s', (_, scope, expected) => {
@@ -141,6 +143,7 @@ describe('resolveBearer', () => {
 		})
 		expect(await resolveBearer(request('Bearer aih_pat_abc_def'))).toEqual({
 			kind: 'invalid',
+			foreignScope: true,
 		})
 
 		for (const row of [
@@ -158,6 +161,7 @@ describe('resolveBearer', () => {
 			mocks.findFirst.mockResolvedValue({ userId: 'u1', ...row })
 			expect(await resolveBearer(request('Bearer t'))).toEqual({
 				kind: 'invalid',
+				...(row.scope === 'analytics:read' ? { foreignScope: true } : {}),
 			})
 		}
 

@@ -16,6 +16,7 @@ import {
 	loadTeamProgressForViewer,
 	type TeamProgressBlock,
 } from '@/lib/team-progress'
+import { resolveManagedTeamIdsForUser } from '@/lib/team-telemetry/ports'
 import { getServerAuthSession } from '@/server/auth'
 
 import type { Coupon, Purchase } from '@coursebuilder/core/schemas'
@@ -89,16 +90,20 @@ async function teamPageDataLoader(): Promise<TeamPageData> {
 		}),
 	)
 
-	// Managers by organization role, plus the buyer of a pool with no
-	// organization, who already sees its claimed seats on the card above.
+	// Check the canonical pool even when an add-seat purchase has no organization.
+	const managedIds = new Set(
+		await resolveManagedTeamIdsForUser(user.id, {
+			managed: teamPurchases,
+			unlinked: unlinkedPurchases,
+		}),
+	)
 	const teamProgress = await loadTeamProgressForViewer({
 		viewerId: user.id,
-		managedPurchases: [
-			...teamPurchases,
-			...unlinkedPurchases
-				.filter(({ link }) => link === 'no-organization')
-				.map(({ purchase }) => purchase),
-		],
+		managedPurchases: bulkPurchases
+			.map(({ purchase }) => purchase)
+			.filter(
+				({ bulkCouponId }) => bulkCouponId && managedIds.has(bulkCouponId),
+			),
 	})
 
 	return {

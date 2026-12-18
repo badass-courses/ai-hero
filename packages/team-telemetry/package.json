@@ -5,7 +5,13 @@
 	"description": "Team progress report schemas, service ports and CSV export.",
 	"type": "module",
 	"sideEffects": false,
+	"bin": { "ai-hero-team-stats": "./dist/bin.js" },
 	"exports": {
+		"./cli": {
+			"types": "./dist/cli.d.ts",
+			"import": "./dist/cli.js",
+			"default": "./dist/cli.js"
+		},
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js",
@@ -16,7 +22,7 @@
 		"dist"
 	],
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json",
+		"build": "tsc -p tsconfig.build.json && chmod +x dist/bin.js",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run",
 		"clean": "rm -rf dist *.tsbuildinfo"

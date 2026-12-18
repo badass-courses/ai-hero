@@ -28,7 +28,8 @@ const NO_STORE = { 'Cache-Control': 'no-store' }
 const respond = (body: unknown, status = 200) =>
 	NextResponse.json(body, { status, headers: NO_STORE })
 
-async function signedInUserId() {
+async function signedInUserId(request?: Request) {
+	if (request?.headers.has('authorization')) return null
 	const { session } = await getServerAuthSession()
 	return session?.user?.id ?? null
 }
@@ -40,8 +41,8 @@ const unauthorized = () =>
 	)
 
 /** Mints a `learner:read` token for the signed-in learner, shown once. */
-export async function POST() {
-	const userId = await signedInUserId()
+export async function POST(request?: Request) {
+	const userId = await signedInUserId(request)
 	if (!userId) return unauthorized()
 	if (!learnerSignInOpen(await readLearnerAgentStage()))
 		return respond({ ok: false, error: RETIREMENT_COPY.signInClosed }, 403)
@@ -91,8 +92,8 @@ export async function POST() {
  * Lists the signed-in learner's agent tokens, without the tokens. OAuth
  * sign-ins and the token button mint the same rows, so this is the one list.
  */
-export async function GET() {
-	const userId = await signedInUserId()
+export async function GET(request?: Request) {
+	const userId = await signedInUserId(request)
 	if (!userId) return unauthorized()
 
 	const rows = await db.query.deviceAccessToken.findMany({
@@ -145,7 +146,7 @@ const RevokeSchema = z.object({ id: z.string().regex(/^[0-9a-f]{16}$/) })
 
 /** Revokes one of the signed-in learner's agent tokens by its listed id. */
 export async function DELETE(request: Request) {
-	const userId = await signedInUserId()
+	const userId = await signedInUserId(request)
 	if (!userId) return unauthorized()
 
 	const parsed = RevokeSchema.safeParse(await request.json().catch(() => null))
