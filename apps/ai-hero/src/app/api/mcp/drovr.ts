@@ -184,6 +184,31 @@ function engagement(row: z.output<typeof EngagementRow>) {
 	}
 }
 
+function combineSignals(
+	first: AbortSignal,
+	second?: AbortSignal | null,
+): AbortSignal {
+	if (!second) return first
+	if (first.aborted) return first
+	if (second.aborted) return second
+	const controller = new AbortController()
+	const cleanup = () => {
+		first.removeEventListener('abort', onFirst)
+		second.removeEventListener('abort', onSecond)
+	}
+	const onFirst = () => {
+		cleanup()
+		controller.abort(first.reason)
+	}
+	const onSecond = () => {
+		cleanup()
+		controller.abort(second.reason)
+	}
+	first.addEventListener('abort', onFirst, { once: true })
+	second.addEventListener('abort', onSecond, { once: true })
+	return controller.signal
+}
+
 export const drovr = cartridge({
 	audience_total: action(
 		tier,
@@ -285,10 +310,7 @@ export const drovr = cartridge({
 					fetch(url, {
 						...init,
 						redirect: 'error',
-						signal: AbortSignal.any([
-							deadline,
-							...(init?.signal ? [init.signal] : []),
-						]),
+						signal: combineSignals(deadline, init?.signal),
 					}),
 			})
 			if (
