@@ -1,5 +1,4 @@
 import { revalidateTag } from 'next/cache'
-import { getAbility, type User } from '@/ability'
 import { NextRequest, NextResponse } from 'next/server'
 import { courseBuilderAdapter, db } from '@/db'
 import { contentResource, contentResourceResource } from '@/db/schema'
@@ -9,25 +8,15 @@ import {
 	ResourceUpdateRequestSchema,
 } from '@/lib/agent-api-contracts'
 import { sanitizeResourcePayload } from '@/lib/resource-api-sanitizer'
-import {
-	changelogBodyForUpdate,
-	isSkillChangelogResource,
-} from '@/lib/skill-changelog-types'
-import {
-	InvalidChangelogMdx,
-	requireAttachableChangelogBody,
-} from '@/lib/skill-changelog-video-authorization'
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
 import { VideoAttachmentForbidden } from '@/lib/video-attachment-guard'
 import {
 	sortByStartTime,
 	validateChapters,
 } from '@/components/video-chapters/chapter-utils'
-import {
-	getUserAbilityForRequest,
-	type RequestAuth,
-} from '@/server/ability-for-request'
+import { getUserAbilityForRequest } from '@/server/ability-for-request'
+import { bodyVideoPolicyForRequest } from '@/server/body-video-policy-for-request'
 import { log } from '@/server/logger'
-import { canCreateContentRelation } from '@/server/pat-scopes'
 import { withSkill } from '@/server/with-skill'
 import { guid } from '@coursebuilder/utils/guid'
 import { VideoChapterSchema } from '@coursebuilder/core/schemas'
@@ -176,26 +165,7 @@ const getResourceHandler = async (request: NextRequest) => {
 }
 export const GET = withSkill(getResourceHandler)
 
-async function requireChangelogBody(
-	body: unknown,
-	auth: RequestAuth & { user: User },
-) {
-	if (typeof body !== 'string') return
-	const isPat = auth.authMethod === 'personal-access-token'
-	await requireAttachableChangelogBody({
-		body,
-		ability: isPat ? getAbility({ user: auth.user }) : auth.ability,
-		allowEmbeds: !isPat || canCreateContentRelation(auth.ability),
-	})
-}
-
-function changelogBodyError(error: unknown) {
-	if (error instanceof InvalidChangelogMdx) {
-		return NextResponse.json(
-			{ error: error.message },
-			{ status: 400, headers: corsHeaders },
-		)
-	}
+function bodyVideoError(error: unknown) {
 	if (error instanceof VideoAttachmentForbidden) {
 		return NextResponse.json(
 			{ error: 'Forbidden', docs: '/api' },
@@ -332,14 +302,11 @@ const updateResourceHandler = async (request: NextRequest) => {
 		}
 
 		const mergedFields = { ...currentResource.fields, ...incomingFields }
-		await requireChangelogBody(
-			changelogBodyForUpdate({
-				type: currentResource.type,
-				current: currentResource.fields,
-				changes: incomingFields,
-			}),
-			{ ...auth, user },
-		)
+		await requireAttachableBodyVideos({
+			previous: currentResource.fields,
+			changes: incomingFields,
+			...bodyVideoPolicyForRequest({ ...auth, user }),
+		})
 
 		const result = await courseBuilderAdapter.updateContentResourceFields({
 			id,
@@ -373,7 +340,7 @@ const updateResourceHandler = async (request: NextRequest) => {
 
 		return NextResponse.json(result, { headers: corsHeaders })
 	} catch (error) {
-		const response = changelogBodyError(error)
+		const response = bodyVideoError(error)
 		if (response) return response
 		await log.error('api.resources.put.failed', {
 			error: error instanceof Error ? error.message : 'Unknown error',
@@ -442,9 +409,10 @@ const createResourceHandler = async (request: NextRequest) => {
 			slug: resolvedSlug,
 		}
 
-		if (isSkillChangelogResource(type, fields)) {
-			await requireChangelogBody(inputFields?.body, { ...auth, user })
-		}
+		await requireAttachableBodyVideos({
+			changes: inputFields,
+			...bodyVideoPolicyForRequest({ ...auth, user }, 'create'),
+		})
 
 		await log.info('api.resources.post.started', {
 			userId: user.id,
@@ -496,7 +464,7 @@ const createResourceHandler = async (request: NextRequest) => {
 			headers: corsHeaders,
 		})
 	} catch (error) {
-		const response = changelogBodyError(error)
+		const response = bodyVideoError(error)
 		if (response) return response
 		await log.error('api.resources.post.failed', {
 			error: error instanceof Error ? error.message : 'Unknown error',

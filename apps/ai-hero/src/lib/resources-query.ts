@@ -1,5 +1,6 @@
 'use server'
 
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
 import { requireContentUpdate } from '@/lib/content-edit-guard'
 
 import { revalidatePath, revalidateTag } from 'next/cache'
@@ -59,6 +60,12 @@ export async function updateResource(input: {
 	const currentResource = await courseBuilderAdapter.getContentResource(
 		input.id,
 	)
+
+	await requireAttachableBodyVideos({
+		previous: currentResource?.fields,
+		changes: input.fields,
+		ability,
+	})
 
 	if (!currentResource) {
 		await log.info('resource.create.started', {

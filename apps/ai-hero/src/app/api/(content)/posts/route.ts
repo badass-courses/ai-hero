@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { canMutateOwnContent, getAbility } from '@/ability'
+import { canMutateOwnContent } from '@/ability'
+import { bodyVideoPolicyForRequest } from '@/server/body-video-policy-for-request'
 import {
 	createPost,
 	deletePost,
@@ -245,9 +246,7 @@ const updatePostHandler = async (request: NextRequest) => {
 			action,
 			userId: user.id,
 			ability,
-			changelogVideoPolicy: authMethod === 'personal-access-token'
-				? { ability: getAbility({ user }), allowEmbeds: canUpdateContentRelation(ability) }
-				: { ability, allowEmbeds: true },
+			bodyVideoPolicy: bodyVideoPolicyForRequest({ ability, authMethod, user }),
 		})
 
 		await log.info('api.posts.put.success', {

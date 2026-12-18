@@ -72,6 +72,7 @@ export async function authenticateEditorResourceRequest(request: NextRequest) {
 		context: {
 			userId: auth.user.id,
 			isAdmin: auth.ability.can('manage', 'all'),
+			videoAbility: auth.ability,
 			canManageResource: (resource: EditorResourceRecord) =>
 				auth.ability.can('manage', subject('Content', resource)),
 		},

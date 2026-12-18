@@ -1,5 +1,6 @@
 'use server'
 
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
 import { revalidateTag } from 'next/cache'
 import { courseBuilderAdapter, db } from '@/db'
 import { contentResource, contentResourceResource } from '@/db/schema'
@@ -36,6 +37,7 @@ export async function createSolution({
 	}
 	// Per record, not per type (security desk sec-050).
 	await requireContentUpdate([lessonId])
+	await requireAttachableBodyVideos({ changes: { body }, ability })
 
 	try {
 		// Create the solution resource with required fields
@@ -116,6 +118,12 @@ export async function updateSolution(input: Partial<Solution>) {
 	if (!currentSolution) {
 		throw new Error(`Solution with id ${id} not found.`)
 	}
+
+	await requireAttachableBodyVideos({
+		previous: currentSolution.fields,
+		changes: input.fields,
+		ability,
+	})
 
 	let solutionSlug = currentSolution.fields.slug
 

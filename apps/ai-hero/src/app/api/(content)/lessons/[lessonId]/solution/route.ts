@@ -118,6 +118,7 @@ const updateLessonSolutionHandler = async (
 			ability,
 			body,
 			user.id,
+			{ ability },
 		)
 
 		await log.info('api.lessons.solution.put.success', {
@@ -190,7 +191,8 @@ const createLessonSolutionHandler = async (
 			lessonId,
 			ability,
 			body,
-			user?.id,
+			user.id,
+			{ ability },
 		)
 
 		return NextResponse.json(solution, { headers: corsHeaders })

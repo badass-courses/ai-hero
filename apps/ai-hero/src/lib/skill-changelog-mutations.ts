@@ -15,7 +15,7 @@ import {
 	type SkillChangelogUpdate,
 } from './skill-changelog'
 import { getSkillChangelogForEdit } from './skill-changelog-query'
-import { requireAttachableChangelogBody } from './skill-changelog-video-authorization'
+import { requireAttachableBodyVideos } from './body-video-authorization'
 import { upsertPostToTypeSense } from './typesense-query'
 
 function getErrorMessage(error: unknown) {
@@ -54,7 +54,11 @@ export async function updateSkillChangelog(
 		throw new Error('Unauthorized')
 	}
 
-	await requireAttachableChangelogBody({ body: parsed.fields.body, ability })
+	await requireAttachableBodyVideos({
+		previous: current.fields,
+		changes: parsed.fields,
+		ability,
+	})
 
 	const previousState = current.fields.state
 	const nextState = parsed.fields.state ?? previousState

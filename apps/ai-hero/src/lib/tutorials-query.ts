@@ -3,6 +3,7 @@
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { courseBuilderAdapter, db } from '@/db'
 import { contentResource, contentResourceResource } from '@/db/schema'
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
 import { requireContentUpdate } from '@/lib/content-edit-guard'
 import { ModuleSchema, type Module } from '@/lib/module'
 import { ResourceEdgeMetadataSchema } from '@/lib/resource-edge-metadata'
@@ -361,6 +362,12 @@ export async function updateTutorial(input: Module) {
 	if (!currentTutorial) {
 		throw new Error(`Tutorial with id ${input.id} not found.`)
 	}
+
+	await requireAttachableBodyVideos({
+		previous: currentTutorial.fields,
+		changes: input.fields,
+		ability,
+	})
 
 	// Slugs are intentionally NOT regenerated when the title changes — only an
 	// explicit edit to the slug field changes the slug.

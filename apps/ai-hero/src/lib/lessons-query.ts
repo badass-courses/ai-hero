@@ -1,5 +1,6 @@
 'use server'
 
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
 import { revalidateTag } from 'next/cache'
 import { courseBuilderAdapter } from '@/db'
 import { requireContentUpdate } from '@/lib/content-edit-guard'
@@ -57,6 +58,12 @@ export async function updateLesson(input: LessonUpdate, revalidate = true) {
 			slug: lessonSlug,
 		},
 	}
+
+	await requireAttachableBodyVideos({
+		previous: currentLesson.fields,
+		changes: updatedLesson.fields,
+		ability,
+	})
 
 	// Update the lesson
 	const updatedResource = courseBuilderAdapter.updateContentResourceFields({

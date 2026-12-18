@@ -28,8 +28,7 @@ import {
 	type PostUpdate,
 } from '@/lib/posts'
 import { syncPostFromGithubSource } from '@/lib/github-source-sync'
-import { changelogBodyForUpdate } from '@/lib/skill-changelog-types'
-import { requireAttachableChangelogBody } from '@/lib/skill-changelog-video-authorization'
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
 import { requireAttachableVideo } from '@/lib/video-attachment-guard'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
@@ -486,12 +485,9 @@ export async function updatePost(
 		})
 	}
 
-	await requireAttachableChangelogBody({
-		body: changelogBodyForUpdate({
-			type: currentPost.type,
-			current: currentPost.fields,
-			changes: { ...input.fields, slug: postSlug },
-		}),
+	await requireAttachableBodyVideos({
+		previous: currentPost.fields,
+		changes: input.fields,
 		ability,
 	})
 
@@ -581,7 +577,7 @@ export async function updatePost(
 				await syncPostFromGithubSource({
 					id: result.id,
 					fields: (result.fields as Record<string, unknown> | null) ?? null,
-				})
+				}, { ability })
 				return (await getPost(result.id)) ?? result
 			} catch (error) {
 				await log.error('post.update.github-sync.failed', {

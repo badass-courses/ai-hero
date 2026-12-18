@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { getAbility } from '@/ability'
+import { PUT as updateLessonRoute } from '@/app/api/(content)/lessons/route'
 import { POST as createChangelog } from '@/app/api/(content)/skills/changelog/route'
 import { contentResource, contentResourceResource } from '@/db/schema'
 import { buildPersonalAccessTokenAbility } from '@/server/pat-scopes'
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 	session: vi.fn(),
 	requestAuth: vi.fn(),
 	writeLesson: vi.fn(),
+	writeLessonUpdate: vi.fn(),
 	getSkillChangelogForEdit: vi.fn(),
 	updateContentResourceFields: vi.fn(),
 	findFirst: vi.fn(),
@@ -39,8 +41,8 @@ vi.mock('@/server/logger', () => ({
 	log: { debug: vi.fn(), info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }))
 vi.mock('@/lib/lesson-read-query', () => ({}))
-vi.mock('@/lib/lesson-update.server', () => ({}))
-vi.mock('@/lib/workshops-query', () => ({}))
+vi.mock('@/lib/lesson-update.server', () => ({ writeLessonUpdateToDatabase: mocks.writeLessonUpdate }))
+vi.mock('@/lib/workshops-query', () => ({ getWorkshopsForLesson: async () => [] }))
 vi.mock('@/lib/lesson-write.server', () => ({
 	writeNewLessonToDatabase: mocks.writeLesson,
 }))
@@ -269,6 +271,49 @@ describe('createLesson video attachment', () => {
 			...data,
 			createdById: user.id,
 		})
+	})
+})
+
+describe('lesson body embed authorization', () => {
+	const lesson = {
+		...nonVideo,
+		createdAt: null,
+		updatedAt: null,
+		organizationId: null,
+		createdByOrganizationMembershipId: null,
+		fields: { slug: 'lesson', title: 'A lesson', body: '<Video resourceId="existing" />' },
+	}
+
+	function save(body: string, role: 'admin' | 'contributor') {
+		const user = signIn(role)
+		mocks.requestAuth.mockResolvedValue({ user, ability: getAbility({ user }), authMethod: 'session' })
+		mocks.findFirst.mockResolvedValueOnce(lesson)
+		mocks.writeLessonUpdate.mockResolvedValue(lesson)
+		return Promise.resolve(updateLessonRoute(new NextRequest('http://localhost/api/lessons?id=lesson', {
+			method: 'PUT',
+			body: JSON.stringify({ id: lesson.id, action: 'save', fields: { ...lesson.fields, body } }),
+		}))).then(async (response) => ({ status: response.status, json: await response.json() }))
+	}
+
+	it('refuses a foreign video before writing', async () => {
+		expect(await save('<Video resourceId="other-video" />', 'contributor')).toMatchObject({ status: 403 })
+		expect(mocks.writeLessonUpdate).not.toHaveBeenCalled()
+	})
+
+	it.each(['<Video resourceId={undefined} />', '<ProjectVideo'])(
+		'allows an admin to write %s without resolving it',
+		async (body) => {
+			expect(await save(body, 'admin')).toMatchObject({ status: 200 })
+			expect(mocks.writeLessonUpdate).toHaveBeenCalled()
+			expect(mocks.findFirst).toHaveBeenCalledTimes(1)
+		},
+	)
+
+	it('skips authorization for an unchanged body included in a save', async () => {
+		const result = await save(lesson.fields.body, 'contributor')
+		expect(result.status, JSON.stringify(result.json)).toBe(200)
+		expect(mocks.writeLessonUpdate).toHaveBeenCalled()
+		expect(mocks.findFirst).toHaveBeenCalledTimes(1)
 	})
 })
 

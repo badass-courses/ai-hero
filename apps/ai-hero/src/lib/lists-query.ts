@@ -1,5 +1,6 @@
 'use server'
 
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
 import { cache } from 'react'
 import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache'
 import { courseBuilderAdapter, db, type DbExecutor } from '@/db'
@@ -636,6 +637,12 @@ export async function updateList(
 		throw new Error('Unauthorized')
 	}
 
+	await requireAttachableBodyVideos({
+		previous: currentList.fields,
+		changes: input.fields,
+		ability,
+	})
+
 	// Slugs are intentionally NOT regenerated when the title changes — only an
 	// explicit edit to the slug field changes the slug (same policy as
 	// updatePost). This keeps published URLs stable when an author tweaks a
@@ -800,6 +807,11 @@ export async function updateListItemFields(
 			break
 		}
 		default: {
+			await requireAttachableBodyVideos({
+				previous: item.fields,
+				changes: fields,
+				ability,
+			})
 			result = await courseBuilderAdapter.updateContentResourceFields({
 				id: item.id,
 				fields: {
