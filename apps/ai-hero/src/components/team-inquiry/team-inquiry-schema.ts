@@ -15,6 +15,8 @@ export const teamInvoiceSeatsSchema = z
 
 const country = z
 	.string()
+	.trim()
+	.toUpperCase()
 	.refine((value) => Object.hasOwn(countries, value), 'Choose a country.')
 const shortText = z
 	.string()

@@ -6,10 +6,17 @@ const territory = new Set(
 	),
 )
 
+function normalizeCountry(code?: string) {
+	return code?.trim().toUpperCase()
+}
+
 function partnerRoute(
 	payload: Extract<InquiryPayload, { inquiryIntent: 'partner_live_training' }>,
 ) {
-	const countries = [payload.companyCountryIso, payload.deliveryCountryIso]
+	const countries = [
+		normalizeCountry(payload.companyCountryIso),
+		normalizeCountry(payload.deliveryCountryIso),
+	]
 	if (countries.some((code) => code === 'DE' || code === 'CH'))
 		return 'inovex_exclusive_3_2'
 	if (!countries.some((code) => code && territory.has(code)))
@@ -37,12 +44,23 @@ export function deriveInquiryRouting(
 				cartridgeLaneHint: 'enterprise_org_license',
 				authorityHint: 'joel_enterprise_or_talent',
 			}
-		case 'partner_live_training':
+		case 'partner_live_training': {
+			const companyCountryIso = normalizeCountry(payload.companyCountryIso)!
+			const deliveryCountryIso =
+				payload.deliveryLocation === 'other_country'
+					? normalizeCountry(payload.deliveryCountryIso)
+					: payload.deliveryLocation === 'same_as_company'
+						? companyCountryIso
+						: undefined
 			return {
 				cartridgeLaneHint: 'lane_2_partner_offload',
 				partnerRouteHint: partnerRoute(payload),
 				authorityHint: 'switchboard_gt_5',
+				...(deliveryCountryIso
+					? { countryResolution: { companyCountryIso, deliveryCountryIso } }
+					: {}),
 			}
+		}
 		case 'bespoke_matt_or_speaking':
 			return {
 				cartridgeLaneHint: 'lane_1_or_2_or_4_triage',

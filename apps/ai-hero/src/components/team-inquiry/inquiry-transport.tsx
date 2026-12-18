@@ -46,9 +46,18 @@ export function InquiryEmail({ body }: { body: string }) {
 	)
 }
 
-function describe(value: unknown): string {
-	if (Array.isArray(value)) return value.map(describe).join(', ')
+const VERBATIM_FIELDS = new Set([
+	'eventOrOrgUrl',
+	'eventCity',
+	'partnerPreferenceName',
+	'eventDate',
+	'eventDateEnd',
+])
+
+function describe(key: string, value: unknown): string {
+	if (Array.isArray(value)) return value.map((item) => describe(key, item)).join(', ')
 	if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+	if (VERBATIM_FIELDS.has(key)) return String(value)
 	return String(value).replaceAll('_', ' ')
 }
 
@@ -70,14 +79,10 @@ export function serializeInboundInquiry(
 			tag = 'Org License · ' + payload.seatTier
 			break
 		case 'partner_live_training':
-			tag =
-				'Partner Live · ' +
-				payload.companyCountryIso +
-				' · ' +
-				derived.partnerRouteHint
+			tag = 'Live Training · ' + payload.companyCountryIso
 			break
 		case 'bespoke_matt_or_speaking':
-			tag = 'Speaking/Bespoke · ' + payload.engagementKind
+			tag = 'Speaking & Events'
 			break
 	}
 	const subject = escapeMarkers(
@@ -90,14 +95,19 @@ export function serializeInboundInquiry(
 		`Name: ${contact.name}${contact.roleTitle ? ' (' + contact.roleTitle + ')' : ''}`,
 		`Email: ${contact.email}`,
 		...Object.entries(payload)
-			.filter(([key, value]) => key !== 'inquiryIntent' && value !== undefined)
+			.filter(
+				([key, value]) =>
+					key !== 'inquiryIntent' &&
+					value !== undefined &&
+					!(Array.isArray(value) && value.length === 0),
+			)
 			.map(([key, value]) => {
 				const label = key.replace(/([A-Z])/g, ' $1').toLowerCase()
 				return (
 					label.charAt(0).toUpperCase() +
 					label.slice(1) +
 					': ' +
-					describe(value)
+					describe(key, value)
 				)
 			}),
 		...(invoice && payload.inquiryIntent === 'self_paced_seats'

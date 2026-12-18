@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	sendAnEmail: vi.fn(),
 	info: vi.fn(),
+	warn: vi.fn(),
 	error: vi.fn(),
 	scheduleProductEvents: vi.fn(),
 	limit: vi.fn(async () => ({
@@ -24,7 +25,7 @@ vi.mock('@/env.mjs', () => ({
 	},
 }))
 vi.mock('@/server/logger', () => ({
-	log: { info: mocks.info, error: mocks.error },
+	log: { info: mocks.info, warn: mocks.warn, error: mocks.error },
 }))
 vi.mock('@/server/redis-client', () => ({ redis: {} }))
 vi.mock('@coursebuilder/utils/send-an-email', () => ({
@@ -198,13 +199,13 @@ describe('team inquiry email', () => {
 		},
 		{
 			payload: { ...live, companyCountryIso: 'DE' },
-			subject: 'Partner Live · DE · inovex_exclusive_3_2',
+			subject: 'Live Training · DE',
 			events: 0,
 			lane: 'lane_2_partner_offload',
 		},
 		{
 			payload: speaking,
-			subject: 'Speaking/Bespoke · public_conference',
+			subject: 'Speaking & Events',
 			events: 0,
 			lane: 'lane_1_or_2_or_4_triage',
 		},
@@ -275,7 +276,7 @@ describe('team inquiry email', () => {
 		try {
 			env.INBOUND_TRIAGE_HMAC_SECRET = undefined
 			expect(await sendTeamInquiry(values())).toEqual({ success: true })
-			expect(mocks.info).toHaveBeenCalledWith(
+			expect(mocks.warn).toHaveBeenCalledWith(
 				'team_inquiry.hmac_secret_missing',
 				expect.any(Object),
 			)

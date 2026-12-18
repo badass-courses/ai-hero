@@ -636,8 +636,8 @@ export default async function TeamPage() {
 								)}
 							>
 								Tell us how many people need seats and what they want to learn.
-								You can also ask about an annual license, live training or
-								inviting Matt to your event.
+								You can also ask about an annual license, live training, or a
+								speaking or event inquiry. We will reply within a working day.
 							</p>
 						</div>
 						<div

@@ -67,12 +67,13 @@ describe('InboundInquiryV1', () => {
 })
 
 describe('deriveInquiryRouting', () => {
-	it.each(['DE', 'CH'])(
+	it.each(['DE', 'CH', ' de ', ' ch '])(
 		'gives either %s location priority over preference',
 		(code) => {
+			const normalized = code.trim().toUpperCase()
 			for (const [companyCountryIso, deliveryCountryIso] of [
-				[code, 'US'],
-				['GB', code],
+				[code, ' us '],
+				['gb', code],
 			] as const) {
 				expect(
 					deriveInquiryRouting({
@@ -86,6 +87,12 @@ describe('deriveInquiryRouting', () => {
 					cartridgeLaneHint: 'lane_2_partner_offload',
 					partnerRouteHint: 'inovex_exclusive_3_2',
 					authorityHint: 'switchboard_gt_5',
+					countryResolution: {
+						companyCountryIso:
+							companyCountryIso === code ? normalized : 'GB',
+						deliveryCountryIso:
+							deliveryCountryIso === code ? normalized : 'US',
+					},
 				})
 			}
 		},

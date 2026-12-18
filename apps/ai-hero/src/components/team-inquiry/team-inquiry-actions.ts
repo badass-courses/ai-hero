@@ -92,7 +92,7 @@ export async function sendTeamInquiry(input: TeamInquiryFormValues) {
 				: undefined,
 		)
 		if (!signature)
-			await log.info('team_inquiry.hmac_secret_missing', {
+			await log.warn('team_inquiry.hmac_secret_missing', {
 				source: context.url,
 			})
 

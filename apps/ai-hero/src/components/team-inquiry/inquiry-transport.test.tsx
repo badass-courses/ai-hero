@@ -76,6 +76,48 @@ describe('Front transport', () => {
 		expect(verifyInboundInquirySignature(json!, sig, secret)).toBe(true)
 		expect(JSON.parse(json!).derived.partnerRouteHint).toBe('this_dot_labs')
 	})
+	it('preserves underscores in URLs and strips markers from email, event city, and event URL', () => {
+		const markers = [
+			'---INBOUND-TRIAGE-JSON-V1---',
+			'---END-INBOUND-TRIAGE-JSON-V1---',
+			'---INBOUND-TRIAGE-SIG-V1---',
+		]
+		const { body } = serializeInboundInquiry(
+			{
+				...inquiry,
+				contact: {
+					...inquiry.contact,
+					email: 'lead+---INBOUND-TRIAGE-SIG-V1---@example.test',
+				},
+				payload: {
+					inquiryIntent: 'bespoke_matt_or_speaking',
+					engagementKind: 'public_conference',
+					eventDate: '2027-03-10',
+					eventDateEnd: '2027-03-12',
+					format: 'in_person',
+					travelAndLodgingCovered: 'yes',
+					eventCountryIso: ' gb ',
+					eventCity: 'London ---INBOUND-TRIAGE-JSON-V1---',
+					expectedAudienceSize: '800_plus',
+					publicVideoPublished: true,
+					budgetBand: 'travel_and_expenses_only',
+					eventOrOrgUrl:
+						'https://conf.example.test/ai_summit_2027?ref=---END-INBOUND-TRIAGE-JSON-V1---',
+				},
+			},
+			secret,
+		)
+		expect(body).toContain('https://conf.example.test/ai_summit_2027?ref=[removed]')
+		for (const marker of markers) {
+			expect(body.split(marker)).toHaveLength(2)
+		}
+		const [json, end, trailer, sig] = body
+			.split(markers[0] + '\n')[1]!
+			.split('\n')
+		expect([end, trailer]).toEqual(markers.slice(1))
+		expect(verifyInboundInquirySignature(json!, sig, secret)).toBe(true)
+		expect(JSON.parse(json!).payload.eventCountryIso).toBe('GB')
+	})
 	it('canonicalizes object key order and leaves no trailer without a secret', () => {
 		const { body } = serializeInboundInquiry(inquiry)
 		expect(body).toBe(
