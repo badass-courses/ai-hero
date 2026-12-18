@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { ReadError, type composeCartridges, type Scope } from './composition'
 
-const versions = ['2025-11-25', '2025-06-18', '2025-03-26']
+const versions = ['2025-11-25', '2025-06-18']
 const envelope = z.object({
 	jsonrpc: z.literal('2.0'),
 	id: z.union([z.string(), z.int()]).optional(),

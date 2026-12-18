@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { query, type QueryOptions, type SurfaceName } from '@/lib/analytics'
 import { reportingOffKitEnabled } from '@/lib/reporting-owned'
-import { authoredAnswers } from './survey-choices'
+import { authoredAnswers, redactMediaUrls } from './survey-choices'
 import { action, cartridge, ReadError } from './composition'
 import { countries } from './countries'
 import { id, limit, productWindow, range } from './inputs'
@@ -80,7 +80,6 @@ const activity = z.object({
 	totalLessonCompletions: n,
 })
 const team = z.object({
-	teamId: s,
 	product: z.object({ id: s, name: s }),
 	seats: z.object({ bought: n, redeemed: n, unredeemed: n }),
 	members: z.object({ count: n, signedIn: n, neverSignedIn: n, active7d: n }),
@@ -114,6 +113,7 @@ type Aggregate = Exclude<
 	| 'purchases/recent'
 	| 'surveys/responses'
 	| 'attribution/checkout-receipt'
+	| 'learning/team'
 	| 'learning/team-members'
 	| 'newsletter/signups'
 	| 'funnel/evergreen'
@@ -156,16 +156,19 @@ const questions = z
 		const allowed = await authoredAnswers(rows.map((r) => r.questionId))
 		return rows.map((row) => ({
 			...row,
-			answerDistribution: row.answerDistribution.filter((r) =>
-				allowed.get(row.questionId)?.has(r.answer),
-			),
+			question: redactMediaUrls(row.question),
+			answerDistribution: row.answerDistribution
+				.filter((r) => allowed.get(row.questionId)?.has(r.answer))
+				.map((r) => ({ ...r, answer: redactMediaUrls(r.answer) })),
 		}))
 	})
 async function choicesOnly<T extends { questionId: string; answer: string }>(
 	rows: T[],
 ) {
 	const allowed = await authoredAnswers(rows.map((r) => r.questionId))
-	return rows.filter((row) => allowed.get(row.questionId)?.has(row.answer))
+	return rows
+		.filter((row) => allowed.get(row.questionId)?.has(row.answer))
+		.map((row) => ({ ...row, answer: redactMediaUrls(row.answer) }))
 }
 
 export const analytics = cartridge({
@@ -240,7 +243,9 @@ export const analytics = cartridge({
 			z.object({
 				path: s.transform((path) =>
 					/^\/[a-z0-9/_~-]*$/i.test(path) &&
-					!/\d{9}|[a-f0-9]{24}|aih_pat_|\/auth\//i.test(path)
+					!/\d{9}|[a-f0-9]{24}|aih_pat_|\/(?:auth|team-invoice|invoices|transfer|confirm|unsubscribe|oauth|api)\/|\/(?:verify-login|login\/verify|thanks\/redeem|confirm)(?:\/|$)/i.test(
+						path,
+					)
 						? path
 						: '(other)',
 				),
@@ -561,14 +566,8 @@ export const analytics = cartridge({
 	),
 	learning_teams: report(
 		'learning/teams',
-		'Team seat and completion counts without member identities.',
+		'Team seat and completion counts without member identities or redeemable coupon ids.',
 		z.strictObject({ productId: id.optional() }),
 		z.object({ asOf: s, teams: z.array(team) }),
-	),
-	learning_team: report(
-		'learning/team',
-		'Aggregate progress and activity for a team.',
-		z.strictObject({ teamId: id }),
-		z.object({ asOf: s, team, funnel, activity }),
 	),
 })

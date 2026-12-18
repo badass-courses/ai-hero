@@ -9,7 +9,7 @@ import {
 import { searchContentTypes } from '@/lib/typesense-content-filter'
 import { action, cartridge, ReadError } from './composition'
 import { id, limit } from './inputs'
-import { question } from './survey-choices'
+import { redactedQuestion, redactMediaUrls } from './survey-choices'
 
 const page = { limit, offset: z.int().min(0).max(10000).default(0) }
 const lookup = z.strictObject({ slugOrId: id.optional(), ...page })
@@ -19,15 +19,7 @@ const search = z.strictObject({
 	...page,
 })
 // Media capability URLs can also be pasted into an editorial body.
-const text = z
-	.string()
-	.transform((value) =>
-		value.replace(
-			/https?:\/\/[^\s"'<>)]*(?:[?&](?:token|signature|x-amz-signature|x-goog-signature|sig)=|stream\.mux\.com\/)[^\s"'<>)]*/gi,
-			'[private media]',
-		),
-	)
-	.nullish()
+const text = z.string().transform(redactMediaUrls).nullish()
 const metadata = z.object({
 	slug: text,
 	title: text,
@@ -109,7 +101,9 @@ async function resources(
 			.map(({ resource: r }) => ({
 				id: r.id,
 				type: r.type,
-				...(r.type === 'question' ? question : metadata).parse(r.fields),
+				...(r.type === 'question' ? redactedQuestion : metadata).parse(
+					r.fields,
+				),
 			})),
 	}))
 }

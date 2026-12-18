@@ -57,7 +57,6 @@ export const mounts = {
 		value_paths_summary: 'value_paths_summary',
 		learning_progress: 'learning_progress',
 		learning_teams: 'learning_teams',
-		learning_team: 'learning_team',
 	}),
 	cms: cms.pick({
 		posts: 'posts',

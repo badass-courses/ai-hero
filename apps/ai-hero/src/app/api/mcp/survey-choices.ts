@@ -3,12 +3,29 @@ import { z } from 'zod'
 import { db } from '@/db'
 import { contentResource as resource } from '@/db/schema'
 
+const mediaCapabilityUrl =
+	/https?:\/\/[^\s"'<>)]*(?:[?&](?:token|signature|x-amz-signature|x-goog-signature|sig)=|stream\.mux\.com\/)[^\s"'<>)]*/gi
+
+export function redactMediaUrls(value: string) {
+	return value.replace(mediaCapabilityUrl, '[private media]')
+}
+
 const text = z.string().nullish()
 const choices = z.array(z.object({ answer: z.string(), label: text })).nullish()
 export const question = z.object({
 	question: text,
 	type: text,
 	choices,
+	required: z.boolean().optional(),
+})
+const redactedRequiredText = z.string().transform(redactMediaUrls)
+const redactedText = redactedRequiredText.nullish()
+export const redactedQuestion = z.object({
+	question: redactedText,
+	type: redactedText,
+	choices: z
+		.array(z.object({ answer: redactedRequiredText, label: redactedText }))
+		.nullish(),
 	required: z.boolean().optional(),
 })
 

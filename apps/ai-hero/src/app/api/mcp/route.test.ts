@@ -164,7 +164,7 @@ describe('verified PAT scope boundary', () => {
 			const { rawToken } = issue([scope])
 			const tools = await names(rawToken)
 			const content = scope === 'content:read'
-			expect(tools.length).toBe(content ? 6 : 41)
+			expect(tools.length).toBe(content ? 6 : 40)
 			expect(
 				tools.every((name) =>
 					content ? /^cms__/.test(name) : /^(analytics|drovr)__/.test(name),
@@ -190,6 +190,7 @@ describe('verified PAT scope boundary', () => {
 			'analytics__purchases_recent',
 			'analytics__surveys_responses',
 			'analytics__attribution_checkout_receipt',
+			'analytics__learning_team',
 			'analytics__learning_team_members',
 			'cms__publish',
 			'cms__support_memory',
@@ -256,7 +257,7 @@ describe('Streamable HTTP', () => {
 		).toBe(202)
 		expect((await rpc(rawToken, 'ping')).body.result).toEqual({})
 		const tools = await names(rawToken)
-		expect(tools).toHaveLength(48)
+		expect(tools).toHaveLength(47)
 		expect(tools).toEqual(
 			expect.arrayContaining([
 				'cms__posts',
@@ -495,13 +496,87 @@ describe('aggregate boundaries', () => {
 					avgDuration: 2,
 					visitor: 'excluded',
 				},
+				{
+					path: '/team-invoice/confirm/excluded-bearer',
+					pageviews: 2,
+					users: 1,
+					avgDuration: 3,
+				},
+				{
+					path: '/invoices/ch_excluded',
+					pageviews: 1,
+					users: 1,
+					avgDuration: 1,
+				},
+				{
+					path: '/transfer/tr_excluded',
+					pageviews: 1,
+					users: 1,
+					avgDuration: 1,
+				},
+				{
+					path: '/workshops/ai-sdk',
+					pageviews: 5,
+					users: 4,
+					avgDuration: 10,
+				},
 			],
 		})
 		const pages = await call(rawToken, 'analytics__traffic_pages', {
 			range: '180d',
 		})
-		expect(pages.body.result.structuredContent.data[0].path).toBe('(other)')
+		expect(
+			pages.body.result.structuredContent.data.map(
+				(row: { path: string }) => row.path,
+			),
+		).toEqual(['(other)', '(other)', '(other)', '(other)', '/workshops/ai-sdk'])
 		expect(JSON.stringify(pages.body)).not.toContain('excluded')
+	})
+	it('omits redeemable bulkCouponId teamIds from learning_teams', async () => {
+		const { rawToken } = issue(['analytics:read'])
+		mocks.query.mockResolvedValue({
+			ok: true,
+			data: {
+				asOf: '2026-12-01T00:00:00Z',
+				teams: [
+					{
+						teamId: 'coupon_excluded_secret',
+						product: { id: 'p1', name: 'Crash Course' },
+						seats: { bought: 10, redeemed: 4, unredeemed: 6 },
+						members: { count: 4, signedIn: 3, neverSignedIn: 1, active7d: 2 },
+						completion: { openRequiredLessons: 12, averageShare: 0.5 },
+					},
+				],
+			},
+		})
+		const teams = await call(rawToken, 'analytics__learning_teams')
+		expect(teams.body.result.structuredContent.data.teams).toEqual([
+			{
+				product: { id: 'p1', name: 'Crash Course' },
+				seats: { bought: 10, redeemed: 4, unredeemed: 6 },
+				members: { count: 4, signedIn: 3, neverSignedIn: 1, active7d: 2 },
+				completion: { openRequiredLessons: 12, averageShare: 0.5 },
+			},
+		])
+		expect(JSON.stringify(teams.body)).not.toContain('excluded')
+	})
+	it('negotiates 2025-03-26 callers to 2025-11-25 instead of advertising batch mode', async () => {
+		const { rawToken } = issue(['analytics:read'])
+		const init = await rpc(rawToken, 'initialize', {
+			protocolVersion: '2025-03-26',
+			capabilities: {},
+			clientInfo: { name: 'legacy', version: '1' },
+		})
+		expect(init.status).toBe(200)
+		expect(init.body.result.protocolVersion).toBe('2025-11-25')
+		const legacyHeader = await POST(
+			request(
+				rawToken,
+				{ jsonrpc: '2.0', id: 1, method: 'ping' },
+				{ 'MCP-Protocol-Version': '2025-03-26' },
+			),
+		)
+		expect(legacyHeader.status).toBe(400)
 	})
 	it('keeps ordered question definitions without respondent or media data', async () => {
 		const { rawToken } = issue(['content:read'])
@@ -520,8 +595,15 @@ describe('aggregate boundaries', () => {
 							id: 'q',
 							type: 'question',
 							fields: {
-								question: 'Ready?',
-								choices: [{ answer: 'yes', image: 'excluded' }],
+								question:
+									'Ready? https://example.test/q.png?X-Amz-Signature=excluded',
+								choices: [
+									{
+										answer: 'https://stream.mux.com/excluded.m3u8',
+										label: 'https://example.test/a.png?token=excluded',
+										image: 'excluded',
+									},
+								],
 								responses: ['excluded'],
 							},
 						},
@@ -541,8 +623,8 @@ describe('aggregate boundaries', () => {
 			{
 				id: 'q',
 				type: 'question',
-				question: 'Ready?',
-				choices: [{ answer: 'yes' }],
+				question: 'Ready? [private media]',
+				choices: [{ answer: '[private media]', label: '[private media]' }],
 			},
 		])
 		expect(JSON.stringify(result.body)).not.toContain('excluded')
