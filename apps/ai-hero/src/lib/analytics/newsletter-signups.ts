@@ -52,7 +52,7 @@ const SignupCountsDay = z
 			subscribed.total,
 		'subscribed.total must equal the sum of bySource',
 	)
-const SignupCounts = z.object({
+export const SignupCounts = z.object({
 	tenantId: z.literal(TENANT),
 	from: Day,
 	to: Day,
@@ -204,14 +204,18 @@ export async function getNewsletterSignups(
 	const reported = new Map<string, z.infer<typeof SignupCountsDay>>()
 	const gaps: string[] = []
 	let asOf: string | null = null
-	if (drovrFrom <= to && !config) gaps.push('drovr credentials are not configured')
+	if (drovrFrom <= to && !config)
+		gaps.push('drovr credentials are not configured')
 	for (
 		let newest = to;
 		config && newest >= drovrFrom;
 		newest = utcDay(dayMs(newest) - SIGNUP_CHUNK_DAYS * DAY_MS)
 	) {
 		const oldest = utcDay(dayMs(newest) - (SIGNUP_CHUNK_DAYS - 1) * DAY_MS)
-		const read = await readChunk(oldest > drovrFrom ? oldest : drovrFrom, newest)
+		const read = await readChunk(
+			oldest > drovrFrom ? oldest : drovrFrom,
+			newest,
+		)
 		if (read.status === 'unavailable') {
 			gaps.push(read.reason)
 			continue
@@ -221,8 +225,7 @@ export async function getNewsletterSignups(
 			asOf = read.data.asOf
 	}
 	const kitDays = from <= KIT_SIGNUPS_HISTORY.to
-	if (kitDays && !history)
-		gaps.push('Kit signup history is missing or invalid')
+	if (kitDays && !history) gaps.push('Kit signup history is missing or invalid')
 	if (asOf === null && !(kitDays && history)) return unavailable(gaps[0]!)
 
 	const days: SignupDay[] = Array.from(
@@ -230,7 +233,8 @@ export async function getNewsletterSignups(
 		(_, i): SignupDay => {
 			const day = utcDay(dayMs(from) + i * DAY_MS)
 			if (day <= KIT_SIGNUPS_HISTORY.to) {
-				if (!history) return { day, source: 'kit-frozen', status: 'unavailable' }
+				if (!history)
+					return { day, source: 'kit-frozen', status: 'unavailable' }
 				const total =
 					history.days[daysBetween(KIT_SIGNUPS_HISTORY.from, day) - 1]!
 				return {

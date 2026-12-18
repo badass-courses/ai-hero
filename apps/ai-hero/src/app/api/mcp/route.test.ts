@@ -1,0 +1,742 @@
+import { NextRequest } from 'next/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+	createPersonalAccessToken,
+	type PersonalAccessTokenScope,
+} from '@/lib/personal-access-tokens'
+import { composeCartridges } from './composition'
+import { mounts } from './plan'
+import { GET, POST } from './route'
+
+const mocks = vi.hoisted(() => ({
+	token: vi.fn(),
+	query: vi.fn(),
+	products: vi.fn(),
+	resources: vi.fn(),
+	execute: vi.fn(),
+	fetch: vi.fn(),
+	env: { PERSONAL_ACCESS_TOKEN_SECRET: 'fixture-only' },
+}))
+vi.mock('@/db', () => ({
+	db: {
+		query: {
+			personalAccessToken: { findFirst: mocks.token },
+			products: { findMany: mocks.products },
+			contentResource: { findMany: mocks.resources },
+		},
+		update: () => ({ set: () => ({ where: async () => undefined }) }),
+		execute: mocks.execute,
+	},
+}))
+vi.mock('@/env.mjs', () => ({ env: mocks.env }))
+vi.mock('@/server/logger', () => ({
+	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}))
+vi.mock('@/lib/learner-agent/oauth/client-name', () => ({
+	clientNamesFor: vi.fn(),
+}))
+vi.mock('@/lib/analytics', () => ({ query: mocks.query }))
+
+const both: PersonalAccessTokenScope[] = ['analytics:read', 'content:read']
+const totals = { totalRevenue: 10, purchaseCount: 1, avgOrderValue: 10 }
+const product = { id: 'course', name: 'Course', type: 'self-paced', status: 1 }
+function issue(scopes: PersonalAccessTokenScope[] = both) {
+	const { rawToken, record } = createPersonalAccessToken({
+		name: 'test',
+		userId: 'owner',
+		scopes,
+		hashSecret: mocks.env.PERSONAL_ACCESS_TOKEN_SECRET,
+	})
+	const row = {
+		...record,
+		user: {
+			id: 'owner',
+			name: 'Owner',
+			email: 'owner@example.test',
+			fields: {},
+			roles: [
+				{
+					active: true,
+					deletedAt: null,
+					role: {
+						id: 'admin',
+						name: 'admin',
+						description: null,
+						active: true,
+						deletedAt: null,
+					},
+				},
+			],
+		},
+	}
+	mocks.token.mockResolvedValue(row)
+	return { rawToken, row }
+}
+function request(
+	token: string,
+	body: unknown,
+	headers: Record<string, string> = {},
+	method = 'POST',
+) {
+	return new NextRequest('https://example.test/api/mcp', {
+		method,
+		headers: {
+			...(token && { authorization: 'Bearer ' + token }),
+			'content-type': 'application/json',
+			accept: 'application/json, text/event-stream',
+			...headers,
+		},
+		body:
+			method === 'POST'
+				? typeof body === 'string'
+					? body
+					: JSON.stringify(body)
+				: undefined,
+	})
+}
+async function rpc(token: string, method: string, params: unknown = {}) {
+	const response = await POST(
+		request(token, { jsonrpc: '2.0', id: 0, method, params }),
+	)
+	expect(response.headers.get('cache-control')).toContain('no-store')
+	return { status: response.status, body: await response.json() }
+}
+const call = (token: string, name: string, args: unknown = {}) =>
+	rpc(token, 'tools/call', { name, arguments: args })
+async function names(token: string): Promise<string[]> {
+	const { body } = await rpc(token, 'tools/list')
+	return body.result.tools.map((t: { name: string }) => t.name)
+}
+
+beforeEach(() => {
+	vi.resetAllMocks()
+	vi.stubGlobal('fetch', mocks.fetch)
+	vi.stubEnv('DROVR_AGGREGATE_KEY_ORG_AIHERO', '')
+	mocks.query.mockResolvedValue({
+		ok: true,
+		data: { ...totals, unexpected: 'private' },
+	})
+	mocks.products.mockResolvedValue([
+		{ ...product, fields: { muxPlaybackId: 'private' } },
+	])
+})
+afterEach(() => {
+	vi.unstubAllGlobals()
+	vi.unstubAllEnvs()
+})
+
+describe('verified PAT scope boundary', () => {
+	it('rejects missing, malformed, non-PAT, wrong-secret, expired and revoked credentials on every POST', async () => {
+		const { rawToken, row } = issue()
+		for (const bad of [
+			'',
+			'device',
+			'aih_pat_invalid',
+			rawToken + 'extra',
+			rawToken + ' extra',
+		]) {
+			const result = await rpc(bad, 'tools/list')
+			expect(result.status).toBe(401)
+			expect(result.body.error.message).toContain('/api')
+		}
+		expect((await names(rawToken)).length).toBeGreaterThan(1)
+		row.revokedAt = new Date()
+		expect((await call(rawToken, 'analytics__revenue_summary')).status).toBe(
+			401,
+		)
+		row.revokedAt = null
+		row.expiresAt = new Date(0)
+		expect((await rpc(rawToken, 'tools/list')).status).toBe(401)
+		expect(mocks.query).not.toHaveBeenCalled()
+	})
+	it('never inherits admin rights or grants a view to write and chat tokens', async () => {
+		const { rawToken } = issue([
+			'content:publish',
+			'content:write',
+			'analytics:chat',
+		])
+		expect((await rpc(rawToken, 'initialize')).status).toBe(403)
+		expect((await rpc(rawToken, 'tools/list')).status).toBe(403)
+	})
+	it.each(['analytics:read', 'content:read'] as const)(
+		'limits discovery and dispatch for %s',
+		async (scope) => {
+			const { rawToken } = issue([scope])
+			const tools = await names(rawToken)
+			const content = scope === 'content:read'
+			expect(tools.length).toBe(content ? 6 : 41)
+			expect(
+				tools.every((name) =>
+					content ? /^cms__/.test(name) : /^(analytics|drovr)__/.test(name),
+				),
+			).toBe(true)
+			for (const name of [
+				content ? 'analytics__revenue_summary' : 'cms__products',
+				'local__product_revenue',
+				...(content ? ['drovr__audience_total'] : []),
+			])
+				expect(
+					(await call(rawToken, name, { productId: 'course' })).status,
+				).toBe(403)
+			expect(mocks.query).not.toHaveBeenCalled()
+			expect(mocks.products).not.toHaveBeenCalled()
+			expect(mocks.fetch).not.toHaveBeenCalled()
+		},
+	)
+	it('blocks guessed, retired, canonical, PII and write names before any read', async () => {
+		const { rawToken } = issue([...both, 'content:write', 'content:publish'])
+		for (const name of [
+			'analytics__summary',
+			'analytics__purchases_recent',
+			'analytics__surveys_responses',
+			'analytics__attribution_checkout_receipt',
+			'analytics__learning_team_members',
+			'cms__publish',
+			'cms__support_memory',
+			'cms__mux',
+			'drovr__get_contact',
+			'drovr__send',
+			'execute',
+			'retired',
+			'__proto__',
+		]) {
+			expect((await call(rawToken, name)).status).toBe(403)
+		}
+		expect(mocks.query).not.toHaveBeenCalled()
+		expect(mocks.resources).not.toHaveBeenCalled()
+		expect(mocks.fetch).not.toHaveBeenCalled()
+	})
+	it('removes the real CMS cartridge and dependent join while retaining analytics', async () => {
+		const view = composeCartridges({
+			analytics: mounts.analytics,
+			local: mounts.local,
+		}).forCaller(new Set(['analytics:read', 'content:read']))
+		expect(view.list().every((t) => t.name.startsWith('analytics__'))).toBe(
+			true,
+		)
+		for (const name of [
+			'cms__products',
+			'local__product_revenue',
+			'drovr__audience_total',
+		])
+			await expect(
+				view.call(name, { productId: 'course' }),
+			).rejects.toMatchObject({ code: 'forbidden' })
+		expect(mocks.products).not.toHaveBeenCalled()
+		expect(mocks.query).not.toHaveBeenCalled()
+		expect(await view.call('analytics__revenue_summary', {})).toEqual(totals)
+	})
+})
+
+describe('Streamable HTTP', () => {
+	it('initializes, accepts notifications, pings, discovers and calls a guarded join', async () => {
+		const { rawToken } = issue()
+		const init = await rpc(rawToken, 'initialize', {
+			protocolVersion: '2025-06-18',
+			clientInfo: { name: 'test', version: '1' },
+			capabilities: {},
+		})
+		expect(init.body).toMatchObject({
+			jsonrpc: '2.0',
+			id: 0,
+			result: {
+				protocolVersion: '2025-06-18',
+				capabilities: { tools: { listChanged: false } },
+			},
+		})
+		expect(
+			(
+				await POST(
+					request(rawToken, {
+						jsonrpc: '2.0',
+						method: 'notifications/initialized',
+					}),
+				)
+			).status,
+		).toBe(202)
+		expect((await rpc(rawToken, 'ping')).body.result).toEqual({})
+		const tools = await names(rawToken)
+		expect(tools).toHaveLength(48)
+		expect(tools).toEqual(
+			expect.arrayContaining([
+				'cms__posts',
+				'analytics__revenue_summary',
+				'local__product_revenue',
+				'drovr__signup_counts',
+			]),
+		)
+		const result = await call(rawToken, 'local__product_revenue', {
+			productId: 'course',
+			range: '7d',
+		})
+		expect(result.body.result.structuredContent.data).toEqual({
+			product: [product],
+			range: '7d',
+			revenue: totals,
+		})
+		expect(mocks.query).toHaveBeenCalledWith('summary', {
+			productId: 'course',
+			range: '7d',
+		})
+		expect(JSON.stringify(result.body)).not.toContain('private')
+	})
+	it('rejects bad transport, envelopes, methods and decoded inputs', async () => {
+		const { rawToken } = issue()
+		expect((await GET(request(rawToken, null, {}, 'GET'))).status).toBe(405)
+		expect(
+			(await POST(request(rawToken, {}, { origin: 'https://other.test' })))
+				.status,
+		).toBe(403)
+		expect(
+			(await POST(request(rawToken, {}, { 'mcp-protocol-version': 'invalid' })))
+				.status,
+		).toBe(400)
+		expect(
+			(await POST(request(rawToken, {}, { 'content-type': 'text/plain' })))
+				.status,
+		).toBe(415)
+		expect(
+			(await POST(request(rawToken, {}, { accept: 'text/html' }))).status,
+		).toBe(406)
+		for (const [input, code] of [
+			['{', -32700],
+			[{}, -32600],
+		] as const)
+			expect(
+				(await (await POST(request(rawToken, input))).json()).error.code,
+			).toBe(code)
+		expect((await rpc(rawToken, 'resources/list')).body.error.code).toBe(-32601)
+		for (const args of [
+			{ purchaseId: 'x' },
+			{ range: 'never' },
+			{ productId: '' },
+			{ surface: 'purchases/recent' },
+		])
+			expect(
+				(await call(rawToken, 'analytics__revenue_summary', args)).body.error
+					.code,
+			).toBe(-32602)
+		expect(mocks.query).not.toHaveBeenCalled()
+	})
+	it('keeps private draft text and drops capability-bearing and person fields', async () => {
+		const { rawToken } = issue(['content:read'])
+		mocks.resources.mockResolvedValue([
+			{
+				id: 'post',
+				type: 'post',
+				fields: {
+					title: 'Draft',
+					body: 'Body',
+					state: 'draft',
+					muxPlaybackId: 'excluded',
+					signedUrl: 'excluded',
+				},
+				resources: [
+					{
+						resource: {
+							type: 'videoResource',
+							fields: { muxAssetId: 'excluded' },
+						},
+					},
+				],
+			},
+		])
+		const result = await call(rawToken, 'cms__posts', { slugOrId: 'post' })
+		expect(result.body.result.structuredContent.data).toEqual([
+			{
+				id: 'post',
+				type: 'post',
+				title: 'Draft',
+				body: 'Body',
+				state: 'draft',
+				items: [],
+			},
+		])
+		expect(JSON.stringify(result.body)).not.toContain('excluded')
+	})
+	it('only returns authored choice buckets, never essays or arbitrary answers', async () => {
+		const { rawToken } = issue(['analytics:read'])
+		mocks.resources.mockResolvedValue([
+			{
+				id: 'q',
+				fields: { type: 'multiple-choice', choices: [{ answer: 'yes' }] },
+			},
+		])
+		mocks.query.mockResolvedValue({
+			ok: true,
+			data: ['q', 'essay'].map((questionId) => ({
+				questionId,
+				question: 'Question',
+				type: 'essay',
+				responses: 2,
+				uniqueRespondents: 2,
+				answerDistribution: [
+					{ answer: 'yes', count: 1 },
+					{ answer: 'excluded', count: 1 },
+				],
+			})),
+		})
+		const result = await call(rawToken, 'analytics__surveys_questions')
+		expect(
+			result.body.result.structuredContent.data.map(
+				(row: { answerDistribution: unknown }) => row.answerDistribution,
+			),
+		).toEqual([[{ answer: 'yes', count: 1 }], []])
+	})
+	it('distinguishes provider failures from measured zero, and does not leak errors', async () => {
+		const { rawToken } = issue()
+		vi.stubEnv('DROVR_API_KEY_ORG_AIHERO', 'other')
+		vi.stubEnv('DROVR_API_BASE_URL', 'https://drovr.test')
+		const failure = await call(rawToken, 'drovr__audience_total')
+		expect(failure.body.result).toMatchObject({
+			isError: true,
+			structuredContent: { error: { code: 'unavailable' } },
+		})
+		expect(mocks.fetch).not.toHaveBeenCalled()
+		vi.stubEnv('DROVR_AGGREGATE_KEY_ORG_AIHERO', 'fixture')
+		mocks.fetch.mockRejectedValueOnce(
+			new DOMException('excluded', 'TimeoutError'),
+		)
+		const timeout = await call(rawToken, 'drovr__audience_total')
+		expect(timeout.body.result.structuredContent.error.code).toBe('unavailable')
+		expect(JSON.stringify(timeout.body)).not.toContain('excluded')
+		mocks.fetch.mockResolvedValueOnce(new Response(null, { status: 403 }))
+		expect(
+			(await call(rawToken, 'drovr__audience_total')).body.result
+				.structuredContent.error.code,
+		).toBe('refused')
+		for (const tenantId of ['wrong', 'org-aihero']) {
+			mocks.fetch.mockResolvedValueOnce(
+				Response.json({
+					tenantId,
+					total: 0,
+					asOf: '2026-01-01T00:00:00Z',
+					contact: 'excluded',
+				}),
+			)
+			const { body } = await call(rawToken, 'drovr__audience_total')
+			if (tenantId === 'wrong') expect(body.result.isError).toBe(true)
+			else
+				expect(body.result.structuredContent.data).toEqual({
+					total: 0,
+					asOf: '2026-01-01T00:00:00Z',
+				})
+		}
+		expect(
+			(await call(rawToken, 'analytics__revenue_summary')).body.result
+				.structuredContent.data,
+		).toEqual(totals)
+		expect(
+			(await call(rawToken, 'cms__products')).body.result.structuredContent
+				.data,
+		).toEqual([product])
+	})
+})
+
+describe('aggregate boundaries', () => {
+	it('projects country and PPP amounts without suppressing a single purchase', async () => {
+		const { rawToken } = issue(['analytics:read'])
+		mocks.execute.mockResolvedValue([
+			[
+				{
+					country: 'DE',
+					count: 1,
+					revenue: '10.25',
+					pppCount: '1',
+					pppRevenue: '10.25',
+					userId: 'excluded',
+				},
+			],
+		])
+		const result = await call(rawToken, 'analytics__revenue_countries', {
+			range: '30d',
+			productId: 'course',
+		})
+		expect(result.body.result.structuredContent.data).toEqual([
+			{
+				country: 'DE',
+				count: 1,
+				revenue: 10.25,
+				pppCount: 1,
+				pppRevenue: 10.25,
+			},
+		])
+	})
+	it('never enters the reporting path that uses a wider credential', async () => {
+		const { rawToken } = issue()
+		vi.stubEnv('AIH_REPORTING_OFF_KIT_ENABLED', 'true')
+		for (const name of [
+			'analytics__email_campaigns',
+			'analytics__email_campaigns_strict',
+		]) {
+			expect(
+				(await call(rawToken, name)).body.result.structuredContent.error.code,
+			).toBe('unavailable')
+		}
+		expect(mocks.query).not.toHaveBeenCalled()
+		expect(mocks.fetch).not.toHaveBeenCalled()
+	})
+	it('does not leak provider error strings, arbitrary response fields or query parameters', async () => {
+		const { rawToken } = issue()
+		mocks.query.mockResolvedValueOnce({
+			ok: false,
+			error: { message: 'excluded' },
+		})
+		const result = await call(rawToken, 'analytics__traffic')
+		expect(result.body.result.isError).toBe(true)
+		expect(JSON.stringify(result.body)).not.toContain('excluded')
+		mocks.query.mockResolvedValueOnce({
+			ok: true,
+			data: [
+				{
+					path: '/page?token=excluded',
+					pageviews: 1,
+					users: 1,
+					avgDuration: 2,
+					visitor: 'excluded',
+				},
+			],
+		})
+		const pages = await call(rawToken, 'analytics__traffic_pages', {
+			range: '180d',
+		})
+		expect(pages.body.result.structuredContent.data[0].path).toBe('(other)')
+		expect(JSON.stringify(pages.body)).not.toContain('excluded')
+	})
+	it('keeps ordered question definitions without respondent or media data', async () => {
+		const { rawToken } = issue(['content:read'])
+		mocks.resources.mockResolvedValue([
+			{
+				id: 's',
+				type: 'survey',
+				fields: {
+					title: 'Draft',
+					state: 'draft',
+					description: 'https://example.test/upload?X-Amz-Signature=excluded',
+				},
+				resources: [
+					{
+						resource: {
+							id: 'q',
+							type: 'question',
+							fields: {
+								question: 'Ready?',
+								choices: [{ answer: 'yes', image: 'excluded' }],
+								responses: ['excluded'],
+							},
+						},
+					},
+					{
+						resource: {
+							id: 'other',
+							type: 'memory',
+							fields: { body: 'excluded' },
+						},
+					},
+				],
+			},
+		])
+		const result = await call(rawToken, 'cms__surveys', { slugOrId: 's' })
+		expect(result.body.result.structuredContent.data[0].items).toEqual([
+			{
+				id: 'q',
+				type: 'question',
+				question: 'Ready?',
+				choices: [{ answer: 'yes' }],
+			},
+		])
+		expect(JSON.stringify(result.body)).not.toContain('excluded')
+	})
+})
+
+describe('Drovr wire contracts', () => {
+	const asOf = '2026-12-01T00:00:00Z'
+	const tenantId = 'org-aihero'
+	const dates = { from: '2026-11-30', to: '2026-11-30' }
+	beforeEach(() => {
+		vi.stubEnv('DROVR_AGGREGATE_KEY_ORG_AIHERO', 'fixture')
+		vi.stubEnv('DROVR_API_BASE_URL', 'https://drovr.test')
+	})
+	it.each([30, 90, 180])(
+		'requests a distinct %i day count and preserves partial coverage',
+		async (days) => {
+			const { rawToken } = issue(['analytics:read'])
+			const current = {
+				status: 'known',
+				readers: 1,
+				partial: true,
+				from: new Date(Date.parse(asOf) - days * 86400000).toISOString(),
+				until: asOf,
+				extra: 'excluded',
+			}
+			mocks.fetch.mockResolvedValueOnce(
+				Response.json({
+					tenantId,
+					asOf,
+					coverage: { status: 'unknown' },
+					windows: [
+						{ days, current, prior: { status: 'unknown', reason: 'excluded' } },
+					],
+				}),
+			)
+			const result = await call(rawToken, 'drovr__engaged_readers', { days })
+			expect(result.body.result.structuredContent.data.current).toMatchObject({
+				readers: 1,
+				partial: true,
+			})
+			expect(JSON.stringify(result.body)).not.toContain('excluded')
+			const [url, init] = mocks.fetch.mock.calls[0]!
+			expect(String(url)).toBe('https://drovr.test/engaged_readers')
+			expect(init.method).toBe('POST')
+			expect(JSON.parse(init.body)).toEqual({ windows: [days] })
+			expect(init.redirect).toBe('error')
+			expect(init.signal).toBeInstanceOf(AbortSignal)
+		},
+	)
+	it('validates dates and tenant before returning daily signup and DOI counts', async () => {
+		const { rawToken } = issue()
+		const day = {
+			day: dates.from,
+			complete: true,
+			subscribed: { total: 1, bySource: { site: 1 } },
+			confirmed: 0,
+			unsubscribed: 0,
+		}
+		mocks.fetch.mockResolvedValueOnce(
+			Response.json({
+				tenantId,
+				asOf,
+				...dates,
+				days: [{ ...day, extra: 'excluded' }],
+			}),
+		)
+		const result = await call(rawToken, 'drovr__signup_counts', dates)
+		expect(result.body.result.structuredContent.data.days).toEqual([day])
+		expect(String(mocks.fetch.mock.calls[0]![0])).toBe(
+			'https://drovr.test/signup-counts?from=2026-11-30&to=2026-11-30',
+		)
+		mocks.fetch.mockResolvedValueOnce(
+			Response.json({
+				tenantId,
+				asOf,
+				...dates,
+				days: [{ ...day, day: '2026-11-29' }],
+			}),
+		)
+		expect(
+			(await call(rawToken, 'drovr__signup_counts', dates)).body.result.isError,
+		).toBe(true)
+		expect(
+			(
+				await call(rawToken, 'drovr__signup_counts', {
+					...dates,
+					from: '2026-01-01',
+				})
+			).body.error.code,
+		).toBe(-32602)
+		expect(mocks.fetch).toHaveBeenCalledTimes(2)
+	})
+	it('reads only aggregate newsletter endpoints and rejects empty evidence', async () => {
+		const { rawToken } = issue()
+		vi.useFakeTimers({ toFake: ['Date'] })
+		try {
+			vi.setSystemTime(new Date(asOf))
+			mocks.fetch.mockResolvedValueOnce(
+				Response.json({
+					tenantId,
+					asOf,
+					from: '2026-11-25',
+					to: '2026-12-01',
+					days: [],
+				}),
+			)
+			const result = await call(rawToken, 'drovr__newsletter_signups', {
+				range: '7d',
+			})
+			expect(result.body.result.structuredContent.error.code).toBe(
+				'unavailable',
+			)
+			expect(String(mocks.fetch.mock.calls[0]![0])).toBe(
+				'https://drovr.test/signup-counts?from=2026-11-25&to=2026-12-01',
+			)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+	it('keeps broadcast counts and discards provider links and diagnostic text', async () => {
+		const { rawToken } = issue()
+		const unknown = {
+			status: 'unknown',
+			asOf: null,
+			source: 'excluded',
+			reason: 'excluded',
+		}
+		const row = {
+			broadcastId: 'send',
+			status: 'known',
+			mail: unknown,
+			delivery: unknown,
+			opens: unknown,
+			unsubscribes: unknown,
+			clicks: {
+				status: 'known',
+				asOf,
+				source: 'excluded',
+				people: 1,
+				clicks: 2,
+				links: [{ label: 'excluded', version: '1', people: 1, clicks: 2 }],
+			},
+			rates: {
+				basis: 'sent',
+				denominator: null,
+				openRate: null,
+				anyOpenRate: null,
+				clickRate: null,
+				clickToOpenRate: null,
+			},
+		}
+		mocks.fetch.mockResolvedValueOnce(
+			Response.json({ tenantId, asOf, broadcasts: [row] }),
+		)
+		const result = await call(rawToken, 'drovr__broadcast_engagement', {
+			broadcastIds: ['send'],
+		})
+		expect(
+			result.body.result.structuredContent.data.broadcasts[0].clicks,
+		).toEqual({ people: 1, clicks: 2 })
+		expect(JSON.stringify(result.body)).not.toContain('excluded')
+		expect(String(mocks.fetch.mock.calls[0]![0])).toBe(
+			'https://drovr.test/broadcast_engagement',
+		)
+	})
+	it('pins the journey and refuses arbitrary endpoints and mismatched ranges', async () => {
+		const { rawToken } = issue()
+		const payload = {
+			journey: 'crash-course-evergreen-offer',
+			anchor: 'coupon.issued',
+			...dates,
+			days: [],
+		}
+		mocks.fetch.mockResolvedValueOnce(Response.json(payload))
+		const result = await call(rawToken, 'drovr__journey_funnel', dates)
+		expect(result.body.result.structuredContent.data).toEqual(payload)
+		expect(String(mocks.fetch.mock.calls[0]![0])).toBe(
+			'https://drovr.test/journey-funnel?from=2026-11-30&to=2026-11-30&journey=crash-course-evergreen-offer',
+		)
+		expect(
+			(
+				await call(rawToken, 'drovr__journey_funnel', {
+					...dates,
+					path: '/get_contact',
+				})
+			).body.error.code,
+		).toBe(-32602)
+		mocks.fetch.mockResolvedValueOnce(
+			Response.json({ ...payload, to: '2026-12-01' }),
+		)
+		expect(
+			(await call(rawToken, 'drovr__journey_funnel', dates)).body.result
+				.isError,
+		).toBe(true)
+	})
+})

@@ -248,6 +248,20 @@ interface ApiDiscoveryAuthedCapability {
  */
 const AGENT_API_CAPABILITIES = [
 	{
+		name: 'read-only-mcp',
+		auth: 'Bearer aih_pat_* with analytics:read, content:read or both',
+		description:
+			'Stateless Streamable HTTP MCP. Initialize and use tools/list to discover reads granted to this token.',
+		endpoints: [
+			{
+				method: 'POST',
+				path: '/api/mcp',
+				description:
+					'Send JSON-RPC as application/json. Accept application/json and text/event-stream. No session cookie or device token.',
+			},
+		],
+	},
+	{
 		name: 'calendar-attendees',
 		auth: 'device token (Authorization: Bearer) with `update` on Content',
 		description:
@@ -340,9 +354,9 @@ const AGENT_TOKEN_SCOPES = [
 	},
 	{
 		name: 'analytics:read',
-		status: 'reserved',
+		status: 'active',
 		grants:
-			'Accepted when minting, but currently grants no endpoint access. Do not assume analytics access.',
+			'Aggregate reports through /api/mcp only. Excludes individual purchases, contact lookups and response rows.',
 	},
 	{
 		name: 'analytics:chat',
@@ -658,12 +672,13 @@ Agent tokens:
 - Scoped agent tokens start with aih_pat_. Admin device tokens are separate opaque bearer credentials.
 - Admin device tokens can POST/GET ${normalizedBaseUrl}/api/personal-access-tokens and DELETE ${normalizedBaseUrl}/api/personal-access-tokens/TOKEN_ID.
 - Mint returns the complete agent token once. Optional expiresAt defaults to no automatic expiry; revocation is the kill switch.
-- Active scopes: content:read, content:write, content:publish, content:relations, media:upload, and shortlinks:manage.
+- Active scopes: analytics:read, content:read, content:write, content:publish, content:relations, media:upload, and shortlinks:manage.
 - content:read includes approved draft, unpublished, private, and unlisted CMS reads.
 - Combine scopes for a job. For example, upload, attach, and publish a video-backed entry with media:upload, content:relations, content:write, and content:publish.
 - media:upload covers multipart upload and processing routes; raw Mux/video payloads and the legacy signed URL route remain excluded.
-- Reserved scopes analytics:read and analytics:chat currently grant no endpoint access.
-- Every PAT excludes user administration, purchases, survey responses, support memory, PAT administration, and unrelated CMS/admin routes.
+- Connect a Streamable HTTP MCP client to ${normalizedBaseUrl}/api/mcp with an aih_pat_ bearer token. Use tools/list after initialization.
+- analytics:read grants aggregate MCP reports only. content:read grants CMS reads. Cross-domain reads require both. analytics:chat remains reserved.
+- Every PAT excludes user administration, individual purchases, individual survey responses, support memory, PAT administration, and unrelated CMS/admin routes.
 - 401 usually means the credential is missing, invalid, expired, or revoked; legacy content reads may also use 401 when a valid token lacks Content read ability. 403 means the credential is valid but excluded from that operation. Read the docs field and ${normalizedBaseUrl}/api before retrying.
 
 Mint example (placeholder credential):

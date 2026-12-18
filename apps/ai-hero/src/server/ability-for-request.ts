@@ -42,6 +42,7 @@ export type RequestAuth = {
 	user: User | null
 	ability: AppAbility
 	authMethod: RequestAuthMethod
+	verifiedPatScopes?: readonly string[]
 }
 
 export async function getUserAbilityForRequest(
@@ -241,6 +242,7 @@ async function authenticatePersonalAccessToken(
 		user: userParsed.data,
 		ability: buildPersonalAccessTokenAbility(scopes),
 		authMethod: 'personal-access-token',
+		verifiedPatScopes: verification.record.scopes,
 	}
 }
 

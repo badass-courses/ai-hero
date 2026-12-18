@@ -117,9 +117,11 @@ describe('AI Hero discovery surfaces', () => {
 		expect(payload.agentTokens.scopes).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ name: 'content:read', status: 'active' }),
-				expect.objectContaining({ name: 'analytics:read', status: 'reserved' }),
+				expect.objectContaining({ name: 'analytics:read', status: 'active' }),
 			]),
 		)
+		expect(JSON.stringify(payload.authenticated)).toContain('/api/mcp')
+		expect(JSON.stringify(payload)).not.toContain('analytics__')
 		expect(payload.agentTokens.management.curl.mint).toContain(
 			'Authorization: Bearer ADMIN_DEVICE_TOKEN',
 		)
@@ -175,7 +177,7 @@ describe('AI Hero discovery surfaces', () => {
 					['get', 'post', 'put', 'patch', 'delete', 'options'].includes(key),
 				),
 			).length
-		expect(contentOperationCount).toBe(65)
+		expect(contentOperationCount).toBe(67)
 		// List membership is a relations write: content:read must see it as
 		// excluded, while a content:relations PAT (or update Content) may act.
 		expect(document.paths['/api/lists/{listId}/resources'].post).toMatchObject({
@@ -290,6 +292,7 @@ describe('AI Hero discovery surfaces', () => {
 
 	it('no longer points agents at /mcp from llms.txt, /api or the homepage', async () => {
 		const llms = await (await getLlmsTxt()).text()
+		expect(llms).toContain('http://localhost:3000/api/mcp')
 		expect(llms).not.toContain('http://localhost:3000/mcp')
 		expect(llms).not.toContain('http://localhost:3000/api/learner')
 		expect(llms).not.toContain('scope=learner:read')
