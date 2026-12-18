@@ -11,13 +11,20 @@ import { id } from './inputs'
 const tenantId = z.literal('org-aihero')
 const asOf = z.iso.datetime({ offset: true })
 const count = z.int().nonnegative()
-const tier = 'aggregate-read'
+const tier = 'owner-aggregate-read'
 const journey = 'crash-course-evergreen-offer'
+const aggregateKeyPrefix = 'drovr_ag_'
 
 function config() {
 	const key = process.env.DROVR_AGGREGATE_KEY_ORG_AIHERO?.trim()
 	const base = process.env.DROVR_API_BASE_URL?.trim().replace(/\/+$/, '')
-	if (!key || !base || new URL(base).protocol !== 'https:')
+	if (
+		!key ||
+		!key.startsWith(aggregateKeyPrefix) ||
+		key.length <= aggregateKeyPrefix.length ||
+		!base ||
+		new URL(base).protocol !== 'https:'
+	)
 		throw new ReadError('unavailable')
 	return { key, base }
 }

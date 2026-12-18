@@ -394,7 +394,7 @@ describe('Streamable HTTP', () => {
 			structuredContent: { error: { code: 'unavailable' } },
 		})
 		expect(mocks.fetch).not.toHaveBeenCalled()
-		vi.stubEnv('DROVR_AGGREGATE_KEY_ORG_AIHERO', 'fixture')
+		vi.stubEnv('DROVR_AGGREGATE_KEY_ORG_AIHERO', 'drovr_ag_fixture')
 		mocks.fetch.mockRejectedValueOnce(
 			new DOMException('excluded', 'TimeoutError'),
 		)
@@ -636,8 +636,81 @@ describe('Drovr wire contracts', () => {
 	const tenantId = 'org-aihero'
 	const dates = { from: '2026-11-30', to: '2026-11-30' }
 	beforeEach(() => {
-		vi.stubEnv('DROVR_AGGREGATE_KEY_ORG_AIHERO', 'fixture')
+		vi.stubEnv('DROVR_AGGREGATE_KEY_ORG_AIHERO', 'drovr_ag_fixture')
 		vi.stubEnv('DROVR_API_BASE_URL', 'https://drovr.test')
+	})
+	it('refuses Drovr tools at the door for non-owner and revoked-admin principals before any Drovr call', async () => {
+		for (const roles of [
+			[],
+			[
+				{
+					active: true,
+					deletedAt: null,
+					role: {
+						id: 'contributor',
+						name: 'contributor',
+						description: null,
+						active: true,
+						deletedAt: null,
+					},
+				},
+			],
+			[
+				{
+					active: false,
+					deletedAt: null,
+					role: {
+						id: 'admin',
+						name: 'admin',
+						description: null,
+						active: true,
+						deletedAt: null,
+					},
+				},
+			],
+		]) {
+			const { rawToken, row } = issue(['analytics:read'])
+			mocks.token.mockResolvedValue({
+				...row,
+				user: { ...row.user, roles },
+			})
+			const tools = await names(rawToken)
+			expect(tools.length).toBe(34)
+			expect(tools.some((name) => name.startsWith('drovr__'))).toBe(false)
+			for (const tool of [
+				'drovr__audience_total',
+				'drovr__engaged_readers',
+				'drovr__newsletter_signups',
+			]) {
+				expect((await call(rawToken, tool)).status).toBe(403)
+			}
+		}
+		expect(mocks.fetch).not.toHaveBeenCalled()
+	})
+	it('refuses a planted wide drovr_sk_ or unprefixed key at the mount before any fetch', async () => {
+		const { rawToken } = issue(['analytics:read'])
+		for (const badKey of [
+			'drovr_sk_wide_secret',
+			'drovr_ag_',
+			'legacy_unprefixed_secret',
+		]) {
+			vi.stubEnv('DROVR_AGGREGATE_KEY_ORG_AIHERO', badKey)
+			const audience = await call(rawToken, 'drovr__audience_total')
+			expect(audience.body.result.isError).toBe(true)
+			expect(audience.body.result.structuredContent.error.code).toBe(
+				'unavailable',
+			)
+			expect(JSON.stringify(audience.body)).not.toContain(badKey)
+			const signups = await call(rawToken, 'drovr__newsletter_signups', {
+				range: '7d',
+			})
+			expect(signups.body.result.isError).toBe(true)
+			expect(signups.body.result.structuredContent.error.code).toBe(
+				'unavailable',
+			)
+			expect(JSON.stringify(signups.body)).not.toContain(badKey)
+		}
+		expect(mocks.fetch).not.toHaveBeenCalled()
 	})
 	it.each([30, 90, 180])(
 		'requests a distinct %i day count and preserves partial coverage',

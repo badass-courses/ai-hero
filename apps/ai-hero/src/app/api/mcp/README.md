@@ -25,11 +25,13 @@ Check the returned timestamps and coverage before comparing periods.
 ## Drovr operator setup
 
 Set server-side `DROVR_API_BASE_URL` to the HTTPS Drovr API base and
-`DROVR_AGGREGATE_KEY_ORG_AIHERO` to a revocable **aggregate-only** key
-for `org-aihero`. Leave the latter unset until the tenant permission is
-available. Never reuse a contact-capable, ingest or operator key. AI Hero
-checks the caller's PAT on each request. Drovr authorizes the tenant key,
-without individual caller delegation.
+`DROVR_AGGREGATE_KEY_ORG_AIHERO` to a revocable `drovr_ag_` **aggregate-only**
+key for `org-aihero`. Leave the latter unset until the tenant permission is
+available. The mount refuses any non-`drovr_ag_` key (such as a wide `drovr_sk_`
+key) before calling Drovr. AI Hero checks the caller's PAT on each request and
+mounts Drovr tools only for an active AI Hero tenant owner holding
+`analytics:read`; every other principal is refused at the door before any Drovr
+call. Drovr authorizes the tenant key without individual caller delegation.
 
 | Method and path              | Contract                                                                  |
 | ---------------------------- | ------------------------------------------------------------------------- |

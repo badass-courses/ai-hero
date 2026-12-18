@@ -1,8 +1,9 @@
 import { z } from 'zod'
 
-export type Scope = 'analytics:read' | 'content:read'
+export type Scope = 'analytics:read' | 'content:read' | 'drovr:owner-aggregate'
 type Tier =
 	| 'aggregate-read'
+	| 'owner-aggregate-read'
 	| 'published-metadata'
 	| 'privileged-content-read'
 	| 'person-read'
@@ -10,6 +11,7 @@ type Tier =
 
 const grants = new Map<Tier, Scope>([
 	['aggregate-read', 'analytics:read'],
+	['owner-aggregate-read', 'drovr:owner-aggregate'],
 	['published-metadata', 'content:read'],
 	['privileged-content-read', 'content:read'],
 ])
