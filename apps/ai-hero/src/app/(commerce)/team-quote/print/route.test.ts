@@ -314,7 +314,10 @@ describe('Software Factories team quotes', () => {
 			)
 			expect(html).toContain('href="/for-your-team#c5-team-invoice"')
 			expect(html).toContain('href="/team-quote?product=software-factories"')
-			expect(html).not.toMatch(/crash.course|December 21|sale ends/i)
+			expect(html).toContain('To request a Net 30 invoice, visit')
+			expect(html).not.toMatch(
+				/crash.course|December 21|sale ends|pay by card|Buy team seats/i,
+			)
 		},
 	)
 
@@ -334,6 +337,15 @@ describe('Software Factories team quotes', () => {
 		expect((await POST(request('Example Co', '5', course))).status).toBe(503)
 		deps.priceSource.mockReturnValueOnce({ price: deps.price })
 		expect((await POST(request('Example Co', '5', course))).status).toBe(503)
+	})
+
+	it('preserves the selected product on dependency exceptions', async () => {
+		deps.loadProduct.mockRejectedValueOnce(new Error('boom'))
+		const response = await POST(request('Example Co', '5', course))
+		expect(response.status).toBe(503)
+		expect(await response.text()).toContain(
+			'href="/team-quote?product=software-factories"',
+		)
 	})
 
 	it.each(['', 'other', 'product-s00zs'])(

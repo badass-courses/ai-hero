@@ -47,8 +47,7 @@ export function SoftwareFactoriesLetter() {
 						seats.
 					</p>
 					<p>
-						We can get a printable quote, pay by card, or request a Net 30
-						invoice at{' '}
+						We can get a printable quote or request a Net 30 invoice at{' '}
 						<a className="break-words" href={teamUrl}>
 							{teamUrl}
 						</a>
@@ -84,7 +83,7 @@ export function SoftwareFactoriesLetter() {
 								'inline-flex min-h-12 items-center',
 							)}
 						>
-							See team pricing and pay by card
+							See team pricing and request an invoice
 						</a>
 						<p className={TYPE.body}>
 							Track learner progress and download CSV reports from your{' '}

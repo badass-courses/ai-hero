@@ -42,6 +42,7 @@ async function readQuoteForm(request: Request) {
 }
 
 export async function POST(request: Request): Promise<Response> {
+	let selectedProduct: 'crash-course' | 'software-factories' | undefined
 	try {
 		const input = await readQuoteForm(request)
 		if (!input)
@@ -49,12 +50,17 @@ export async function POST(request: Request): Promise<Response> {
 				kind: 'invalid',
 				message: 'Submit a company name and seat count on the quote form.',
 			})
+		if (
+			input.product === 'crash-course' ||
+			input.product === 'software-factories'
+		)
+			selectedProduct = input.product
 		const ip =
 			request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
 		return printTeamQuote(
 			await createTeamQuote(input, { ip }, teamQuoteServerDeps()),
 		)
 	} catch {
-		return printTeamQuote({ kind: 'unavailable' })
+		return printTeamQuote({ kind: 'unavailable', product: selectedProduct })
 	}
 }

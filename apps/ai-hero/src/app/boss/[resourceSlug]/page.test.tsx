@@ -666,10 +666,11 @@ describe('Software Factories team letter', () => {
 		expect(mocks.getDefaultCoupon).not.toHaveBeenCalled()
 	})
 
-	it('links managers to card checkout, quotes, invoicing and reporting', async () => {
+	it('links managers to quotes, invoicing and reporting without promising post-close card checkout', async () => {
 		const container = document.createElement('div')
 		container.innerHTML = await render(factories)
 		expect(container.querySelector('a[href="#manager-heading"]')).toBeTruthy()
+		expect(container.textContent).not.toMatch(/pay by card/i)
 		const manager = container.querySelector(
 			'section[aria-labelledby="manager-heading"]',
 		)
@@ -677,7 +678,7 @@ describe('Software Factories team letter', () => {
 			'Track learner progress and download CSV reports',
 		)
 		for (const [href, label] of [
-			['/for-your-team#software-factories', 'pay by card'],
+			['/for-your-team#software-factories', 'request an invoice'],
 			['/team-quote?product=software-factories', 'printable quote'],
 			['/for-your-team#c5-team-invoice', 'Net 30 invoice'],
 			['/team', 'team dashboard'],

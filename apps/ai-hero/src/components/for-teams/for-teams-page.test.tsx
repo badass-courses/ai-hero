@@ -133,7 +133,8 @@ it('keeps reporting and upgrade credit under Crash Course seat facts only', () =
 		'track seat claims and download CSV completion reports',
 	)
 	expect(note).toContain('href="/team"')
-	expect(note).toContain('credit your Crash Course team purchases')
+	expect(note).toContain('Unused Crash Course team seats can count toward')
+	expect(note).toContain('past team spend can count toward an')
 	expect(note).toContain('href="/for-your-team#software-factories"')
 	expect(note).toContain('href="/for-your-team#org-license"')
 	expect(renderSale({ source: 'another-workshop', sale: null })).not.toContain(

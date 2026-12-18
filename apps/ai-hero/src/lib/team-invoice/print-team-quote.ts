@@ -128,9 +128,9 @@ export function printTeamQuote(result: TeamQuoteResult): Response {
 <tfoot><tr><th scope="row" colspan="2">Total</th><td>${money.format(quote.total / 100)}</td></tr></tfoot>
 </table>
 <p class="quote-note">Price valid through <time datetime="${quote.validThrough.toISOString()}">${pacificDate.format(quote.validThrough)} at ${pacificTime.format(quote.validThrough)}</time> Pacific. This quote is not an invoice.</p>
-<p class="next">A quote alone does not hold the price. To pay by card or request an invoice, visit
+<p class="next">A quote alone does not hold the price. ${factories ? 'To request a Net 30 invoice' : 'To pay by card or request an invoice'}, visit
 <a href="https://${teamUrl}">${teamUrl}</a>.</p>
-<div class="actions"><p><a href="${checkout}">Buy team seats</a> · <a href="${invoice}">Request an invoice${factories ? '' : ` for ${quote.seats} seats`}</a> · <a href="${formPath}">Change quote</a></p>
+<div class="actions"><p>${factories ? `<a href="${invoice}">Request an invoice</a> · <a href="${checkout}">See team pricing</a>` : `<a href="${checkout}">Buy team seats</a> · <a href="${invoice}">Request an invoice for ${quote.seats} seats</a>`} · <a href="${formPath}">Change quote</a></p>
 <button type="button" id="print" hidden>Print / Save as PDF</button></div>
 <script>${printScript}</script>`
 	return document('AI Hero team training quote', body, 200)

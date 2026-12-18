@@ -329,21 +329,21 @@ export function ForTeamsPage({
 										<Link href="/team" className="underline underline-offset-4">
 											team dashboard
 										</Link>
-										. Ask us to credit your Crash Course team purchases toward{' '}
+										. Unused Crash Course team seats can count toward{' '}
 										<Link
 											href="/for-your-team#software-factories"
 											className="underline underline-offset-4"
 										>
 											Software Factories
 										</Link>{' '}
-										or an{' '}
+										seats, and past team spend can count toward an{' '}
 										<Link
 											href="/for-your-team#org-license"
 											className="underline underline-offset-4"
 										>
 											Annual Organization License
 										</Link>
-										.
+										. Ask us to apply it.
 									</p>
 								)}
 								<a
