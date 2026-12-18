@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { canMutateOwnContent } from '@/ability'
+import { canMutateOwnContent, getAbility } from '@/ability'
 import {
 	createPost,
 	deletePost,
@@ -245,6 +245,9 @@ const updatePostHandler = async (request: NextRequest) => {
 			action,
 			userId: user.id,
 			ability,
+			changelogVideoPolicy: authMethod === 'personal-access-token'
+				? { ability: getAbility({ user }), allowEmbeds: canUpdateContentRelation(ability) }
+				: { ability, allowEmbeds: true },
 		})
 
 		await log.info('api.posts.put.success', {

@@ -28,6 +28,8 @@ import {
 	type PostUpdate,
 } from '@/lib/posts'
 import { syncPostFromGithubSource } from '@/lib/github-source-sync'
+import { changelogBodyForUpdate } from '@/lib/skill-changelog-types'
+import { requireAttachableChangelogBody } from '@/lib/skill-changelog-video-authorization'
 import { requireAttachableVideo } from '@/lib/video-attachment-guard'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
@@ -483,6 +485,15 @@ export async function updatePost(
 			userId: user.id,
 		})
 	}
+
+	await requireAttachableChangelogBody({
+		body: changelogBodyForUpdate({
+			type: currentPost.type,
+			current: currentPost.fields,
+			changes: { ...input.fields, slug: postSlug },
+		}),
+		ability,
+	})
 
 	const githubOverrides = githubSourceFieldOverrides(input.fields, currentPost)
 

@@ -136,6 +136,19 @@ describe('posts authorization', () => {
 		},
 	)
 
+	it('checks video type on a legacy changelog body edit', async () => {
+		const fields = { ...draft.fields, slug: 'skills-changelog-test' }
+		mocks.findPost
+			.mockResolvedValueOnce({ ...draft, fields })
+			.mockResolvedValueOnce({ ...draft, type: 'lesson' })
+		const response = await PUT(request('PUT', `?id=${draft.id}&action=save`, {
+			id: draft.id,
+			fields: { ...fields, body: '<Video resourceId="fixture" />' },
+		}))
+		expect(response.status).toBe(403)
+		expect(mocks.writePostUpdate).not.toHaveBeenCalled()
+	})
+
 	it.each([other, undefined])(
 		'returns forbidden without writing for an unowned or unavailable post (%#)',
 		async (post) => {

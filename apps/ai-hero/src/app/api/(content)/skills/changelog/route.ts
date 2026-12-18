@@ -5,6 +5,10 @@ import { contentResource, contentResourceResource } from '@/db/schema'
 import { SKILL_CHANGELOG_PUBLISHED_EVENT } from '@/inngest/events/skill-changelog'
 import { inngest } from '@/inngest/inngest.server'
 import { SkillChangelogPostSchema } from '@/lib/skill-changelog'
+import {
+	InvalidChangelogMdx,
+	requireAttachableChangelogEmbeds,
+} from '@/lib/skill-changelog-video-authorization'
 import { inspectChangelogVideoEmbeds } from '@/lib/skill-changelog-video-embeds'
 import {
 	getSkillChangelogForEdit,
@@ -165,13 +169,32 @@ export async function OPTIONS() {
 	])
 }
 
+async function getChangelogCreateAuth(request: NextRequest) {
+	// Cookie auth is only for same-origin JSON. An explicit bearer request
+	// must never fall back to the browser's session if the token is rejected.
+	if (
+		!request.headers.has('Authorization') &&
+		request.headers.get('Origin') === request.nextUrl.origin &&
+		request.headers
+			.get('Content-Type')
+			?.split(';')[0]
+			?.trim()
+			.toLowerCase() === 'application/json'
+	) {
+		const { getServerAuthSession } = await import('@/server/auth')
+		const { session, ability } = await getServerAuthSession()
+		return { user: session?.user, ability, authMethod: 'session' as const }
+	}
+	return getUserAbilityForRequest(request)
+}
+
 const createSkillChangelogHandler = async (request: NextRequest) => {
 	const requestId = guid()
 	const operation = 'create_skill_changelog'
 
 	try {
 		const { ability, authMethod, user } =
-			await getUserAbilityForRequest(request)
+			await getChangelogCreateAuth(request)
 
 		if (!user) {
 			await log.warn('api.skills.changelog.post.unauthorized', {
@@ -241,47 +264,53 @@ const createSkillChangelogHandler = async (request: NextRequest) => {
 				status: 403,
 			})
 		}
+		const embeds = inspectChangelogVideoEmbeds(input.body)
 		if (
 			authMethod === 'personal-access-token' &&
-			!canCreateContentRelation(ability)
+			!canCreateContentRelation(ability) &&
+			(input.videoResourceId ||
+				embeds.kind === 'video' ||
+				embeds.kind === 'unresolved')
 		) {
-			const embeds = inspectChangelogVideoEmbeds(input.body ?? '')
-			if (input.videoResourceId || embeds === 'video') {
-				return jsonError({
-					message: 'Forbidden',
-					code: 'FORBIDDEN',
-					fix: 'Add content:relations to attach or embed a video resource.',
-					status: 403,
+			return jsonError({
+				message: 'Forbidden',
+				code: 'FORBIDDEN',
+				fix: 'Add content:relations to attach or embed a video resource.',
+				status: 403,
+			})
+		}
+
+		// PAT scopes gate the operation, while the owner's current role determines
+		// which stored videos the token may use.
+		const videoAbility =
+			authMethod === 'personal-access-token' ? getAbility({ user }) : ability
+		try {
+			await requireAttachableChangelogEmbeds({ embeds, ability: videoAbility })
+			if (
+				input.videoResourceId &&
+				!(embeds.kind === 'video' && embeds.ids.has(input.videoResourceId))
+			) {
+				await requireAttachableVideo({
+					videoResourceId: input.videoResourceId,
+					ability: videoAbility,
 				})
 			}
-			if (embeds === 'invalid') {
+		} catch (error) {
+			if (error instanceof InvalidChangelogMdx) {
 				return jsonError({
-					message: 'Invalid changelog MDX body',
+					message: error.message,
 					code: 'INVALID_REQUEST_BODY',
 					fix: 'Send a valid MDX body.',
 					status: 400,
 				})
 			}
-		}
-
-		if (input.videoResourceId) {
-			try {
-				await requireAttachableVideo({
-					videoResourceId: input.videoResourceId,
-					// PAT scopes gate the operation above. Check the stored video
-					// against the authenticated token owner's current content rights.
-					ability:
-						authMethod === 'personal-access-token' ? getAbility({ user }) : ability,
-				})
-			} catch (error) {
-				if (!(error instanceof VideoAttachmentForbidden)) throw error
-				return jsonError({
-					message: 'Forbidden',
-					code: 'FORBIDDEN',
-					fix: 'Use a video resource that you can update.',
-					status: 403,
-				})
-			}
+			if (!(error instanceof VideoAttachmentForbidden)) throw error
+			return jsonError({
+				message: 'Forbidden',
+				code: 'FORBIDDEN',
+				fix: 'Use explicit IDs for video resources that you can update.',
+				status: 403,
+			})
 		}
 
 		const hash = guid()
