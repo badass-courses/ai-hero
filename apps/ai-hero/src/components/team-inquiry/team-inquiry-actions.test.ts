@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
 	warn: vi.fn(),
 	error: vi.fn(),
 	scheduleProductEvents: vi.fn(),
+	env: {
+		NEXT_PUBLIC_SUPPORT_EMAIL: 'support@example.test',
+		INBOUND_TRIAGE_HMAC_SECRET: 'test-signing-secret' as string | undefined,
+	},
 	limit: vi.fn(async () => ({
 		success: true,
 		limit: 3,
@@ -19,10 +23,7 @@ vi.mock('@/lib/subscriber-marketing/product-events-live', () => ({
 }))
 
 vi.mock('@/env.mjs', () => ({
-	env: {
-		NEXT_PUBLIC_SUPPORT_EMAIL: 'support@example.test',
-		INBOUND_TRIAGE_HMAC_SECRET: 'test-signing-secret',
-	},
+	env: mocks.env,
 }))
 vi.mock('@/server/logger', () => ({
 	log: { info: mocks.info, warn: mocks.warn, error: mocks.error },
@@ -42,8 +43,6 @@ vi.mock('@upstash/ratelimit', () => ({
 
 import { sendTeamInquiry } from './team-inquiry-actions'
 import { CRASH_COURSE_TEAM_INVOICE_SOURCE } from './team-inquiry-schema'
-
-import { env } from '@/env.mjs'
 import {
 	inquiry,
 	seats,
@@ -234,7 +233,7 @@ describe('team inquiry email', () => {
 				verifyInboundInquirySignature(
 					json,
 					body.split('\n').at(-1),
-					env.INBOUND_TRIAGE_HMAC_SECRET,
+					mocks.env.INBOUND_TRIAGE_HMAC_SECRET,
 				),
 			).toBe(true)
 			expect(JSON.parse(json)).toMatchObject({
@@ -272,9 +271,9 @@ describe('team inquiry email', () => {
 		},
 	)
 	it('delivers without a signature during secret rollout and logs the gap', async () => {
-		const original = env.INBOUND_TRIAGE_HMAC_SECRET
+		const original = mocks.env.INBOUND_TRIAGE_HMAC_SECRET
 		try {
-			env.INBOUND_TRIAGE_HMAC_SECRET = undefined
+			mocks.env.INBOUND_TRIAGE_HMAC_SECRET = undefined
 			expect(await sendTeamInquiry(values())).toEqual({ success: true })
 			expect(mocks.warn).toHaveBeenCalledWith(
 				'team_inquiry.hmac_secret_missing',
@@ -284,7 +283,7 @@ describe('team inquiry email', () => {
 				mocks.sendAnEmail.mock.calls[0]![0].componentProps.body,
 			).not.toContain('---INBOUND-TRIAGE-SIG-V1---')
 		} finally {
-			env.INBOUND_TRIAGE_HMAC_SECRET = original
+			mocks.env.INBOUND_TRIAGE_HMAC_SECRET = original
 		}
 	})
 	it('rejects bad facts and malformed timestamps before delivery', async () => {
