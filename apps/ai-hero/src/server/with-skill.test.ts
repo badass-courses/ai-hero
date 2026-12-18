@@ -44,7 +44,11 @@ describe('withSkill', () => {
 
 	it('redacts a comp bearer under an unrelated key, in a key, and in a referer', async () => {
 		const selector = 'c5comp_' + 'a'.repeat(40)
-		const query = new URLSearchParams([['utm_content', selector], ['q', 'ordinary'], [selector, 'value']])
+		const query = new URLSearchParams([
+			['utm_content', selector],
+			['q', 'ordinary'],
+			[selector, 'value'],
+		])
 		await withSkill(async () => new Response('ok'))(
 			new Request(`https://aihero.dev/api/posts?${query}`, {
 				headers: { referer: `https://aihero.dev/cohorts/c5?${query}` },
@@ -52,7 +56,10 @@ describe('withSkill', () => {
 		)
 		const payload = loggerMocks.info.mock.calls[0]?.[1]
 		expect(JSON.stringify(payload)).not.toContain(selector)
-		expect(payload).toMatchObject({ queryKeys: ['[c5-comp-selector]', 'q', 'utm_content'], queryParamCount: 3 })
+		expect(payload).toMatchObject({
+			queryKeys: ['[c5-comp-selector]', 'q', 'utm_content'],
+			queryParamCount: 3,
+		})
 		expect(payload.queryString).toContain('q=ordinary')
 		expect(payload.queryString).toContain('utm_content=%5Bc5-comp-selector%5D')
 		expect(payload.referer).toContain('utm_content=%5Bc5-comp-selector%5D')
@@ -123,7 +130,8 @@ describe('withSkill', () => {
 	})
 
 	it('redacts url and referer in all four request events', async () => {
-		const secrets = /url-secret|url-code|ref-secret|ref-code|userinfo-pass|frag-secret/
+		const secrets =
+			/url-secret|url-code|ref-secret|ref-code|userinfo-pass|frag-secret/
 		const headers = {
 			referer:
 				'https://user:userinfo-pass@aihero.dev/login?token=ref-secret&code=ref-code&q=keep#frag-secret',
@@ -335,6 +343,64 @@ describe('withSkill', () => {
 				'api.request.failed',
 				expect.objectContaining({ path: '/api/auth/session' }),
 			)
+		})
+	})
+
+	describe('agent capability discovery headers', () => {
+		it('adds Link and X-AIHero-Capabilities on 2xx Bearer API responses', async () => {
+			const response = await withSkill(
+				async () =>
+					new Response(JSON.stringify({ ok: true }), {
+						status: 200,
+						headers: { Link: '</existing>; rel="prev"' },
+					}),
+			)(
+				new Request('https://www.aihero.dev/api/posts', {
+					headers: { Authorization: 'Bearer aih_pat_test_secret' },
+				}),
+			)
+			expect(response.headers.get('link')).toContain('</existing>; rel="prev"')
+			expect(response.headers.get('link')).toContain('/api/mcp')
+			expect(response.headers.get('link')).toContain('/api/capabilities')
+			expect(response.headers.get('x-aihero-capabilities')).toContain(
+				'POST /api/mcp',
+			)
+			expect(response.headers.get('x-aihero-capabilities')).toContain(
+				'GET /api/capabilities',
+			)
+		})
+
+		it('omits discovery headers on unauthenticated, error, and MCP/capabilities responses', async () => {
+			const unauthed = await withSkill(async () => new Response('ok'))(
+				new Request('https://www.aihero.dev/api/posts'),
+			)
+			expect(unauthed.headers.get('x-aihero-capabilities')).toBeNull()
+
+			const rejected = await withSkill(
+				async () => new Response('nope', { status: 401 }),
+			)(
+				new Request('https://www.aihero.dev/api/posts', {
+					headers: { Authorization: 'Bearer bad' },
+				}),
+			)
+			expect(rejected.headers.get('x-aihero-capabilities')).toBeNull()
+
+			for (const path of [
+				'/api/mcp',
+				'/api/capabilities',
+				'/api/capabilities/cms__posts',
+			]) {
+				const alreadyCapability = await withSkill(
+					async () => new Response('ok'),
+				)(
+					new Request(`https://www.aihero.dev${path}`, {
+						headers: { Authorization: 'Bearer aih_pat_test_secret' },
+					}),
+				)
+				expect(
+					alreadyCapability.headers.get('x-aihero-capabilities'),
+				).toBeNull()
+			}
 		})
 	})
 })

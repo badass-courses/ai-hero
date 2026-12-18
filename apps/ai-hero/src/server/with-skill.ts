@@ -40,7 +40,9 @@ function redactSearchParams(params: URLSearchParams): URLSearchParams {
 	const safeEntries: [string, string][] = Array.from(params.entries()).map(
 		([key, value]) => [
 			redactCompBearer(key),
-			SENSITIVE_QUERY_KEY_PATTERN.test(key) ? '[REDACTED]' : redactCompBearer(value),
+			SENSITIVE_QUERY_KEY_PATTERN.test(key)
+				? '[REDACTED]'
+				: redactCompBearer(value),
 		],
 	)
 	return new URLSearchParams(safeEntries)
@@ -102,6 +104,43 @@ export function skipsStartedEvent(pathname: string): boolean {
 	)
 }
 
+export const AGENT_CAPABILITY_LINK_HEADER =
+	'</api>; rel="describedby", </api/capabilities>; rel="service-meta", </api/mcp>; rel="https://modelcontextprotocol.io/rel/server"'
+export const AGENT_CAPABILITY_HINT_HEADER =
+	'POST /api/mcp (Streamable HTTP MCP), GET /api/capabilities (Bearer aih_pat_* with analytics:read and/or content:read; see /api or /llms.txt)'
+
+function attachAgentCapabilityHeaders<T extends Response>(
+	req: Request,
+	pathname: string,
+	response: T,
+): T {
+	if (!response.ok) return response
+	const auth = req.headers.get('authorization')?.trim()
+	if (!auth || !/^bearer\s+\S+/i.test(auth)) return response
+	if (
+		pathname === '/api/mcp' ||
+		pathname.startsWith('/api/mcp/') ||
+		pathname === '/api/capabilities' ||
+		pathname.startsWith('/api/capabilities/')
+	) {
+		return response
+	}
+	try {
+		response.headers.append('Link', AGENT_CAPABILITY_LINK_HEADER)
+		response.headers.set('X-AIHero-Capabilities', AGENT_CAPABILITY_HINT_HEADER)
+		return response
+	} catch {
+		const headers = new Headers(response.headers)
+		headers.append('Link', AGENT_CAPABILITY_LINK_HEADER)
+		headers.set('X-AIHero-Capabilities', AGENT_CAPABILITY_HINT_HEADER)
+		return new Response(response.body, {
+			status: response.status,
+			statusText: response.statusText,
+			headers,
+		}) as T
+	}
+}
+
 export function withSkill<Args extends [SkillRequest, ...unknown[]]>(
 	params: NextHandler<Args>,
 ): NextHandler<Args> {
@@ -150,7 +189,9 @@ export function withSkill<Args extends [SkillRequest, ...unknown[]]>(
 					}
 				}
 
-				return response
+				return response instanceof Response
+					? attachAgentCapabilityHeaders(req, request.path, response)
+					: response
 			} catch (error) {
 				const durationMs = Date.now() - startedAt
 				await log.error('api.request.failed', {

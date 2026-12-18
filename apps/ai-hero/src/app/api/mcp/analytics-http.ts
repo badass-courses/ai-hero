@@ -44,6 +44,7 @@ export async function analyticsView(
 	}
 	const instructions = [
 		'Aggregate reports only. Revenue is in USD major units. Compare matching windows and product filters. Missing evidence is not zero.',
+		'The same scoped aih_pat_* bearer token also works on Streamable HTTP MCP (POST /api/mcp) and HTTP (GET /api/capabilities) for aggregate analytics, CMS reads including drafts (with content:read), and Drovr audience/email aggregates. See GET /api or /llms.txt for setup.',
 	]
 	function schema(surface: string) {
 		const contract = selected.get(surface)?.capability.contract
