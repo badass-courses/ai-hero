@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { env } from '@/env.mjs'
 import {
 	TEAM_TELEMETRY_WEEKLY_DIGEST_RUN_EVENT,
@@ -63,7 +64,8 @@ async function deliver(weekKey: string, teamId: string, userId: string) {
 	const target = await resolveTarget(weekKey, teamId, userId)
 	if (typeof target === 'string') return target
 	const { sub, principal, to } = target
-	if (!(await store.claimWeekSend(weekKey, teamId, userId)))
+	const claimToken = randomUUID()
+	if (!(await store.claimWeekSend(weekKey, teamId, userId, claimToken)))
 		return 'already_sent'
 	try {
 		await deliverWeeklyDigestForTeam({
@@ -103,7 +105,7 @@ async function deliver(weekKey: string, teamId: string, userId: string) {
 			})
 			return 'unconfirmed'
 		}
-		await store.releaseWeekSend(weekKey, teamId, userId)
+		await store.releaseWeekSend(weekKey, teamId, userId, claimToken)
 		if (error instanceof DigestSkipped) return error.outcome
 		throw error
 	}

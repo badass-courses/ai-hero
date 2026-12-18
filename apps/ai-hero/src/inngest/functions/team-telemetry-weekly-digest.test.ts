@@ -15,8 +15,7 @@ const mocks = vi.hoisted(() => ({
 	hgetall: vi.fn(),
 	hmget: vi.fn(),
 	hdel: vi.fn(),
-	set: vi.fn(),
-	del: vi.fn(),
+	eval: vi.fn(),
 }))
 vi.mock('@/inngest/inngest.server', () => ({
 	inngest: {
@@ -123,13 +122,29 @@ beforeEach(() => {
 		],
 	})
 	mocks.postmark.mockImplementation(async () => Response.json({ ErrorCode: 0 }))
-	const claims = new Set<string>()
-	mocks.set.mockImplementation(async (key: string) => {
-		if (claims.has(key)) return null
-		claims.add(key)
-		return 'OK'
-	})
-	mocks.del.mockImplementation(async (key: string) => claims.delete(key))
+	const claims = new Map<string, string>()
+	mocks.eval.mockImplementation(
+		async (script: string, keys: string[], args: string[]) => {
+			const key = keys[0]!
+			const token = args[0]!
+			if (script.includes("redis.call('SET'")) {
+				const current = claims.get(key)
+				if (!current) {
+					claims.set(key, token)
+					return 1
+				}
+				return current === token ? 1 : 0
+			}
+			if (script.includes("redis.call('DEL'")) {
+				if (claims.get(key) === token) {
+					claims.delete(key)
+					return 1
+				}
+				return 0
+			}
+			return 0
+		},
+	)
 })
 afterEach(() => {
 	vi.unstubAllEnvs()
@@ -162,10 +177,10 @@ describe('weekly digest workflow', () => {
 		expect(await invoke()).toEqual(['already_sent'])
 		expect(mocks.managed).toHaveBeenCalledWith('owner')
 		expect(mocks.user).toHaveBeenCalledTimes(3)
-		expect(mocks.set).toHaveBeenCalledWith(
-			expect.stringContaining('2026-W51:pool:owner'),
-			'1',
-			{ nx: true, ex: 1209600 },
+		expect(mocks.eval).toHaveBeenCalledWith(
+			expect.stringContaining("redis.call('SET'"),
+			[expect.stringContaining('2026-W51:pool:owner')],
+			[expect.any(String), '1209600'],
 		)
 		expect(mocks.postmark).toHaveBeenCalledTimes(1)
 		const message = JSON.parse(mocks.postmark.mock.calls[0]?.[1].body)
@@ -216,7 +231,7 @@ describe('weekly digest workflow', () => {
 			},
 		)
 		expect(mocks.read).not.toHaveBeenCalled()
-		expect(mocks.set).not.toHaveBeenCalled()
+		expect(mocks.eval).not.toHaveBeenCalled()
 		expect(mocks.postmark).not.toHaveBeenCalled()
 	})
 
@@ -261,21 +276,26 @@ describe('weekly digest workflow', () => {
 		expect(mocks.managed).not.toHaveBeenCalled()
 	})
 
-	it('releases the claim for a rejected send so a retry succeeds', async () => {
-		mocks.postmark.mockResolvedValueOnce(
-			new Response('current@example.test', { status: 503 }),
+	it('releases the claim for pre-dispatch refusals and definite rejections so a retry succeeds', async () => {
+		const refused = Object.assign(new Error('connect failed'), {
+			code: 'ECONNREFUSED',
+		})
+		mocks.postmark.mockRejectedValueOnce(refused).mockResolvedValueOnce(
+			new Response(JSON.stringify({ ErrorCode: 300 }), { status: 422 }),
 		)
 		await expect(invoke()).rejects.toThrow('Weekly digest delivery unavailable')
-		expect(mocks.del).toHaveBeenCalledWith(mocks.set.mock.calls[0]?.[0])
+		await expect(invoke()).rejects.toThrow('Weekly digest delivery unavailable')
 		expect(await invoke()).toEqual(['sent'])
-		expect(mocks.postmark).toHaveBeenCalledTimes(2)
+		expect(mocks.postmark).toHaveBeenCalledTimes(3)
 	})
 
-	it('retains the claim on a lost response and records an opaque outcome', async () => {
-		mocks.postmark.mockRejectedValueOnce(new Error('current@example.test'))
+	it('retains the claim on 504 gateway timeouts and unknown fetch drops so it never double-sends', async () => {
+		mocks.postmark.mockResolvedValueOnce(
+			new Response('gateway timeout', { status: 504 }),
+		)
 		expect(await invoke()).toEqual(['unconfirmed'])
 		expect(await invoke()).toEqual(['already_sent'])
-		expect(mocks.del).not.toHaveBeenCalled()
+		expect(mocks.postmark).toHaveBeenCalledTimes(1)
 		expect(mocks.error).toHaveBeenCalledWith(
 			'team_telemetry.weekly_digest.unconfirmed',
 			{
@@ -284,6 +304,48 @@ describe('weekly digest workflow', () => {
 				weekKey: '2026-W51',
 			},
 		)
+
+		mocks.postmark.mockRejectedValueOnce(new Error('current@example.test'))
+		expect(
+			await invoke({
+				teamId: 'pool',
+				userId: 'owner',
+				forceWeekKey: '2026-W52',
+			}),
+		).toEqual(['unconfirmed'])
+		expect(
+			await invoke({
+				teamId: 'pool',
+				userId: 'owner',
+				forceWeekKey: '2026-W52',
+			}),
+		).toEqual(['already_sent'])
+	})
+
+	it('recovers an own claim across a lost Redis ack and refuses release from another owner', async () => {
+		const { weeklyDigestStore } = await import(
+			'@/lib/team-telemetry/digest-store'
+		)
+		// First write lands, response dropped, SDK retries exact same eval with same token.
+		expect(
+			await weeklyDigestStore.claimWeekSend('2026-W53', 'pool', 'owner', 'tok-a'),
+		).toBe(true)
+		expect(
+			await weeklyDigestStore.claimWeekSend('2026-W53', 'pool', 'owner', 'tok-a'),
+		).toBe(true)
+		// Different owner is rejected and cannot release tok-a's claim.
+		expect(
+			await weeklyDigestStore.claimWeekSend('2026-W53', 'pool', 'owner', 'tok-b'),
+		).toBe(false)
+		await weeklyDigestStore.releaseWeekSend('2026-W53', 'pool', 'owner', 'tok-b')
+		expect(
+			await weeklyDigestStore.claimWeekSend('2026-W53', 'pool', 'owner', 'tok-b'),
+		).toBe(false)
+		// Original owner can release cleanly.
+		await weeklyDigestStore.releaseWeekSend('2026-W53', 'pool', 'owner', 'tok-a')
+		expect(
+			await weeklyDigestStore.claimWeekSend('2026-W53', 'pool', 'owner', 'tok-b'),
+		).toBe(true)
 	})
 
 	it('skips preview before enumerating subscriptions', async () => {

@@ -6,7 +6,10 @@ import {
 import { Effect } from 'effect'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { postmarkDigestDelivery } from './digest-delivery'
+import {
+	postmarkDigestDelivery,
+	UnconfirmedDigestDelivery,
+} from './digest-delivery'
 
 vi.mock('@/env.mjs', () => ({
 	env: {
@@ -88,18 +91,46 @@ it('refuses preview before contacting the provider', async () => {
 	expect(request).not.toHaveBeenCalled()
 })
 
-it('redacts rejected and unconfirmed sends', async () => {
+it('distinguishes definite non-delivery from ambiguous post-dispatch failures and redacts PII', async () => {
 	const sensitive = 'fixture-key owner@example.test'
+	const refused = Object.assign(new Error(sensitive), { code: 'ECONNREFUSED' })
+	const wrappedDns = new Error('fetch failed', {
+		cause: Object.assign(new Error(sensitive), { code: 'ENOTFOUND' }),
+	})
+
+	// Definite non-delivery: safe to release claim and retry.
 	request
-		.mockResolvedValueOnce(new Response(sensitive, { status: 503 }))
+		.mockRejectedValueOnce(refused)
+		.mockRejectedValueOnce(wrappedDns)
 		.mockResolvedValueOnce(
-			Response.json({ ErrorCode: 300, Message: sensitive }),
+			new Response(JSON.stringify({ ErrorCode: 300, Message: sensitive }), {
+				status: 422,
+			}),
 		)
-		.mockResolvedValueOnce(new Response(sensitive))
+		.mockResolvedValueOnce(new Response(sensitive, { status: 429 }))
+		.mockResolvedValueOnce(
+			new Response(JSON.stringify({ ErrorCode: 500, Message: sensitive }), {
+				status: 503,
+			}),
+		)
+	for (let i = 0; i < 5; i++) {
+		const error = await Effect.runPromise(Effect.flip(send))
+		expect(error).toBeInstanceOf(TeamTelemetryUnavailableError)
+		expect(error).not.toBeInstanceOf(UnconfirmedDigestDelivery)
+		expect(String(error) + JSON.stringify(error)).not.toMatch(
+			/fixture-key|example.test/,
+		)
+	}
+
+	// Ambiguous outcomes (gateway timeout, raw 5xx, malformed 200, unknown fetch drop): keep claim.
+	request
+		.mockResolvedValueOnce(new Response(sensitive, { status: 504 }))
+		.mockResolvedValueOnce(new Response(sensitive, { status: 503 }))
+		.mockResolvedValueOnce(new Response(sensitive, { status: 200 }))
 		.mockRejectedValueOnce(new Error(sensitive))
 	for (let i = 0; i < 4; i++) {
 		const error = await Effect.runPromise(Effect.flip(send))
-		expect(error).toBeInstanceOf(TeamTelemetryUnavailableError)
+		expect(error).toBeInstanceOf(UnconfirmedDigestDelivery)
 		expect(String(error) + JSON.stringify(error)).not.toMatch(
 			/fixture-key|example.test/,
 		)

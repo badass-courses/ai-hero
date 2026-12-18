@@ -8,8 +8,32 @@ import {
 } from '@ai-hero/team-telemetry'
 import { Effect, Layer } from 'effect'
 
-// A lost response may follow acceptance. Keep the claim in that case.
+// A lost or gateway-timed-out response may follow acceptance. Keep the claim in that case.
 export class UnconfirmedDigestDelivery extends TeamTelemetryUnavailableError {}
+
+const PRE_DISPATCH_ERROR_CODES = new Set([
+	'ECONNREFUSED',
+	'ENOTFOUND',
+	'EAI_AGAIN',
+	'EHOSTUNREACH',
+	'ENETUNREACH',
+	'ERR_INVALID_URL',
+])
+
+const DEFINITE_NON_DELIVERY_STATUSES = new Set([
+	400, 401, 403, 404, 413, 422, 429,
+])
+
+function isConfirmedPreDispatchError(error: unknown): boolean {
+	let current: unknown = error
+	for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth++) {
+		const code = (current as { code?: unknown }).code
+		if (typeof code === 'string' && PRE_DISPATCH_ERROR_CODES.has(code))
+			return true
+		current = (current as { cause?: unknown }).cause
+	}
+	return false
+}
 
 export const postmarkDigestDelivery = Layer.succeed(TelemetryDeliveryPort, {
 	sendWeeklyDigest: (message) =>
@@ -42,11 +66,20 @@ export const postmarkDigestDelivery = Layer.succeed(TelemetryDeliveryPort, {
 							},
 						],
 					}),
-				}).catch(() => {
+				}).catch((error) => {
+					if (isConfirmedPreDispatchError(error))
+						throw new TeamTelemetryUnavailableError()
 					throw new UnconfirmedDigestDelivery()
 				})
-				if (!response.ok) throw new TeamTelemetryUnavailableError()
 				const result = await response.json().catch(() => null)
+				if (!response.ok) {
+					if (
+						(typeof result?.ErrorCode === 'number' && result.ErrorCode !== 0) ||
+						DEFINITE_NON_DELIVERY_STATUSES.has(response.status)
+					)
+						throw new TeamTelemetryUnavailableError()
+					throw new UnconfirmedDigestDelivery()
+				}
 				if (typeof result?.ErrorCode !== 'number')
 					throw new UnconfirmedDigestDelivery()
 				if (result.ErrorCode !== 0) throw new TeamTelemetryUnavailableError()

@@ -16,11 +16,13 @@ export interface WeeklyDigestStore {
 		weekKey: string,
 		teamId: string,
 		userId: string,
+		claimToken: string,
 	): Promise<boolean>
 	releaseWeekSend(
 		weekKey: string,
 		teamId: string,
 		userId: string,
+		claimToken: string,
 	): Promise<void>
 }
 
@@ -44,6 +46,29 @@ function entries(hash: Record<string, unknown> | null) {
 	})
 }
 
+const CLAIM_TTL_SECONDS = 1209600
+
+// Atomic claim with idempotent owner recovery so a retried Redis request after
+// a dropped response recovers its own claim without opening the door to others.
+const CLAIM_WEEK_SEND_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if not current then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2]))
+  return 1
+end
+if current == ARGV[1] then
+  return 1
+end
+return 0
+`
+
+const RELEASE_WEEK_SEND_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`
+
 export const weeklyDigestStore: WeeklyDigestStore = {
 	async listAll() {
 		return entries(await redis.hgetall(subscriptions))
@@ -65,15 +90,19 @@ export const weeklyDigestStore: WeeklyDigestStore = {
 	async remove(teamId, userId) {
 		await redis.hdel(subscriptions, field(teamId, userId))
 	},
-	async claimWeekSend(weekKey, teamId, userId) {
-		return (
-			(await redis.set(receipt(weekKey, teamId, userId), '1', {
-				nx: true,
-				ex: 1209600,
-			})) === 'OK'
+	async claimWeekSend(weekKey, teamId, userId, claimToken) {
+		const claimed = await redis.eval(
+			CLAIM_WEEK_SEND_SCRIPT,
+			[receipt(weekKey, teamId, userId)],
+			[claimToken, String(CLAIM_TTL_SECONDS)],
 		)
+		return claimed === 1 || claimed === '1'
 	},
-	async releaseWeekSend(weekKey, teamId, userId) {
-		await redis.del(receipt(weekKey, teamId, userId))
+	async releaseWeekSend(weekKey, teamId, userId, claimToken) {
+		await redis.eval(
+			RELEASE_WEEK_SEND_SCRIPT,
+			[receipt(weekKey, teamId, userId)],
+			[claimToken],
+		)
 	},
 }
