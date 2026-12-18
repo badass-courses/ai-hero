@@ -1,4 +1,5 @@
 import { revalidatePath } from 'next/cache'
+import type { AppAbility } from '@/ability'
 import { courseBuilderAdapter, db } from '@/db'
 import {
 	contentResource,
@@ -32,6 +33,12 @@ import {
 	writeNewPostToDatabase,
 } from '../posts-query'
 import { writePostUpdateToDatabase } from '../post-update.server'
+import { changelogBodyForUpdate } from '../skill-changelog-types'
+import {
+	InvalidChangelogMdx,
+	requireAttachableChangelogBody,
+} from '../skill-changelog-video-authorization'
+import { VideoAttachmentForbidden } from '../video-attachment-guard'
 
 export class PostError extends Error {
 	constructor(
@@ -233,12 +240,14 @@ export async function updatePost({
 	action,
 	userId,
 	ability,
+	changelogVideoPolicy,
 }: {
 	id: string
 	data: unknown
 	action: unknown
 	userId: string
 	ability: Ability
+	changelogVideoPolicy: { ability: AppAbility; allowEmbeds: boolean }
 }) {
 	void log.info('post.update.start', {
 		postId: id,
@@ -356,6 +365,28 @@ export async function updatePost({
 			error: validatedData.error.message,
 		})
 		throw new PostError('Invalid input', 400, validatedData.error)
+	}
+
+	if (!isStateChange) {
+		const changes = validatedData.data.fields
+		try {
+			await requireAttachableChangelogBody({
+				body: changelogBodyForUpdate({
+					type: originalPost.type,
+					current: originalPost.fields,
+					changes: { ...changes, slug: changes.slug || originalPost.fields.slug },
+				}),
+				...changelogVideoPolicy,
+			})
+		} catch (error) {
+			if (error instanceof InvalidChangelogMdx) {
+				throw new PostError(error.message, 400)
+			}
+			if (error instanceof VideoAttachmentForbidden) {
+				throw new PostError('Forbidden', 403)
+			}
+			throw error
+		}
 	}
 
 	try {

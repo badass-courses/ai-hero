@@ -1,4 +1,5 @@
 import { revalidateTag } from 'next/cache'
+import { getAbility, type User } from '@/ability'
 import { NextRequest, NextResponse } from 'next/server'
 import { courseBuilderAdapter, db } from '@/db'
 import { contentResource, contentResourceResource } from '@/db/schema'
@@ -9,11 +10,24 @@ import {
 } from '@/lib/agent-api-contracts'
 import { sanitizeResourcePayload } from '@/lib/resource-api-sanitizer'
 import {
+	changelogBodyForUpdate,
+	isSkillChangelogResource,
+} from '@/lib/skill-changelog-types'
+import {
+	InvalidChangelogMdx,
+	requireAttachableChangelogBody,
+} from '@/lib/skill-changelog-video-authorization'
+import { VideoAttachmentForbidden } from '@/lib/video-attachment-guard'
+import {
 	sortByStartTime,
 	validateChapters,
 } from '@/components/video-chapters/chapter-utils'
-import { getUserAbilityForRequest } from '@/server/ability-for-request'
+import {
+	getUserAbilityForRequest,
+	type RequestAuth,
+} from '@/server/ability-for-request'
 import { log } from '@/server/logger'
+import { canCreateContentRelation } from '@/server/pat-scopes'
 import { withSkill } from '@/server/with-skill'
 import { guid } from '@coursebuilder/utils/guid'
 import { VideoChapterSchema } from '@coursebuilder/core/schemas'
@@ -162,6 +176,34 @@ const getResourceHandler = async (request: NextRequest) => {
 }
 export const GET = withSkill(getResourceHandler)
 
+async function requireChangelogBody(
+	body: unknown,
+	auth: RequestAuth & { user: User },
+) {
+	if (typeof body !== 'string') return
+	const isPat = auth.authMethod === 'personal-access-token'
+	await requireAttachableChangelogBody({
+		body,
+		ability: isPat ? getAbility({ user: auth.user }) : auth.ability,
+		allowEmbeds: !isPat || canCreateContentRelation(auth.ability),
+	})
+}
+
+function changelogBodyError(error: unknown) {
+	if (error instanceof InvalidChangelogMdx) {
+		return NextResponse.json(
+			{ error: error.message },
+			{ status: 400, headers: corsHeaders },
+		)
+	}
+	if (error instanceof VideoAttachmentForbidden) {
+		return NextResponse.json(
+			{ error: 'Forbidden', docs: '/api' },
+			{ status: 403, headers: corsHeaders },
+		)
+	}
+}
+
 /**
  * PUT /api/resources?id=<id>
  *
@@ -176,7 +218,8 @@ const updateResourceHandler = async (request: NextRequest) => {
 	const id = searchParams.get('id')
 
 	try {
-		const { ability, user } = await getUserAbilityForRequest(request)
+		const auth = await getUserAbilityForRequest(request)
+		const { ability, user } = auth
 		if (!user) {
 			await log.warn('api.resources.put.unauthorized', {
 				resourceId: id,
@@ -289,6 +332,14 @@ const updateResourceHandler = async (request: NextRequest) => {
 		}
 
 		const mergedFields = { ...currentResource.fields, ...incomingFields }
+		await requireChangelogBody(
+			changelogBodyForUpdate({
+				type: currentResource.type,
+				current: currentResource.fields,
+				changes: incomingFields,
+			}),
+			{ ...auth, user },
+		)
 
 		const result = await courseBuilderAdapter.updateContentResourceFields({
 			id,
@@ -322,6 +373,8 @@ const updateResourceHandler = async (request: NextRequest) => {
 
 		return NextResponse.json(result, { headers: corsHeaders })
 	} catch (error) {
+		const response = changelogBodyError(error)
+		if (response) return response
 		await log.error('api.resources.put.failed', {
 			error: error instanceof Error ? error.message : 'Unknown error',
 			stack: error instanceof Error ? error.stack : undefined,
@@ -346,7 +399,8 @@ export const PUT = withSkill(updateResourceHandler)
  */
 const createResourceHandler = async (request: NextRequest) => {
 	try {
-		const { ability, user } = await getUserAbilityForRequest(request)
+		const auth = await getUserAbilityForRequest(request)
+		const { ability, user } = auth
 		if (!user) {
 			await log.warn('api.resources.post.unauthorized')
 			return NextResponse.json(
@@ -386,6 +440,10 @@ const createResourceHandler = async (request: NextRequest) => {
 			visibility: 'unlisted',
 			...inputFields,
 			slug: resolvedSlug,
+		}
+
+		if (isSkillChangelogResource(type, fields)) {
+			await requireChangelogBody(inputFields?.body, { ...auth, user })
 		}
 
 		await log.info('api.resources.post.started', {
@@ -438,6 +496,8 @@ const createResourceHandler = async (request: NextRequest) => {
 			headers: corsHeaders,
 		})
 	} catch (error) {
+		const response = changelogBodyError(error)
+		if (response) return response
 		await log.error('api.resources.post.failed', {
 			error: error instanceof Error ? error.message : 'Unknown error',
 			stack: error instanceof Error ? error.stack : undefined,

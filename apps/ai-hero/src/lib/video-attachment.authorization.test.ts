@@ -12,12 +12,15 @@ import { ZodError } from 'zod'
 
 import { createLesson } from './lessons/lessons.service'
 import { createPost } from './posts-query'
+import { autoUpdateSkillChangelog, updateSkillChangelog } from './skill-changelog-mutations'
 import { attachVideoResourceToPost } from './video-resource-query'
 
 const mocks = vi.hoisted(() => ({
 	session: vi.fn(),
 	requestAuth: vi.fn(),
 	writeLesson: vi.fn(),
+	getSkillChangelogForEdit: vi.fn(),
+	updateContentResourceFields: vi.fn(),
 	findFirst: vi.fn(),
 	findMany: vi.fn(),
 	findExistingVideos: vi.fn(),
@@ -42,7 +45,7 @@ vi.mock('@/lib/lesson-write.server', () => ({
 	writeNewLessonToDatabase: mocks.writeLesson,
 }))
 vi.mock('@/lib/skill-changelog-query', () => ({
-	getSkillChangelogForEdit: vi.fn(),
+	getSkillChangelogForEdit: mocks.getSkillChangelogForEdit,
 	SKILL_CHANGELOG_RESOURCE_TYPE: 'skill-changelog',
 	SKILL_CHANGELOG_SLUG_PREFIX: 'skill-changelog-',
 }))
@@ -56,7 +59,7 @@ vi.mock('@/lib/github-source-sync', () => ({}))
 vi.mock('@/lib/typesense-query', () => ({ upsertPostToTypeSense: vi.fn() }))
 vi.mock('@coursebuilder/video-processing/mux', () => ({}))
 vi.mock('@/db', () => ({
-	courseBuilderAdapter: {},
+	courseBuilderAdapter: { updateContentResourceFields: mocks.updateContentResourceFields },
 	db: {
 		query: {
 			contentResource: { findFirst: mocks.findFirst, findMany: mocks.findMany },
@@ -270,13 +273,13 @@ describe('createLesson video attachment', () => {
 })
 
 describe('POST /api/skills/changelog video attachment', () => {
-	function request() {
+	function request(fields = { videoResourceId: otherVideo.id } as { videoResourceId?: string; body?: string }, auth: 'session' | 'pat' = 'pat') {
 		return new NextRequest('http://localhost/api/skills/changelog', {
 			method: 'POST',
-			body: JSON.stringify({
-				title: 'New changelog',
-				videoResourceId: otherVideo.id,
-			}),
+			headers: auth === 'session'
+				? { Origin: 'http://localhost', 'Content-Type': 'application/json' }
+				: { Authorization: 'Bearer fixture-token' },
+			body: JSON.stringify({ title: 'New changelog', ...fields }),
 		})
 	}
 
@@ -312,5 +315,66 @@ describe('POST /api/skills/changelog video attachment', () => {
 		expect(response.status).toBe(403)
 		expect(mocks.findFirst).not.toHaveBeenCalled()
 		expectNoWrites()
+	})
+
+	describe.each(['session', 'pat'] as const)('%s embeds', (auth) => {
+		beforeEach(() => signInWithToken('contributor', ['content:write', 'content:relations']))
+
+		it.each([otherVideo, nonVideo, deletedVideo])('refuses $id before writing', async (video) => {
+			const body = `<Video resourceId="${ownVideo.id}" />\n\n<Video resourceId="${video.id}" />`
+			expect((await createChangelog(request({ body }, auth))).status).toBe(403)
+			expectNoWrites()
+		})
+
+		it('accepts an editable video', async () => {
+			const body = `<ProjectVideo resourceId="${ownVideo.id}" />`
+			expect((await createChangelog(request({ body }, auth))).status).toBe(201)
+			expect(inserted[0]?.fields).toMatchObject({ body })
+			expect(insertEdge).not.toHaveBeenCalled()
+		})
+
+		it('lets an admin embed another author’s video', async () => {
+			signInWithToken('admin', ['content:write', 'content:relations'])
+			const body = `<Video resourceId="${otherVideo.id}" />`
+			expect((await createChangelog(request({ body }, auth))).status).toBe(201)
+		})
+
+		it('preserves ordinary Markdown without embed lookups', async () => {
+			const body = 'Example: `<Video resourceId="example" />`'
+			expect((await createChangelog(request({ body }, auth))).status).toBe(201)
+			expect(inserted[0]?.fields).toMatchObject({ body })
+			expect(mocks.findFirst).toHaveBeenCalledTimes(1) // read back the changelog
+		})
+	})
+
+	it('does not fall back from a failed bearer request to a browser session', async () => {
+		signIn('admin')
+		mocks.requestAuth.mockResolvedValue({ user: null })
+		expect((await createChangelog(request({ body: 'Notes' }))).status).toBe(401)
+		expect(mocks.session).not.toHaveBeenCalled()
+		expectNoWrites()
+	})
+})
+
+describe('changelog editor video embeds', () => {
+	const id = 'changelog'
+	const fields = { title: 'An update', slug: 'an-update', state: 'draft' as const }
+
+	beforeEach(() => {
+		mocks.getSkillChangelogForEdit.mockResolvedValue({
+			id, type: 'skill-changelog', createdById: contributorId, fields,
+		})
+	})
+
+	it.each([updateSkillChangelog, autoUpdateSkillChangelog])('refuses an unauthorized embed before saving', async (update) => {
+		const body = `<ProjectVideo resourceId="${otherVideo.id}" />`
+		await expect(update({ id, fields: { ...fields, body } })).rejects.toThrow('Unauthorized')
+		expect(mocks.updateContentResourceFields).not.toHaveBeenCalled()
+	})
+
+	it('persists an editable embed unchanged', async () => {
+		const body = `<Video resourceId="${ownVideo.id}" />`
+		await updateSkillChangelog({ id, fields: { ...fields, body } })
+		expect(mocks.updateContentResourceFields).toHaveBeenCalledWith({ id, fields: { ...fields, body } })
 	})
 })

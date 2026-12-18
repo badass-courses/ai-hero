@@ -652,10 +652,17 @@ describe('agent token route behavior', () => {
 		expect(await response.json()).toMatchObject({ fix: expect.stringContaining('content:relations') })
 	})
 
-	it('allows changelog video embeds with content:relations', async () => {
-		mocks.getUserAbilityForRequest.mockResolvedValue(
-			allWriteScopesPersonalAccessTokenAuth,
-		)
+	it('allows an editable changelog video embed with content:relations', async () => {
+		mocks.getUserAbilityForRequest.mockResolvedValue({
+			...allWriteScopesPersonalAccessTokenAuth,
+			user: { ...user, roles: [{ name: 'contributor' }] },
+		})
+		mocks.contentResourceFindFirst.mockResolvedValueOnce({
+			id: 'fixture-video',
+			type: 'videoResource',
+			createdById: allWriteScopesPersonalAccessTokenAuth.user.id,
+			deletedAt: null,
+		})
 		const response = await createSkillChangelog(
 			jsonRequest('http://localhost:3000/api/skills/changelog', 'POST', {
 				title: 'Changelog with fixture',
@@ -676,6 +683,27 @@ describe('agent token route behavior', () => {
 			}),
 		)
 		expect(response.status).toBe(201)
+	})
+
+	it('checks changelog embeds when writing via the generic resource API', async () => {
+		mocks.getUserAbilityForRequest.mockResolvedValue(adminAuth)
+		mocks.adapterGetContentResource.mockResolvedValueOnce({
+			id: 'changelog-fixture',
+			type: 'skill-changelog',
+			fields: { title: 'Fixture' },
+		})
+		mocks.contentResourceFindFirst.mockResolvedValue({ type: 'lesson', deletedAt: null })
+		const body = '<Video resourceId="lesson-fixture" />'
+		const updated = await resourcesRoute.PUT(jsonRequest(
+			'http://localhost:3000/api/resources?id=changelog-fixture', 'PUT', { fields: { body } },
+		))
+		const created = await resourcesRoute.POST(jsonRequest(
+			'http://localhost:3000/api/resources', 'POST', { title: 'Fixture', type: 'skill-changelog', fields: { body } },
+		))
+		expect(updated.status).toBe(403)
+		expect(created.status).toBe(403)
+		expect(mocks.adapterUpdateContentResourceFields).not.toHaveBeenCalled()
+		expect(mocks.dbInsert).not.toHaveBeenCalled()
 	})
 
 	it('requires content:publish for a published changelog entry', async () => {
