@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { SQL } from 'drizzle-orm'
 
-import { listTelemetryTeams, readTeamTelemetry } from './team-telemetry-query'
+import {
+	filterOrganizationlessTeamIds,
+	listTelemetryTeams,
+	readTeamTelemetry,
+} from './team-telemetry-query'
 import { LEARNING_AS_OF, learningFixture } from './learning-progress.fixtures'
 import { createLearningDatabase } from './learning-progress.mysql-fixture'
 import {
@@ -222,5 +226,13 @@ describe.skipIf(!url)('learning team SQL (synthetic MySQL)', () => {
 		expect(result.members.map((member) => member.email)).toEqual([
 			'u-seat@example.test',
 		])
+	})
+
+	it('excludes organization-owned pools from organizationless unlinked grants', async () => {
+		const standalone = await filterOrganizationlessTeamIds(execute, [
+			'bulk-coupon',
+			'bulk-coupon-b',
+		])
+		expect(standalone).toEqual(['bulk-coupon-b'])
 	})
 })

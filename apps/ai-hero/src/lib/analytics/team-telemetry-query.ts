@@ -1,4 +1,4 @@
-import type { SQL } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import type {
 	ModuleColumn,
 	TeamTelemetryReport,
@@ -6,7 +6,7 @@ import type {
 } from '@ai-hero/team-telemetry'
 
 import { countOf, rowsOf, type LearningNode } from './learning-progress'
-import { readLearningStructure } from './learning-progress-query'
+import { list, readLearningStructure } from './learning-progress-query'
 import {
 	formatLearningTeamMember,
 	learningTeamSeats,
@@ -22,6 +22,36 @@ import {
 } from './learning-teams-query'
 
 type Execute = (query: SQL) => Promise<unknown>
+
+/**
+ * Given candidate bulk coupon ids from organization-less purchases, returns
+ * only ids whose canonical pool has no organization on either its coupon row
+ * or any sibling purchase. Prevents a former org manager who bought an
+ * unlinked add-seat purchase from keeping access to an org-owned pool.
+ */
+export async function filterOrganizationlessTeamIds(
+	execute: Execute,
+	candidateTeamIds: readonly string[],
+): Promise<string[]> {
+	if (!candidateTeamIds.length) return []
+	const rows = rowsOf<{ teamId: string }>(
+		await execute(
+			sql`SELECT DISTINCT c.id AS teamId
+				FROM AI_Coupon c
+				WHERE c.id IN (${list(candidateTeamIds)})
+				AND c.organizationId IS NULL
+				AND NOT EXISTS (
+					SELECT 1
+					FROM AI_Purchase p
+					WHERE p.bulkCouponId = c.id
+					AND p.organizationId IS NOT NULL
+				)`,
+		),
+		'Organizationless teams',
+	)
+	const allowed = new Set(candidateTeamIds)
+	return rows.map((row) => row.teamId).filter((teamId) => allowed.has(teamId))
+}
 
 /** Only canonical bulk coupon ids. Never resolve a purchase alias for an export. */
 export async function listTelemetryTeams(

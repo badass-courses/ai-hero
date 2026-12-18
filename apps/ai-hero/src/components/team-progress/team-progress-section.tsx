@@ -55,6 +55,7 @@ export function TeamProgressSection({
 								className={`${TYPE.meta} border-input text-foreground hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center self-start rounded-[9px] border px-4 font-medium focus-visible:ring-2 focus-visible:ring-offset-2`}
 							>
 								Download CSV
+								<span className="sr-only"> for {data.team.product.name}</span>
 							</a>
 						) : null}
 						<TeamMembersTable

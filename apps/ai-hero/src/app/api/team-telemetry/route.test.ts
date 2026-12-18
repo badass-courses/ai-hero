@@ -128,12 +128,14 @@ describe('managed teams', () => {
 				purchase: { bulkCouponId: 'former', status: 'Valid' },
 			},
 		])
-		mocks.execute.mockResolvedValueOnce([
-			['pool', 'old', 'own', 'former', 'foreign'].map((teamId) => ({
-				...team,
-				teamId,
-			})),
-		])
+		mocks.execute
+			.mockResolvedValueOnce([[{ teamId: 'own' }]])
+			.mockResolvedValueOnce([
+				['pool', 'old', 'own', 'former', 'foreign'].map((teamId) => ({
+					...team,
+					teamId,
+				})),
+			])
 		const response = await listTeams(new Request(url))
 		checkResponse(response, 200)
 		expect((await response.json()).teams).toEqual([
@@ -161,6 +163,27 @@ describe('managed teams', () => {
 		})
 		checkResponse(await detail(), 404)
 		expect(mocks.execute).not.toHaveBeenCalled()
+	})
+
+	it('denies a former org manager who bought an unlinked add-seat purchase on an org-owned pool', async () => {
+		mocks.managed.mockResolvedValue([])
+		mocks.unlinked.mockResolvedValue([
+			{
+				link: 'no-organization',
+				purchase: { bulkCouponId: 'org-pool', status: 'Valid' },
+			},
+		])
+		// Canonical pool check returns no organization-less pools because the
+		// coupon or canonical sibling purchase belongs to an organization.
+		mocks.execute.mockResolvedValueOnce([[]])
+		const listed = await listTeams(new Request(url))
+		checkResponse(listed, 200)
+		expect(await listed.json()).toEqual({ teams: [] })
+
+		mocks.execute.mockResolvedValueOnce([[]])
+		const report = await detail('org-pool', '?format=csv')
+		checkResponse(report, 404)
+		expect(mocks.execute).toHaveBeenCalledTimes(2)
 	})
 })
 
