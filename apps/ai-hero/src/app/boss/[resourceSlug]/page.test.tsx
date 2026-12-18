@@ -424,6 +424,9 @@ describe('Crash Course CMS boss letter', () => {
 			)
 			const body = mocks.sendAnEmail.mock.calls[0]![0].componentProps.body
 			expect(body).toContain('Crash Course seats requested: 50')
+			expect(body).toContain('"requestKind":"invoice"')
+			expect(body).toContain('"products":["ai_coding_crash_course"]')
+			expect(body).toContain('"learnerSeats":50')
 			expect(body).toContain('Received (Pacific): 2026-12-21 11:59:55 PM PST')
 			expect(body).toContain('Form Load Time: 2026-12-22T07:59:51.000Z')
 			expect(body).toContain(

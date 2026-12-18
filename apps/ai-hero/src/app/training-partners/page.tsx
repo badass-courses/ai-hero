@@ -74,6 +74,8 @@ export default function TrainingPartnersPage() {
 						<TeamInquiryForm
 							location="/training-partners"
 							source="training-partners"
+							defaultIntent="partner_live_training"
+							allowedIntents={['partner_live_training', 'self_paced_seats']}
 						/>
 					</div>
 				</section>

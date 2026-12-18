@@ -1,294 +1,330 @@
 'use client'
 
 import * as React from 'react'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { CheckIcon, XCircleIcon } from 'lucide-react'
 import { WORKSHOP_CTA_BUTTON } from '@/app/(content)/workshops/_components/workshop-cta-button'
-import { useForm } from 'react-hook-form'
+import { TYPE } from '@/components/landing/type'
 
 import {
-	Button,
-	Form,
-	Input,
-	Label,
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-	Textarea,
-} from '@coursebuilder/ui'
-import Spinner from '@coursebuilder/ui/primitives/spinner'
-import { cn } from '@coursebuilder/ui/utils/cn'
-
+	ContactFields,
+	EventDetails,
+	EventFields,
+	Field,
+	LicenseFields,
+	SeatFields,
+	TrainingDetails,
+	TrainingFields,
+	choice,
+} from './inquiry-fields'
 import { sendTeamInquiry } from './team-inquiry-actions'
 import {
 	CRASH_COURSE_TEAM_INVOICE_SOURCE,
 	MAX_TEAM_INVOICE_SEATS,
 	MIN_TEAM_INVOICE_SEATS,
-	getTeamInquirySchema,
-	type TeamInquiryFormValues,
+	teamInquirySchema,
+	type InquiryIntent,
+	type InquiryProduct,
 } from './team-inquiry-schema'
 
-const SuccessMessage = ({ message }: { message: string }) => (
-	<div
-		aria-live="polite"
-		className="bg-background text-foreground flex flex-wrap items-center justify-center rounded px-5 py-4 text-center text-sm font-semibold"
-	>
-		<CheckIcon className="mr-1 h-4 w-4" aria-hidden="true" />{' '}
-		<span>{message}</span>
-	</div>
-)
+const labels = {
+	self_paced_seats: 'Team Seats',
+	org_license: 'Annual Org License',
+	partner_live_training: 'Live Partner Training',
+	bespoke_matt_or_speaking: 'Speaking / Events',
+} satisfies Record<InquiryIntent, string>
+const allIntents = [
+	'self_paced_seats',
+	'org_license',
+	'partner_live_training',
+	'bespoke_matt_or_speaking',
+] as const satisfies readonly InquiryIntent[]
 
-const ErrorMessage = ({ children }: React.PropsWithChildren) => (
-	<div
-		aria-live="polite"
-		className="bg-destructive text-destructive-foreground flex items-center justify-center rounded-md px-5 py-3 font-medium leading-tight"
-	>
-		<XCircleIcon className="mr-2 h-6 w-6" aria-hidden="true" /> Error:{' '}
-		{children}
-	</div>
-)
+function feeBand(fee: number) {
+	if (fee < 25000) return 'under_25k'
+	if (fee < 50000) return '25k_to_50k'
+	if (fee < 75000) return '50k_to_75k'
+	return '75k_plus'
+}
 
-export const TeamInquiryForm: React.FC<{
+function readPayload(
+	data: FormData,
+	inquiryIntent: InquiryIntent,
+	invoice: boolean,
+) {
+	if (invoice)
+		return {
+			inquiryIntent: 'self_paced_seats',
+			requestKind: 'invoice',
+			products: ['ai_coding_crash_course'],
+			learnerSeats: Number(data.get('invoiceSeatCount')),
+		}
+	const fields = Object.fromEntries(
+		[...data].filter(([, value]) => value !== ''),
+	)
+	switch (inquiryIntent) {
+		case 'self_paced_seats':
+			return {
+				...fields,
+				inquiryIntent,
+				products: data.getAll('products'),
+				learnerSeats: Number(fields.learnerSeats),
+			}
+		case 'org_license':
+			return {
+				...fields,
+				inquiryIntent,
+				estimatedSeats: fields.estimatedSeats
+					? Number(fields.estimatedSeats)
+					: undefined,
+				curriculumInputInterest: data.has('curriculumInputInterest'),
+				procurementRequirements: data.getAll('procurementRequirements'),
+			}
+		case 'partner_live_training':
+			return {
+				...fields,
+				inquiryIntent,
+				topics: data.getAll('topics'),
+				openToSelfPacedSeats: data.has('openToSelfPacedSeats'),
+			}
+		case 'bespoke_matt_or_speaking':
+			return {
+				...fields,
+				inquiryIntent,
+				eventDate: fields.eventDate || 'flexible',
+				publicVideoPublished: data.has('publicVideoPublished'),
+				budgetBand:
+					fields.budgetBand === 'fee'
+						? feeBand(Number(fields.fee))
+						: fields.budgetBand,
+			}
+	}
+}
+
+type Props = {
 	location: string
-	/**
-	 * Names the product the inquiry is about in the email Joel reads, e.g. a
-	 * workshop slug. Defaults to "Direct" on the server.
-	 */
 	source?: string
-}> = ({ location, source }) => {
-	const isCrashCourseTeamInvoice = source === CRASH_COURSE_TEAM_INVOICE_SOURCE
-	const [isSubmitted, setIsSubmitted] = React.useState(false)
+	defaultIntent?: InquiryIntent
+	allowedIntents?: readonly [InquiryIntent, ...InquiryIntent[]]
+	defaultProducts?: readonly InquiryProduct[]
+}
+
+export function TeamInquiryForm({
+	location,
+	source,
+	defaultIntent = 'self_paced_seats',
+	allowedIntents,
+	defaultProducts = [],
+}: Props) {
+	const invoice = source === CRASH_COURSE_TEAM_INVOICE_SOURCE
+	const intents = allowedIntents ?? allIntents
+	const [intent, setIntent] = React.useState(
+		intents.includes(defaultIntent) ? defaultIntent : intents[0],
+	)
+	const [timestamp] = React.useState(() => new Date().toISOString())
+	const [step, setStep] = React.useState(0)
+	const [inPerson, setInPerson] = React.useState(false)
+	const [sent, setSent] = React.useState(false)
+	const [sending, setSending] = React.useState(false)
 	const [error, setError] = React.useState<string>()
+	const heading = React.useRef<HTMLHeadingElement>(null)
+	const previousStep = React.useRef(step)
+	const contacts = <ContactFields invoice={invoice} />
+	const steps = invoice
+		? [
+				<>
+					<Field
+						name="invoiceSeatCount"
+						label="Seats (at least 2)"
+						type="number"
+						min={MIN_TEAM_INVOICE_SEATS}
+						max={MAX_TEAM_INVOICE_SEATS}
+						step={1}
+						required
+					/>
+					{contacts}
+				</>,
+			]
+		: {
+				self_paced_seats: [
+					<SeatFields
+						key="courses"
+						products={defaultProducts}
+						partnerPage={source === 'training-partners'}
+					/>,
+					contacts,
+				],
+				org_license: [<LicenseFields key="license" />, contacts],
+				partner_live_training: [
+					<TrainingFields key="training" />,
+					<TrainingDetails key="topics" />,
+					contacts,
+				],
+				bespoke_matt_or_speaking: [
+					<EventFields key="event" />,
+					<EventDetails key="audience" inPerson={inPerson} />,
+					contacts,
+				],
+			}[intent]
+	const last = step === steps.length - 1
 
-	const form = useForm<TeamInquiryFormValues>({
-		resolver: zodResolver(getTeamInquirySchema(source)),
-		defaultValues: {
-			name: '',
-			email: '',
-			companyName: '',
-			...(!isCrashCourseTeamInvoice ? { teamSize: '1-10' } : {}),
-			message: '',
-			...(source === 'training-partners' ? { country: '' } : {}),
-			website: '',
-			timestamp: new Date().toISOString(),
-		},
-	})
+	React.useEffect(() => {
+		if (previousStep.current !== step) heading.current?.focus()
+		previousStep.current = step
+	}, [step])
 
-	const onSubmit = async (values: TeamInquiryFormValues) => {
-		// Check if submission is too fast (less than 3 seconds)
-		const submissionTime = new Date()
-		const startTime = new Date(values.timestamp)
-		const timeDiff = submissionTime.getTime() - startTime.getTime()
-
-		if (timeDiff < 3000) {
-			setError('Please try again')
+	async function submit(event: React.FormEvent<HTMLFormElement>) {
+		event.preventDefault()
+		if (sending) return
+		setError(undefined)
+		const data = new FormData(event.currentTarget)
+		if (!last) {
+			if (intent === 'self_paced_seats' && !data.has('products'))
+				return setError('Choose at least one course or select Help me choose.')
+			if (
+				intent === 'partner_live_training' &&
+				step === 1 &&
+				!data.has('topics')
+			)
+				return setError('Choose at least one topic.')
+			setInPerson(data.get('format') === 'in_person')
+			setStep(step + 1)
 			return
 		}
-
-		const result = await sendTeamInquiry({
-			...values,
-			context: {
-				url: location,
-				source,
+		if (Date.now() - Date.parse(timestamp) < 3000)
+			return setError('Please wait a few seconds and try again.')
+		const result = teamInquirySchema.safeParse({
+			contact: {
+				name: data.get('name'),
+				email: data.get('email'),
+				companyName: data.get('companyName'),
+				roleTitle: data.get('roleTitle') || undefined,
 			},
+			message: data.get('message') || undefined,
+			website: data.get('website'),
+			timestamp,
+			context: { url: location, source },
+			payload: readPayload(data, intent, invoice),
 		})
-
-		if (result.error) {
-			setError(result.error)
-		} else {
-			setIsSubmitted(true)
-			form.reset({
-				...form.formState.defaultValues,
-				timestamp: new Date().toISOString(),
-			})
+		if (!result.success) {
+			const issue = result.error.issues[0]
+			if (issue?.path[0] === 'payload') setStep(0)
+			return setError(issue?.message || 'Please check your answers.')
+		}
+		setSending(true)
+		try {
+			const response = await sendTeamInquiry(result.data)
+			if (response.error) setError(response.error)
+			else setSent(true)
+		} catch {
+			setError('Unable to send inquiry. Please try again.')
+		} finally {
+			setSending(false)
 		}
 	}
 
+	if (sent)
+		return (
+			<p role="status" className={TYPE.body}>
+				Thanks for your interest! We’ll be in touch soon.
+			</p>
+		)
 	return (
-		<Form {...form}>
-			<form
-				onSubmit={form.handleSubmit(onSubmit)}
-				className="flex flex-col space-y-5"
+		<form className="grid min-w-0 gap-5" onSubmit={submit}>
+			<input type="hidden" name="timestamp" value={timestamp} readOnly />
+			<label
+				className="absolute -left-[9999px] h-0 w-0 opacity-0"
+				aria-hidden="true"
 			>
-				<input type="hidden" {...form.register('timestamp')} />
-
-				{/* Honeypot field - visually hidden but available to bots */}
-				<div className="absolute left-[-9999px] top-[-9999px] h-0 w-0 opacity-0">
-					<Label htmlFor="website">Website</Label>
-					<Input
-						{...form.register('website')}
-						id="website"
-						type="text"
-						tabIndex={-1}
-					/>
-				</div>
-
-				<div className="grid gap-5 md:grid-cols-2">
-					<div className="space-y-2">
-						<Label htmlFor="name">Name</Label>
-						<Input {...form.register('name')} id="name" />
-					</div>
-					<div className="space-y-2">
-						<Label htmlFor="email">Email</Label>
-						<Input {...form.register('email')} id="email" type="email" />
-					</div>
-					<div className="space-y-2">
-						<Label htmlFor="companyName">Company Name</Label>
-						<Input {...form.register('companyName')} id="companyName" />
-					</div>
-					{!isCrashCourseTeamInvoice && (
-						<div className="space-y-2">
-							<Label htmlFor="teamSize">Team Size</Label>
-							<Select
-								onValueChange={(value) =>
-									form.setValue(
-										'teamSize',
-										value as TeamInquiryFormValues['teamSize'],
-									)
-								}
-								value={form.watch('teamSize')}
-							>
-								<SelectTrigger id="teamSize">
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value="1-10">1-10 employees</SelectItem>
-									<SelectItem value="11-50">11-50 employees</SelectItem>
-									<SelectItem value="51-200">51-200 employees</SelectItem>
-									<SelectItem value="201+">201+ employees</SelectItem>
-								</SelectContent>
-							</Select>
-						</div>
-					)}
-				</div>
-
-				{source === 'training-partners' && (
-					<>
-						<div className="space-y-2">
-							<Label htmlFor="country">Country</Label>
-							<Input
-								{...form.register('country')}
-								id="country"
-								autoComplete="country-name"
-								required
-								aria-invalid={!!form.formState.errors.country}
-								aria-describedby={
-									form.formState.errors.country ? 'country-error' : undefined
-								}
-							/>
-							{form.formState.errors.country && (
-								<p id="country-error" role="alert" className="text-destructive">
-									{form.formState.errors.country.message}
-								</p>
-							)}
-						</div>
-						<fieldset
-							className="min-w-0 space-y-3"
-							aria-describedby={
-								form.formState.errors.trainingType
-									? 'training-type-error'
-									: undefined
-							}
-						>
-							<legend className="font-medium">What do you need?</legend>
-							{[
-								{ value: 'live', label: 'Live training for my team' },
-								{ value: 'self-paced', label: 'Self-paced seats for my team' },
-							].map(({ value, label }) => (
-								<Label key={value} className="flex items-center gap-3">
-									<input
-										{...form.register('trainingType')}
-										type="radio"
-										value={value}
-										required
-										aria-invalid={!!form.formState.errors.trainingType}
-									/>
-									{label}
-								</Label>
-							))}
-							{form.formState.errors.trainingType && (
-								<p
-									id="training-type-error"
-									role="alert"
-									className="text-destructive"
-								>
-									{form.formState.errors.trainingType.message}
-								</p>
-							)}
+				Website
+				<input name="website" tabIndex={-1} autoComplete="off" />
+			</label>
+			{!invoice && (
+				<>
+					{step === 0 && intents.length > 1 && (
+						<fieldset>
+							<legend className={TYPE.cardTitle}>What do you need?</legend>
+							<div className="mt-2 grid gap-2 desk:grid-cols-2">
+								{intents.map((value) => (
+									<label
+										key={value}
+										className={
+											choice +
+											' cursor-pointer rounded-[9px] border border-input px-3 has-checked:bg-muted has-checked:border-primary'
+										}
+									>
+										<input
+											type="radio"
+											name="inquiryIntent"
+											value={value}
+											checked={intent === value}
+											onChange={() => {
+												setIntent(value)
+												setError(undefined)
+											}}
+										/>
+										{labels[value]}
+									</label>
+								))}
+							</div>
 						</fieldset>
-					</>
-				)}
-
-				{isCrashCourseTeamInvoice && (
-					<div className="space-y-2">
-						<Label htmlFor="invoiceSeatCount">Seats (at least 2)</Label>
-						<Input
-							{...form.register('invoiceSeatCount', {
-								setValueAs: (value) =>
-									value === '' ? undefined : Number(value),
-							})}
-							id="invoiceSeatCount"
-							type="number"
-							min={MIN_TEAM_INVOICE_SEATS}
-							max={MAX_TEAM_INVOICE_SEATS}
-							step={1}
-							required
-							aria-invalid={!!form.formState.errors.invoiceSeatCount}
-							aria-describedby={
-								form.formState.errors.invoiceSeatCount
-									? 'invoice-seat-count-error'
-									: undefined
-							}
-						/>
-						{form.formState.errors.invoiceSeatCount && (
-							<p
-								id="invoice-seat-count-error"
-								role="alert"
-								className="text-destructive"
-							>
-								{form.formState.errors.invoiceSeatCount.message}
-							</p>
-						)}
-					</div>
-				)}
-
-				<div className="space-y-2">
-					<Label htmlFor="message">Message (Optional)</Label>
-					<Textarea
-						{...form.register('message')}
-						id="message"
-						placeholder="Tell us about your team and what you're looking to achieve..."
-						className="min-h-[100px]"
-					/>
-				</div>
-
-				{/* The house gold CTA, same object as the workshop buy button. */}
-				<Button
-					type="submit"
-					size="lg"
-					disabled={form.formState.isSubmitting}
-					className={cn(WORKSHOP_CTA_BUTTON, 'w-full')}
-				>
-					{form.formState.isSubmitting ? (
-						<>
-							<Spinner className="w-4" aria-hidden="true" /> Sending...
-						</>
-					) : isCrashCourseTeamInvoice ? (
-						'Request team invoice'
-					) : source === 'training-partners' ? (
-						'Send inquiry'
-					) : (
-						'Get team pricing'
 					)}
-				</Button>
-
-				{isSubmitted && (
-					<SuccessMessage message="Thanks for your interest! We'll be in touch soon." />
+					<h3 className={TYPE.cardTitle} tabIndex={-1} ref={heading}>
+						Step {step + 1} of {steps.length} ·{' '}
+						{last
+							? 'How can we reach you?'
+							: step === 0
+								? labels[intent]
+								: intent === 'partner_live_training'
+									? 'Topics and partners'
+									: 'Audience and budget'}
+					</h3>
+				</>
+			)}
+			{steps.map((fields, index) => (
+				<fieldset
+					key={intent + index}
+					className="min-w-0"
+					hidden={index !== step}
+					disabled={index > step || sending}
+				>
+					<div className="grid min-w-0 gap-4">{fields}</div>
+				</fieldset>
+			))}
+			{error && (
+				<p role="alert" className={TYPE.meta + ' text-destructive'}>
+					{error}
+				</p>
+			)}
+			<div className="flex gap-3">
+				{step > 0 && (
+					<button
+						type="button"
+						className={TYPE.meta + ' border-input rounded-[9px] border px-5'}
+						disabled={sending}
+						onClick={() => {
+							setStep(step - 1)
+							setError(undefined)
+						}}
+					>
+						Back
+					</button>
 				)}
-				{error && <ErrorMessage>{error}</ErrorMessage>}
-			</form>
-		</Form>
+				<button
+					type="submit"
+					className={
+						WORKSHOP_CTA_BUTTON +
+						' min-h-[50px] flex-1 focus-visible:ring-2 focus-visible:ring-ring'
+					}
+					disabled={sending}
+				>
+					{sending
+						? 'Sending...'
+						: !last
+							? 'Continue'
+							: invoice
+								? 'Request team invoice'
+								: 'Send inquiry'}
+				</button>
+			</div>
+		</form>
 	)
 }

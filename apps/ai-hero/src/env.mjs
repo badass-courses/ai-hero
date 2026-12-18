@@ -222,6 +222,7 @@ export const env = createEnv({
 		ZOOM_CLIENT_SECRET: z.string().optional(),
 		ZOOM_WEBHOOK_SECRET_TOKEN: z.string().optional(),
 		SUPPORT_WEBHOOK_SECRET: z.string().optional(),
+		INBOUND_TRIAGE_HMAC_SECRET: z.string().optional(),
 		FRONT_DESK_API_KEY: z.string().optional(),
 		// front-desk serves the C5 pricing policy (pricing token) and binding
 		// quotes (quotes token); the engine runs in-process. Unset leaves C5
@@ -414,6 +415,7 @@ export const env = createEnv({
 		ZOOM_CLIENT_SECRET: process.env.ZOOM_CLIENT_SECRET,
 		ZOOM_WEBHOOK_SECRET_TOKEN: process.env.ZOOM_WEBHOOK_SECRET_TOKEN,
 		SUPPORT_WEBHOOK_SECRET: process.env.SUPPORT_WEBHOOK_SECRET,
+		INBOUND_TRIAGE_HMAC_SECRET: process.env.INBOUND_TRIAGE_HMAC_SECRET,
 		FRONT_DESK_API_KEY: process.env.FRONT_DESK_API_KEY,
 		FRONT_DESK_URL: process.env.FRONT_DESK_URL,
 		FRONT_DESK_PRICING_TOKEN: process.env.FRONT_DESK_PRICING_TOKEN,

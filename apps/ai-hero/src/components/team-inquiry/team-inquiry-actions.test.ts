@@ -16,9 +16,12 @@ vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
 vi.mock('@/lib/subscriber-marketing/product-events-live', () => ({
 	scheduleProductEvents: mocks.scheduleProductEvents,
 }))
-vi.mock('@/emails/basic-email', () => ({ default: () => null }))
+
 vi.mock('@/env.mjs', () => ({
-	env: { NEXT_PUBLIC_SUPPORT_EMAIL: 'support@example.test' },
+	env: {
+		NEXT_PUBLIC_SUPPORT_EMAIL: 'support@example.test',
+		INBOUND_TRIAGE_HMAC_SECRET: 'test-signing-secret',
+	},
 }))
 vi.mock('@/server/logger', () => ({
 	log: { info: mocks.info, error: mocks.error },
@@ -39,11 +42,20 @@ vi.mock('@upstash/ratelimit', () => ({
 import { sendTeamInquiry } from './team-inquiry-actions'
 import { CRASH_COURSE_TEAM_INVOICE_SOURCE } from './team-inquiry-schema'
 
+import { env } from '@/env.mjs'
+import {
+	inquiry,
+	seats,
+	license,
+	live,
+	speaking,
+} from './inquiry-fixtures.test-support'
+import { verifyInboundInquirySignature } from './inquiry-transport'
+
 const values = () => ({
-	name: 'Test Person',
-	email: 'team@example.test',
-	companyName: 'Test Company',
-	teamSize: '11-50' as const,
+	contact: inquiry.contact,
+	payload: seats,
+	context: { url: '/for-your-team' },
 	message: 'Hello',
 	website: '',
 	timestamp: new Date(Date.now() - 5000).toISOString(),
@@ -66,8 +78,7 @@ describe('team inquiry submission timing', () => {
 	it('returns an actionable error instead of success after an hour', async () => {
 		const result = await sendTeamInquiry({
 			...values(),
-			country: 'Germany',
-			trainingType: 'live',
+			payload: live,
 			context: { source: 'training-partners', url: '/training-partners' },
 			timestamp: new Date(Date.now() - 3600001).toISOString(),
 		})
@@ -137,180 +148,163 @@ describe('team inquiry submission timing', () => {
 })
 
 describe('team inquiry email', () => {
-	const bossInvoiceContext = {
+	const boss = {
 		source: CRASH_COURSE_TEAM_INVOICE_SOURCE,
 		url: '/boss/ai-coding-crash-course',
 	}
-
-	it.each([undefined, 1, 2.5, 1001])(
-		'rejects an invalid seat count: %s',
-		async (invoiceSeatCount) => {
+	it.each([0, 1, 2.5, 1001])(
+		'rejects invoice seats %s after rate limiting',
+		async (learnerSeats) => {
 			expect(
 				await sendTeamInquiry({
 					...values(),
-					invoiceSeatCount,
-					context: bossInvoiceContext,
+					context: boss,
+					payload: { ...seats, requestKind: 'invoice', learnerSeats },
 				}),
 			).toEqual({ error: 'Enter a whole number of seats from 2 to 1,000.' })
+			expect(mocks.limit).toHaveBeenCalledOnce()
 			expect(mocks.sendAnEmail).not.toHaveBeenCalled()
-			expect(mocks.scheduleProductEvents).not.toHaveBeenCalled()
 		},
 	)
-
-	it('rate-limits invalid invoice requests before validating seats', async () => {
+	it('rejects forged invoice details', async () => {
+		expect(
+			await sendTeamInquiry({ ...values(), context: boss }),
+		).toHaveProperty('error')
+		expect(mocks.sendAnEmail).not.toHaveBeenCalled()
+	})
+	it('silently drops over-limit requests', async () => {
 		mocks.limit.mockResolvedValueOnce({
 			success: false,
 			limit: 3,
 			remaining: 0,
 			reset: 0,
 		})
-		await expect(
-			sendTeamInquiry({
-				...values(),
-				invoiceSeatCount: 1,
-				context: bossInvoiceContext,
-			}),
-		).resolves.toEqual({ success: true })
-		expect(mocks.limit).toHaveBeenCalledOnce()
+		expect(await sendTeamInquiry(values())).toEqual({ success: true })
 		expect(mocks.sendAnEmail).not.toHaveBeenCalled()
+		expect(mocks.scheduleProductEvents).not.toHaveBeenCalled()
 	})
-
-	it('sends a two-seat request to the existing support inbox', async () => {
-		expect(
-			await sendTeamInquiry({
+	it.each([
+		{
+			payload: seats,
+			subject: 'Team Seats · 5',
+			events: 1,
+			lane: 'team_sales_self_paced',
+		},
+		{
+			payload: license,
+			subject: 'Org License · 250',
+			events: 1,
+			lane: 'enterprise_org_license',
+		},
+		{
+			payload: { ...live, companyCountryIso: 'DE' },
+			subject: 'Partner Live · DE · inovex_exclusive_3_2',
+			events: 0,
+			lane: 'lane_2_partner_offload',
+		},
+		{
+			payload: speaking,
+			subject: 'Speaking/Bespoke · public_conference',
+			events: 0,
+			lane: 'lane_1_or_2_or_4_triage',
+		},
+	])(
+		'signs and routes $subject',
+		async ({ payload, subject, events, lane }) => {
+			const forged = {
 				...values(),
-				invoiceSeatCount: 2,
-				context: bossInvoiceContext,
-			}),
-		).toEqual({ success: true })
-		expect(mocks.sendAnEmail).toHaveBeenCalledWith(
-			expect.objectContaining({
-				Subject:
-					'Crash Course team invoice request from Test Company (2 seats)',
+				payload,
+				derived: { cartridgeLaneHint: 'forged' },
+				submittedAt: 'forged',
+			}
+			expect(await sendTeamInquiry(forged)).toEqual({ success: true })
+			const mail = mocks.sendAnEmail.mock.calls[0]![0]
+			expect(mail).toMatchObject({
+				Subject: '[' + subject + '] Test Company',
 				To: 'support@example.test',
 				ReplyTo: 'team@example.test',
-				componentProps: expect.objectContaining({
-					body: expect.stringContaining('Crash Course seats requested: 2'),
-				}),
-			}),
-		)
-	})
-
-	it.each(['live', 'self-paced'] as const)(
-		'includes partner subject and %s routing fields',
-		async (trainingType) => {
+			})
+			const body: string = mail.componentProps.body
+			expect(body).not.toContain('forged')
+			const json = body
+				.split('---INBOUND-TRIAGE-JSON-V1---\n')[1]!
+				.split('\n')[0]!
 			expect(
-				await sendTeamInquiry({
-					...values(),
-					country: 'Switzerland',
-					trainingType,
-					context: { source: 'training-partners', url: '/training-partners' },
-				}),
-			).toEqual({ success: true })
-			expect(mocks.sendAnEmail).toHaveBeenCalledWith(
-				expect.objectContaining({
-					Subject:
-						'Training partners inquiry from Test Company (11-50 employees)',
-					ReplyTo: 'team@example.test',
-					componentProps: expect.objectContaining({
-						body: expect.stringContaining('Country: Switzerland'),
-					}),
-				}),
-			)
-			expect(mocks.sendAnEmail.mock.calls[0]![0].componentProps.body).toContain(
-				`Training type: ${trainingType}`,
-			)
+				verifyInboundInquirySignature(
+					json,
+					body.split('\n').at(-1),
+					env.INBOUND_TRIAGE_HMAC_SECRET,
+				),
+			).toBe(true)
+			expect(JSON.parse(json)).toMatchObject({
+				payload,
+				derived: { cartridgeLaneHint: lane },
+			})
+			expect(mocks.scheduleProductEvents).toHaveBeenCalledTimes(events)
+			if (events)
+				expect(mocks.scheduleProductEvents).toHaveBeenCalledWith(
+					expect.any(Function),
+					[
+						expect.objectContaining({
+							_tag: 'TeamIntent',
+							intent: 'seats',
+							sourceId: 'team-inquiry',
+						}),
+					],
+				)
 			expect(mocks.info).toHaveBeenCalledWith(
 				'team_inquiry.submitted',
 				expect.objectContaining({
-					country: 'Switzerland',
-					trainingType,
-					email: 'team@example.test',
+					inquiryIntent: payload.inquiryIntent,
+					cartridgeLaneHint: lane,
+					learnerSeats: payload === seats ? 5 : undefined,
+					companyCountryIso:
+						payload.inquiryIntent === 'partner_live_training'
+							? 'DE'
+							: undefined,
+					partnerRouteHint:
+						payload.inquiryIntent === 'partner_live_training'
+							? 'inovex_exclusive_3_2'
+							: undefined,
 				}),
-			)
-			expect(mocks.scheduleProductEvents).toHaveBeenCalledWith(
-				expect.any(Function),
-				[
-					expect.objectContaining({
-						_tag: 'TeamIntent',
-						intent: 'seats',
-						sourceId: 'team-inquiry',
-					}),
-				],
 			)
 		},
 	)
-
-	it.each([undefined, 'workshop'])(
-		'keeps the old subject and optional fields for source %s',
-		async (source) => {
+	it('delivers without a signature during secret rollout and logs the gap', async () => {
+		const original = env.INBOUND_TRIAGE_HMAC_SECRET
+		try {
+			env.INBOUND_TRIAGE_HMAC_SECRET = undefined
+			expect(await sendTeamInquiry(values())).toEqual({ success: true })
+			expect(mocks.info).toHaveBeenCalledWith(
+				'team_inquiry.hmac_secret_missing',
+				expect.any(Object),
+			)
 			expect(
-				await sendTeamInquiry({
-					...values(),
-					context: { source, url: '/for-your-team' },
-				}),
-			).toEqual({ success: true })
-			const email = mocks.sendAnEmail.mock.calls[0]![0]
-			expect(email.Subject).toBe(
-				'Team Inquiry from Test Company (11-50 employees)',
-			)
-			expect(email.componentProps.body).not.toContain('Country:')
-			expect(email.componentProps.body).not.toContain('Training type:')
-		},
-	)
-
-	it.each([undefined, 'workshop'])(
-		'omits unvalidated partner fields from other sources: %s',
-		async (source) => {
-			expect(
-				await sendTeamInquiry({
-					...values(),
-					country: '<script>unsafe</script>',
-					// Model an untrusted server-action payload, not a typed form value.
-					trainingType: '<b>x</b>' as unknown as 'live',
-					context: { source, url: '/for-your-team' },
-				}),
-			).toEqual({ success: true })
-			const body = mocks.sendAnEmail.mock.calls[0]![0].componentProps.body
-			expect(body).not.toContain('Country:')
-			expect(body).not.toContain('Training type:')
-			expect(body).not.toContain('<b>x</b>')
-			expect(body).not.toContain('<script>')
-		},
-	)
-
-	it('sanitizes the validated partner country before building the email', async () => {
-		expect(
-			await sendTeamInquiry({
-				...values(),
-				country: 'Germany<script>unsafe</script>',
-				trainingType: 'live',
-				context: { source: 'training-partners', url: '/training-partners' },
-			}),
-		).toEqual({ success: true })
-		const body = mocks.sendAnEmail.mock.calls[0]![0].componentProps.body
-		expect(body).toContain('Country: Germany')
-		expect(body).toContain('Training type: live')
-		expect(body).not.toContain('<script>')
-		expect(body).not.toContain('unsafe')
+				mocks.sendAnEmail.mock.calls[0]![0].componentProps.body,
+			).not.toContain('---INBOUND-TRIAGE-SIG-V1---')
+		} finally {
+			env.INBOUND_TRIAGE_HMAC_SECRET = original
+		}
 	})
-
-	it.each([
-		{},
-		{ country: 'Germany' },
-		{ trainingType: 'live' as const },
-		{ country: '   ', trainingType: 'live' as const },
-	])(
-		'rejects incomplete partner requests on the server: %j',
-		async (fields) => {
-			const result = await sendTeamInquiry({
+	it('rejects bad facts and malformed timestamps before delivery', async () => {
+		for (const request of [
+			{ ...values(), payload: { ...live, companyCountryIso: 'XX' } },
+			{ ...values(), timestamp: 'bogus' },
+			{
 				...values(),
-				...fields,
-				context: { source: 'training-partners', url: '/training-partners' },
-			})
-			expect(result.error).toBeTruthy()
-			expect(mocks.sendAnEmail).not.toHaveBeenCalled()
-			expect(mocks.scheduleProductEvents).not.toHaveBeenCalled()
-		},
-	)
+				contact: {
+					...inquiry.contact,
+					companyName: 'Company\nBcc: other@example.test',
+				},
+			},
+		]) {
+			expect(await sendTeamInquiry(request)).toHaveProperty('error')
+		}
+		expect(mocks.sendAnEmail).not.toHaveBeenCalled()
+	})
+	it('reports mail provider failure without recording intent', async () => {
+		mocks.sendAnEmail.mockResolvedValueOnce({ ErrorCode: 400 })
+		expect(await sendTeamInquiry(values())).toHaveProperty('error')
+		expect(mocks.scheduleProductEvents).not.toHaveBeenCalled()
+	})
 })

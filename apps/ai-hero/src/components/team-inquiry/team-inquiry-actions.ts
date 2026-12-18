@@ -2,79 +2,38 @@
 
 import { headers } from 'next/headers'
 import { scheduleProductEvents } from '@/lib/subscriber-marketing/product-events-live'
-import BasicEmail from '@/emails/basic-email'
 import { env } from '@/env.mjs'
 import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
 import { sendAnEmail } from '@/coursebuilder/send-email'
 import { Ratelimit } from '@upstash/ratelimit'
-import { formatInTimeZone } from 'date-fns-tz'
-import sanitizeHtml from 'sanitize-html'
 
+import { InquiryEmail, serializeInboundInquiry } from './inquiry-transport'
 import {
 	CRASH_COURSE_TEAM_INVOICE_SOURCE,
 	TEAM_INVOICE_SEATS_ERROR,
-	getTeamInquirySchema,
+	teamInquirySchema,
 	teamInvoiceSeatsSchema,
-	type TeamInquiryContext,
 	type TeamInquiryFormValues,
 } from './team-inquiry-schema'
 
-export type SendTeamInquiryOptions = TeamInquiryFormValues & {
-	context?: TeamInquiryContext
-}
-
-export async function sendTeamInquiry({
-	name,
-	email,
-	companyName,
-	teamSize: submittedTeamSize,
-	invoiceSeatCount,
-	message,
-	country,
-	trainingType,
-	website,
-	timestamp,
-	context,
-}: SendTeamInquiryOptions) {
+export async function sendTeamInquiry(input: TeamInquiryFormValues) {
 	const submissionTime = new Date()
-	const isCrashCourseInvoice =
-		context?.source === CRASH_COURSE_TEAM_INVOICE_SOURCE
-	const teamSize = isCrashCourseInvoice ? undefined : submittedTeamSize
 	try {
 		const headersList = await headers()
 		const ip = headersList.get('x-forwarded-for') || 'unknown'
 		const userAgent = headersList.get('user-agent') || 'unknown'
 
-		// Check honeypot
-		if (website) {
-			await log.info('team_inquiry.spam.honeypot', {
-				ip,
-				userAgent,
-				email,
-				companyName,
-				...(teamSize === undefined ? {} : { teamSize }),
-			})
+		if (input.website) {
+			await log.info('team_inquiry.spam.honeypot', { ip, userAgent })
 			return { success: true }
 		}
-
-		// Validate submission timing
-		const startTime = new Date(timestamp)
-		const timeDiff = submissionTime.getTime() - startTime.getTime()
-
+		const timeDiff = submissionTime.getTime() - Date.parse(input.timestamp)
+		if (!Number.isFinite(timeDiff)) return { error: 'Invalid form timestamp.' }
 		if (timeDiff < 3000) {
-			await log.info('team_inquiry.spam.timing', {
-				ip,
-				userAgent,
-				email,
-				companyName,
-				timeDiff,
-				timestamp,
-				submissionTime: submissionTime.toISOString(),
-			})
+			await log.info('team_inquiry.spam.timing', { ip, userAgent, timeDiff })
 			return { success: true }
 		}
-
 		if (timeDiff > 3600000) {
 			return {
 				error:
@@ -82,14 +41,11 @@ export async function sendTeamInquiry({
 			}
 		}
 
-		// Rate limiting
 		const ratelimit = new Ratelimit({
 			redis,
 			limiter: Ratelimit.slidingWindow(3, '24 h'),
 		})
-
 		const rateLimit = await ratelimit.limit(`team_inquiry_${ip}`)
-
 		await log.info('team_inquiry.ratelimit', {
 			ip,
 			userAgent,
@@ -98,106 +54,95 @@ export async function sendTeamInquiry({
 			reset: rateLimit.reset,
 			withinLimit: rateLimit.success,
 		})
+		if (!rateLimit.success) return { success: true }
 
-		if (!rateLimit.success) {
-			return { success: true }
+		const invoice = input.context?.source === CRASH_COURSE_TEAM_INVOICE_SOURCE
+		if (
+			invoice &&
+			(input.payload?.inquiryIntent !== 'self_paced_seats' ||
+				!teamInvoiceSeatsSchema.safeParse(input.payload.learnerSeats).success)
+		) {
+			return { error: TEAM_INVOICE_SEATS_ERROR }
 		}
-
-		let invoiceSeats: number | undefined
-		if (isCrashCourseInvoice) {
-			const seats = teamInvoiceSeatsSchema.safeParse(invoiceSeatCount)
-			if (!seats.success) return { error: TEAM_INVOICE_SEATS_ERROR }
-			invoiceSeats = seats.data
-		} else if (!teamSize) {
-			return { error: 'Choose a team size' }
+		const result = teamInquirySchema.safeParse(input)
+		if (!result.success)
+			return { error: result.error.issues[0]?.message || 'Invalid submission' }
+		const { context, contact, message, timestamp, payload } = result.data
+		if (
+			invoice &&
+			(payload.inquiryIntent !== 'self_paced_seats' ||
+				payload.requestKind !== 'invoice' ||
+				payload.products.length !== 1 ||
+				payload.products[0] !== 'ai_coding_crash_course')
+		) {
+			return { error: 'Invalid invoice request.' }
 		}
-
-		let partnerDetails = ''
-		if (context?.source === 'training-partners') {
-			const validation = getTeamInquirySchema(context.source).safeParse({
-				name,
-				email,
-				companyName,
-				teamSize,
+		const { subject, body, derived, signature } = serializeInboundInquiry(
+			{
+				schemaVersion: '2026-12-18.v1',
+				submittedAt: submissionTime.toISOString(),
+				sourcePage: context.url,
+				contact,
+				payload,
 				message,
-				country,
-				trainingType,
-				website,
-				timestamp,
-			})
-			if (!validation.success) {
-				return {
-					error: validation.error.issues[0]?.message || 'Invalid submission',
-				}
-			}
-			partnerDetails = `Country: ${sanitizeHtml(validation.data.country || '')}
-      Training type: ${validation.data.trainingType}`
-		}
-
-		// Only send email if we pass all spam checks
-		const requestDetails =
-			invoiceSeats === undefined
-				? `Team Size: ${teamSize}`
-				: `Crash Course seats requested: ${invoiceSeats}
-      Received (Pacific): ${formatInTimeZone(submissionTime, 'America/Los_Angeles', 'yyyy-MM-dd h:mm:ss a zzz')}`
-		const body = `
-      Name: ${name}
-      Company: ${companyName}
-      ${requestDetails}
-      Email: ${email}
-      ${partnerDetails}
-      Message: ${message ? sanitizeHtml(message) : 'No message provided'}
-      
-      Source (from form): ${context?.source || 'Direct'}
-      URL: ${context?.url || 'N/A'}
-      Submission Time: ${submissionTime.toISOString()}
-      Form Load Time: ${timestamp}
-      IP: ${ip}
-      User Agent: ${userAgent}
-    `
-
-		await sendAnEmail({
-			Component: BasicEmail,
-			componentProps: {
-				body,
-				messageType: 'transactional',
 			},
-			Subject:
-				context?.source === 'training-partners'
-					? `Training partners inquiry from ${companyName} (${teamSize} employees)`
-					: invoiceSeats !== undefined
-						? `Crash Course team invoice request from ${companyName} (${invoiceSeats} seats)`
-						: `Team Inquiry from ${companyName} (${teamSize} employees)`,
+			env.INBOUND_TRIAGE_HMAC_SECRET,
+			invoice
+				? { source: CRASH_COURSE_TEAM_INVOICE_SOURCE, loadedAt: timestamp }
+				: undefined,
+		)
+		if (!signature)
+			await log.info('team_inquiry.hmac_secret_missing', {
+				source: context.url,
+			})
+
+		const mail = await sendAnEmail({
+			Component: InquiryEmail,
+			componentProps: { body },
+			Subject: subject,
 			To: env.NEXT_PUBLIC_SUPPORT_EMAIL,
-			ReplyTo: email,
+			ReplyTo: contact.email,
 			type: 'transactional',
 		})
+		if (mail?.ErrorCode) throw new Error('Inquiry mail delivery failed')
 
-		scheduleProductEvents(async () => email, [{
-			_tag: 'TeamIntent', intent: 'seats', sourceId: 'team-inquiry', at: Date.now(),
-		}])
-
-		// Log successful submission
+		if (
+			payload.inquiryIntent === 'self_paced_seats' ||
+			payload.inquiryIntent === 'org_license'
+		) {
+			scheduleProductEvents(
+				async () => contact.email,
+				[
+					{
+						_tag: 'TeamIntent',
+						intent: 'seats',
+						sourceId: 'team-inquiry',
+						at: submissionTime.getTime(),
+					},
+				],
+			)
+		}
 		await log.info('team_inquiry.submitted', {
-			ip,
-			userAgent,
-			email,
-			companyName,
-			...(invoiceSeats === undefined
-				? { teamSize }
-				: { invoiceSeatCount: invoiceSeats }),
-			country,
-			trainingType,
-			source: context?.source || 'Direct',
-			url: context?.url,
+			inquiryIntent: payload.inquiryIntent,
+			cartridgeLaneHint: derived.cartridgeLaneHint,
+			partnerRouteHint: derived.partnerRouteHint,
+			learnerSeats:
+				payload.inquiryIntent === 'self_paced_seats'
+					? payload.learnerSeats
+					: payload.inquiryIntent === 'org_license'
+						? payload.estimatedSeats
+						: undefined,
+			companyCountryIso:
+				payload.inquiryIntent === 'partner_live_training'
+					? payload.companyCountryIso
+					: undefined,
+			source: invoice ? CRASH_COURSE_TEAM_INVOICE_SOURCE : context.url,
+			url: context.url,
 		})
-
 		return { success: true }
-	} catch (error: any) {
-		// Log actual errors
+	} catch (error) {
 		await log.error('team_inquiry.error', {
-			error: error.message,
-			stack: error.stack,
+			error: error instanceof Error ? error.message : 'Unknown error',
 		})
 		return { error: 'Unable to send inquiry. Please try again.' }
 	}

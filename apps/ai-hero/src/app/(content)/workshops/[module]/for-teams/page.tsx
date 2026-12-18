@@ -10,6 +10,7 @@ import {
 import { C5SaleSwitch } from '@/components/c5-sale-switch'
 import { CohortTeamCta } from '@/components/for-teams/cohort-team-cta'
 import { teamInvoiceBand } from '@/components/for-teams/team-invoice-band'
+import type { InquiryProduct } from '@/components/team-inquiry/team-inquiry-schema'
 import { TYPE } from '@/components/landing/type'
 import { env } from '@/env.mjs'
 import {
@@ -17,7 +18,12 @@ import {
 	TEAM_INVOICE_MAX_SEATS,
 } from '@/lib/team-invoice/schema'
 import { readCrashCourseOffer } from '@/lib/crash-course-pricing'
-import { AI_CODING_CRASH_COURSE_PRODUCT_ID } from '@/lib/crash-course-purchaser-tag'
+import { C5_COHORT_SLUG } from '@/lib/c5-pricing/products'
+import { AI_CODING_COHORT_SLUG } from '@/lib/campaign-landings'
+import {
+	AI_CODING_CRASH_COURSE_PRODUCT_ID,
+	AI_CODING_CRASH_COURSE_SLUG,
+} from '@/lib/crash-course-purchaser-tag'
 import {
 	getCachedMinimalWorkshop,
 	getCachedWorkshopProduct,
@@ -32,6 +38,15 @@ import {
 	WorkshopPricingFallback,
 } from '../../_components/workshop-pricing'
 import { PublicWorkshopPricing } from '../../_components/workshop-public-pricing-server'
+
+const workshopProducts = new Map<string, InquiryProduct>([
+	[AI_CODING_CRASH_COURSE_SLUG, 'ai_coding_crash_course'],
+	[C5_COHORT_SLUG, 'software_factories'],
+	[AI_CODING_COHORT_SLUG, 'ai_coding_completed_cohort'],
+	['software-factories', 'software_factories'],
+	['software-factories-for-real-engineers', 'software_factories'],
+	['ai-coding-for-real-engineers', 'ai_coding_completed_cohort'],
+])
 
 type Props = {
 	params: Promise<{ module: string }>
@@ -218,6 +233,7 @@ export default async function WorkshopForTeamsPage(props: Props) {
 			quoteHref={quoteHref}
 			location={location}
 			source={params.module}
+			defaultProducts={[workshopProducts.get(params.module) ?? 'unsure']}
 			sale={sale}
 			showVolumePricing={
 				product?.id !== AI_CODING_CRASH_COURSE_PRODUCT_ID ||

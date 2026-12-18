@@ -33,7 +33,9 @@ vi.mock('@/components/pricing/pricing-inline', () => ({
 	PricingInline: () => null,
 }))
 vi.mock('@/components/team-inquiry/team-inquiry-form', () => ({
-	TeamInquiryForm: () => <div data-quote-form="" />,
+	TeamInquiryForm: ({ defaultIntent }: { defaultIntent: string }) => (
+		<div data-quote-form="" data-intent={defaultIntent} />
+	),
 }))
 vi.mock('@/components/team-invoice/team-invoice-form', () => ({
 	TeamInvoiceForm: ({ productId }: { productId: string }) => (
@@ -139,6 +141,7 @@ describe('team hub C5 card', () => {
 		expect(html).toContain('href="mailto:team@aihero.dev"')
 		expect(html).toContain('href="#contact"')
 		expect(html).toContain('data-quote-form=""')
+		expect(html).toContain('data-intent="self_paced_seats"')
 		expect(html).toContain('Already bought Crash Course team seats')
 		expect(html).toContain('That credit is handled manually.')
 	})
