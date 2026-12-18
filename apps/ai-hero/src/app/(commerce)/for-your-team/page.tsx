@@ -393,7 +393,23 @@ export default async function TeamPage() {
 							<p
 								className={cn(
 									TYPE.meta,
-									'text-muted-foreground mt-5 max-w-[65ch]',
+									'text-muted-foreground mt-4 max-w-[65ch]',
+								)}
+							>
+								Self-serve checkout and invoicing start at two seats. For a
+								single employer-paid seat, email{' '}
+								<a
+									href="mailto:team@aihero.dev"
+									className="text-foreground underline underline-offset-4"
+								>
+									team@aihero.dev
+								</a>{' '}
+								or use the quote form below.
+							</p>
+							<p
+								className={cn(
+									TYPE.meta,
+									'text-muted-foreground mt-4 max-w-[65ch]',
 								)}
 							>
 								Already bought Crash Course team seats for your organization?{' '}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { cohortTeamOptionsHref } from './cohort-team-link'
+import { cohortTeamOptionsHref } from './cohort-team-href'
 
 describe('cohortTeamOptionsHref', () => {
 	it('links to the dedicated cohort team page when forTeamsBody exists', () => {

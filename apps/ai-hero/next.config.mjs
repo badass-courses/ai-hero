@@ -114,12 +114,6 @@ const config = {
 				permanent: false,
 			},
 			{
-				source:
-					'/cohorts/software-factories-for-real-engineers-xdy1m/for-teams',
-				destination: '/for-your-team#software-factories',
-				permanent: false,
-			},
-			{
 				source: '/workshops/ai-sdk-v5-crash-course',
 				destination: '/workshops/ai-sdk-v6-crash-course',
 				permanent: true,

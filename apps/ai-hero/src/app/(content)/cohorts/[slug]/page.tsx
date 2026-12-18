@@ -47,10 +47,8 @@ import {
 	CohortStaticPricingRail,
 	CohortStaticSidebar,
 } from './_components/cohort-static-client'
-import {
-	CohortTeamLink,
-	cohortTeamOptionsHref,
-} from './_components/cohort-team-link'
+import { cohortTeamOptionsHref } from './_components/cohort-team-href'
+import { CohortTeamLink } from './_components/cohort-team-link'
 import { metaDescription } from '@/lib/meta-description'
 
 type Props = {

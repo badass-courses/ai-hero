@@ -173,7 +173,6 @@ describe('team hub C5 card', () => {
 		for (const alias of [
 			'/software-factories-for-real-engineers/for-teams',
 			'/cohorts/software-factories-for-real-engineers/for-teams',
-			'/cohorts/software-factories-for-real-engineers-xdy1m/for-teams',
 		]) {
 			expect(config).toMatch(
 				new RegExp(
