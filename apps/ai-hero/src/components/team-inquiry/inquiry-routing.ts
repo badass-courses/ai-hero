@@ -11,18 +11,19 @@ function normalizeCountry(code?: string) {
 }
 
 function partnerRoute(
-	payload: Extract<InquiryPayload, { inquiryIntent: 'partner_live_training' }>,
+	companyCountryIso: string,
+	deliveryCountryIso: string | undefined,
+	partnerPreference: Extract<
+		InquiryPayload,
+		{ inquiryIntent: 'partner_live_training' }
+	>['partnerPreference'],
 ) {
-	const countries = [
-		normalizeCountry(payload.companyCountryIso),
-		normalizeCountry(payload.deliveryCountryIso),
-	]
+	const countries = [companyCountryIso, deliveryCountryIso]
 	if (countries.some((code) => code === 'DE' || code === 'CH'))
 		return 'inovex_exclusive_3_2'
 	if (!countries.some((code) => code && territory.has(code)))
 		return 'this_dot_labs'
-	return payload.partnerPreference === 'no_preference' ||
-		payload.partnerPreference === 'inovex'
+	return partnerPreference === 'no_preference' || partnerPreference === 'inovex'
 		? 'inovex_territory_4_4'
 		: 'review_4_4_client_preference'
 }
@@ -54,7 +55,11 @@ export function deriveInquiryRouting(
 						: undefined
 			return {
 				cartridgeLaneHint: 'lane_2_partner_offload',
-				partnerRouteHint: partnerRoute(payload),
+				partnerRouteHint: partnerRoute(
+					companyCountryIso,
+					deliveryCountryIso,
+					payload.partnerPreference,
+				),
 				authorityHint: 'switchboard_gt_5',
 				...(deliveryCountryIso
 					? { countryResolution: { companyCountryIso, deliveryCountryIso } }

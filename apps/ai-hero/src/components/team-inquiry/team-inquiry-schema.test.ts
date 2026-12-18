@@ -127,6 +127,36 @@ describe('deriveInquiryRouting', () => {
 			}).partnerRouteHint,
 		).toBe('inovex_territory_4_4')
 	})
+	it('ignores stale deliveryCountryIso when training is remote or same as company', () => {
+		expect(
+			deriveInquiryRouting({
+				...live,
+				companyCountryIso: 'US',
+				deliveryLocation: 'remote',
+				deliveryCountryIso: 'DE',
+			}),
+		).toEqual({
+			cartridgeLaneHint: 'lane_2_partner_offload',
+			partnerRouteHint: 'this_dot_labs',
+			authorityHint: 'switchboard_gt_5',
+		})
+		expect(
+			deriveInquiryRouting({
+				...live,
+				companyCountryIso: 'US',
+				deliveryLocation: 'same_as_company',
+				deliveryCountryIso: 'CH',
+			}),
+		).toEqual({
+			cartridgeLaneHint: 'lane_2_partner_offload',
+			partnerRouteHint: 'this_dot_labs',
+			authorityHint: 'switchboard_gt_5',
+			countryResolution: {
+				companyCountryIso: 'US',
+				deliveryCountryIso: 'US',
+			},
+		})
+	})
 	it.each(['US', 'BR', 'AU', 'JP'])(
 		'routes %s to This Dot Labs',
 		(companyCountryIso) => {

@@ -118,6 +118,19 @@ describe('Front transport', () => {
 		expect(verifyInboundInquirySignature(json!, sig, secret)).toBe(true)
 		expect(JSON.parse(json!).payload.eventCountryIso).toBe('GB')
 	})
+	it('formats 500_plus org license subjects cleanly as 500+', () => {
+		const { subject } = serializeInboundInquiry({
+			...inquiry,
+			payload: {
+				inquiryIntent: 'org_license',
+				seatTier: '500_plus',
+				targetTimeline: '1_to_3_months',
+				reportingNeed: 'weekly_csv',
+				curriculumInputInterest: true,
+			},
+		})
+		expect(subject).toBe('[Org License · 500+] Test Company')
+	})
 	it('canonicalizes object key order and leaves no trailer without a secret', () => {
 		const { body } = serializeInboundInquiry(inquiry)
 		expect(body).toBe(

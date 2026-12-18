@@ -76,7 +76,9 @@ export function serializeInboundInquiry(
 			tag = 'Team Seats · ' + payload.learnerSeats
 			break
 		case 'org_license':
-			tag = 'Org License · ' + payload.seatTier
+			tag =
+				'Org License · ' +
+				(payload.seatTier === '500_plus' ? '500+' : payload.seatTier)
 			break
 		case 'partner_live_training':
 			tag = 'Live Training · ' + payload.companyCountryIso
