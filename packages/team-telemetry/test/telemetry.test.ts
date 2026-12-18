@@ -4,6 +4,9 @@ import { Effect, Schema } from 'effect'
 import {
 	assertCanReadTeam,
 	formatTeamTelemetryCsv,
+	isoWeekKey,
+	renderWeeklyDigestEmail,
+	WeeklyDigestMessage,
 	TeamTelemetryNotFoundError,
 	TeamTelemetryReport,
 	type TelemetryPrincipal,
@@ -134,4 +137,74 @@ describe('full-team authorization', () => {
 			}
 		}),
 	)
+})
+
+describe('weekly progress digest', () => {
+	it.each([
+		['2025-12-29T00:00:00Z', '2026-W01'],
+		['2026-12-18T12:00:00Z', '2026-W51'],
+		['2027-01-03T23:59:59Z', '2026-W53'],
+		['2027-01-03T20:00:00-08:00', '2027-W01'],
+	])('uses the UTC ISO week for %s', (instant, week) => {
+		const date = new Date(instant)
+		expect(isoWeekKey(date)).toBe(week)
+		expect(date.getTime()).toBe(Date.parse(instant))
+	})
+
+	const options = {
+		to: 'manager@example.test',
+		weekKey: '2026-W51',
+		columnMode: 'both',
+		includeBom: true,
+		teamPageUrl: 'https://example.test/team',
+	} as const
+
+	it('keeps the exact safe CSV in the attachment and only aggregates in the bodies', () => {
+		const input = {
+			...report,
+			team: { ...report.team, organizationName: '<Studio & Co>' },
+			rows: [
+				{ ...learner, name: '=SUM(1,2)' },
+				{ ...learner, name: 'Renée', completionPercent: 81 },
+			],
+		}
+		const message = renderWeeklyDigestEmail(input, options)
+		expect(Schema.is(WeeklyDigestMessage)(message)).toBe(true)
+		expect(message.attachment.name).toBe('aihero-team-progress-2026-12-18.csv')
+		const csv = Buffer.from(
+			message.attachment.contentBase64,
+			'base64',
+		).toString('utf8')
+		expect(csv).toBe(formatTeamTelemetryCsv(input, options))
+		expect(csv).toContain(`\r\nlearner@example.test,"'=SUM(1,2)",`)
+		expect(csv).toContain('Renée')
+		expect(csv.startsWith('\uFEFF')).toBe(true)
+		expect(csv.endsWith('33,1/3,50,1/2\r\n')).toBe(true)
+		expect(message.htmlBody).toContain('&lt;Studio &amp; Co&gt;')
+		for (const body of [message.textBody, message.htmlBody]) {
+			expect(body).toContain('Course')
+			expect(body).toContain('1 of 2 seats redeemed')
+			expect(body).toContain('2 learners')
+			expect(body).toContain('61%')
+			expect(body).toContain(options.teamPageUrl)
+			expect(body).not.toMatch(/@|Renée|SUM|redeemed_at/)
+		}
+	})
+
+	it('omits an organization label derived from an email address', () => {
+		const message = renderWeeklyDigestEmail(
+			{
+				...report,
+				team: { ...report.team, organizationName: 'owner@example.test' },
+			},
+			options,
+		)
+		expect(message.htmlBody + message.textBody).not.toContain('@')
+	})
+
+	it('handles an empty team without an organization', () => {
+		const message = renderWeeklyDigestEmail({ ...report, rows: [] }, options)
+		expect(message.textBody).toContain('0 learners. Average completion: 0%')
+		expect(message.htmlBody).not.toMatch(/null|NaN/)
+	})
 })

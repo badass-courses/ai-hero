@@ -54,6 +54,10 @@ describe('/team progress section', () => {
 		)
 		expect(html).toContain('API and MCP access')
 		expect(html).toContain('Download CSV')
+		expect(html).toContain('Weekly Monday CSV email')
+		expect(html).toContain(
+			'Emails a CSV report to your account email every Monday morning.',
+		)
 		expect(html).toContain('href="/api/team-telemetry/bulk-coupon?format=csv"')
 		expect(html).toContain('Learner progress')
 		expect(html).toContain('Acme Robotics')
@@ -70,6 +74,7 @@ describe('/team progress section', () => {
 			/>,
 		)
 		expect(html.match(/Download CSV/g)).toHaveLength(1)
+		expect(html.match(/Weekly Monday CSV email/g)).toHaveLength(1)
 		expect(html).toContain('href="/api/team-telemetry/pool%2Fone?format=csv"')
 	})
 
@@ -79,6 +84,7 @@ describe('/team progress section', () => {
 		)
 		expect(html).not.toContain('API and MCP access')
 		expect(html).not.toContain('Download CSV')
+		expect(html).not.toContain('Weekly Monday CSV email')
 		expect(html).not.toContain('/api/team-telemetry')
 		expect(html).toContain('Your progress')
 		expect(html).toContain('Your seat')

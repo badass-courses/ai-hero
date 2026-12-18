@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { db } from '@/db'
 import { deviceAccessToken } from '@/db/schema'
 import { env } from '@/env.mjs'
-import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import {
 	methodResponse,
 	privateHeaders as headers,
@@ -13,7 +12,7 @@ import {
 	TEAM_TELEMETRY_TOKEN_TTL_MS,
 	teamTelemetryTokenId,
 } from '@/lib/team-telemetry/token'
-import { getServerAuthSession } from '@/server/auth'
+import { failure, sessionOnly } from '@/lib/team-telemetry/session'
 import {
 	deviceAccessTokenStatus,
 	isDeviceAccessTokenActive,
@@ -28,25 +27,6 @@ const methods = 'DELETE, GET, HEAD, OPTIONS, POST'
 export const OPTIONS = methodResponse(204, methods)
 export const PUT = methodResponse(405, methods)
 export const PATCH = PUT
-
-const failure = (status: number) => new Response(null, { status, headers })
-
-function sessionOnly(
-	action: (userId: string, request: Request) => Promise<Response>,
-) {
-	return async (request: Request) => {
-		if (isPreviewDeployment()) return failure(404)
-		if (request.headers.has('authorization')) return failure(401)
-		try {
-			const { session } = await getServerAuthSession()
-			const userId = session?.user?.id
-			return userId ? await action(userId, request) : failure(401)
-		} catch {
-			// Database errors can include query parameters, including raw tokens.
-			return failure(503)
-		}
-	}
-}
 
 export const POST = sessionOnly(async (userId) => {
 	const principal = await resolvePrincipalForUserId(userId)

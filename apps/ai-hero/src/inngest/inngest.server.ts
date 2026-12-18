@@ -279,8 +279,13 @@ import {
 	DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT,
 	type DefaultCouponExpiryScheduled,
 } from './events/default-coupon-expiry'
+import {
+	TEAM_TELEMETRY_WEEKLY_DIGEST_RUN_EVENT,
+	type WeeklyDigestRun,
+} from './events/team-telemetry-weekly-digest'
 
 export type Events = {
+	[TEAM_TELEMETRY_WEEKLY_DIGEST_RUN_EVENT]: WeeklyDigestRun
 	[DEFAULT_COUPON_EXPIRY_SCHEDULED_EVENT]: DefaultCouponExpiryScheduled
 	[EARLY_ACCESS_REVOKE_EVENT]: EarlyAccessRevoke
 	[INCLUDED_PRODUCT_ENTITLEMENTS_RETRY_EVENT]: IncludedProductEntitlementsRetry
