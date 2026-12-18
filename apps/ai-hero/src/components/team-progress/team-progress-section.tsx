@@ -1,3 +1,4 @@
+import { TYPE } from '@/components/landing/type'
 import type { TeamProgressBlock } from '@/lib/team-progress'
 
 import { TeamMembersTable } from './team-members-table'
@@ -29,7 +30,7 @@ export function TeamProgressSection({
 				{teamProgress.map(({ teamId, scope, data }) => (
 					<div
 						key={`${scope}-${teamId}`}
-						className="bg-background flex flex-col gap-4 px-[18px] py-10 sm:px-11"
+						className="bg-background flex min-w-0 flex-col gap-4 px-[18px] py-10 sm:px-11"
 					>
 						<div>
 							<p className="font-mono text-[11px] font-medium uppercase tracking-wider opacity-60">
@@ -47,6 +48,15 @@ export function TeamProgressSection({
 								</p>
 							) : null}
 						</div>
+						{scope === 'team' ? (
+							<a
+								href={`/api/team-telemetry/${encodeURIComponent(teamId)}?format=csv`}
+								download
+								className={`${TYPE.meta} border-input text-foreground hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center self-start rounded-[9px] border px-4 font-medium focus-visible:ring-2 focus-visible:ring-offset-2`}
+							>
+								Download CSV
+							</a>
+						) : null}
 						<TeamMembersTable
 							members={data.members}
 							unredeemedSeats={

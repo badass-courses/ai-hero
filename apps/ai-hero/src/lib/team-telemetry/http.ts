@@ -1,0 +1,73 @@
+import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
+import {
+	CsvColumnMode,
+	formatTeamTelemetryCsv,
+	TelemetryAuditPort,
+	TelemetryAuthPort,
+	TelemetryReadPort,
+} from '@ai-hero/team-telemetry'
+import { Effect, Schema } from 'effect'
+
+import { teamTelemetryLive } from './ports'
+
+const headers = { 'Cache-Control': 'private, no-store' }
+const failure = (status: number) => new Response(null, { status, headers })
+
+export async function teamTelemetryResponse(request: Request, teamId?: string) {
+	if (isPreviewDeployment()) return failure(404)
+
+	return Effect.gen(function* () {
+		const auth = yield* TelemetryAuthPort
+		const principal = yield* auth.resolve()
+		if (!principal) return failure(401)
+		const viewerId =
+			principal.kind === 'operator_admin' ? principal.actorId : principal.userId
+		const read = yield* TelemetryReadPort
+		const audit = yield* TelemetryAuditPort
+		if (teamId === undefined) {
+			const teams = yield* read.listTeams(principal)
+			yield* audit.record({
+				viewerId,
+				surface: 'http_api',
+				teamId: null,
+				rowCount: teams.length,
+				format: 'json',
+			})
+			return Response.json({ teams }, { headers })
+		}
+
+		const params = new URL(request.url).searchParams
+		const format = params.get('format') ?? 'json'
+		const columnMode = params.get('columnMode') ?? 'percent'
+		if (
+			(format !== 'csv' && format !== 'json') ||
+			!Schema.is(CsvColumnMode)(columnMode)
+		)
+			return failure(400)
+
+		const report = yield* read.readTeam(principal, teamId)
+		yield* audit.record({
+			viewerId,
+			surface: format === 'csv' ? 'web_csv' : 'http_api',
+			teamId,
+			rowCount: report.rows.length,
+			format,
+		})
+		if (format === 'json') return Response.json(report, { headers })
+		const date = report.asOf.slice(0, 10)
+		return new Response(formatTeamTelemetryCsv(report, { columnMode }), {
+			headers: {
+				...headers,
+				'Content-Type': 'text/csv; charset=utf-8',
+				'Content-Disposition': `attachment; filename="aihero-team-progress-${date}.csv"`,
+			},
+		})
+	}).pipe(
+		Effect.provide(teamTelemetryLive(request)),
+		Effect.catchTags({
+			TeamTelemetryNotFoundError: () => Effect.succeed(failure(404)),
+			TeamTelemetryUnavailableError: () => Effect.succeed(failure(503)),
+		}),
+		Effect.runPromise,
+	)
+}

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { SQL } from 'drizzle-orm'
 
+import { listTelemetryTeams, readTeamTelemetry } from './team-telemetry-query'
 import { LEARNING_AS_OF, learningFixture } from './learning-progress.fixtures'
 import { createLearningDatabase } from './learning-progress.mysql-fixture'
 import {
@@ -31,6 +32,57 @@ describe.skipIf(!url)('learning team SQL (synthetic MySQL)', () => {
 
 	afterAll(async () => {
 		await database?.close()
+	})
+
+	it('exports only managed pools and never resolves a purchase alias', async () => {
+		const teams = await listTelemetryTeams(execute, ['bulk-coupon'])
+		expect(teams.map((team) => team.teamId)).toEqual(['bulk-coupon'])
+		expect(teams[0]).toMatchObject({
+			seatsBought: 5,
+			seatsRedeemed: 3,
+			seatsUnredeemed: 2,
+		})
+		await expect(
+			readTeamTelemetry(execute, 'p-team', LEARNING_AS_OF),
+		).rejects.toBeInstanceOf(LearningTeamNotFoundError)
+	})
+
+	it('exports only open workshops in curriculum order and excludes refunded members', async () => {
+		const first = await readTeamTelemetry(
+			execute,
+			'bulk-coupon',
+			LEARNING_AS_OF,
+		)
+		expect(first.rows.map((row) => row.email)).toEqual(
+			expectedTeamAMembers.map((row) => row.email),
+		)
+		expect(first.rows[1]).toMatchObject({
+			lastActiveAt: null,
+			signedIn: false,
+			completionPercent: 0,
+		})
+		const second = await readTeamTelemetry(
+			execute,
+			'bulk-coupon-b',
+			LEARNING_AS_OF,
+		)
+		expect(second.modules.map((module) => module.slug)).toEqual([
+			'before',
+			'domain',
+		])
+		expect(second.rows).toEqual([
+			expect.objectContaining({
+				email: 'member-b@example.test',
+				lessonsCompleted: 2,
+				openRequiredLessons: 5,
+				completionPercent: 40,
+				byModule: {
+					before: { completed: 2, total: 2, percent: 100 },
+					domain: { completed: 0, total: 3, percent: 0 },
+				},
+			}),
+		])
+		expect(second.rows[0]).not.toHaveProperty('userId')
 	})
 
 	it('lists every team newest first, aggregate only', async () => {
