@@ -1097,12 +1097,30 @@ describe('one plan for HTTP and MCP', () => {
 			'content:write',
 		] as const) {
 			const { rawToken } = issue([scope])
-			expect((await analytics(rawToken, 'summary')).status).toBe(403)
+			const denied = await analytics(rawToken, 'summary')
+			expect(denied.status).toBe(403)
+			expect(denied.headers.get('access-control-allow-origin')).toBe('*')
 			expect((await http(rawToken, 'analytics__revenue_summary')).status).toBe(
 				403,
 			)
 		}
-		expect(mocks.query).not.toHaveBeenCalled()
+		const badPat = await analytics('aih_pat_invalid_secret', 'summary')
+		expect(badPat.status).toBe(401)
+		expect(badPat.headers.get('access-control-allow-origin')).toBe('*')
+		const { rawToken: readToken } = issue(['analytics:read'])
+		const forbiddenSurface = await analytics(readToken, 'purchases/recent')
+		expect(forbiddenSurface.status).toBe(403)
+		expect(forbiddenSurface.headers.get('access-control-allow-origin')).toBe(
+			'*',
+		)
+		mocks.query.mockResolvedValueOnce({
+			ok: false,
+			error: { code: 'BOOM', message: 'excluded' },
+		})
+		const unavailable = await analytics(readToken, 'summary')
+		expect(unavailable.status).toBe(503)
+		expect(unavailable.headers.get('access-control-allow-origin')).toBe('*')
+		expect(mocks.query).toHaveBeenCalledTimes(1)
 		expect(mocks.products).not.toHaveBeenCalled()
 	})
 	it('keeps the GET envelope and query metadata with single-purchase totals', async () => {

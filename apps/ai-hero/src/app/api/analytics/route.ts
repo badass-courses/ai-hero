@@ -258,7 +258,7 @@ export const GET = withSkill(async (request: NextRequest) => {
 	const pat = isPat
 		? await (
 				await import('../mcp/analytics-http')
-			).analyticsView(request, deviceAuth)
+			).analyticsView(request, deviceAuth, corsHeaders)
 		: undefined
 	if (pat instanceof Response) return pat
 	const canAccessAnalytics = (a: typeof ability) =>

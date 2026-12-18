@@ -11,8 +11,10 @@ import type { QueryMeta } from './reads'
 export async function analyticsView(
 	request: NextRequest,
 	verified: RequestAuth,
+	extraHeaders?: Record<string, string>,
 ) {
 	const grants = await patGrants(request, verified)
+	const responseHeaders = { ...extraHeaders, ...headers }
 	const reject = (status: number, code: string, surface?: string) =>
 		Response.json(
 			{
@@ -28,7 +30,7 @@ export async function analyticsView(
 					},
 				],
 			},
-			{ status, headers },
+			{ status, headers: responseHeaders },
 		)
 	if (!grants) return reject(401, 'AUTH_REQUIRED')
 	if (!grants.has('analytics:read')) return reject(403, 'FORBIDDEN')
