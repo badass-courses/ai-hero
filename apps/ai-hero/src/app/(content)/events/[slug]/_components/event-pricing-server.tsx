@@ -17,7 +17,7 @@ import {
 } from '@coursebuilder/core/schemas'
 import { first } from '@coursebuilder/nodash'
 
-import { type EventPageProps } from './event-page-props'
+import { toEventDisplayProps, type EventPageProps } from './event-page-props'
 
 /**
  * Server component that fetches event pricing data and provides it via render props.
@@ -97,7 +97,7 @@ export async function EventPricing({
 		}
 
 		const baseProps: EventPageProps = {
-			event,
+			event: toEventDisplayProps(event),
 			availableBonuses: [],
 			purchaseCount,
 			quantityAvailable,
@@ -141,7 +141,7 @@ export async function EventPricing({
 		}
 	} else {
 		eventProps = {
-			event,
+			event: toEventDisplayProps(event),
 			availableBonuses: [],
 			quantityAvailable: -1,
 			totalQuantity: -1,

@@ -26,12 +26,21 @@ export type DefaultCoupon =
  */
 export type SaleData = Awaited<ReturnType<typeof getSaleBannerData>> | null
 
+/** Only the event fields needed by the sidebar and pricing UI. */
+export function toEventDisplayProps(event: Pick<Event, 'id' | 'fields'>) {
+	const { slug, title, startsAt, endsAt, timezone } = event.fields
+	return {
+		id: event.id,
+		fields: { slug, title, startsAt, endsAt, timezone },
+	}
+}
+
 /**
  * Props for event pages and pricing components. Mirrors the structure of
  * CohortPageProps for consistent commerce handling.
  */
 export type EventPageProps = {
-	event: Event
+	event: ReturnType<typeof toEventDisplayProps>
 	quantityAvailable: number
 	totalQuantity: number
 	purchaseCount: number

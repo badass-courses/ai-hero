@@ -1,4 +1,3 @@
-import { db } from '@/db'
 import { products } from '@/db/schema'
 import { readCapacityPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-count'
 import BasicEmail from '@/emails/basic-email'
@@ -15,101 +14,107 @@ import {
 	getEventReminderEmails,
 	updateReminderEmailHours,
 } from '@/lib/events-query'
-import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
-import {
-	createTRPCRouter,
-	procedure,
-	publicProcedure,
-} from '@/trpc/api/trpc'
+import { createTRPCRouter, procedure } from '@/trpc/api/trpc'
 import { sendAnEmail } from '@/coursebuilder/send-email'
 import { desc, eq } from 'drizzle-orm'
 import { Liquid } from 'liquidjs'
 import { z } from 'zod'
 
+const startsAt = z.string().datetime({ offset: true }).nullable()
+const publicEventFields = z.object({
+	visibility: z.literal('public'),
+	slug: z.string().min(1),
+	title: z.string().min(1),
+	startsAt: startsAt.optional(),
+})
+
+const publicEventCard = publicEventFields.omit({ visibility: true }).extend({
+	productId: z.string(),
+	productName: z.string(),
+	eventId: z.string(),
+	startsAt,
+	quantityAvailable: z.number().int().positive(),
+	hasPurchased: z.boolean(),
+})
+
 export const eventsRouter = createTRPCRouter({
-	get: publicProcedure.query(async ({ ctx }) => {
-		const { session, ability } = await getServerAuthSession()
-		const user = session?.user
+	get: procedure.public({ reason: 'List public events with tickets available' })
+		.output(z.array(publicEventCard))
+		.query(async ({ ctx: { db, session } }) => {
+			const userId = session?.user?.id
+			const liveProducts = await db.query.products.findMany({
+				columns: { id: true, name: true },
+				where: (products, { eq, and, gt }) =>
+					and(
+						eq(products.type, 'live'),
+						eq(products.status, 1),
+						gt(products.quantityAvailable, 0),
+					),
+			})
 
-		const liveProducts = await db.query.products.findMany({
-			where: (products, { eq, and, gt, sql }) =>
-				and(
-					eq(products.type, 'live'),
-					eq(products.status, 1),
-					gt(products.quantityAvailable, 0),
-				),
-		})
-
-		if (!liveProducts) {
-			return []
-		}
-
-		const liveProductsWithQuantity = await Promise.all(
-			liveProducts.map(async (product) => {
-				const purchaseCount = await readCapacityPurchaseCount(product.id)
-
-				const productWithQuantityAvailable = await db
-					.select({ quantityAvailable: products.quantityAvailable })
-					.from(products)
-					.where(eq(products.id, product.id))
-					.then((res) => res[0])
-
-				const contentResourceProduct =
-					await db.query.contentResourceProduct.findFirst({
-						where: (contentResourceProduct, { eq }) =>
-							eq(contentResourceProduct.productId, product.id),
+			const cards = await Promise.all(
+				liveProducts.map(async (product) => {
+					const link = await db.query.contentResourceProduct.findFirst({
+						columns: { resourceId: true },
+						where: (link, { eq }) => eq(link.productId, product.id),
 					})
+					if (!link) return null
 
-				const contentResource = await db.query.contentResource.findFirst({
-					where: (contentResource, { eq }) =>
-						contentResourceProduct &&
-						eq(contentResource.id, contentResourceProduct.resourceId),
-				})
+					const event = await db.query.contentResource.findFirst({
+						columns: { id: true, fields: true },
+						where: (resource, { and, eq }) =>
+							and(eq(resource.id, link.resourceId), eq(resource.type, 'event')),
+					})
+					const fields = publicEventFields.safeParse(event?.fields)
+					if (!event || !fields.success) return null
 
-				let quantityAvailable = -1
+					const purchaseCount = await readCapacityPurchaseCount(product.id)
+					const [stock] = await db
+						.select({ quantityAvailable: products.quantityAvailable })
+						.from(products)
+						.where(eq(products.id, product.id))
+					if (!stock) return null
 
-				if (productWithQuantityAvailable) {
-					quantityAvailable = remainingFromPurchaseCount(
+					const quantityAvailable = remainingFromPurchaseCount(
 						product.id,
-						productWithQuantityAvailable.quantityAvailable,
+						stock.quantityAvailable,
 						purchaseCount,
 					)
-				}
+					if (quantityAvailable <= 0) return null
 
-				let purchase
+					const purchase = userId
+						? await db.query.purchases.findFirst({
+								columns: { id: true },
+								where: (purchases, { eq, and }) =>
+									and(
+										eq(purchases.userId, userId),
+										eq(purchases.productId, product.id),
+									),
+							})
+						: undefined
 
-				if (user) {
-					purchase = await db.query.purchases.findFirst({
-						where: (purchases, { eq, and }) =>
-							and(
-								eq(purchases.userId, user.id),
-								eq(purchases.productId, product.id),
-							),
-					})
-				}
-
-				return {
-					...product,
-					purchase,
-					contentResource,
-					quantityAvailable,
-				}
-			}),
-		)
-
-		return liveProductsWithQuantity
-			.filter(
-				(product) =>
-					product.quantityAvailable > 0 &&
-					product.contentResource?.fields?.visibility === 'public',
+					return {
+						productId: product.id,
+						productName: product.name,
+						eventId: event.id,
+						slug: fields.data.slug,
+						title: fields.data.title,
+						startsAt: fields.data.startsAt ?? null,
+						quantityAvailable,
+						hasPurchased: Boolean(purchase),
+					}
+				}),
 			)
-			.sort((a, b) => {
-				const dateA = new Date(a.contentResource?.fields?.startsAt || 0)
-				const dateB = new Date(b.contentResource?.fields?.startsAt || 0)
-				return dateA.getTime() - dateB.getTime()
-			})
-	}),
+
+			return cards
+				.filter((card) => card !== null)
+				.sort(
+					(a, b) =>
+						new Date(a.startsAt ?? 0).getTime() -
+						new Date(b.startsAt ?? 0).getTime(),
+				)
+		}),
 	// Reminders can expose learner addresses and send to an entire audience.
 	getEventReminderEmails: procedure.admin()
 		.input(z.object({ eventId: z.string() }))
