@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { SQL } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 
 import {
 	filterOrganizationlessTeamIds,
@@ -229,10 +229,31 @@ describe.skipIf(!url)('learning team SQL (synthetic MySQL)', () => {
 	})
 
 	it('excludes organization-owned pools from organizationless unlinked grants', async () => {
-		const standalone = await filterOrganizationlessTeamIds(execute, [
-			'bulk-coupon',
-			'bulk-coupon-b',
-		])
-		expect(standalone).toEqual(['bulk-coupon-b'])
+		await execute(
+			sql`INSERT INTO AI_Coupon (id, maxUses, usedCount, organizationId) VALUES
+				('bulk-coupon-org-only', 2, 0, 'org-a'),
+				('bulk-coupon-standalone', 2, 0, NULL)`,
+		)
+		await execute(
+			sql`INSERT INTO AI_Purchase (id, userId, organizationId, productId, status, totalAmount, bulkCouponId) VALUES
+				('p-unlinked-add-seat', 'u-team-buyer', NULL, ${teamFixture.productId}, 'Valid', 199, 'bulk-coupon'),
+				('p-standalone-pool', 'u-team-buyer', NULL, ${teamFixture.productId}, 'Valid', 199, 'bulk-coupon-standalone')`,
+		)
+		try {
+			const standalone = await filterOrganizationlessTeamIds(execute, [
+				'bulk-coupon',
+				'bulk-coupon-b',
+				'bulk-coupon-org-only',
+				'bulk-coupon-standalone',
+			])
+			expect(standalone).toEqual(['bulk-coupon-standalone'])
+		} finally {
+			await execute(
+				sql`DELETE FROM AI_Purchase WHERE id IN ('p-unlinked-add-seat', 'p-standalone-pool')`,
+			)
+			await execute(
+				sql`DELETE FROM AI_Coupon WHERE id IN ('bulk-coupon-org-only', 'bulk-coupon-standalone')`,
+			)
+		}
 	})
 })
