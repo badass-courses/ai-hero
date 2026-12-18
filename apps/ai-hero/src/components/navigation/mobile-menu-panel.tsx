@@ -25,6 +25,7 @@ import type { HubNavLink } from '@/lib/hub-sidebar-ia'
 
 import {
 	COURSES_NAV_ITEM,
+	FOR_TEAMS_NAV_ITEM,
 	PRIMARY_LEARNING_ENTRY,
 	PRIMARY_NAV_ITEMS,
 } from './primary-nav'
@@ -310,7 +311,9 @@ export function MobileMenuPanel({
 	if (!isOpen) return null
 
 	const primaryLinks = PRIMARY_NAV_ITEMS.filter(
-		(item) => item.href !== COURSES_NAV_ITEM.href,
+		(item) =>
+			item.href !== COURSES_NAV_ITEM.href &&
+			item.href !== FOR_TEAMS_NAV_ITEM.href,
 	)
 
 	// 40px rows at 14px, tightened from the spec's `padding:11px 10px;
@@ -416,6 +419,15 @@ export function MobileMenuPanel({
 								>
 									<Link href={isAuthed ? '/profile#my-courses' : '/login'}>
 										{isAuthed ? 'My Courses' : 'Log in'}
+									</Link>
+								</Button>
+								<Button
+									asChild
+									variant="outline"
+									className="col-span-2 h-11 rounded-[9px]"
+								>
+									<Link href={FOR_TEAMS_NAV_ITEM.href}>
+										{FOR_TEAMS_NAV_ITEM.label}
 									</Link>
 								</Button>
 							</div>

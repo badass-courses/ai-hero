@@ -47,6 +47,7 @@ import {
 	CohortStaticPricingRail,
 	CohortStaticSidebar,
 } from './_components/cohort-static-client'
+import { cohortTeamOptionsHref } from './_components/cohort-team-href'
 import { CohortTeamLink } from './_components/cohort-team-link'
 import { metaDescription } from '@/lib/meta-description'
 
@@ -233,9 +234,7 @@ export default async function CohortPage(props: Props) {
 		title: workshop.fields.title,
 		slug: workshop.fields.slug,
 	}))
-	const teamOptionsHref = fields.forTeamsBody
-		? `/cohorts/${fields.slug}/for-teams`
-		: undefined
+	const teamOptionsHref = cohortTeamOptionsHref(cohort)
 
 	const clientCohortProps = toClientCohortPageProps(cohortProps)
 	const clientCohort = clientCohortProps.cohort

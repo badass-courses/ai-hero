@@ -1,7 +1,11 @@
 import * as React from 'react'
 import type { Metadata, ResolvingMetadata } from 'next'
 import { metaDescription } from '@/lib/meta-description'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
+import {
+	isSoftwareFactoriesCohort,
+	SOFTWARE_FACTORIES_TEAM_FALLBACK_HREF,
+} from '../_components/cohort-team-href'
 import { CldImage } from '@/components/cld-image'
 import { ForTeamsPage } from '@/components/for-teams/for-teams-page'
 import { teamInvoiceBand } from '@/components/for-teams/team-invoice-band'
@@ -87,7 +91,12 @@ export default async function CohortForTeamsPage(props: Props) {
 	const params = await props.params
 	const cohort = await getCachedCohort(params.slug)
 
-	if (!cohort?.fields.forTeamsBody) notFound()
+	if (!cohort?.fields.forTeamsBody) {
+		if (isSoftwareFactoriesCohort({ id: cohort?.id, slug: params.slug })) {
+			redirect(SOFTWARE_FACTORIES_TEAM_FALLBACK_HREF)
+		}
+		notFound()
+	}
 
 	const parsedProduct = productSchema.safeParse(
 		cohort.resourceProducts?.[0]?.product,

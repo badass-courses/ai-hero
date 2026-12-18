@@ -24,6 +24,7 @@ import { getNavMode } from './nav-mode'
 import { NavPill, navTextLink } from './nav-pill'
 import {
 	COURSES_NAV_ITEM,
+	FOR_TEAMS_NAV_ITEM,
 	PRIMARY_LEARNING_ENTRY,
 	PRIMARY_NAV_ITEMS,
 } from './primary-nav'
@@ -495,14 +496,21 @@ const Navigation = () => {
 								</>
 							) : (
 								// Hub mode (per Amy's decisions doc): the sidebar carries
-								// Map/Principles/Skills/Tools; the top bar keeps only the
-								// persistent revenue path.
-								<NavLinkItem
-									href={COURSES_NAV_ITEM.href}
-									prefetch={false}
-									label={COURSES_NAV_ITEM.label}
-									textLabel={COURSES_NAV_ITEM.label}
-								/>
+								// Map/Principles/Skills/Tools; the top bar keeps the
+								// persistent revenue paths.
+								<>
+									<NavLinkItem
+										href={COURSES_NAV_ITEM.href}
+										prefetch={false}
+										label={COURSES_NAV_ITEM.label}
+										textLabel={COURSES_NAV_ITEM.label}
+									/>
+									<NavLinkItem
+										href={FOR_TEAMS_NAV_ITEM.href}
+										label={FOR_TEAMS_NAV_ITEM.label}
+										textLabel={FOR_TEAMS_NAV_ITEM.label}
+									/>
+								</>
 							)}
 						</ul>
 					</nav>

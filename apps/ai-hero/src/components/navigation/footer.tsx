@@ -362,6 +362,11 @@ function UtilityRow() {
 		// No About link: /about has never had a page, so the link 404'd on every
 		// page footer. Add it back when an About page ships.
 		{
+			href: '/for-your-team',
+			label: 'For teams',
+			type: 'company',
+		},
+		{
 			href: '/training-partners',
 			label: 'Training partners',
 			type: 'company',

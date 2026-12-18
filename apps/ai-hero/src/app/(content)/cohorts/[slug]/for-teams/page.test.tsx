@@ -16,6 +16,9 @@ vi.mock('next/navigation', () => ({
 	notFound: () => {
 		throw new Error('NEXT_NOT_FOUND')
 	},
+	redirect: (url: string) => {
+		throw new Error(`NEXT_REDIRECT:${url}`)
+	},
 }))
 vi.mock('@/lib/cohorts-query', () => ({
 	getCachedCohort: vi.fn(async () => mocks.cohort),
@@ -113,6 +116,35 @@ describe('/cohorts/[slug]/for-teams', () => {
 		await expect(render()).rejects.toThrow('NEXT_NOT_FOUND')
 		mocks.cohort = cohort({ state: 'published' }, '')
 		await expect(render()).rejects.toThrow('NEXT_NOT_FOUND')
+	})
+
+	it('redirects Software Factories to /for-your-team#software-factories until its team story is authored', async () => {
+		mocks.cohort = {
+			...cohort({ state: 'published' }, null),
+			id: 'cohort-xdy1m',
+			fields: {
+				...cohort({ state: 'published' }, null).fields,
+				slug: 'software-factories-for-real-engineers-xdy1m',
+			},
+		}
+		await expect(
+			render('software-factories-for-real-engineers-xdy1m'),
+		).rejects.toThrow('NEXT_REDIRECT:/for-your-team#software-factories')
+	})
+
+	it('renders the dedicated team story for Software Factories once forTeamsBody is authored', async () => {
+		mocks.cohort = {
+			...cohort({ state: 'published', openEnrollment: iso(-DAY) }, '## SF team story'),
+			id: 'cohort-xdy1m',
+			fields: {
+				...cohort({ state: 'published', openEnrollment: iso(-DAY) }, '## SF team story').fields,
+				slug: 'software-factories-for-real-engineers-xdy1m',
+			},
+		}
+		const props = await render('software-factories-for-real-engineers-xdy1m')
+		expect(props.location).toBe(
+			'/cohorts/software-factories-for-real-engineers-xdy1m/for-teams',
+		)
 	})
 
 	it('404s for an unknown cohort', async () => {
