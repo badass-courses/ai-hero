@@ -2,11 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Schema } from 'effect'
 import { TeamTelemetryReport } from '@ai-hero/team-telemetry'
 
-import { GET as getTeam } from './[teamId]/route'
-import { GET as listTeams } from './route'
+import {
+	GET as getTeam,
+	OPTIONS as reportOptions,
+	PUT as reportPut,
+} from './[teamId]/route'
+import {
+	GET as listTeams,
+	OPTIONS as listOptions,
+	POST as listPost,
+} from './route'
 
 const mocks = vi.hoisted(() => ({
 	session: vi.fn(),
+	findFirst: vi.fn(),
 	managed: vi.fn(),
 	unlinked: vi.fn(),
 	execute: vi.fn(),
@@ -18,7 +27,13 @@ vi.mock('@/lib/team-purchases', () => ({
 	getTeamPurchasesForMember: mocks.managed,
 	getUnlinkedBulkPurchasesForUser: mocks.unlinked,
 }))
-vi.mock('@/db', () => ({ db: { execute: mocks.execute } }))
+vi.mock('@/db', () => ({
+	db: {
+		execute: mocks.execute,
+		query: { deviceAccessToken: { findFirst: mocks.findFirst } },
+	},
+}))
+vi.mock('@/db/schema', () => ({ deviceAccessToken: { token: 'token' } }))
 vi.mock('@/server/logger', () => ({ log: { info: mocks.info } }))
 
 const url = 'https://example.test/api/team-telemetry'
@@ -105,10 +120,29 @@ describe.each<[string, (headers?: HeadersInit) => Promise<Response>]>([
 		expect(mocks.managed).not.toHaveBeenCalled()
 	})
 
-	it('never grants access via a learner bearer token', async () => {
-		checkResponse(await get({ authorization: 'Bearer learner' }), 401)
-		expect(mocks.execute).not.toHaveBeenCalled()
-	})
+	it.each([
+		['Bearer learner', { scope: 'learner:read' }],
+		['Bearer mixed', { scope: 'team:telemetry:read learner:read' }],
+		['Bearer expired', { expiresAt: new Date(0) }],
+		['Bearer revoked', { revokedAt: new Date() }],
+		['Bearer pat_example', {}],
+		['Bearer aih_pat_example', {}],
+		['Basic other', {}],
+		['', {}],
+		['Bearer bad extra', {}],
+	] as const)(
+		'rejects %s even with a manager session',
+		async (authorization, fields) => {
+			mocks.findFirst.mockResolvedValue({
+				userId: 'manager',
+				scope: 'team:telemetry:read',
+				...fields,
+			})
+			checkResponse(await get({ authorization }), 401)
+			expect(mocks.session).not.toHaveBeenCalled()
+			expect(mocks.execute).not.toHaveBeenCalled()
+		},
+	)
 })
 
 describe('managed teams', () => {
@@ -308,4 +342,70 @@ describe('team report', () => {
 		checkResponse(response, 503)
 		expect(await response.text()).toBe('')
 	})
+})
+
+describe('scoped team credentials', () => {
+	const bearer = { authorization: 'Bearer synthetic-team-token' }
+	beforeEach(() => {
+		mocks.findFirst.mockResolvedValue({
+			userId: 'manager',
+			scope: 'team:telemetry:read',
+			expiresAt: new Date(Date.now() + 60000),
+		})
+	})
+
+	it('rechecks the canonical pool on each use even with a valid token', async () => {
+		matrix()
+		checkResponse(await detail('pool', '', bearer), 200)
+		expect(mocks.managed).toHaveBeenCalledWith('manager')
+		mocks.managed.mockResolvedValue([])
+		mocks.unlinked.mockResolvedValue([
+			{ link: 'no-organization', purchase: pool },
+		])
+		mocks.execute.mockResolvedValue([[]])
+		checkResponse(await detail('pool', '', bearer), 404)
+		expect(
+			await (await listTeams(new Request(url, { headers: bearer }))).json(),
+		).toEqual({ teams: [] })
+		expect(mocks.session).not.toHaveBeenCalled()
+	})
+
+	it('uses CLI attribution only with a bearer token and keeps bearer CSV separate from the web', async () => {
+		const cli = { 'X-AI-Hero-Surface': 'cli' }
+		mocks.execute.mockResolvedValueOnce([[team]])
+		checkResponse(
+			await listTeams(new Request(url, { headers: { ...bearer, ...cli } })),
+			200,
+		)
+		for (const headers of [cli, bearer, { ...bearer, ...cli }]) {
+			matrix()
+			checkResponse(await detail('pool', '?format=csv', headers), 200)
+		}
+		expect(mocks.info.mock.calls.map(([, event]) => event.surface)).toEqual([
+			'cli',
+			'web_csv',
+			'http_api',
+			'cli',
+		])
+		expect(JSON.stringify(mocks.info.mock.calls)).not.toMatch(
+			/synthetic-team-token|@/,
+		)
+	})
+
+	it('keeps query errors private', async () => {
+		mocks.execute.mockRejectedValue(new Error('learner@example.test'))
+		const response = await detail('pool', '?format=csv', bearer)
+		checkResponse(response, 503)
+		expect(await response.text()).toBe('')
+		expect(mocks.info).not.toHaveBeenCalled()
+	})
+})
+
+it('keeps automatic method responses private and hidden on previews', () => {
+	for (const method of [listOptions, reportOptions])
+		checkResponse(method(), 204)
+	for (const method of [reportPut, listPost]) checkResponse(method(), 405)
+	vi.stubEnv('VERCEL_ENV', 'preview')
+	for (const method of [listOptions, reportOptions, reportPut, listPost])
+		checkResponse(method(), 404)
 })

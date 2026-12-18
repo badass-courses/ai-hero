@@ -8,9 +8,9 @@ import {
 } from '@ai-hero/team-telemetry'
 import { Effect, Schema } from 'effect'
 
-import { teamTelemetryLive } from './ports'
+import { privateHeaders as headers } from './methods'
+import { teamTelemetryLive, unavailable } from './ports'
 
-const headers = { 'Cache-Control': 'private, no-store' }
 const failure = (status: number) => new Response(null, { status, headers })
 
 export async function teamTelemetryResponse(request: Request, teamId?: string) {
@@ -20,6 +20,11 @@ export async function teamTelemetryResponse(request: Request, teamId?: string) {
 		const auth = yield* TelemetryAuthPort
 		const principal = yield* auth.resolve()
 		if (!principal) return failure(401)
+		const bearer = request.headers.has('authorization')
+		const surface =
+			bearer && request.headers.get('X-AI-Hero-Surface') === 'cli'
+				? 'cli'
+				: 'http_api'
 		const viewerId =
 			principal.kind === 'operator_admin' ? principal.actorId : principal.userId
 		const read = yield* TelemetryReadPort
@@ -28,7 +33,7 @@ export async function teamTelemetryResponse(request: Request, teamId?: string) {
 			const teams = yield* read.listTeams(principal)
 			yield* audit.record({
 				viewerId,
-				surface: 'http_api',
+				surface,
 				teamId: null,
 				rowCount: teams.length,
 				format: 'json',
@@ -46,16 +51,23 @@ export async function teamTelemetryResponse(request: Request, teamId?: string) {
 			return failure(400)
 
 		const report = yield* read.readTeam(principal, teamId)
+		const csv =
+			format === 'csv'
+				? yield* Effect.try({
+						try: () => formatTeamTelemetryCsv(report, { columnMode }),
+						catch: unavailable,
+					})
+				: null
 		yield* audit.record({
 			viewerId,
-			surface: format === 'csv' ? 'web_csv' : 'http_api',
+			surface: !bearer && format === 'csv' ? 'web_csv' : surface,
 			teamId,
 			rowCount: report.rows.length,
 			format,
 		})
-		if (format === 'json') return Response.json(report, { headers })
+		if (csv === null) return Response.json(report, { headers })
 		const date = report.asOf.slice(0, 10)
-		return new Response(formatTeamTelemetryCsv(report, { columnMode }), {
+		return new Response(csv, {
 			headers: {
 				...headers,
 				'Content-Type': 'text/csv; charset=utf-8',
@@ -68,6 +80,7 @@ export async function teamTelemetryResponse(request: Request, teamId?: string) {
 			TeamTelemetryNotFoundError: () => Effect.succeed(failure(404)),
 			TeamTelemetryUnavailableError: () => Effect.succeed(failure(503)),
 		}),
+		Effect.catchCause(() => Effect.succeed(failure(500))),
 		Effect.runPromise,
 	)
 }

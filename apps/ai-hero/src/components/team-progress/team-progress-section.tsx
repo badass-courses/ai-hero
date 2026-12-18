@@ -2,6 +2,7 @@ import { TYPE } from '@/components/landing/type'
 import type { TeamProgressBlock } from '@/lib/team-progress'
 
 import { TeamMembersTable } from './team-members-table'
+import { TeamTelemetryAccess } from './team-telemetry-access'
 
 /** /team's progress section: managed teams in full, or the viewer's own row. */
 export function TeamProgressSection({
@@ -25,6 +26,7 @@ export function TeamProgressSection({
 						? 'Lessons and workshops each learner on your team has completed. Only owners and team managers see this.'
 						: 'Your own lessons and workshops on your team seat. Team managers see the same row.'}
 				</p>
+				{managed && <TeamTelemetryAccess />}
 			</div>
 			<div className="border-border bg-border grid gap-px border-y">
 				{teamProgress.map(({ teamId, scope, data }) => (

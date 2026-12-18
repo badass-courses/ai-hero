@@ -50,7 +50,7 @@ export function learnerFromToken(
 export type BearerCaller =
 	| { kind: 'anonymous' }
 	| { kind: 'learner'; learner: Learner }
-	| { kind: 'invalid' }
+	| { kind: 'invalid'; foreignScope?: true }
 
 /**
  * The learner a request speaks for, from its bearer token. Only the user id
@@ -69,12 +69,15 @@ export async function resolveBearer(request: Request): Promise<BearerCaller> {
 		request.headers.get('authorization')?.trim().split(/\s+/) ?? []
 	if (!token || scheme?.toLowerCase() !== 'bearer') return { kind: 'anonymous' }
 
-	if (token.startsWith(`${PERSONAL_ACCESS_TOKEN_PREFIX}_`)) {
+	if (
+		token.startsWith('pat_') ||
+		token.startsWith(`${PERSONAL_ACCESS_TOKEN_PREFIX}_`)
+	) {
 		void log.warn('learner_agent.auth', {
 			outcome: 'denied:pat',
 			tokenKind: 'personal-access-token',
 		})
-		return { kind: 'invalid' }
+		return { kind: 'invalid', foreignScope: true }
 	}
 
 	const row = await db.query.deviceAccessToken.findFirst({
@@ -91,6 +94,11 @@ export async function resolveBearer(request: Request): Promise<BearerCaller> {
 		void log.warn('learner_agent.auth', { outcome: 'denied:unknown-token' })
 		return { kind: 'invalid' }
 	}
+
+	// Retired learner clients still receive recovery instructions for their
+	// old tokens. Credentials for another scope always get a 401.
+	if (row.scope?.trim() && row.scope.trim() !== LEARNER_READ_SCOPE)
+		return { kind: 'invalid', foreignScope: true }
 
 	const learner = learnerFromToken(row)
 	if (!learner) {

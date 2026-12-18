@@ -28,14 +28,19 @@ export const runtime = 'nodejs'
 export async function POST(request: Request) {
 	if (isPreviewDeployment()) return new Response(null, { status: 404 })
 	const stage = await readLearnerAgentStage()
-	if (stage === 'retired') return retiredPost(request)
-	const response = await livePost(request)
+	const caller = await resolveBearer(request)
+	if (
+		stage === 'retired' &&
+		!(caller.kind === 'invalid' && caller.foreignScope)
+	)
+		return retiredPost(request)
+	const response = await livePost(request, caller)
 	return stage === 'notice' ? withNotice(response) : response
 }
 
 /**
  * Retired: tool calls get the retirement message and a link to the same
- * content on the site, before any token check, so even a revoked token sees
+ * content on the site, so even a revoked learner token sees
  * it instead of a sign-in loop. `initialize`, `tools/list` and notifications
  * still answer, anonymously, so the client keeps working well enough to show
  * the message.
@@ -93,8 +98,10 @@ async function withNotice(response: Response) {
 	})
 }
 
-async function livePost(request: Request) {
-	const caller = await resolveBearer(request)
+async function livePost(
+	request: Request,
+	caller: Awaited<ReturnType<typeof resolveBearer>>,
+) {
 	if (caller.kind === 'invalid') {
 		const message = `AI Hero could not authenticate this request. Check ${learnerSiteUrls().instructionsUrl} for how to reconnect your MCP client or replace a learner token.`
 		return Response.json(

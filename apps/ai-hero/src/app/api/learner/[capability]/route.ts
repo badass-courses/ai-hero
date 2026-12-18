@@ -1,3 +1,4 @@
+import { resolveBearer } from '@/lib/learner-agent/identity'
 import { learnerAgentPortsFor } from '@/lib/learner-agent/ports'
 import {
 	RETIREMENT_COPY,
@@ -18,14 +19,30 @@ type Context = { params: Promise<{ capability: string }> }
  * The learner capabilities over HTTP, one path each: GET with query
  * parameters for read-only ones, POST with a JSON body for all. Same
  * contracts and handlers as `/mcp`; the OpenAPI is in `/api/openapi.json`.
- * Retired, every call answers 410 with where to read the content instead.
+ * After retirement, learner calls answer 410 with a link to the content.
  */
 async function handle(request: Request, { params }: Context) {
 	const { capability } = await params
 	const stage = await readLearnerAgentStage()
+	const caller = await resolveBearer(request)
+	if (
+		caller.kind === 'invalid' &&
+		(stage !== 'retired' || caller.foreignScope)
+	) {
+		return Response.json(
+			{ ok: false, error: 'unauthorized' },
+			{
+				status: 401,
+				headers: { 'Cache-Control': 'private, no-store' },
+			},
+		)
+	}
 	if (stage === 'retired') return retired(request)
 	const response = await makeLearnerAgent(
-		await learnerAgentPortsFor(request),
+		await learnerAgentPortsFor(
+			request,
+			caller.kind === 'learner' ? caller.learner : null,
+		),
 	).handleHttp(request, capability)
 	return stage === 'notice' ? withNotice(response) : response
 }

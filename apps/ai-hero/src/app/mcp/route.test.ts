@@ -169,7 +169,7 @@ describe('/mcp', () => {
 })
 
 describe('/mcp retirement', () => {
-	it('retired: answers a tool call with the message and lesson link, before any token check', async () => {
+	it('retired: a revoked learner token still gets the message and lesson link', async () => {
 		mocks.stage.mockResolvedValue('retired')
 		mocks.resolveBearer.mockResolvedValue({ kind: 'invalid' })
 		const response = await rpc(
@@ -184,7 +184,7 @@ describe('/mcp retirement', () => {
 		expect(body.result.content[0].text).toContain(
 			'/workshops/feedback-loops/intro',
 		)
-		expect(mocks.resolveBearer).not.toHaveBeenCalled()
+		expect(mocks.resolveBearer).toHaveBeenCalledOnce()
 	})
 
 	it('retired: still answers tools/list, so the client keeps working', async () => {
