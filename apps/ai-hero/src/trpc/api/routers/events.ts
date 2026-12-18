@@ -108,7 +108,7 @@ export const eventsRouter = createTRPCRouter({
 			)
 
 			return cards
-				.filter((card) => card !== null)
+				.filter((card): card is NonNullable<typeof card> => card !== null)
 				.sort(
 					(a, b) =>
 						new Date(a.startsAt ?? 0).getTime() -
