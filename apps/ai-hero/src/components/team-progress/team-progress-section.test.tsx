@@ -52,6 +52,8 @@ describe('/team progress section', () => {
 		const html = renderToStaticMarkup(
 			<TeamProgressSection teamProgress={[managed]} />,
 		)
+		expect(html).toContain('Download CSV')
+		expect(html).toContain('href="/api/team-telemetry/bulk-coupon?format=csv"')
 		expect(html).toContain('Learner progress')
 		expect(html).toContain('Acme Robotics')
 		expect(html).toContain('3 of 5 seats')
@@ -60,10 +62,22 @@ describe('/team progress section', () => {
 		expect(html).toContain('2 seats not redeemed yet.')
 	})
 
+	it('links only the managed card when the viewer has both scopes', () => {
+		const html = renderToStaticMarkup(
+			<TeamProgressSection
+				teamProgress={[self, { ...managed, teamId: 'pool/one' }]}
+			/>,
+		)
+		expect(html.match(/Download CSV/g)).toHaveLength(1)
+		expect(html).toContain('href="/api/team-telemetry/pool%2Fone?format=csv"')
+	})
+
 	it("shows a seat holder only their own row, without the team's details", () => {
 		const html = renderToStaticMarkup(
 			<TeamProgressSection teamProgress={[self]} />,
 		)
+		expect(html).not.toContain('Download CSV')
+		expect(html).not.toContain('/api/team-telemetry')
 		expect(html).toContain('Your progress')
 		expect(html).toContain('Your seat')
 		expect(html).toContain('u-seat@example.test')

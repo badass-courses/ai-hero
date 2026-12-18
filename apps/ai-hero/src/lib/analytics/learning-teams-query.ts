@@ -205,7 +205,15 @@ export function learningTeamRefSql(teamRef: string) {
 
 const ACTIVE = sql.raw(`('Valid', 'Restricted')`)
 
-function bulkFilter(filter: LearningTeamFilter) {
+type BulkFilter =
+	| LearningTeamFilter
+	| { kind: 'managed'; teamIds: readonly string[] }
+
+function bulkFilter(filter: BulkFilter) {
+	if (filter.kind === 'managed')
+		return filter.teamIds.length
+			? sql`AND b.bulkCouponId IN (${list(filter.teamIds)})`
+			: sql`AND FALSE`
 	if (filter.kind === 'product')
 		return sql`AND b.productId = ${filter.productId}`
 	if (filter.kind === 'team') return sql`AND b.bulkCouponId = ${filter.teamId}`
@@ -217,7 +225,7 @@ function bulkFilter(filter: LearningTeamFilter) {
  * Seat counts come from the coupon, the same source /team shows.
  */
 export function learningTeamsSql(
-	filter: LearningTeamFilter,
+	filter: BulkFilter,
 	options: { withOrganization?: boolean } = {},
 ) {
 	const organization = options.withOrganization
@@ -275,6 +283,12 @@ function seatsSql(
 		GROUP BY s.redeemedBulkCouponId, s.userId`
 }
 
+function openCompletionsSql(openLessonIds: readonly string[]) {
+	return openLessonIds.length
+		? sql`SUM(CASE WHEN rp.completedAt IS NOT NULL AND rp.resourceId IN (${list(openLessonIds)}) THEN 1 ELSE 0 END)`
+		: sql`0`
+}
+
 /** Grouped by learner inside MySQL; only per-team counts come back. */
 export function learningTeamFactsSql(
 	filter: LearningTeamFilter,
@@ -289,11 +303,7 @@ export function learningTeamFactsSql(
 		? sql`LEFT JOIN (SELECT rp.userId AS userId,
 				MAX(CASE WHEN rp.createdAt >= ${since7d} OR rp.updatedAt >= ${since7d}
 					OR rp.completedAt >= ${since7d} THEN 1 ELSE 0 END) AS active7d,
-				${
-					openLessonIds.length
-						? sql`SUM(CASE WHEN rp.completedAt IS NOT NULL AND rp.resourceId IN (${list(openLessonIds)}) THEN 1 ELSE 0 END)`
-						: sql`0`
-				} AS openCompleted
+				${openCompletionsSql(openLessonIds)} AS openCompleted
 			FROM AI_ResourceProgress rp
 			WHERE rp.resourceId IN (${list(structure.lessonIds)})
 			AND rp.userId IN (SELECT x.userId FROM (${seats}) x)
@@ -320,6 +330,7 @@ export function learningTeamMembersSql(
 	team: Pick<LearningTeamRow, 'teamId' | 'productId'>,
 	structure: LearningStructure,
 	onlyUserId?: string,
+	matrixLessonIds?: readonly string[],
 ) {
 	const filter = { kind: 'team', teamId: team.teamId } as const
 	const seats = seatsSql(filter, team.productId, onlyUserId)
@@ -328,6 +339,18 @@ export function learningTeamMembersSql(
 			? [{ index, lessons: node.lessonIds.length }]
 			: [],
 	)
+	// The matrix passes only open workshops in nodes, but retains the full
+	// product lesson set for last activity and lifetime completion counts.
+	const matrix = matrixLessonIds
+		? sql.join([
+				matrixLessonIds.length
+					? sql`, COALESCE(g.openCompleted, 0) AS openCompleted`
+					: sql`, 0 AS openCompleted`,
+				...workshops.map(({ index }) =>
+					sql.raw(`, COALESCE(g.d${index}, 0) AS d${index}`),
+				),
+			])
+		: sql``
 	const started = workshops.length
 		? sql.join(
 				workshops.map(({ index }) =>
@@ -351,6 +374,7 @@ export function learningTeamMembersSql(
 					COALESCE(rp.updatedAt, rp.createdAt),
 					COALESCE(rp.completedAt, rp.createdAt))), '%Y-%m-%d %H:%i:%s') AS lastActiveAt,
 				SUM(CASE WHEN rp.completedAt IS NOT NULL THEN 1 ELSE 0 END) AS completions
+				${matrixLessonIds?.length ? sql`, ${openCompletionsSql(matrixLessonIds)} AS openCompleted` : sql``}
 				${sql.join(nodeProgressColumns(structure))}
 			FROM AI_ResourceProgress rp
 			WHERE rp.resourceId IN (${list(structure.lessonIds)})
@@ -364,6 +388,7 @@ export function learningTeamMembersSql(
 		COALESCE(g.completions, 0) AS lessonsCompleted,
 		${started} AS workshopsStarted,
 		${completed} AS workshopsCompleted
+		${matrix}
 		FROM (${seats}) seat
 		LEFT JOIN AI_User u ON u.id = seat.userId
 		${progress}

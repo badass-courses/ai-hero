@@ -14,7 +14,7 @@ const ddl = [
 	`CREATE TABLE AI_Account (provider varchar(255) NOT NULL, providerAccountId varchar(255) NOT NULL, userId varchar(255) NOT NULL, PRIMARY KEY (provider, providerAccountId), KEY userId_idx (userId))`,
 	`CREATE TABLE AI_Session (sessionToken varchar(255) NOT NULL PRIMARY KEY, userId varchar(255) NOT NULL, expires timestamp NOT NULL, KEY userId_idx (userId))`,
 	`CREATE TABLE AI_Organization (id varchar(255) NOT NULL PRIMARY KEY, name varchar(255))`,
-	`CREATE TABLE AI_Coupon (id varchar(191) NOT NULL PRIMARY KEY, maxUses int NOT NULL DEFAULT -1, usedCount int NOT NULL DEFAULT 0)`,
+	`CREATE TABLE AI_Coupon (id varchar(191) NOT NULL PRIMARY KEY, maxUses int NOT NULL DEFAULT -1, usedCount int NOT NULL DEFAULT 0, organizationId varchar(191) NULL)`,
 	`CREATE TABLE AI_Purchase (id varchar(191) NOT NULL PRIMARY KEY, userId varchar(191), organizationId varchar(191), createdAt timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), productId varchar(191) NOT NULL, status varchar(191) NOT NULL DEFAULT 'Valid', totalAmount decimal(65,30) NOT NULL, bulkCouponId varchar(191), redeemedBulkCouponId varchar(191), KEY idx_Purchase_on_userId_status_productId (userId, status, productId), KEY idx_Purchase_on_productId (productId), KEY idx_Purchase_on_bulkCouponId (bulkCouponId), KEY idx_Purchase_on_redeemedBulkCouponId (redeemedBulkCouponId))`,
 	`CREATE TABLE AI_PurchaseUserTransfer (id varchar(191) NOT NULL PRIMARY KEY, transferState enum('AVAILABLE','INITIATED','VERIFIED','CANCELED','EXPIRED','CONFIRMED','COMPLETED') NOT NULL DEFAULT 'AVAILABLE', purchaseId varchar(191) NOT NULL, sourceUserId varchar(191) NOT NULL, targetUserId varchar(191), KEY idx_PurchaseUserTransfer_on_purchaseId (purchaseId))`,
 	`CREATE TABLE AI_ResourceProgress (userId varchar(255) NOT NULL, resourceId varchar(255) NOT NULL, completedAt datetime(3), updatedAt datetime(3), createdAt datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), PRIMARY KEY (userId, resourceId), KEY contentResourceId_idx (resourceId), KEY resourceId_idx (userId))`,
@@ -30,7 +30,12 @@ export type LearningDatabaseFixture = {
 	links: readonly (readonly [string, string, number, boolean])[]
 	users: readonly (Row & { id: string })[]
 	organizations?: readonly { id: string; name: string }[]
-	coupons: readonly { id: string; maxUses: number; usedCount: number }[]
+	coupons: readonly {
+		id: string
+		maxUses: number
+		usedCount: number
+		organizationId?: string | null
+	}[]
 	purchases: readonly (Row & { id: string; userId: string; status: string })[]
 	transfers: readonly Row[]
 	/** [userId, lessonId, createdAt, completedAt] */
@@ -111,11 +116,15 @@ export async function createLearningDatabase(
 			organization.name,
 		])
 	for (const coupon of f.coupons)
-		await connection.query('INSERT INTO AI_Coupon VALUES (?, ?, ?)', [
-			coupon.id,
-			coupon.maxUses,
-			coupon.usedCount,
-		])
+		await connection.query(
+			'INSERT INTO AI_Coupon (id, maxUses, usedCount, organizationId) VALUES (?, ?, ?, ?)',
+			[
+				coupon.id,
+				coupon.maxUses,
+				coupon.usedCount,
+				coupon.organizationId ?? null,
+			],
+		)
 	for (const purchase of f.purchases)
 		await connection.query(
 			`INSERT INTO AI_Purchase (id, userId, organizationId, createdAt, productId, status, totalAmount, bulkCouponId, redeemedBulkCouponId)

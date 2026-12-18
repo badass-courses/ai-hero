@@ -144,18 +144,23 @@ export function utcWallClock(value: unknown): string | null {
 }
 
 /** Open workshops at asOf: the lessons a team's completion share counts. */
+export function openWorkshops(structure: LearningStructure) {
+	return structure.nodes.filter(
+		(node) =>
+			node.kind === 'workshop' && node.availability.status === 'available',
+	)
+}
+
 export function openRequiredLessonIds(structure: LearningStructure) {
 	return [
-		...new Set(
-			structure.nodes
-				.filter(
-					(node) =>
-						node.kind === 'workshop' &&
-						node.availability.status === 'available',
-				)
-				.flatMap((node) => node.lessonIds),
-		),
+		...new Set(openWorkshops(structure).flatMap((node) => node.lessonIds)),
 	]
+}
+
+export function learningTeamSeats(team: LearningTeamRow) {
+	const bought = countOf(team.maxUses, 'seat count', false)
+	const redeemed = countOf(team.usedCount, 'redeemed seat count', false)
+	return { bought, redeemed, unredeemed: Math.max(bought - redeemed, 0) }
 }
 
 export function formatLearningTeamSummary(
@@ -163,8 +168,6 @@ export function formatLearningTeamSummary(
 	facts: LearningTeamFactsRow | undefined,
 	openRequiredLessons: number,
 ): LearningTeamSummary {
-	const bought = countOf(team.maxUses, 'seat count', false)
-	const redeemed = countOf(team.usedCount, 'redeemed seat count', false)
 	const members = countOf(facts?.members ?? 0, 'member count')
 	const signedIn = countOf(facts?.signedIn ?? 0, 'signed-in member count')
 	const active7d = countOf(facts?.active7d ?? 0, 'active member count')
@@ -183,11 +186,7 @@ export function formatLearningTeamSummary(
 		product: { id: team.productId, name: team.productName },
 		purchaseIds: team.purchaseIds ? team.purchaseIds.split(',') : [],
 		purchasedAt: instant(team.purchasedAtMs, 'purchase time'),
-		seats: {
-			bought,
-			redeemed,
-			unredeemed: Math.max(bought - redeemed, 0),
-		},
+		seats: learningTeamSeats(team),
 		members: {
 			count: members,
 			signedIn,
