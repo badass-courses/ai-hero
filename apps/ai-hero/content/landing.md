@@ -155,6 +155,8 @@ Matt Pocock is a true educator and I admire how he brings structure to this mess
 
 </ProofGrid>
 
+{/* LandingBody renders the reviews link here for both the CMS and this mirror. */}
+
 <SectionHeader heading="Latest posts and videos" linkHref="/posts" linkLabel="See more in the blog" />
 
 <ResourceGrid>
