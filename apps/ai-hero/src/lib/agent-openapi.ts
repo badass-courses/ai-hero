@@ -506,7 +506,7 @@ const contentPaths = {
 			operationId: 'moveListResources',
 			summary: 'Reorder list items or move them between sections',
 			description:
-				'Applies the whole batch in one transaction, then renumbers every touched parent densely — positions stay unique and gap free regardless of the positions sent, and the response lists every applied write, sibling renumbering included. Each resourceId may appear once. Omit parentId to reorder an item in place; pass the list id to pull it out of a section. Any invalid item fails the batch before anything is written.',
+				'Applies the whole batch in one transaction, then renumbers every touched parent densely - positions stay unique and gap free regardless of the positions sent, and the response lists every applied write, sibling renumbering included. Each resourceId may appear once. Omit parentId to reorder an item in place; pass the list id to pull it out of a section. Any invalid item fails the batch before anything is written.',
 			access: 'device-token',
 			requiredAbility: 'update Content',
 			requiredScopes: ['content:relations'],
@@ -1181,7 +1181,7 @@ const zodSchemas = {
  * shape this codebase uses for timestamps that arrive as strings.
  *
  * Zod models it as a `pipe` whose output is a `transform`, and a transform's
- * output type is opaque to the JSON Schema converter — under
+ * output type is opaque to the JSON Schema converter - under
  * `unrepresentable: 'any'` the field collapses to `{}`. The values are
  * serialized as ISO strings, so the pipe is described as a date-time string.
  *
@@ -1303,6 +1303,92 @@ function buildComponentSchemas(): Record<string, any> {
 	}
 }
 
+// Publish the transport contract only. Tool discovery is always authenticated.
+const capabilityResponses = {
+	'200': response('Read result or discovery document.', { type: 'object' }),
+	'400': { description: 'Invalid input.' },
+	'401': { description: 'A valid AI Hero PAT is required.' },
+	'403': { description: 'This read is unavailable to the caller.' },
+	'503': { description: 'A dependency is unavailable.' },
+}
+const capabilityOperation = (summary: string) => ({
+	summary,
+	security: BEARER_SECURITY,
+	'x-required-scopes': ['analytics:read', 'content:read'],
+	'x-scope-requirements':
+		'An analytics or content read scope opens discovery. Each invocation requires its specific scope or both. Drovr also requires active tenant ownership.',
+	responses: capabilityResponses,
+})
+const capabilityPaths = {
+	'/api/capabilities': {
+		get: capabilityOperation(
+			'List granted read capabilities, paths and JSON input schemas',
+		),
+	},
+	'/api/capabilities/{name}': {
+		post: {
+			...capabilityOperation('Run one read and return its result in data'),
+			parameters: [
+				{
+					name: 'name',
+					in: 'path',
+					required: true,
+					schema: { type: 'string' },
+					description: 'Use the exact name from GET /api/capabilities.',
+				},
+			],
+			requestBody: { required: true, content: jsonContent({ type: 'object' }) },
+		},
+	},
+	'/api/mcp': {
+		post: {
+			...capabilityOperation(
+				'Stateless Streamable HTTP MCP for 2025-11-25 and 2025-06-18',
+			),
+			requestBody: {
+				required: true,
+				content: jsonContent({
+					type: 'object',
+					required: ['jsonrpc', 'method'],
+					properties: { jsonrpc: { const: '2.0' }, method: { type: 'string' } },
+				}),
+			},
+			responses: {
+				...capabilityResponses,
+				'202': { description: 'Notification accepted.' },
+			},
+		},
+	},
+	'/api/analytics': {
+		get: {
+			...capabilityOperation(
+				'List analytics surfaces or query one aggregate. Device tokens and admin sessions retain their existing access.',
+			),
+			'x-required-scopes': ['analytics:read'],
+			'x-scope-requirements':
+				'PAT requests require analytics:read. Newsletter counts also require active tenant ownership.',
+			parameters: [
+				'surface',
+				'range',
+				'limit',
+				'offset',
+				'productId',
+				'from',
+				'to',
+				'surveyId',
+				'surveySlug',
+				'questionId',
+			].map((name) => ({
+				name,
+				in: 'query',
+				schema: {
+					type: ['limit', 'offset'].includes(name) ? 'integer' : 'string',
+				},
+			})),
+		},
+	},
+}
+
 export function buildAgentOpenApiDocument(baseUrl: string) {
 	const normalizedBaseUrl = baseUrl.replace(/\/$/, '')
 	// The learner capabilities (/api/learner/*, /mcp) are being retired, so the
@@ -1317,7 +1403,7 @@ export function buildAgentOpenApiDocument(baseUrl: string) {
 			title: 'AI Hero Agent and Content API',
 			version: '1.2.0',
 			description:
-				'Start at /api. Scoped aih_pat_* tokens may use content:read plus the narrow write scopes content:write, content:publish, content:relations, media:upload, and shortlinks:manage. On scoped write operations, x-required-scopes lists every PAT scope that can gate the operation and x-scope-requirements states the exact required combination or payload condition. Role-derived device tokens use x-required-ability instead. Customer data, purchases, surveys, survey responses, support memory, and agent-token administration remain outside PAT write access.',
+				'Start at /api. Scoped aih_pat_* tokens may use analytics:read and content:read plus the narrow write scopes content:write, content:publish, content:relations, media:upload, and shortlinks:manage. On scoped write operations, x-required-scopes lists every PAT scope that can gate the operation and x-scope-requirements states the exact required combination or payload condition. Role-derived device tokens use x-required-ability instead. Customer data, purchases, surveys, survey responses, support memory, and agent-token administration remain outside PAT write access.',
 		},
 		servers: [{ url: normalizedBaseUrl }],
 		tags: [
@@ -1337,6 +1423,7 @@ export function buildAgentOpenApiDocument(baseUrl: string) {
 			},
 		],
 		paths: {
+			...capabilityPaths,
 			...contentPaths,
 			...editorResourcePaths,
 			...personalAccessTokenPaths,

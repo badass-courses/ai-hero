@@ -31,7 +31,8 @@ type ScopeAbility = {
  * Existing session and device-token abilities keep using Content/all. This keeps
  * PAT rules from opening unrelated routes that happen to require create/update
  * Content, such as surveys, products, support memory, or token administration.
- * Analytics scopes remain dormant until their own coverage matrix is approved.
+ * Analytics reads check verified PAT scopes at the capability boundary.
+ * Never grant the broader device-token Analytics ability to a PAT.
  *
  * Write scopes are deliberately workspace-wide, not owner-scoped: minting
  * requires manage-all (admin), and the intended holders are admins working
@@ -110,7 +111,10 @@ export function canPublishContent(
 ) {
 	// A missing record is only used by PAT scope preflights. Once a record
 	// is loaded, the publish rule must match that record.
-	return ability.can('publish', content ? subject('Content', content) : 'Content')
+	return ability.can(
+		'publish',
+		content ? subject('Content', content) : 'Content',
+	)
 }
 
 export function canCreateContentRelation(ability: ScopeAbility) {
