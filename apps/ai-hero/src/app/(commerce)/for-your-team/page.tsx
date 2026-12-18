@@ -61,7 +61,7 @@ const TEAM_FACTS = [
 	},
 	{
 		icon: Receipt,
-		text: 'Pay by card or Net 30 invoice with company details and tax ID, plus printable Crash Course quotes',
+		text: 'Pay by card or Net 30 invoice, with printable quotes for 2 to 100 seats',
 	},
 	{
 		icon: CalendarOff,
@@ -377,6 +377,12 @@ export default async function TeamPage() {
 									'mt-5 flex flex-wrap gap-x-6 gap-y-3',
 								)}
 							>
+								<Link
+									href="/team-quote?product=software-factories"
+									className="underline underline-offset-4"
+								>
+									Get a printable quote
+								</Link>
 								<a
 									href="#c5-team-invoice"
 									className="underline underline-offset-4"
@@ -390,7 +396,7 @@ export default async function TeamPage() {
 									team@aihero.dev
 								</a>
 								<a href="#contact" className="underline underline-offset-4">
-									Get a quote for your team
+									Ask about custom terms
 								</a>
 							</div>
 							<p
@@ -407,7 +413,7 @@ export default async function TeamPage() {
 								>
 									team@aihero.dev
 								</a>{' '}
-								or use the quote form below.
+								or use the contact form below.
 							</p>
 							<p
 								className={cn(

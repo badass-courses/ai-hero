@@ -26,7 +26,7 @@
 	resourceId="cba35990ec67474096cba7be0d3690c0b1ea05a393ef6e438943de10a6a3a871-B7UXK03p3.mp4"
 	thumbnailTime={2}
 	ctaHeading="Keep learning together"
-	ctaBody="If you want to learn more, faster, and together, you're going to love my upcoming AI Coding Crash Course, out in just a couple of weeks. Drop your info here and I'll email you the moment you can buy it at the best price, with special rates for teams."
+	ctaBody="Get updates about the AI Coding Crash Course for your team."
 />
 
 </TeamHero>
@@ -82,7 +82,7 @@
 <TeamClose heading="Keep learning together">
 
 <TeamCloseBody>
-If you want to learn more, faster, and together, you're going to love my upcoming AI Coding Crash Course, out in just a couple of weeks. Drop your info here and I'll email you the moment you can **buy it at the best price, with special rates for teams**.
+The AI Coding Crash Course is out. Practise the workflow from the video on a real codebase. Buy a seat for yourself or get team seats, a printable quote, or an invoice.
 </TeamCloseBody>
 
 <TeamCta />

@@ -125,3 +125,19 @@ it('avoids promising a self-service quote when the route is unavailable', () => 
 	expect(html).not.toContain('/team-quote')
 	expect(html).not.toContain('Print a quote')
 })
+
+it('keeps reporting and upgrade credit under Crash Course seat facts only', () => {
+	const seats = renderSale().split('id="seats"')[1]!.split('</section>')[0]!
+	const note = seats.split('</ul>')[1]!.split('Seat card')[0]!
+	expect(note).toContain(
+		'track seat claims and download CSV completion reports',
+	)
+	expect(note).toContain('href="/team"')
+	expect(note).toContain('Unused Crash Course team seats can count toward')
+	expect(note).toContain('past team spend can count toward an')
+	expect(note).toContain('href="/for-your-team#software-factories"')
+	expect(note).toContain('href="/for-your-team#org-license"')
+	expect(renderSale({ source: 'another-workshop', sale: null })).not.toContain(
+		'CSV completion reports',
+	)
+})

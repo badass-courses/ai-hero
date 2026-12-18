@@ -3,6 +3,7 @@ import { PurchaseAnchor } from '@/components/for-teams/purchase-anchor'
 import Link from 'next/link'
 import { CompanyLogoGrid } from '@/components/landing/company-logo-grid'
 import { BADGE_NEUTRAL, TYPE } from '@/components/landing/type'
+import { AI_CODING_CRASH_COURSE_SLUG } from '@/lib/crash-course-purchaser-tag'
 import LayoutClient from '@/components/layout-client'
 import { TeamInquiryForm } from '@/components/team-inquiry/team-inquiry-form'
 import type { InquiryProduct } from '@/components/team-inquiry/team-inquiry-schema'
@@ -316,6 +317,35 @@ export function ForTeamsPage({
 										</li>
 									))}
 								</ul>
+								{source === AI_CODING_CRASH_COURSE_SLUG && (
+									<p
+										className={cn(
+											TYPE.meta,
+											'text-muted-foreground mt-5 max-w-[52ch]',
+										)}
+									>
+										Managers can track seat claims and download CSV completion
+										reports from the{' '}
+										<Link href="/team" className="underline underline-offset-4">
+											team dashboard
+										</Link>
+										. Unused Crash Course team seats can count toward{' '}
+										<Link
+											href="/for-your-team#software-factories"
+											className="underline underline-offset-4"
+										>
+											Software Factories
+										</Link>{' '}
+										seats, and past team spend can count toward an{' '}
+										<Link
+											href="/for-your-team#org-license"
+											className="underline underline-offset-4"
+										>
+											Annual Organization License
+										</Link>
+										. Ask us to apply it.
+									</p>
+								)}
 								<a
 									href={invoice ? '#invoice' : '#contact'}
 									className={cn(

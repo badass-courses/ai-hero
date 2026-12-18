@@ -68,10 +68,19 @@ function document(title: string, body: string, status: number): Response {
 }
 
 export function printTeamQuote(result: TeamQuoteResult): Response {
+	const product =
+		result.kind === 'quoted' ? result.quote.product : result.product
+	const factories = product === 'software-factories'
+	const teamPath = factories
+		? '/for-your-team'
+		: '/workshops/ai-coding-crash-course/for-teams'
+	const formPath = factories
+		? '/team-quote?product=software-factories'
+		: '/team-quote'
 	if (result.kind === 'contact-us') {
 		return document(
 			'Get a quote for a larger team',
-			'<h1>Get a quote for a larger team</h1><p>Need more than 100 seats? Tell us what your team needs and we’ll help with a quote.</p><p><a href="/workshops/ai-coding-crash-course/for-teams#contact">Talk to us</a></p>',
+			`<h1>Get a quote for a larger team</h1><p>Need more than 100 seats? Tell us what your team needs and we’ll help with a quote.</p><p><a href="${teamPath}#contact">Talk to us</a></p>`,
 			200,
 		)
 	}
@@ -92,11 +101,16 @@ export function printTeamQuote(result: TeamQuoteResult): Response {
 						}
 		return document(
 			'Quote unavailable',
-			`<h1>Couldn’t make a quote</h1><p>${escapeHtml(message)}</p><p><a href="/team-quote">Back to the quote form</a></p>`,
+			`<h1>Couldn’t make a quote</h1><p>${escapeHtml(message)}</p><p><a href="${formPath}">Back to the quote form</a></p>`,
 			status,
 		)
 	}
 	const quote = result.quote
+	const teamUrl = `www.aihero.dev${teamPath}${factories ? '#software-factories' : ''}`
+	const checkout = `${teamPath}#${factories ? 'software-factories' : 'seats'}`
+	const invoice = factories
+		? '/for-your-team#c5-team-invoice'
+		: `${teamPath}?quoteSeats=${quote.seats}#invoice`
 	const body = `
 <p>AI Hero</p>
 <h1>Team training quote</h1>
@@ -114,9 +128,9 @@ export function printTeamQuote(result: TeamQuoteResult): Response {
 <tfoot><tr><th scope="row" colspan="2">Total</th><td>${money.format(quote.total / 100)}</td></tr></tfoot>
 </table>
 <p class="quote-note">Price valid through <time datetime="${quote.validThrough.toISOString()}">${pacificDate.format(quote.validThrough)} at ${pacificTime.format(quote.validThrough)}</time> Pacific. This quote is not an invoice.</p>
-<p class="next">A quote alone does not hold the price. To pay by card or request an invoice, visit
-<a href="https://www.aihero.dev/workshops/ai-coding-crash-course/for-teams">www.aihero.dev/workshops/ai-coding-crash-course/for-teams</a>.</p>
-<div class="actions"><p><a href="/workshops/ai-coding-crash-course/for-teams#seats">Buy team seats</a> · <a href="/workshops/ai-coding-crash-course/for-teams?quoteSeats=${quote.seats}#invoice">Request an invoice for ${quote.seats} seats</a> · <a href="/team-quote">Change quote</a></p>
+<p class="next">A quote alone does not hold the price. ${factories ? 'To request a Net 30 invoice' : 'To pay by card or request an invoice'}, visit
+<a href="https://${teamUrl}">${teamUrl}</a>.</p>
+<div class="actions"><p>${factories ? `<a href="${invoice}">Request an invoice</a> · <a href="${checkout}">See team pricing</a>` : `<a href="${checkout}">Buy team seats</a> · <a href="${invoice}">Request an invoice for ${quote.seats} seats</a>`} · <a href="${formPath}">Change quote</a></p>
 <button type="button" id="print" hidden>Print / Save as PDF</button></div>
 <script>${printScript}</script>`
 	return document('AI Hero team training quote', body, 200)

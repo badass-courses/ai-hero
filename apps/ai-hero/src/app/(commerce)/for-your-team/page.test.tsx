@@ -136,6 +136,13 @@ describe('team hub C5 card', () => {
 	it('connects C5 seats, the existing invoice form, email, quote form and manual team credit', async () => {
 		const html = await render()
 		expect(html).toContain('productId=product-s00zs')
+		expect(html).toContain('with printable quotes for 2 to 100 seats')
+		const section = html
+			.split('id="software-factories"')[1]
+			?.split('</article>')[0]
+		expect(section).toMatch(
+			/href="\/team-quote\?product=software-factories"[^>]*>Get a printable quote/,
+		)
 		expect(html).toContain('href="#c5-team-invoice"')
 		expect(html).toContain('data-invoice-product="product-s00zs"')
 		expect(html).toContain('href="mailto:team@aihero.dev"')

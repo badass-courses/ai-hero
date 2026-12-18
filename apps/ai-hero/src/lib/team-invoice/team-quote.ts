@@ -1,3 +1,4 @@
+import { C5_PRODUCT_ID } from '@/lib/c5-pricing/products'
 import { AI_CODING_CRASH_COURSE_PRODUCT_ID } from '@/lib/crash-course-purchaser-tag'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -13,6 +14,7 @@ const STANDARD_QUOTE_VALIDITY_MS = 7 * 24 * 60 * 60 * 1000
 export type TeamQuote = {
 	reference: string
 	companyName: string
+	product: QuoteCourse
 	productName: string
 	seats: number
 	currency: 'usd'
@@ -24,10 +26,11 @@ export type TeamQuote = {
 
 export type TeamQuoteResult =
 	| { kind: 'quoted'; quote: TeamQuote }
-	| { kind: 'invalid'; message: string }
-	| { kind: 'contact-us' }
-	| { kind: 'unavailable' }
-	| { kind: 'rate-limited' }
+	| { kind: 'invalid'; message: string; product?: QuoteCourse }
+	| {
+			kind: 'contact-us' | 'unavailable' | 'rate-limited'
+			product?: QuoteCourse
+	  }
 
 export type TeamQuoteProduct = Pick<
 	TeamInvoiceProduct,
@@ -42,12 +45,21 @@ export type TeamQuoteDeps = Pick<
 	rateLimitIp: (ip: string) => Promise<boolean>
 }
 
+const quoteCourse = z.object({
+	product: z
+		.enum(['crash-course', 'software-factories'])
+		.default('crash-course'),
+})
+type QuoteCourse = z.infer<typeof quoteCourse>['product']
+
 const teamQuoteInput = teamInvoiceSchema.pick({
 	companyName: true,
 	seats: true,
 })
 
-const largeTeam = z.object({ seats: z.coerce.number().int().gt(TEAM_INVOICE_MAX_SEATS) })
+const largeTeam = z.object({
+	seats: z.coerce.number().int().gt(TEAM_INVOICE_MAX_SEATS),
+})
 
 /** A public estimate, not an order. It has no buyer, writes or redeemable ID. */
 export async function createTeamQuote(
@@ -55,31 +67,41 @@ export async function createTeamQuote(
 	context: { ip: string },
 	deps: TeamQuoteDeps,
 ): Promise<TeamQuoteResult> {
-	if (largeTeam.safeParse(input).success) return { kind: 'contact-us' }
+	const course = quoteCourse.safeParse(input)
+	if (!course.success) return { kind: 'invalid', message: 'Choose a course.' }
+	const selected = course.data.product
+	if (largeTeam.safeParse(input).success)
+		return { kind: 'contact-us', product: selected }
 	const parsed = teamQuoteInput.safeParse(input)
 	if (!parsed.success) {
 		return {
 			kind: 'invalid',
+			product: selected,
 			message:
 				parsed.error.issues[0]?.message ??
 				'Check the company name and seat count.',
 		}
 	}
 	const { companyName, seats } = parsed.data
-	const productId = AI_CODING_CRASH_COURSE_PRODUCT_ID
-	if (!deps.invoicingEnabled(productId)) return { kind: 'unavailable' }
-	if (!(await deps.rateLimitIp(context.ip))) return { kind: 'rate-limited' }
+	const factories = selected === 'software-factories'
+	const productId = factories
+		? C5_PRODUCT_ID
+		: AI_CODING_CRASH_COURSE_PRODUCT_ID
+	const unavailable = { kind: 'unavailable', product: selected } as const
+	if (!deps.invoicingEnabled(productId)) return unavailable
+	if (!(await deps.rateLimitIp(context.ip)))
+		return { kind: 'rate-limited', product: selected }
 	const now = deps.now()
 	const product = await deps.loadProduct(productId)
 	if (
-		!product ||
+		product?.product.id !== productId ||
 		!teamSaleState(product.product, {
 			now,
 			purchaseCount: product.purchaseCount + product.heldSeats,
 			seats,
 		}).onSale
 	)
-		return { kind: 'unavailable' }
+		return unavailable
 
 	const priceAt = (at: Date) =>
 		publicTeamPrice(deps.priceSource(productId), {
@@ -89,7 +111,7 @@ export async function createTeamQuote(
 			at,
 		})
 	const saleClose = (price: Awaited<ReturnType<typeof priceAt>>) =>
-		price.kind === 'priced' && price.fixedSale?.expiresAt
+		!factories && price.kind === 'priced' && price.fixedSale?.expiresAt
 			? Date.parse(price.fixedSale.expiresAt)
 			: null
 	let price = await priceAt(now)
@@ -102,17 +124,16 @@ export async function createTeamQuote(
 	}
 	if (
 		price.kind !== 'priced' ||
+		(factories && price.source !== 'engine') ||
 		!Number.isSafeInteger(price.amount) ||
 		price.amount <= 0 ||
 		price.amount !== price.unitAmount * seats
 	)
-		return { kind: 'unavailable' }
+		return unavailable
 
 	const close = saleClose(price)
-	if (price.policy === 'app-sale:fixed' && close === null)
-		return { kind: 'unavailable' }
-	if (close !== null && issuedAt.getTime() >= close)
-		return { kind: 'unavailable' }
+	if (price.policy === 'app-sale:fixed' && close === null) return unavailable
+	if (close !== null && issuedAt.getTime() >= close) return unavailable
 	const validThrough = new Date(
 		close === null
 			? issuedAt.getTime() + STANDARD_QUOTE_VALIDITY_MS
@@ -123,7 +144,10 @@ export async function createTeamQuote(
 		quote: {
 			reference: `AIH-${randomUUID().toUpperCase()}`,
 			companyName,
-			productName: product.product.name ?? 'AI Coding Crash Course',
+			product: selected,
+			productName: factories
+				? 'Software Factories for Real Engineers'
+				: 'AI Coding Crash Course',
 			seats,
 			currency: 'usd',
 			unitAmount: price.unitAmount,

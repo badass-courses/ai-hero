@@ -58,7 +58,7 @@ export async function ForYourTeamBody({
 		resourceId,
 		thumbnailTime,
 		ctaHeading = 'Keep learning together',
-		ctaBody = "If you want to learn more, faster, and together, you're going to love my upcoming AI Coding Crash Course, out in just a couple of weeks. Drop your info here and I'll email you the moment you can buy it at the best price, with special rates for teams.",
+		ctaBody = 'Get updates about the AI Coding Crash Course for your team.',
 	}: {
 		resourceId?: string
 		thumbnailTime?: number
