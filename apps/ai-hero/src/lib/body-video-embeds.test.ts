@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { inspectChangelogVideoEmbeds } from './skill-changelog-video-embeds'
+import { inspectBodyVideoEmbeds } from './body-video-embeds'
 
 describe('changelog video embed inspection', () => {
 	it('collects unique IDs from block, inline, and expression JSX', () => {
@@ -10,7 +10,7 @@ describe('changelog video embed inspection', () => {
 			'{<Video resourceId="fixture-c" />}',
 			'<Video resourceId={`fixture-a`} />',
 		].join('\n\n')
-		expect(inspectChangelogVideoEmbeds(mdx)).toEqual({
+		expect(inspectBodyVideoEmbeds(mdx)).toEqual({
 			kind: 'video',
 			ids: new Set(['fixture-a', 'fixture-b', 'fixture-c']),
 		})
@@ -19,7 +19,7 @@ describe('changelog video embed inspection', () => {
 	it('ignores code samples and comments', () => {
 		const mdx =
 			'```mdx\n<Video resourceId="example" />\n```\n\n<!-- <ProjectVideo /> -->'
-		expect(inspectChangelogVideoEmbeds(mdx)).toEqual({ kind: 'none' })
+		expect(inspectBodyVideoEmbeds(mdx)).toEqual({ kind: 'none' })
 	})
 
 	it.each([
@@ -28,12 +28,11 @@ describe('changelog video embed inspection', () => {
 		'<Video resourceId={123} />',
 		'<ProjectVideo resourceId={undefined} />',
 	])('refuses to infer an ID from %s', (mdx) => {
-		expect(inspectChangelogVideoEmbeds(mdx)).toEqual({ kind: 'unresolved' })
+		expect(inspectBodyVideoEmbeds(mdx)).toEqual({ kind: 'unresolved' })
 	})
 
-	it('distinguishes an unparseable body from one without embeds', () => {
-		expect(inspectChangelogVideoEmbeds('<Video')).toEqual({
-			kind: 'invalid-mdx',
-		})
+	it('allows unparseable Markdown unless it contains a video tag', () => {
+		expect(inspectBodyVideoEmbeds('Markdown with <placeholder')).toEqual({ kind: 'none' })
+		expect(inspectBodyVideoEmbeds('<Video')).toEqual({ kind: 'unresolved' })
 	})
 })

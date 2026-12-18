@@ -1,5 +1,7 @@
 import { log } from '@/server/logger'
 import { Ability, subject } from '@casl/ability'
+import { requireAttachableBodyVideos, type BodyVideoPolicy } from '@/lib/body-video-authorization'
+import { VideoAttachmentForbidden } from '@/lib/video-attachment-guard'
 
 import { getLesson } from '../lessons/lessons.service'
 import type { NewSolutionInput, SolutionUpdate } from '../solution'
@@ -54,6 +56,7 @@ export async function updateSolutionForLesson(
 	ability: Ability,
 	data: SolutionUpdate,
 	userId: string,
+	bodyVideoPolicy: BodyVideoPolicy,
 ) {
 	const lesson = await getLesson(lessonId, ability)
 	if (!lesson) {
@@ -84,6 +87,7 @@ export async function updateSolutionForLesson(
 		throw new SolutionError('Solution not found', 404)
 	}
 
+	await authorizeSolutionBody(bodyVideoPolicy, data.fields, solution.fields)
 	const updatedSolution = await writeSolutionUpdateToDatabase({
 		...data,
 		id: solution.id,
@@ -97,6 +101,7 @@ export async function createSolutionForLesson(
 	ability: Ability,
 	data: NewSolutionInput,
 	userId: string,
+	bodyVideoPolicy: BodyVideoPolicy,
 ) {
 	const lesson = await getLesson(lessonId, ability)
 
@@ -126,6 +131,7 @@ export async function createSolutionForLesson(
 		throw new SolutionError('Solution already exists', 400)
 	}
 
+	await authorizeSolutionBody(bodyVideoPolicy, { body: data.body })
 	const solution = await writeNewSolutionToDatabase({
 		...data,
 		parentLessonId: lesson.id,
@@ -133,6 +139,25 @@ export async function createSolutionForLesson(
 	})
 
 	return solution
+}
+
+async function authorizeSolutionBody(
+	policy: BodyVideoPolicy,
+	changes: Record<string, unknown> | undefined,
+	previous?: Record<string, unknown>,
+) {
+	try {
+		await requireAttachableBodyVideos({
+			previous,
+			changes,
+			...policy,
+		})
+	} catch (error) {
+		if (error instanceof VideoAttachmentForbidden) {
+			throw new SolutionError('Forbidden', 403)
+		}
+		throw error
+	}
 }
 
 export async function deleteSolutionForLesson(

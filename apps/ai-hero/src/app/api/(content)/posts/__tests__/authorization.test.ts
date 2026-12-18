@@ -149,6 +149,18 @@ describe('posts authorization', () => {
 		expect(mocks.writePostUpdate).not.toHaveBeenCalled()
 	})
 
+	it('refuses a foreign video in an ordinary post before writing', async () => {
+		mocks.findPost
+			.mockResolvedValueOnce(draft)
+			.mockResolvedValueOnce({ ...draft, type: 'videoResource', createdById: 'other' })
+		const response = await PUT(request('PUT', `?id=${draft.id}&action=save`, {
+			id: draft.id,
+			fields: { ...draft.fields, body: '<Video resourceId="fixture-video" />' },
+		}))
+		expect(response.status).toBe(403)
+		expect(mocks.writePostUpdate).not.toHaveBeenCalled()
+	})
+
 	it.each([other, undefined])(
 		'returns forbidden without writing for an unowned or unavailable post (%#)',
 		async (post) => {

@@ -6,10 +6,9 @@ import { SKILL_CHANGELOG_PUBLISHED_EVENT } from '@/inngest/events/skill-changelo
 import { inngest } from '@/inngest/inngest.server'
 import { SkillChangelogPostSchema } from '@/lib/skill-changelog'
 import {
-	InvalidChangelogMdx,
-	requireAttachableChangelogEmbeds,
-} from '@/lib/skill-changelog-video-authorization'
-import { inspectChangelogVideoEmbeds } from '@/lib/skill-changelog-video-embeds'
+	BodyVideoScopeRequired,
+	requireAttachableBodyVideos,
+} from '@/lib/body-video-authorization'
 import {
 	getSkillChangelogForEdit,
 	SKILL_CHANGELOG_RESOURCE_TYPE,
@@ -264,51 +263,30 @@ const createSkillChangelogHandler = async (request: NextRequest) => {
 				status: 403,
 			})
 		}
-		const embeds = inspectChangelogVideoEmbeds(input.body)
-		if (
-			authMethod === 'personal-access-token' &&
-			!canCreateContentRelation(ability) &&
-			(input.videoResourceId ||
-				embeds.kind === 'video' ||
-				embeds.kind === 'unresolved')
-		) {
-			return jsonError({
-				message: 'Forbidden',
-				code: 'FORBIDDEN',
-				fix: 'Add content:relations to attach or embed a video resource.',
-				status: 403,
-			})
-		}
-
-		// PAT scopes gate the operation, while the owner's current role determines
-		// which stored videos the token may use.
-		const videoAbility =
-			authMethod === 'personal-access-token' ? getAbility({ user }) : ability
+		const isPat = authMethod === 'personal-access-token'
+		const allowEmbeds = !isPat || canCreateContentRelation(ability)
+		const videoAbility = isPat ? getAbility({ user }) : ability
 		try {
-			await requireAttachableChangelogEmbeds({ embeds, ability: videoAbility })
-			if (
-				input.videoResourceId &&
-				!(embeds.kind === 'video' && embeds.ids.has(input.videoResourceId))
-			) {
+			if (input.videoResourceId && !allowEmbeds) throw new BodyVideoScopeRequired()
+			await requireAttachableBodyVideos({
+				changes: { body: input.body },
+				ability: videoAbility,
+				allowEmbeds,
+			})
+			if (input.videoResourceId) {
 				await requireAttachableVideo({
 					videoResourceId: input.videoResourceId,
 					ability: videoAbility,
 				})
 			}
 		} catch (error) {
-			if (error instanceof InvalidChangelogMdx) {
-				return jsonError({
-					message: error.message,
-					code: 'INVALID_REQUEST_BODY',
-					fix: 'Send a valid MDX body.',
-					status: 400,
-				})
-			}
 			if (!(error instanceof VideoAttachmentForbidden)) throw error
 			return jsonError({
 				message: 'Forbidden',
 				code: 'FORBIDDEN',
-				fix: 'Use explicit IDs for video resources that you can update.',
+				fix: error instanceof BodyVideoScopeRequired
+					? 'Add content:relations to attach or embed a video resource.'
+					: 'Use explicit IDs for video resources that you can update.',
 				status: 403,
 			})
 		}

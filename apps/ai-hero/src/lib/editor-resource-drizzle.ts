@@ -1,4 +1,7 @@
+import { getAbility } from '@/ability'
 import { db } from '@/db'
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
+import { VideoAttachmentForbidden } from '@/lib/video-attachment-guard'
 import {
 	contentContributions,
 	contentResource,
@@ -240,6 +243,22 @@ export const editorResourceRepository: EditorResourceRepository = {
 					400,
 					'invalid-input',
 				)
+			}
+
+			if (!input.isAdmin) {
+				try {
+					await requireAttachableBodyVideos({
+						previous: current.fields,
+						changes: candidateFields,
+						ability: input.videoAbility ?? getAbility(),
+						dbContext: tx,
+					})
+				} catch (error) {
+					if (error instanceof VideoAttachmentForbidden) {
+						throw new EditorResourceError('Forbidden', 403, 'forbidden')
+					}
+					throw error
+				}
 			}
 
 			const latestVersionNumber = await tx

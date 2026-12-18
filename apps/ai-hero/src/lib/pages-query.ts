@@ -1,5 +1,6 @@
 "use server";
 
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization';
 import { requireContentUpdate } from "@/lib/content-edit-guard";
 
 import { revalidateTag, unstable_cache } from "next/cache";
@@ -94,6 +95,12 @@ export async function updatePage(input: Page) {
   // Slugs are intentionally NOT regenerated when the title changes — only an
   // explicit edit to the slug field changes the slug.
   const pageSlug = input.fields.slug ?? currentPage.fields.slug;
+
+  await requireAttachableBodyVideos({
+    previous: currentPage.fields,
+    changes: input.fields,
+    ability,
+  });
 
   const updated = await courseBuilderAdapter.updateContentResourceFields({
     id: currentPage.id,

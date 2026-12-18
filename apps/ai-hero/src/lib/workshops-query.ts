@@ -1,5 +1,6 @@
 'use server'
 
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
 import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache'
 import { cache } from 'react'
 import { subject } from '@casl/ability'
@@ -673,6 +674,12 @@ export async function updateWorkshop(input: Partial<Workshop>) {
 	if (ability.cannot('update', subject('Content', currentWorkshop))) {
 		throw new Error('Unauthorized')
 	}
+
+	await requireAttachableBodyVideos({
+		previous: currentWorkshop.fields,
+		changes: input.fields,
+		ability,
+	})
 
 	let workshopSlug = currentWorkshop.fields.slug
 

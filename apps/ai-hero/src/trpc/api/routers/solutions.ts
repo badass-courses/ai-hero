@@ -1,3 +1,4 @@
+import { VideoAttachmentForbidden } from '@/lib/video-attachment-guard'
 import { getLesson } from '@/lib/lessons/lessons.service'
 import { SolutionSchema } from '@/lib/solution'
 import {
@@ -122,6 +123,9 @@ export const solutionsRouter = createTRPCRouter({
 				const solution = await createSolutionAction(input)
 				return solution
 			} catch (error) {
+				if (error instanceof VideoAttachmentForbidden) {
+					throw new TRPCError({ code: 'FORBIDDEN', cause: error })
+				}
 				void log.error('solution.create.trpc.error', {
 					error: serializeError(error),
 				})

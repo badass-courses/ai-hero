@@ -1,5 +1,6 @@
 import { revalidatePath, revalidateTag } from 'next/cache'
 import type { AppAbility } from '@/ability'
+import { requireAttachableBodyVideos, type BodyVideoPolicy } from '@/lib/body-video-authorization'
 import { courseBuilderAdapter, db } from '@/db'
 import {
 	contentResource,
@@ -286,12 +287,14 @@ export async function updateLesson({
 	action,
 	userId,
 	ability,
+	bodyVideoPolicy,
 }: {
 	id: string
 	data: unknown
 	action: unknown
 	userId: string
 	ability: Ability
+	bodyVideoPolicy: BodyVideoPolicy
 }) {
 	void log.info('lesson.update.start', {
 		lessonId: id,
@@ -407,6 +410,11 @@ export async function updateLesson({
 	}
 
 	try {
+		await requireAttachableBodyVideos({
+			previous: originalLesson.fields,
+			changes: validatedData.data.fields,
+			...bodyVideoPolicy,
+		})
 		void log.info('lesson.update.write', {
 			lessonId: id,
 			action: actionResult.data,
@@ -485,6 +493,9 @@ export async function updateLesson({
 			action: actionResult.data,
 			error: error instanceof Error ? error.message : String(error),
 		})
+		if (error instanceof VideoAttachmentForbidden) {
+			throw new LessonError('Forbidden', 403)
+		}
 		throw new LessonError('Failed to update lesson', 500, error)
 	}
 }

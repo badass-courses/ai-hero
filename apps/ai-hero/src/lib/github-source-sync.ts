@@ -1,5 +1,8 @@
 import crypto from 'node:crypto'
 import { revalidateTag } from 'next/cache'
+import { getAbility } from '@/ability'
+import { requireAttachableBodyVideos, type BodyVideoPolicy } from '@/lib/body-video-authorization'
+import { VideoAttachmentForbidden } from '@/lib/video-attachment-guard'
 import { courseBuilderAdapter, db } from '@/db'
 import { contentResource } from '@/db/schema'
 import { getGithubSourceErrorStatus } from '@/lib/github-source-resilience'
@@ -90,6 +93,8 @@ function getStringField(
  */
 export async function syncPostFromGithubSource(
 	resource: SyncableResource,
+	// Automation has no author to authorize a new embed from mutable remote Markdown.
+	videoPolicy: BodyVideoPolicy = { ability: getAbility(), allowEmbeds: false },
 ): Promise<SyncResult> {
 	const fields = resource.fields ?? {}
 	const source = getStringField(fields, 'githubSource')?.trim() ?? ''
@@ -128,6 +133,11 @@ export async function syncPostFromGithubSource(
 		}
 
 		const { body, description } = splitFrontmatter(markdown)
+		await requireAttachableBodyVideos({
+			previous: fields,
+			changes: { body },
+			...videoPolicy,
+		})
 
 		// Only write the fields this sync owns. The adapter merges these onto a
 		// fresh read of the row, so a concurrent CMS edit to title/slug/cover is
@@ -172,6 +182,14 @@ export async function syncPostFromGithubSource(
 
 		return { id: resource.id, slug, status: 'updated' }
 	} catch (error) {
+		if (error instanceof VideoAttachmentForbidden) {
+			return {
+				id: resource.id,
+				slug,
+				status: 'error',
+				reason: 'Video embed not authorized',
+			}
+		}
 		const status = getGithubSourceErrorStatus(error)
 		await log.error('github-source.sync.failed', {
 			id: resource.id,

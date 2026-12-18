@@ -4,8 +4,9 @@ import remarkGfm from 'remark-gfm'
 
 const parser = createProcessor({ remarkPlugins: [remarkGfm] })
 
-export type ChangelogVideoEmbeds =
-	| { kind: 'invalid-mdx' | 'none' | 'unresolved' }
+export type BodyVideoEmbeds =
+	| { kind: 'none' }
+	| { kind: 'unresolved' }
 	| { kind: 'video'; ids: ReadonlySet<string> }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -60,14 +61,17 @@ function embedId(attributes: unknown, jsx: boolean): string | undefined {
 }
 
 /** Inspect the renderer's resource-backed components without evaluating MDX. */
-export function inspectChangelogVideoEmbeds(
-	body: string,
-): ChangelogVideoEmbeds {
+export function inspectBodyVideoEmbeds(body: string): BodyVideoEmbeds {
+	const source = sanitizeMdxSource(body)
 	let tree: unknown
 	try {
-		tree = parser.parse(sanitizeMdxSource(body))
+		tree = parser.parse(source)
 	} catch {
-		return { kind: 'invalid-mdx' }
+		// Plain Markdown may not parse as MDX. Only refuse a body with a
+		// video tag we cannot safely inspect.
+		return /<\/?(?:Video|ProjectVideo)(?![\w.:-])/.test(source)
+			? { kind: 'unresolved' }
+			: { kind: 'none' }
 	}
 
 	const ids = new Set<string>()

@@ -6,6 +6,7 @@ import {
 	updateLesson,
 } from '@/lib/lessons/lessons.service'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
+import { bodyVideoPolicyForRequest } from '@/server/body-video-policy-for-request'
 import { log } from '@/server/logger'
 import {
 	canPublishContent,
@@ -183,6 +184,7 @@ const updateLessonHandler = async (request: NextRequest) => {
 		})
 
 		const result = await updateLesson({
+			bodyVideoPolicy: bodyVideoPolicyForRequest({ ability, authMethod, user }),
 			id,
 			data: body,
 			action: body.action,

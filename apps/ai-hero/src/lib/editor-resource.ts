@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import type { AppAbility } from '@/ability'
 import {
 	publishedAtStamp,
 	stripClientPublishedAt,
@@ -106,6 +107,7 @@ export type EditorResourceRecord = {
 export type EditorResourceVersion = z.infer<typeof EditorResourceVersionSchema>
 
 export type EditorAccessContext = {
+	videoAbility?: AppAbility
 	userId: string
 	isAdmin: boolean
 	canManageResource: (resource: EditorResourceRecord) => boolean
@@ -159,9 +161,10 @@ export interface EditorResourceEffects {
 export class EditorResourceError extends Error {
 	constructor(
 		message: string,
-		readonly status: 400 | 404 | 409 | 422,
+		readonly status: 400 | 403 | 404 | 409 | 422,
 		readonly code:
 			| 'conflict'
+			| 'forbidden'
 			| 'invalid-input'
 			| 'not-found'
 			| 'unsupported-resource',

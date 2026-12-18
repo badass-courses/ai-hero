@@ -4,6 +4,9 @@ import { contentResource } from '@/db/schema'
 import { getPage } from '@/lib/pages-query'
 import { PageSchema, UpdatePageSchema } from '@/lib/pages'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
+import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
+import { VideoAttachmentForbidden } from '@/lib/video-attachment-guard'
+import { bodyVideoPolicyForRequest } from '@/server/body-video-policy-for-request'
 import { log } from '@/server/logger'
 import { canMutateOwnContent } from '@/ability'
 import { canPublishContent, canUpdateContentDraft } from '@/server/pat-scopes'
@@ -192,6 +195,11 @@ const updatePageHandler = async (request: NextRequest) => {
 		}
 
 		const incoming = parsed.data.fields
+		await requireAttachableBodyVideos({
+			previous: currentPage.fields,
+			changes: incoming,
+			...bodyVideoPolicyForRequest({ ability, authMethod, user }),
+		})
 		// Slugs are intentionally NOT regenerated when the title changes — only
 		// an explicit edit to the slug field changes the slug.
 		const nextSlug = incoming.slug ?? currentPage.fields.slug
@@ -220,6 +228,12 @@ const updatePageHandler = async (request: NextRequest) => {
 
 		return NextResponse.json(updated, { headers: corsHeaders })
 	} catch (error) {
+		if (error instanceof VideoAttachmentForbidden) {
+			return NextResponse.json(
+				{ error: 'Forbidden' },
+				{ status: 403, headers: corsHeaders },
+			)
+		}
 		await log.error('api.pages.put.failed', {
 			error: error instanceof Error ? error.message : 'Unknown error',
 			stack: error instanceof Error ? error.stack : undefined,
