@@ -35,7 +35,7 @@ import { Button } from '@coursebuilder/ui'
 import { AttendeeInstructions } from './_components/event-attendee-instructions'
 import { EventBodyWithPricing } from './_components/event-body-with-pricing'
 import { EventDetails } from './_components/event-details'
-import { EventPageProps } from './_components/event-page-props'
+import { toEventDisplayProps, type EventPageProps } from './_components/event-page-props'
 import { EventPricingWidgetContainer } from './_components/event-pricing-widget-container'
 import { EventSidebar } from './_components/event-sidebar'
 
@@ -90,6 +90,7 @@ export default async function EventPage(props: {
 		first(event.resourceProducts)?.product,
 	)
 
+	const eventDisplay = toEventDisplayProps(event)
 	let eventProps: EventPageProps
 	let product: Product | null = null
 	let defaultCoupon: EventPageProps['defaultCoupon'] = null
@@ -178,7 +179,7 @@ export default async function EventPage(props: {
 		const isSoldOut = totalQuantityValue > 0 && quantityAvailable <= 0
 
 		const baseProps: EventPageProps = {
-			event,
+			event: eventDisplay,
 			availableBonuses: [],
 			purchaseCount,
 			quantityAvailable,
@@ -224,7 +225,7 @@ export default async function EventPage(props: {
 		}
 	} else {
 		eventProps = {
-			event,
+			event: eventDisplay,
 			availableBonuses: [],
 			quantityAvailable: -1,
 			totalQuantity: -1,
@@ -276,6 +277,7 @@ export default async function EventPage(props: {
 
 	const isAdmin = ability.can('update', 'Content')
 	const attendeeInstructions =
+		(eventProps.hasPurchasedCurrentProduct || isAdmin) &&
 		event.fields.attendeeInstructions &&
 		(await compileMDX(event.fields.attendeeInstructions))
 
@@ -362,12 +364,11 @@ export default async function EventPage(props: {
 							</div>
 						</header>
 						<article className="prose dark:prose-invert sm:prose-lg lg:prose-lg prose-hr:border-border prose-p:max-w-4xl prose-headings:max-w-4xl prose-ul:max-w-4xl prose-table:max-w-4xl prose-pre:max-w-4xl **:data-pre:max-w-4xl max-w-none px-5 py-10 sm:px-8 lg:px-10">
-							{(eventProps.hasPurchasedCurrentProduct || isAdmin) &&
-								attendeeInstructions && (
-									<AttendeeInstructions
-										attendeeInstructions={attendeeInstructions.content}
-									/>
-								)}
+							{attendeeInstructions && (
+								<AttendeeInstructions
+									attendeeInstructions={attendeeInstructions.content}
+								/>
+							)}
 							{product ? (
 								<EventBodyWithPricing
 									rawBody={event.fields.body || ''}
@@ -379,7 +380,7 @@ export default async function EventPage(props: {
 						</article>
 					</div>
 					<EventSidebar
-						event={event}
+						event={eventDisplay}
 						isSoldOut={eventProps.isSoldOut}
 						hasPurchased={eventProps.hasPurchasedCurrentProduct}
 					>

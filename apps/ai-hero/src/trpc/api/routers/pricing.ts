@@ -450,13 +450,7 @@ export const pricingRouter = createTRPCRouter({
 			)
 		}
 		const products = await db.query.products.findMany({
-			with: {
-				resources: {
-					with: {
-						resource: true,
-					},
-				},
-			},
+			columns: { id: true, name: true },
 		})
 
 		if (!products) return null
@@ -479,7 +473,10 @@ export const pricingRouter = createTRPCRouter({
 			const product = products.find((product) => {
 				return product.id === defaultCoupon.restrictedToProductId
 			})
-			return { ...defaultCoupon, product }
+			return {
+				...defaultCoupon,
+				product: product && { id: product.id, name: product.name },
+			}
 		}
 
 		return null

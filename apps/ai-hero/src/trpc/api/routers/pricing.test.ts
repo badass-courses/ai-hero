@@ -132,7 +132,9 @@ const mocks = vi.hoisted(() => {
 
 	return {
 		adapter,
+		defaultCoupon,
 		defaultMerchantCoupon,
+		findProducts: vi.fn(),
 		entitlement,
 		formatPricesForProduct: vi.fn(),
 		getEntitlementsForUser,
@@ -152,7 +154,7 @@ vi.mock('@/db', () => ({
 					id: 'entitlement-type-special-credit',
 				})),
 			},
-			products: { findMany: vi.fn() },
+			products: { findMany: mocks.findProducts },
 		},
 	},
 }))
@@ -189,6 +191,23 @@ const formattedInput = {
 		type: mocks.protectedMerchantCoupon.type,
 	},
 }
+
+it('returns only public product identity with a default coupon', async () => {
+	mocks.getServerAuthSession.mockResolvedValue({ session: null })
+	const product = {
+		id: mocks.defaultCoupon.restrictedToProductId,
+		name: 'Ticket',
+		resources: ['event', 'cohort'].map((type) => ({
+			resource: { type, fields: { attendeeInstructions: 'Private instructions' } },
+		})),
+	}
+	mocks.findProducts.mockResolvedValue([product])
+
+	expect(await caller().defaultCoupon()).toStrictEqual({
+		...mocks.defaultCoupon,
+		product: { id: product.id, name: product.name },
+	})
+})
 
 describe('pricing.formatted exclusive coupon authorization', () => {
 	beforeEach(() => {

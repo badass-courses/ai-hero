@@ -2,13 +2,14 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import type { Event } from '@/lib/events'
 import { cn } from '@coursebuilder/utils/cn'
 import { formatInTimeZone } from 'date-fns-tz'
 import { useInView } from 'framer-motion'
 import { useMeasure } from 'react-use'
 
 import { Button, ScrollArea } from '@coursebuilder/ui'
+
+import type { EventPageProps } from './event-page-props'
 
 /**
  * Sidebar component for event pages with sticky behavior and mobile bottom bar
@@ -20,7 +21,7 @@ export const EventSidebar = ({
 	hasPurchased,
 }: {
 	children: React.ReactNode
-	event: Event
+	event: EventPageProps['event']
 	isSoldOut?: boolean
 	hasPurchased?: boolean
 }) => {
@@ -106,13 +107,13 @@ export const EventSidebarMobile = ({
 	isSoldOut,
 	hasPurchased,
 }: {
-	event: Event
+	event: EventPageProps['event']
 	className?: string
 	isSoldOut?: boolean
 	hasPurchased?: boolean
 }) => {
 	const { fields } = event
-	const { startsAt, endsAt, timezone } = fields
+	const { startsAt, timezone } = fields
 	const PT = timezone || 'America/Los_Angeles'
 
 	const eventDate =
