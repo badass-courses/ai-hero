@@ -60,6 +60,7 @@ export type TelemetryReadEvent = {
 	teamId: string | null
 	rowCount: number
 	format: 'json' | 'csv'
+	weekKey?: string
 }
 
 export class TelemetryAuditPort extends Context.Service<

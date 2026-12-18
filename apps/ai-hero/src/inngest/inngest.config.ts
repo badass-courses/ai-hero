@@ -82,6 +82,7 @@ import { checkoutAsyncPaymentFulfill } from './functions/checkout-async-payment'
 import { guardUnpaidCheckoutCompletion } from '@/lib/checkout-reconcile/delayed-payment'
 import { STRIPE_CHECKOUT_HANDLER_ID } from '@/lib/checkout-reconcile/fulfill'
 import { log } from '@/server/logger'
+import { teamTelemetryWeeklyDigest } from './functions/team-telemetry-weekly-digest'
 import { teamInvoiceExpiry } from './functions/team-invoice-expiry'
 import { addDiscordRoleWorkflow } from './functions/discord/add-discord-role-workflow'
 import { grantLegendDiscordRole } from './functions/discord/grant-legend-discord-role'
@@ -238,6 +239,7 @@ const allFunctions = [
 	checkoutAsyncPaymentFulfill,
 	c5PurchaseDecision,
 	teamInvoiceExpiry,
+	teamTelemetryWeeklyDigest,
 	syncGithubSourcedPosts,
 	skillChangelogBroadcast,
 	skillsNewsletterPathEntry,

@@ -125,7 +125,7 @@ export const teamTelemetryReads = Layer.succeed(TelemetryReadPort, {
 })
 
 export const teamTelemetryAudit = Layer.succeed(TelemetryAuditPort, {
-	record: ({ viewerId, surface, teamId, rowCount, format }) =>
+	record: ({ viewerId, surface, teamId, rowCount, format, weekKey }) =>
 		Effect.tryPromise({
 			try: () =>
 				log.info('team.telemetry.read', {
@@ -134,6 +134,7 @@ export const teamTelemetryAudit = Layer.succeed(TelemetryAuditPort, {
 					teamId,
 					rowCount,
 					format,
+					...(weekKey ? { weekKey } : {}),
 				}),
 			catch: unavailable,
 		}),

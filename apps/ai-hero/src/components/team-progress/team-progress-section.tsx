@@ -3,6 +3,7 @@ import type { TeamProgressBlock } from '@/lib/team-progress'
 
 import { TeamMembersTable } from './team-members-table'
 import { TeamTelemetryAccess } from './team-telemetry-access'
+import { TeamWeeklyDigestControl } from './team-weekly-digest-control'
 
 /** /team's progress section: managed teams in full, or the viewer's own row. */
 export function TeamProgressSection({
@@ -60,6 +61,12 @@ export function TeamProgressSection({
 								<span className="sr-only"> for {data.team.product.name}</span>
 							</a>
 						) : null}
+						{scope === 'team' && (
+							<TeamWeeklyDigestControl
+								teamId={teamId}
+								productName={data.team.product.name}
+							/>
+						)}
 						<TeamMembersTable
 							members={data.members}
 							unredeemedSeats={
