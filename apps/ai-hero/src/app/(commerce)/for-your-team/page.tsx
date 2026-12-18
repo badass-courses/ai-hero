@@ -43,7 +43,7 @@ export const dynamic = 'force-static'
 
 const TITLE = 'AI Hero for your team'
 const DESCRIPTION =
-	'Self-paced team seats buyable anytime, team progress tracking, annual organization licenses, and certified live training partners.'
+	'Self-paced team seats available anytime, team progress tracking, annual organization licenses, and licensed live training partners.'
 
 export const metadata: Metadata = {
 	title: TITLE,
@@ -54,21 +54,23 @@ export const metadata: Metadata = {
 
 /** The four facts a champion forwards to whoever signs off. */
 const TEAM_FACTS = [
-	{ icon: User, text: 'One licence per engineer, assigned from your account' },
+	{ icon: User, text: 'One license per engineer, assigned from your account' },
 	{
 		icon: BarChart3,
 		text: 'Track seat claims and learner progress in your team dashboard',
 	},
-	{ icon: Receipt, text: 'Pay by card, printable quote, or Net 30 invoice' },
+	{
+		icon: Receipt,
+		text: 'Pay by card or Net 30 invoice with company details and tax ID, plus printable Crash Course quotes',
+	},
 	{
 		icon: CalendarOff,
-		text: 'Self-paced seats buyable anytime, no waiting for a cohort date',
+		text: 'Buy self-paced seats anytime, with no cohort date to wait for',
 	},
 ] as const
 
 /**
- * The next live cohort, by id so its slug and title can change under it.
- * Its team page is linked once its `forTeamsBody` exists.
+ * Software Factories cohort id, checked for an authored `forTeamsBody` link.
  */
 const NEXT_TEAM_COHORT_ID = 'cohort-xdy1m'
 
@@ -79,11 +81,12 @@ const OFFER_LINK =
 	'group mt-auto inline-flex items-center gap-2 text-foreground underline-offset-4 hover:underline'
 
 /**
- * The generic teams hub. Linked from the `/courses` "Bringing your team?"
- * banner and the nav, and the address most inquiries already arrive from.
+ * The generic teams hub. Linked from the nav, footer, and `/courses`
+ * "Bringing your team?" banner.
  *
- * Keeps the self-paced and completed-cohort offers, with C5 self-serve seats
- * and invoices alongside them. The shared inquiry form handles team quotes.
+ * Leads with always-open Crash Course and Software Factories team seats plus
+ * self-serve invoicing, followed by Annual Organization Licenses, licensed live
+ * training partners, the completed cohort note, and team quote intake.
  */
 export default async function TeamPage() {
 	const crashCourse = await getCachedMinimalWorkshop(
@@ -317,8 +320,8 @@ export default async function TeamPage() {
 							</h2>
 							<p className={cn(TYPE.meta, 'text-muted-foreground mt-3')}>
 								$1,295 list price. Organizations can buy self-paced team seats
-								anytime, including all lessons, exercises, and recorded office
-								hours.
+								anytime. Seats include all lessons, exercises, and recorded
+								office hours.
 							</p>
 							<table
 								className={cn(TYPE.meta, 'mt-6 w-full max-w-2xl text-left')}
@@ -477,8 +480,9 @@ export default async function TeamPage() {
 							>
 								Keep your engineering org current across the full AI Hero
 								catalog and upcoming releases, with team progress reporting and
-								direct input on future curriculum. Prior team seat purchases
-								credit toward an organization license upgrade.
+								a way to share your team’s workflows to help shape upcoming
+								courses. Prior team seat purchases credit toward an organization
+								license upgrade.
 							</p>
 							<a
 								href="#contact"
@@ -505,7 +509,7 @@ export default async function TeamPage() {
 							<div className="mb-4 flex flex-wrap items-center gap-3">
 								<p className={cn(TYPE.groupLabel)}>04 / Live instruction</p>
 								<span className={cn(TYPE.badge, BADGE_NEUTRAL)}>
-									Certified partners
+									Licensed partners
 								</span>
 							</div>
 							<h2 id="offer-partners" className={cn(TYPE.heading)}>
