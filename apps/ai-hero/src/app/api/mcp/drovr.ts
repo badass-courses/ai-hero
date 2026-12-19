@@ -24,6 +24,14 @@ const count = z.int().nonnegative()
 const journey = 'crash-course-evergreen-offer'
 const aggregateKeyPrefix = 'drovr_ag_'
 
+function isHttpsUrl(value: string) {
+	try {
+		return new URL(value).protocol === 'https:'
+	} catch {
+		return false
+	}
+}
+
 function config() {
 	const key = process.env.DROVR_AGGREGATE_KEY_ORG_AIHERO?.trim()
 	const base = resolveDrovrApiBaseUrl(
@@ -34,7 +42,7 @@ function config() {
 		!key.startsWith(aggregateKeyPrefix) ||
 		key.length <= aggregateKeyPrefix.length ||
 		!base ||
-		URL.parse(base)?.protocol !== 'https:'
+		!isHttpsUrl(base)
 	)
 		throw new ReadError({ code: 'unavailable' })
 	return { key, base }
