@@ -671,6 +671,32 @@ describe('Drovr wire contracts', () => {
 		vi.stubEnv('DROVR_AGGREGATE_KEY_ORG_AIHERO', 'drovr_ag_fixture')
 		vi.stubEnv('DROVR_API_BASE_URL', 'https://drovr.test')
 	})
+	it('uses the shadow ingest origin when the API base is unset', async () => {
+		vi.stubEnv('DROVR_API_BASE_URL', '')
+		vi.stubEnv('DROVR_SHADOW_INGEST_URL', 'https://api.drovr.sh/events')
+		const { rawToken } = issue(['analytics:read'])
+		mocks.fetch.mockResolvedValueOnce(
+			Response.json({ tenantId, total: 1, asOf }),
+		)
+		const { body } = await call(rawToken, 'drovr__audience_total')
+		expect(body.result.structuredContent.data).toEqual({ total: 1, asOf })
+		expect(String(mocks.fetch.mock.calls[0]![0])).toBe(
+			'https://api.drovr.sh/audience-total',
+		)
+	})
+	it.each(['', 'invalid'])(
+		'refuses an unsafe Drovr base (%s) before fetching',
+		async (base) => {
+			vi.stubEnv('DROVR_API_BASE_URL', base)
+			vi.stubEnv('DROVR_SHADOW_INGEST_URL', 'http://api.drovr.sh/events')
+			const { rawToken } = issue(['analytics:read'])
+			const { body } = await call(rawToken, 'drovr__newsletter_signups', {
+				range: '7d',
+			})
+			expect(body.result.structuredContent.error.code).toBe('unavailable')
+			expect(mocks.fetch).not.toHaveBeenCalled()
+		},
+	)
 	it('returns the same owner aggregate and rechecks revocation on the next request', async () => {
 		const { rawToken, row } = issue(['analytics:read'])
 		const name = 'drovr__audience_total'

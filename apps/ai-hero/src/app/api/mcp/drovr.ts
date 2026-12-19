@@ -11,6 +11,7 @@ import {
 import { getNewsletterEngagedReaders } from '@/lib/analytics/newsletter-engaged-readers'
 import { SIGNUP_RANGES } from '@/lib/analytics/newsletter-signups-series'
 import { EngagementRow } from '@/lib/reporting-owned'
+import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubscribe-page'
 import { cartridge } from '@rat-stack/capability/compose'
 import { Schema as S } from 'effect'
 import { read as capability, ReadError } from './reads'
@@ -25,13 +26,15 @@ const aggregateKeyPrefix = 'drovr_ag_'
 
 function config() {
 	const key = process.env.DROVR_AGGREGATE_KEY_ORG_AIHERO?.trim()
-	const base = process.env.DROVR_API_BASE_URL?.trim().replace(/\/+$/, '')
+	const base = resolveDrovrApiBaseUrl(
+		process.env as Parameters<typeof resolveDrovrApiBaseUrl>[0],
+	)
 	if (
 		!key ||
 		!key.startsWith(aggregateKeyPrefix) ||
 		key.length <= aggregateKeyPrefix.length ||
 		!base ||
-		new URL(base).protocol !== 'https:'
+		URL.parse(base)?.protocol !== 'https:'
 	)
 		throw new ReadError({ code: 'unavailable' })
 	return { key, base }

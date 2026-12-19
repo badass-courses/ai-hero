@@ -33,9 +33,13 @@ Check the returned timestamps and coverage before comparing periods.
 
 ## Drovr operator setup
 
-Set server-side `DROVR_API_BASE_URL` to the HTTPS Drovr API base and
-`DROVR_AGGREGATE_KEY_ORG_AIHERO` to a revocable `drovr_ag_` **aggregate-only**
-key for `org-aihero`. Leave the latter unset until the tenant permission is
+`mcp/drovr.ts` resolves the HTTPS API base with `resolveDrovrApiBaseUrl(process.env)`.
+It prefers `DROVR_API_BASE_URL`, which is optional when `DROVR_SHADOW_INGEST_URL`
+is set. For example, `https://api.drovr.sh/events` supplies the fallback origin
+`https://api.drovr.sh`.
+
+Set the server-side `DROVR_AGGREGATE_KEY_ORG_AIHERO` to a revocable `drovr_ag_` **aggregate-only**
+key for `org-aihero`. Leave it unset until the tenant permission is
 available. The mount refuses any non-`drovr_ag_` key (such as a wide `drovr_sk_`
 key) before calling Drovr. AI Hero checks the caller's PAT on each request and
 mounts Drovr tools only for an active AI Hero tenant owner holding
