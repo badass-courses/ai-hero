@@ -4,6 +4,7 @@ import {
 	createPersonalAccessToken,
 	type PersonalAccessTokenScope,
 } from '@/lib/personal-access-tokens'
+import { drovrReaderFixture } from '@/lib/analytics/newsletter-engaged-readers.fixtures'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { GET as analyticsGET } from '../analytics/route'
@@ -187,7 +188,7 @@ describe('verified PAT scope boundary', () => {
 			const tools = await names(rawToken)
 			expect(await httpNames(rawToken)).toEqual(tools)
 			const content = scope === 'content:read'
-			expect(tools.length).toBe(content ? 6 : 40)
+			expect(tools.length).toBe(content ? 6 : 41)
 			expect(
 				tools.every((name) =>
 					content ? /^cms__/.test(name) : /^(analytics|drovr)__/.test(name),
@@ -277,7 +278,7 @@ describe('Streamable HTTP', () => {
 		).toBe(202)
 		expect((await rpc(rawToken, 'ping')).body.result).toEqual({})
 		const tools = await names(rawToken)
-		expect(tools).toHaveLength(47)
+		expect(tools).toHaveLength(48)
 		expect(tools).toEqual(
 			expect.arrayContaining([
 				'cms__posts',
@@ -734,6 +735,7 @@ describe('Drovr wire contracts', () => {
 				'drovr__audience_total',
 				'drovr__engaged_readers',
 				'drovr__newsletter_signups',
+				'drovr__newsletter_engaged_readers',
 			]) {
 				expect((await call(rawToken, tool)).status).toBe(403)
 				expect((await http(rawToken, tool)).status).toBe(403)
@@ -774,6 +776,58 @@ describe('Drovr wire contracts', () => {
 		}
 		expect(mocks.fetch).not.toHaveBeenCalled()
 	})
+	it('exposes the engaged-reader report on all three owner analytics projections', async () => {
+		const { rawToken } = issue(['analytics:read'])
+		const surface = 'newsletter/engaged-readers'
+		const tool = 'drovr__newsletter_engaged_readers'
+		const args = { windows: [30] }
+		const fixture = drovrReaderFixture(args.windows)
+		mocks.fetch.mockImplementation(async () => Response.json(fixture))
+		const discovery = await (await analytics(rawToken)).json()
+		expect(discovery.surfaces).toContainEqual(expect.objectContaining({ name: surface }))
+		expect(discovery.schema.surfaces[surface].supports).toEqual(['windows'])
+		expect(await names(rawToken)).toContain(tool)
+		expect(await httpNames(rawToken)).toContain(tool)
+		const analyticsResponse = await analytics(rawToken, surface, '&windows=30')
+		expect(analyticsResponse.status).toBe(200)
+		const { data } = await analyticsResponse.json()
+		expect(data.windows).toEqual([expect.objectContaining({ days: 30, current: expect.objectContaining({ readers: 35 }), prior: expect.objectContaining({ readers: 30, partial: false }) })])
+		expect(await (await http(rawToken, tool, args)).json()).toEqual({ data })
+		expect((await call(rawToken, tool, args)).body.result.structuredContent).toEqual({ data })
+		expect(mocks.fetch).toHaveBeenCalledTimes(3)
+		for (const [, init] of mocks.fetch.mock.calls) {
+			expect(init.body).toBe('{"windows":[30]}')
+			expect(init.headers.authorization).toBe('Bearer drovr_ag_fixture')
+		}
+
+		const content = issue(['content:read']).rawToken
+		expect(await names(content)).not.toContain(tool)
+		expect(await httpNames(content)).not.toContain(tool)
+		expect((await analytics(content, surface)).status).toBe(403)
+		expect((await http(content, tool)).status).toBe(403)
+		expect((await call(content, tool)).status).toBe(403)
+		expect(mocks.fetch).toHaveBeenCalledTimes(3)
+	})
+
+	it('returns unavailable when the existing aggregate key is refused, without using the app key', async () => {
+		const { rawToken } = issue(['analytics:read'])
+		vi.stubEnv('DROVR_API_KEY_ORG_AIHERO', 'different-app-fixture')
+		mocks.fetch.mockImplementation(async () => Response.json({ title: 'private diagnostic' }, { status: 403 }))
+		const tool = 'drovr__newsletter_engaged_readers'
+		for (const response of [await analytics(rawToken, 'newsletter/engaged-readers'), await http(rawToken, tool)]) {
+			expect(response.status).toBe(503)
+			const body = await response.json()
+			expect(body.data).toBeUndefined()
+			expect(JSON.stringify(body)).not.toContain('private diagnostic')
+		}
+		const rpc = await call(rawToken, tool)
+		expect(rpc.body.result.isError).toBe(true)
+		expect(rpc.body.result.structuredContent.error.code).toBe('unavailable')
+		expect(mocks.fetch).toHaveBeenCalledTimes(3)
+		for (const [, init] of mocks.fetch.mock.calls)
+			expect(init.headers.authorization).toBe('Bearer drovr_ag_fixture')
+	})
+
 	it.each([30, 90, 180])(
 		'requests a distinct %i day count and preserves partial coverage',
 		async (days) => {
@@ -1057,7 +1111,7 @@ describe('one plan for HTTP and MCP', () => {
 					surface.entries.some((e) => e.name === 'local__product_revenue'),
 				).toBe(false)
 		}
-		expect(plan.mcp.entries).toHaveLength(47)
+		expect(plan.mcp.entries).toHaveLength(48)
 		for (const entry of plan.http.entries) {
 			expect(entry.route.path).toBe('/api/capabilities/' + entry.name)
 			expect(
@@ -1068,7 +1122,7 @@ describe('one plan for HTTP and MCP', () => {
 	it('never falls back to a session or lets a PAT reach a person-level surface', async () => {
 		const { rawToken, row } = issue(['analytics:read'])
 		const catalog = await (await analytics(rawToken)).json()
-		expect(catalog.surfaces).toHaveLength(35)
+		expect(catalog.surfaces).toHaveLength(36)
 		for (const surface of [
 			'purchases/recent',
 			'surveys/responses',
@@ -1303,7 +1357,7 @@ describe('fail-closed selection', () => {
 			names(owner.rawToken),
 			names(content.rawToken),
 		])
-		expect(ownerTools).toHaveLength(40)
+		expect(ownerTools).toHaveLength(41)
 		expect(contentTools).toHaveLength(6)
 		expect(contentTools.every((name) => name.startsWith('cms__'))).toBe(true)
 	})

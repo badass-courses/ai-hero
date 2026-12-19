@@ -23,6 +23,7 @@ import {
 import { OmnibusDashboard, type DashboardData } from './omnibus-dashboard'
 import { AnalyticsAgentApiCard } from './analytics-agent-api-card'
 import { EvergreenOfferCard } from './evergreen-offer-card'
+import { NewsletterEngagedReadersPanel } from './newsletter-engaged-readers-panel'
 import { NewsletterSignupsPanel } from './newsletter-signups-panel'
 import {
 	LearningProgressPanel,
@@ -301,6 +302,7 @@ export function ProgressiveAnalyticsDashboard({
 					agentApiCard={<AnalyticsAgentApiCard />}
 				/>
 				<NewsletterSignupsPanel />
+				<NewsletterEngagedReadersPanel />
 				<EvergreenOfferCard range={range} />
 				<LearningProgressPanel products={learningProducts} />
 				<TeamProgressPanel products={learningProducts} />

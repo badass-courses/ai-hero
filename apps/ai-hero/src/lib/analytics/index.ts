@@ -21,6 +21,7 @@ const engine = createAnalyticsEngine({
 import { catalog as localCatalog } from './catalog'
 import { LearningProductNotFoundError } from './learning-progress-query'
 import { LearningTeamNotFoundError } from './learning-teams-query'
+import { getNewsletterEngagedReaders } from './newsletter-engaged-readers'
 import { getNewsletterSignups } from './newsletter-signups'
 import { SIGNUP_RANGES } from './newsletter-signups-series'
 import { EVERGREEN_FUNNEL_PENDING, promoWindow } from './promos'
@@ -31,6 +32,7 @@ const LOCAL_SURFACES = [
 	'revenue/promos',
 	'funnel/evergreen',
 	'newsletter/signups',
+	'newsletter/engaged-readers',
 	'learning/progress',
 	'learning/teams',
 	'learning/team',
@@ -65,6 +67,27 @@ export async function query<S extends SurfaceName>(
 	}
 	if (surface === 'learning/progress') return queryLearningProgress(options)
 	if (surface === 'newsletter/signups') return queryNewsletterSignups(options)
+	if (surface === 'newsletter/engaged-readers') {
+		const start = Date.now()
+		const data = await getNewsletterEngagedReaders({ windows: options.windows })
+		if (!data)
+			return {
+				ok: false,
+				surface,
+				error: {
+					code: 'ENGAGED_READERS_UNAVAILABLE',
+					message: 'Newsletter engaged readers are unavailable.',
+				},
+				fix: 'Retry shortly. Unavailable is not zero; do not report a reader count.',
+			}
+		return {
+			ok: true,
+			surface,
+			range: options.range ?? '30d',
+			data,
+			meta: { queryTimeMs: Date.now() - start, truncated: false },
+		} as QueryResult<S>
+	}
 	if (surface === 'learning/teams' || surface === 'learning/team')
 		return queryLearningTeams(surface, options)
 	if (surface === 'learning/team-members') {

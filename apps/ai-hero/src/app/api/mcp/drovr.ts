@@ -3,6 +3,12 @@ import {
 	getNewsletterSignups,
 	SignupCounts,
 } from '@/lib/analytics/newsletter-signups'
+import {
+	EngagedReaders,
+	ENGAGED_READERS_DESCRIPTION,
+	ReaderWindows,
+} from '@/lib/analytics/engaged-readers-contract'
+import { getNewsletterEngagedReaders } from '@/lib/analytics/newsletter-engaged-readers'
 import { SIGNUP_RANGES } from '@/lib/analytics/newsletter-signups-series'
 import { EngagementRow } from '@/lib/reporting-owned'
 import { cartridge } from '@rat-stack/capability/compose'
@@ -316,6 +322,25 @@ export const drovr = cartridge([
 				query: { ...input, journey },
 			})
 			checkWindow(data, input)
+			return data
+		},
+	),
+	capability(
+		'drovr',
+		'newsletter_engaged_readers',
+		ENGAGED_READERS_DESCRIPTION,
+		S.Struct({ windows: S.optionalKey(ReaderWindows) }),
+		EngagedReaders,
+		async ({ windows }) => {
+			const { key, base } = config()
+			const data = await getNewsletterEngagedReaders({
+				windows,
+				env: {
+					DROVR_API_BASE_URL: base,
+					DROVR_API_KEY_ORG_AIHERO: key,
+				},
+			})
+			if (!data) throw new ReadError({ code: 'unavailable' })
 			return data
 		},
 	),

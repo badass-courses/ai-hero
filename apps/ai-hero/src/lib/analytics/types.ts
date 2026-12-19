@@ -5,6 +5,7 @@ import type {
 } from '@coursebuilder/analytics/types'
 import type { EvergreenFunnel, PromoRevenue } from './promos'
 import type { LearningProgress } from './learning-progress'
+import type { EngagedReaders } from './engaged-readers-contract'
 import type { NewsletterSignups } from './newsletter-signups'
 import type { OwnedNewsletterReport } from '../reporting-owned'
 import type {
@@ -27,6 +28,7 @@ export interface SurfaceMap extends Omit<
 	'revenue/promos': PromoRevenue
 	'funnel/evergreen': EvergreenFunnel
 	'newsletter/signups': NewsletterSignups
+	'newsletter/engaged-readers': EngagedReaders
 	'learning/progress': LearningProgress
 	'learning/teams': LearningTeams
 	'learning/team': LearningTeamProgress
@@ -35,6 +37,7 @@ export interface SurfaceMap extends Omit<
 }
 export type SurfaceName = keyof SurfaceMap
 export interface QueryOptions extends BaseQueryOptions {
+	windows?: readonly number[]
 	from?: string
 	to?: string
 	/** A team's bulk coupon id, or one of its bulk purchase ids. */

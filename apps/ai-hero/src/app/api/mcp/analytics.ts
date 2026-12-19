@@ -125,6 +125,7 @@ type Aggregate = Exclude<
 	| 'learning/team'
 	| 'learning/team-members'
 	| 'newsletter/signups'
+	| 'newsletter/engaged-readers'
 	| 'funnel/evergreen'
 >
 

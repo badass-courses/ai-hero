@@ -2,6 +2,7 @@ import {
 	catalog as baseCatalog,
 	type SurfaceEntry as BaseSurfaceEntry,
 } from '@coursebuilder/analytics/catalog'
+import { ENGAGED_READERS_DESCRIPTION } from './engaged-readers-contract'
 import type { SurfaceName } from './types'
 export type SurfaceEntry = Omit<BaseSurfaceEntry, 'name' | 'category'> & {
 	name: SurfaceName
@@ -24,6 +25,13 @@ export const catalog: Record<SurfaceName, SurfaceEntry> = {
 		fn: 'getEvergreenFunnel',
 		description:
 			'Pending: evergreen entered/clicked/bought daily aggregates await the journey aggregate read. Not zero conversion.',
+	},
+	'newsletter/engaged-readers': {
+		name: 'newsletter/engaged-readers',
+		category: 'newsletter',
+		provider: 'newsletter',
+		fn: 'getNewsletterEngagedReaders',
+		description: ENGAGED_READERS_DESCRIPTION,
 	},
 	'newsletter/signups': {
 		name: 'newsletter/signups',

@@ -23,6 +23,13 @@ const mocks = vi.hoisted(() => ({
 			fn: 'getEvergreenFunnel',
 		},
 		{
+			name: 'newsletter/engaged-readers',
+			description: 'Engaged readers from drovr',
+			category: 'newsletter',
+			provider: 'newsletter',
+			fn: 'getNewsletterEngagedReaders',
+		},
+		{
 			name: 'newsletter/signups',
 			description: 'Newsletter signups from drovr',
 			category: 'newsletter',
@@ -140,7 +147,7 @@ describe('analytics API agent contract', () => {
 		})
 	})
 
-	it.each(['revenue/promos', 'funnel/evergreen', 'newsletter/signups'])(
+	it.each(['revenue/promos', 'funnel/evergreen', 'newsletter/signups', 'newsletter/engaged-readers'])(
 		'refuses signed-out and ordinary users for %s without querying',
 		async (surface) => {
 			for (const ability of [null, createAppAbility([])]) {
@@ -207,6 +214,26 @@ describe('analytics API agent contract', () => {
 			)
 		},
 	)
+
+	it('describes engaged readers and validates requested windows before querying', async () => {
+		const surface = 'newsletter/engaged-readers'
+		const discovery = await (await GET(request())).json()
+		expect(discovery.surfaces).toContainEqual(expect.objectContaining({ name: surface }))
+		const schema = discovery.schema.surfaces[surface]
+		expect(schema.supports).toEqual(['windows'])
+		expect(schema.semantics.join(' ')).toMatch(/Unknown is not zero.*partial range.*not comparable.*90-day prior range is partial/)
+		expect(schema.semantics.join(' ')).toContain('Kit-era clicks are excluded')
+		for (const raw of ['', '90,90', '91', '3,5,7,9', '7.0', '7&windows=30']) {
+			const rejected = await GET(request(`?surface=${surface}&windows=${raw}`))
+			expect(rejected.status).toBe(400)
+		}
+		expect(mocks.query).not.toHaveBeenCalled()
+		mocks.query.mockResolvedValue({ ok: true, data: { windows: [] }, meta: { queryTimeMs: 1, truncated: false } })
+		const response = await GET(request(`?surface=${surface}&windows=7,30,90`))
+		expect(response.status).toBe(200)
+		expect(mocks.query).toHaveBeenCalledWith(surface, expect.objectContaining({ windows: [7, 30, 90] }))
+		expect((await response.json()).range).toBeUndefined()
+	})
 
 	it('answers an unavailable drovr signup read with 503, not a count', async () => {
 		mocks.query.mockResolvedValue({
