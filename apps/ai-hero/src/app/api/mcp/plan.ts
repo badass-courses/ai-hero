@@ -135,6 +135,7 @@ export const mounts = {
 			signup_counts: 'signup_counts',
 			journey_funnel: 'journey_funnel',
 			newsletter_signups: 'newsletter_signups',
+			newsletter_engaged_readers: 'newsletter_engaged_readers',
 		}),
 		surfaces,
 	),

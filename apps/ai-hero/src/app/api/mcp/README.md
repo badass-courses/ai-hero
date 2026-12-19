@@ -19,11 +19,11 @@ then `tools/list`. Call the exact addresses returned by discovery. The server
 returns JSON responses and accepts notifications with HTTP 202. It does not
 issue a session ID or provide a standalone event stream.
 
-| Scope            | Reads                                                      |
-| ---------------- | ---------------------------------------------------------- |
-| `analytics:read` | 34 aggregate reads and, for active owners, six Drovr reads |
-| `content:read`   | Six CMS reads including drafts and survey definitions      |
-| Both             | Product metadata joined to paid revenue                    |
+| Scope            | Reads                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| `analytics:read` | 34 general reports; active owners see 36 in `/api/analytics` and seven Drovr tools |
+| `content:read`   | Six CMS reads including drafts and survey definitions                              |
+| Both             | Product metadata joined to paid revenue                                            |
 
 A 401 requires a current PAT. A 403 means the requested view or tool is
 unavailable to this caller. No write scope expands this server. Inspect
@@ -45,14 +45,20 @@ call. Drovr authorizes the tenant key without individual caller delegation.
 | Method and path              | Contract                                                                  |
 | ---------------------------- | ------------------------------------------------------------------------- |
 | `GET /audience-total`        | Last completed census with `asOf`                                         |
-| `POST /engaged_readers`      | One requested window in `windows`, in days                                |
+| `POST /engaged_readers`      | Up to three distinct `windows`, 1 to 90 days each                         |
 | `POST /broadcast_engagement` | Fixed `tenantId` and 1 to 50 exact `broadcastIds`                         |
 | `GET /signup-counts`         | Inclusive UTC `from` and `to` dates, up to 31 days                        |
 | `GET /journey-funnel`        | Inclusive dates and `journey=crash-course-evergreen-offer`, up to 92 days |
 
-The reader contract at Drovr revision `75028c1256` caps windows at 90 days.
-The adapter accepts 30, 90 or 180 and sends each separately. A declined
-180-day request cannot be reconstructed by adding distinct counts.
+For newsletter readership, prefer `drovr__newsletter_engaged_readers` with
+`{"windows":[7,30,90]}` (the default), or
+`GET /api/analytics?surface=newsletter/engaged-readers&windows=7,30,90`.
+The legacy `drovr__engaged_readers` accepts a single `days` argument; Drovr
+caps it at 90 days, and distinct counts can't be added to recover 180 days.
+The admin dashboard uses the same app credential as newsletter signups;
+all PAT routes use only the aggregate credential. While Drovr excludes
+`engaged_readers` from the aggregate allowlist, those routes report it as
+unavailable. Unknown is not zero. Partial periods are not comparable.
 The newsletter series uses the existing optional `AIH_KIT_SIGNUPS_HISTORY_JSON`
 for the frozen period. Current broadcast measurements use the aggregate
 endpoint. The two Kit attribution reads are unavailable when owned reporting

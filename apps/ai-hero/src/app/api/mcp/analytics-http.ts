@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server'
 import { Schema } from 'effect'
+import { ENGAGED_READERS_SEMANTICS } from '@/lib/analytics/engaged-readers-contract'
 import type { RequestAuth } from '@/server/ability-for-request'
 import type { SurfaceEntry, SurfaceName } from '@/lib/analytics'
 import { patGrants, headers } from './auth'
@@ -21,7 +22,13 @@ export async function analyticsView(
 				ok: false,
 				endpoint: '/api/analytics',
 				surface,
-				error: { code, message: 'Analytics read unavailable' },
+				error: {
+					code,
+					message:
+						status === 503 && surface === 'newsletter/engaged-readers'
+							? 'Drovr did not return engaged reader counts through the aggregate credential. Unavailable is not zero.'
+							: 'Analytics read unavailable',
+				},
 				fix: 'Use a current analytics:read PAT and an aggregate from GET /api/analytics.',
 				next_actions: [
 					{
@@ -41,11 +48,18 @@ export async function analyticsView(
 			selected.set(entry.capability.contract.name, entry)
 		if (entry.name === 'drovr__newsletter_signups')
 			selected.set('newsletter/signups', entry)
+		if (entry.name === 'drovr__newsletter_engaged_readers')
+			selected.set('newsletter/engaged-readers', entry)
 	}
 	const instructions = [
 		'Aggregate reports only. Revenue is in USD major units. Compare matching windows and product filters. Missing evidence is not zero.',
 		'The same scoped aih_pat_* bearer token also works on Streamable HTTP MCP (POST /api/mcp) and HTTP (GET /api/capabilities) for aggregate analytics, CMS reads including drafts (with content:read), and Drovr audience/email aggregates. See GET /api or /llms.txt for setup.',
 	]
+	if (selected.has('newsletter/engaged-readers'))
+		instructions.push(
+			'For newsletter/engaged-readers use windows=7,30,90 by default. ' +
+				ENGAGED_READERS_SEMANTICS.join(' '),
+		)
 	function schema(surface: string) {
 		const contract = selected.get(surface)?.capability.contract
 		if (!contract) return undefined
@@ -71,7 +85,11 @@ export async function analyticsView(
 					provider,
 					description: selected.get(name)?.capability.contract.description,
 				})),
-		async query(surface: SurfaceName, params: URLSearchParams) {
+		async query(
+			surface: SurfaceName,
+			params: URLSearchParams,
+			windows?: readonly number[],
+		) {
 			const entry = selected.get(surface)
 			if (!entry) return reject(403, 'FORBIDDEN', surface)
 			const args = Object.fromEntries(
@@ -79,7 +97,11 @@ export async function analyticsView(
 					.filter((key) => params.has(key))
 					.map((key) => [
 						key,
-						key === 'limit' ? Number(params.get(key)) : params.get(key),
+						key === 'windows'
+							? windows
+							: key === 'limit'
+								? Number(params.get(key))
+								: params.get(key),
 					]),
 			)
 			const start = Date.now()

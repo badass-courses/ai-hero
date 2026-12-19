@@ -1,0 +1,81 @@
+{
+  "asOf": "2026-12-19T15:18:18.825Z",
+  "coverage": {
+    "asOf": "2026-12-19T15:18:18.825Z",
+    "source": "drovr_link_clicks on the tenant's links: the earliest stored click",
+    "coverageStart": "2026-09-25T17:13:26.030Z",
+    "status": "known"
+  },
+  "tenantId": "org-fixture",
+  "windows": [
+    {
+      "current": {
+        "asOf": "2026-12-19T15:18:18.825Z",
+        "source": "the tenant's drovr_links, their drovr_link_clicks in the range, and drovr_link_recipients: person clicks on newsletter mail",
+        "from": "2026-12-12T15:18:18.825Z",
+        "partial": false,
+        "readers": 12,
+        "unclassifiedClicks": 0,
+        "until": "2026-12-19T15:18:18.825Z",
+        "status": "known"
+      },
+      "days": 7,
+      "prior": {
+        "asOf": "2026-12-19T15:18:18.825Z",
+        "source": "the tenant's drovr_links, their drovr_link_clicks in the range, and drovr_link_recipients: person clicks on newsletter mail",
+        "from": "2026-12-05T15:18:18.825Z",
+        "partial": false,
+        "readers": 23,
+        "unclassifiedClicks": 0,
+        "until": "2026-12-12T15:18:18.825Z",
+        "status": "known"
+      }
+    },
+    {
+      "current": {
+        "asOf": "2026-12-19T15:18:18.825Z",
+        "source": "the tenant's drovr_links, their drovr_link_clicks in the range, and drovr_link_recipients: person clicks on newsletter mail",
+        "from": "2026-11-19T15:18:18.825Z",
+        "partial": false,
+        "readers": 35,
+        "unclassifiedClicks": 0,
+        "until": "2026-12-19T15:18:18.825Z",
+        "status": "known"
+      },
+      "days": 30,
+      "prior": {
+        "asOf": "2026-12-19T15:18:18.825Z",
+        "source": "the tenant's drovr_links, their drovr_link_clicks in the range, and drovr_link_recipients: person clicks on newsletter mail",
+        "from": "2026-10-20T15:18:18.825Z",
+        "partial": false,
+        "readers": 23,
+        "unclassifiedClicks": 0,
+        "until": "2026-11-19T15:18:18.825Z",
+        "status": "known"
+      }
+    },
+    {
+      "current": {
+        "asOf": "2026-12-19T15:18:18.825Z",
+        "source": "the tenant's drovr_links, their drovr_link_clicks in the range, and drovr_link_recipients: person clicks on newsletter mail",
+        "from": "2026-09-20T15:18:18.825Z",
+        "partial": true,
+        "readers": 95,
+        "unclassifiedClicks": 0,
+        "until": "2026-12-19T15:18:18.825Z",
+        "status": "known"
+      },
+      "days": 90,
+      "prior": {
+        "asOf": "2026-12-19T15:18:18.825Z",
+        "source": "the tenant's drovr_links, their drovr_link_clicks in the range, and drovr_link_recipients: person clicks on newsletter mail",
+        "from": "2026-06-22T15:18:18.825Z",
+        "partial": true,
+        "readers": 0,
+        "unclassifiedClicks": 0,
+        "until": "2026-09-20T15:18:18.825Z",
+        "status": "known"
+      }
+    }
+  ]
+}

@@ -1,3 +1,8 @@
+import { Schema } from 'effect'
+import {
+	EngagedReaders,
+	ENGAGED_READERS_SEMANTICS,
+} from '@/lib/analytics/engaged-readers-contract'
 import type { SurfaceName } from '@/lib/analytics'
 import { PROMO_KINDS } from '@/lib/analytics/promos'
 
@@ -15,6 +20,7 @@ export const ANALYTICS_AGENT_INSTRUCTIONS = [
 	'learning/progress requires productId and ignores range. Divide funnel started/completed by data.funnel.denominator.count (signed-in learners), not roster.learners. Report locked rows as locked, never as 0% completion. Read data.asOf; results are cached for data.refreshSeconds (five minutes, or fifteen above 5,000 learners).',
 	'learning/teams and learning/team are aggregate team reads; a team id is a bulk coupon id. learning/team divides funnel counts by data.funnel.denominator.count (team members). Unredeemed seats are a count, never members with zero progress.',
 	'For newsletter signups, use newsletter/signups. range=7d, 30d (the default for other ranges), 90d, 365d (12 months) or all (since 2025-08-17) reads that many UTC days ending today. Days through 2026-10-29 come from a frozen Kit export (days[].source kit-frozen, no source split, bySource kit-frozen); later days from drovr (source drovr). Read data.totals.window, last7 and last30 (null under 30 days), and data.months for long ranges; when a total is not complete, say how many of its days were reported and that partial days (today) are still counting. A day with status unavailable is unknown, never zero, including every Kit day when data.history.status is unavailable. A SIGNUPS_UNAVAILABLE error means no number is known.',
+	'For engaged newsletter readers, use newsletter/engaged-readers (windows=7,30,90 by default). ' + ENGAGED_READERS_SEMANTICS.join(' '),
 	'learning/team-members is PII: learner emails and names. Only AI Hero admins may read it, every read is logged with the actor and team, and it is never cached. Do not copy member rows into public, shared or long-lived places; summarize with learning/team instead.',
 	'Scoped read-only capabilities are now available over Streamable HTTP MCP (POST /api/mcp) and HTTP (GET /api/capabilities), covering aggregate analytics, CMS content reads including drafts, and Drovr audience/email aggregates. Authenticate with a Bearer aih_pat_* token carrying analytics:read and/or content:read; see GET /api or /llms.txt to mint a scoped PAT and wire up MCP.',
 ] as const
@@ -518,7 +524,17 @@ const signupTotal = {
 } as const
 const nullableCount = { type: ['integer', 'null'], minimum: 0 } as const
 
+const engagedReaderSchema = Schema.toJsonSchemaDocument(EngagedReaders)
+
 export const REVENUE_SURFACE_SCHEMAS = {
+	'newsletter/engaged-readers': {
+		supports: ['windows'],
+		data: {
+			...engagedReaderSchema.schema,
+			$defs: engagedReaderSchema.definitions,
+		},
+		semantics: ENGAGED_READERS_SEMANTICS,
+	},
 	'newsletter/signups': {
 		supports: ['range'],
 		data: {
@@ -876,6 +892,11 @@ export function getAnalyticsAgentSchema(surfaceNames: readonly SurfaceName[]) {
 					default: '30d',
 					description:
 						'Rolling lookback. 180d is only valid for GA4 traffic surfaces, 365d only for newsletter/signups.',
+				},
+				windows: {
+					type: 'string',
+					default: '7,30,90',
+					description: 'newsletter/engaged-readers only: 1 to 3 comma-separated distinct integers from 1 to 90.',
 				},
 				limit: {
 					type: 'integer',

@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as analytics from '@/lib/analytics'
+import {
+	parseReaderWindowsParam,
+	READER_WINDOWS_HINT,
+} from '@/lib/analytics/engaged-readers-contract'
 import { promoWindow } from '@/lib/analytics/promos'
 import type { AnalyticsRange, SurfaceEntry, SurfaceName } from '@/lib/analytics'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
@@ -464,6 +468,28 @@ export const GET = withSkill(async (request: NextRequest) => {
 
 	const surface = rawSurface as SurfaceName
 	const range = parseRange(searchParams.get('range'))
+	const windowsParam =
+		surface === 'newsletter/engaged-readers' ? searchParams.get('windows') : null
+	const windows =
+		windowsParam === null ? undefined : parseReaderWindowsParam(windowsParam)
+	if (
+		windowsParam !== null &&
+		(!windows || searchParams.getAll('windows').length !== 1)
+	) {
+		return NextResponse.json(
+			{
+				ok: false,
+				surface,
+				error: {
+					code: 'INVALID_WINDOWS',
+					message:
+						'Pass windows as a comma-separated list. ' +
+						READER_WINDOWS_HINT,
+				},
+			},
+			{ status: 400, headers: corsHeaders },
+		)
+	}
 
 	if (range === '180d' && catalogByName[surface].provider !== 'ga4') {
 		return NextResponse.json(
@@ -615,6 +641,7 @@ export const GET = withSkill(async (request: NextRequest) => {
 		offset: String(offset),
 	})
 	for (const [name, value] of [
+		['windows', windows?.join(',')],
 		['from', from],
 		['to', to],
 		['productId', productId],
@@ -645,8 +672,9 @@ export const GET = withSkill(async (request: NextRequest) => {
 		})
 
 	const result = pat
-		? await pat.query(surface, normalizedSearchParams)
+		? await pat.query(surface, normalizedSearchParams, windows)
 		: await analytics.query(surface, {
+				...(windows ? { windows } : {}),
 				...(from !== undefined ? { from } : {}),
 				...(to !== undefined ? { to } : {}),
 				range: range as AnalyticsRange,
@@ -772,7 +800,9 @@ export const GET = withSkill(async (request: NextRequest) => {
 							bounds: '[from,to)',
 						},
 					}
-				: { range }),
+				: surface === 'newsletter/engaged-readers'
+					? {}
+					: { range }),
 			offset,
 			productId,
 			description:
