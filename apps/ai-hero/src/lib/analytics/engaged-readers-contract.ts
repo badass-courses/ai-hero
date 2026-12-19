@@ -25,7 +25,8 @@ const asOf = S.String.check(
 const count = S.Int.check(
 	S.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
 )
-const unknown = { status: S.Literal('unknown'), asOf: S.Null }
+const unknown = { status: S.Literal('unknown'), asOf: S.NullOr(asOf) }
+const tenantId = S.String.check(S.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/))
 const known = { status: S.Literal('known'), asOf }
 const knownCoverage = { ...known, coverageStart: S.NullOr(asOf) }
 const knownRange = {
@@ -42,19 +43,32 @@ const reportSchema = <C extends S.Top, R extends S.Top>(
 ) =>
 	S.Struct({
 		asOf,
-		tenantId: S.Literal('org-aihero'),
+		tenantId,
 		coverage,
 		windows: S.Array(
 			S.Struct({ days: windowDays, current: range, prior: range }),
 		),
 	})
 
-// The provider adds prose and may add fields. Decode just the measurements at
-// the boundary; expose only our fixed source and unknown reason, never upstream text.
-export const DrovrEngagedReaders = reportSchema(
-	S.Union([S.Struct(knownCoverage), S.Struct(unknown)]),
-	S.Union([S.Struct(knownRange), S.Struct(unknown)]),
-)
+// Decode the envelope separately so malformed evidence only affects its own section.
+export const DrovrReaderEnvelope = S.Struct({
+	asOf,
+	tenantId,
+	coverage: S.optionalKey(S.Unknown),
+	windows: S.Array(S.Unknown).check(S.isBetweenLength(0, 3)),
+})
+export const DrovrReaderWindow = S.Struct({
+	days: windowDays,
+	current: S.optionalKey(S.Unknown),
+	prior: S.optionalKey(S.Unknown),
+})
+export const DrovrReaderUnknown = S.Struct({
+	...unknown,
+	asOf: S.NullOr(S.String),
+})
+export const DrovrReaderCoverage = S.Struct(knownCoverage)
+export const DrovrReaderRange = S.Struct(knownRange)
+export const readerTimestamp = S.decodeUnknownOption(asOf)
 const source = S.Literal('drovr')
 const unknownEvidence = { ...unknown, source, reason: S.String }
 export const EngagedReaders = reportSchema(

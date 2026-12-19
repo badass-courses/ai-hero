@@ -235,6 +235,38 @@ describe('analytics API agent contract', () => {
 		expect((await response.json()).range).toBeUndefined()
 	})
 
+	it('returns 503 without counts when a signed-in admin’s engaged-reader query is unavailable', async () => {
+		const surface = 'newsletter/engaged-readers'
+		mocks.getUserAbilityForRequest.mockResolvedValue({ user: null, ability: null })
+		mocks.getServerAuthSession.mockResolvedValue({
+			session: { user: { id: 'synthetic-admin' } },
+			ability: createAppAbility([{ action: 'manage', subject: 'all' }]),
+		})
+		mocks.query.mockResolvedValue({
+			ok: false,
+			surface,
+			error: { code: 'ENGAGED_READERS_UNAVAILABLE', message: 'Newsletter engaged readers are unavailable.' },
+			fix: 'Retry shortly.',
+		})
+		const response = await GET(request(`?surface=${surface}`))
+		expect(response.status).toBe(503)
+		expect(mocks.getServerAuthSession).toHaveBeenCalledOnce()
+		const body = await response.json()
+		expect(body).toMatchObject({ ok: false, error: { code: 'ENGAGED_READERS_UNAVAILABLE' } })
+		expect(body.data).toBeUndefined()
+	})
+
+	it('ignores a stray windows parameter on existing analytics surfaces', async () => {
+		mocks.query.mockResolvedValue({
+			ok: true,
+			data: { totalRevenue: 5 },
+			meta: { queryTimeMs: 1, truncated: false },
+		})
+		const response = await GET(request('?surface=summary&windows=garbage'))
+		expect(response.status).toBe(200)
+		expect(mocks.query).toHaveBeenCalledWith('summary', expect.not.objectContaining({ windows: expect.anything() }))
+	})
+
 	it('answers an unavailable drovr signup read with 503, not a count', async () => {
 		mocks.query.mockResolvedValue({
 			ok: false,

@@ -1,13 +1,13 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { drovrReaderFixture } from '@/lib/analytics/newsletter-engaged-readers.fixtures'
+import { drovrReaderFixture } from '@/lib/analytics/__fixtures__/newsletter-engaged-readers'
 import { NewsletterEngagedReadersPanel } from './newsletter-engaged-readers-panel'
 
 const { useQuery } = vi.hoisted(() => ({ useQuery: vi.fn() }))
 vi.mock('@tanstack/react-query', () => ({ useQuery }))
 
-it('shows each window and labels partial and unknown instead of their numeric values', () => {
+it('shows partial counts with a label and hides unknown counts', () => {
 	const data = drovrReaderFixture()
 	data.windows[1]!.prior = {
 		...data.windows[1]!.prior,
@@ -20,7 +20,9 @@ it('shows each window and labels partial and unknown instead of their numeric va
 		expect.stringContaining('Current'),
 		expect.stringMatching(/7 days<\/th><td>12<\/td><td>7<\/td>/),
 		expect.stringMatching(/30 days<\/th><td>35<\/td><td>Unknown<\/td>/),
-		expect.stringMatching(/90 days<\/th><td>Partial<\/td><td>Partial<\/td>/),
+		expect.stringMatching(
+			/90 days<\/th><td>95 <span[^>]+>\(partial\)<\/span><\/td><td>90 <span[^>]+>\(partial, not comparable\)<\/span><\/td>/,
+		),
 	])
 	expect(html).not.toContain('987')
 })

@@ -19,11 +19,11 @@ then `tools/list`. Call the exact addresses returned by discovery. The server
 returns JSON responses and accepts notifications with HTTP 202. It does not
 issue a session ID or provide a standalone event stream.
 
-| Scope            | Reads                                                      |
-| ---------------- | ---------------------------------------------------------- |
-| `analytics:read` | 34 aggregate reads and, for active owners, seven Drovr reads |
-| `content:read`   | Six CMS reads including drafts and survey definitions      |
-| Both             | Product metadata joined to paid revenue                    |
+| Scope            | Reads                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| `analytics:read` | 34 general reports; active owners see 36 in `/api/analytics` and seven Drovr tools |
+| `content:read`   | Six CMS reads including drafts and survey definitions                              |
+| Both             | Product metadata joined to paid revenue                                            |
 
 A 401 requires a current PAT. A 403 means the requested view or tool is
 unavailable to this caller. No write scope expands this server. Inspect
@@ -45,12 +45,12 @@ call. Drovr authorizes the tenant key without individual caller delegation.
 | Method and path              | Contract                                                                  |
 | ---------------------------- | ------------------------------------------------------------------------- |
 | `GET /audience-total`        | Last completed census with `asOf`                                         |
-| `POST /engaged_readers`      | Up to three distinct `windows`, 1 to 90 days each                                |
+| `POST /engaged_readers`      | Up to three distinct `windows`, 1 to 90 days each                         |
 | `POST /broadcast_engagement` | Fixed `tenantId` and 1 to 50 exact `broadcastIds`                         |
 | `GET /signup-counts`         | Inclusive UTC `from` and `to` dates, up to 31 days                        |
 | `GET /journey-funnel`        | Inclusive dates and `journey=crash-course-evergreen-offer`, up to 92 days |
 
-For newsletter readership, use `drovr__newsletter_engaged_readers` with
+For newsletter readership, prefer `drovr__newsletter_engaged_readers` with
 `{"windows":[7,30,90]}` (the default), or
 `GET /api/analytics?surface=newsletter/engaged-readers&windows=7,30,90`.
 The legacy `drovr__engaged_readers` accepts a single `days` argument; Drovr

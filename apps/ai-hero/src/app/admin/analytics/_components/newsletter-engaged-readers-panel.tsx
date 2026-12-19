@@ -6,10 +6,21 @@ import type { EngagedReaders } from '@/lib/analytics/engaged-readers-contract'
 
 const formatCount = new Intl.NumberFormat('en-US')
 
-function readerLabel(section: EngagedReaders['windows'][number]['current']) {
+function readerLabel(
+	section: EngagedReaders['windows'][number]['current'],
+	period: 'current' | 'prior',
+) {
 	if (section.status === 'unknown') return 'Unknown'
-	if (section.partial) return 'Partial'
-	return formatCount.format(section.readers)
+	const count = formatCount.format(section.readers)
+	return section.partial ? (
+		<>
+			{count} <span className="text-muted-foreground">
+				({period === 'prior' ? 'partial, not comparable' : 'partial'})
+			</span>
+		</>
+	) : (
+		count
+	)
 }
 
 export function NewsletterEngagedReadersPanel() {
@@ -77,8 +88,8 @@ export function NewsletterEngagedReadersPanel() {
 									<th scope="row" className="py-2">
 										{days} days
 									</th>
-									<td>{readerLabel(current)}</td>
-									<td>{readerLabel(prior)}</td>
+									<td>{readerLabel(current, 'current')}</td>
+									<td>{readerLabel(prior, 'prior')}</td>
 								</tr>
 							))}
 						</tbody>

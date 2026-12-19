@@ -468,14 +468,13 @@ export const GET = withSkill(async (request: NextRequest) => {
 
 	const surface = rawSurface as SurfaceName
 	const range = parseRange(searchParams.get('range'))
-	const windowsParam = searchParams.get('windows')
+	const windowsParam =
+		surface === 'newsletter/engaged-readers' ? searchParams.get('windows') : null
 	const windows =
 		windowsParam === null ? undefined : parseReaderWindowsParam(windowsParam)
 	if (
 		windowsParam !== null &&
-		(surface !== 'newsletter/engaged-readers' ||
-			!windows ||
-			searchParams.getAll('windows').length !== 1)
+		(!windows || searchParams.getAll('windows').length !== 1)
 	) {
 		return NextResponse.json(
 			{
@@ -484,7 +483,7 @@ export const GET = withSkill(async (request: NextRequest) => {
 				error: {
 					code: 'INVALID_WINDOWS',
 					message:
-						'Pass windows as a comma-separated list only for newsletter/engaged-readers. ' +
+						'Pass windows as a comma-separated list. ' +
 						READER_WINDOWS_HINT,
 				},
 			},

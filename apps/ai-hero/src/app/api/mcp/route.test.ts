@@ -4,7 +4,7 @@ import {
 	createPersonalAccessToken,
 	type PersonalAccessTokenScope,
 } from '@/lib/personal-access-tokens'
-import { drovrReaderFixture } from '@/lib/analytics/newsletter-engaged-readers.fixtures'
+import { drovrReaderFixture } from '@/lib/analytics/__fixtures__/newsletter-engaged-readers'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { GET as analyticsGET } from '../analytics/route'
