@@ -105,7 +105,7 @@ const engaged = z.object({
 		z.object({
 			status: z.literal('known'),
 			coverageStart: asOf.nullable(),
-			bound: z.enum(['exact', 'at-or-before']),
+			bound: z.enum(['exact', 'at-or-before']).optional(),
 		}),
 	]),
 	windows: z
