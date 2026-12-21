@@ -890,6 +890,31 @@ describe('Drovr wire contracts', () => {
 			expect(init.signal).toBeInstanceOf(AbortSignal)
 		},
 	)
+	it('returns known engaged reader coverage without a bound and strips provider text', async () => {
+		const { rawToken } = issue(['analytics:read'])
+		const coverageStart = '2026-09-25T17:13:26.030Z'
+		const current = {
+			status: 'known',
+			readers: 1,
+			partial: false,
+			from: '2026-11-01T00:00:00Z',
+			until: asOf,
+		}
+		mocks.fetch.mockResolvedValueOnce(
+			Response.json({
+				tenantId,
+				asOf,
+				coverage: { status: 'known', asOf, coverageStart, source: 'excluded' },
+				windows: [{ days: 30, current, prior: { status: 'unknown' } }],
+			}),
+		)
+		const result = await call(rawToken, 'drovr__engaged_readers', { days: 30 })
+		expect(result.body.result.structuredContent.data.coverage).toEqual({
+			status: 'known',
+			coverageStart,
+		})
+		expect(JSON.stringify(result.body)).not.toContain('excluded')
+	})
 	it('validates dates and tenant before returning daily signup and DOI counts', async () => {
 		const { rawToken } = issue()
 		const day = {
