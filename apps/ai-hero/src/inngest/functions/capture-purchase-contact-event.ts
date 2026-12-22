@@ -10,7 +10,10 @@ import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubsc
 import { requestBuyerProfileSync } from '@/lib/subscriber-marketing/buyer-profile-sync'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
 import { readContactOwners } from '@/lib/subscriber-marketing/drovr-owner-address-drizzle'
-import { markAddressDeliverySafely } from '@/lib/subscriber-marketing/purchase-address-sweep-marks'
+import {
+	markAddressDeliverySafely,
+	rememberCheckoutContactSafely,
+} from '@/lib/subscriber-marketing/purchase-address-sweep-marks'
 import { decideOwnerAddress } from '@/lib/subscriber-marketing/drovr-owner-address'
 import {
 	deliverResolvedPurchaseEvents,
@@ -175,7 +178,15 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 		const before = buyerEmail
 			? await step.run('find drovr contact at buyer address', async () => {
 					try {
-						return await resolveBuyer(buyerEmail)
+						const answer = await resolveBuyer(buyerEmail)
+						// For the included grant, which may ask after the write.
+						if (answer.status === 'resolved')
+							await rememberCheckoutContactSafely(
+								purchase.id,
+								buyerEmail,
+								answer.contactId,
+							)
+						return answer
 					} catch {
 						// The local record must not wait on drovr; asked again below.
 						return { status: 'unavailable' as const }

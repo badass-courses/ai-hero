@@ -31,7 +31,8 @@ export type PurchaseRehomeRequested = {
 /**
  * By hand: check a range of purchases for owners whose drovr address contact
  * never got the fact (sweep-purchase-owner-address). Counts only unless
- * `apply` is true and AIH_PURCHASE_ADDRESS_SWEEP is `send`.
+ * `apply` is true, which needs both `since` and `until`. It does not depend
+ * on the schedule's setting, except that `off` stops this too.
  */
 export const PURCHASE_ADDRESS_SWEEP_REQUESTED_EVENT =
 	'ai-hero/purchase.address-sweep-requested'
@@ -40,7 +41,7 @@ export type PurchaseAddressSweepRequested = {
 	name: typeof PURCHASE_ADDRESS_SWEEP_REQUESTED_EVENT
 	data: {
 		apply?: boolean
-		/** ISO instants on Purchase.createdAt. Defaults: 90 days ago, 1 hour ago. */
+		/** ISO instants: bought, transferred or granted between. Defaults: 90 days ago, 1 hour ago. */
 		since?: string
 		until?: string
 	}

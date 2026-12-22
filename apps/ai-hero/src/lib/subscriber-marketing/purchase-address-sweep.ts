@@ -1,6 +1,7 @@
 import { decideOwnerAddress, ownerAddresses } from './drovr-owner-address'
 import {
 	DrovrBackpressureError,
+	DrovrResolveUnavailableError,
 	type DrovrContactResolution,
 } from './drovr-purchase-resolve'
 import type { DrovrShadowEvent } from './drovr-shadow-emitter'
@@ -18,8 +19,10 @@ import type { DrovrShadowEvent } from './drovr-shadow-emitter'
  * A local ContactEvent is not proof that drovr took the fact. Only our mark
  * of an accepted post counts as covered, or drovr's own ownership read once
  * it is wired in. Without proof the fact is due, and drovr drops a repeat.
- * Ownership here is read again just before each post. drovr dedupes a
- * repeated key. Counts are the only output.
+ * Ownership here, and who the drovr contact is linked to, are read again just
+ * before each post. drovr dedupes a repeated key. A post that fails goes in
+ * a retry set, so the cursor cannot leave it behind. Counts are the only
+ * output.
  */
 
 export const SWEEP_WINDOW_DAYS = 90
@@ -34,6 +37,10 @@ export const SWEEP_RESOLVE_BATCH = 100
 export const SWEEP_POST_INTERVAL_MS = 1000
 export const SWEEP_CRON_PAGES = 2
 export const SWEEP_REQUESTED_PAGES = 100
+/** Failed facts tried again at the start of each run. */
+export const SWEEP_RETRY_DELIVERIES = 20
+/** Retry entries read per run, longest-waiting first. */
+export const SWEEP_RETRY_READ = 500
 /** drovr is down, not one fact bad: stop the run. */
 export const SWEEP_BREAK_AFTER_FAILURES = 3
 /** How long every run stays away after a stop; a longer Retry-After wins. */
@@ -80,11 +87,16 @@ export type SweepCounts = {
 	dueGrants: number
 	/** Due facts with a local event on that same contact: likely repeats. */
 	dueRecorded: number
-	/** Due, but refunded, moved or deleted by the time of the post. */
+	/**
+	 * Due, but by the time of the post refunded, moved or deleted, or the
+	 * drovr contact was linked to someone else.
+	 */
 	changed: number
 	accepted: number
 	rejected: number
 	failed: number
+	/** Posts tried again from the retry set; their results count above. */
+	retried: number
 	/** Accepted, but the mark was not written: a later pass repeats it. */
 	unmarked: number
 }
@@ -107,6 +119,7 @@ export const emptySweepCounts = (): SweepCounts => ({
 	accepted: 0,
 	rejected: 0,
 	failed: 0,
+	retried: 0,
 	unmarked: 0,
 })
 
@@ -123,13 +136,16 @@ export type SweepOwnership = ReadonlyMap<
 	ReadonlyMap<string, 'owned' | 'not-owned' | 'unknown'>
 >
 
+export type SweepRetry = { purchaseId: string; reference: string }
+
 export type SweepPorts = {
-	/** Purchases after the cursor, oldest first. */
+	/** Purchases after the cursor, oldest first; only `purchaseIds` if given. */
 	readPage(args: {
 		after: SweepCursor | null
 		since: string
 		until: string
 		limit: number
+		purchaseIds?: readonly string[]
 	}): Promise<SweepPurchase[]>
 	resolve(
 		emails: readonly string[],
@@ -156,6 +172,11 @@ export type SweepPorts = {
 		references: readonly string[],
 	): Promise<ReadonlyMap<string, string>>
 	markDelivered(reference: string, contactId: string): Promise<void>
+	/** Facts whose post failed, longest-waiting first. */
+	readRetries(limit: number): Promise<SweepRetry[]>
+	/** Adds a failed fact, or moves one to the back of the line. */
+	addRetry(retry: SweepRetry): Promise<void>
+	dropRetry(retry: SweepRetry): Promise<void>
 	sleep(ms: number): Promise<void>
 }
 
@@ -163,6 +184,12 @@ export type SweepPorts = {
 export type SweepStop = {
 	reason: 'backpressure' | 'unavailable'
 	holdMs: number
+}
+
+/** Only drovr's own failures stop a run quietly; any other error is ours. */
+const stopForLookup = (error: unknown): SweepStop => {
+	if (error instanceof DrovrResolveUnavailableError) return stopFor(error)
+	throw error
 }
 
 const stopFor = (error: unknown): SweepStop => {
@@ -175,6 +202,210 @@ const stopFor = (error: unknown): SweepStop => {
 	}
 }
 
+type SweepVerdict =
+	| { status: 'due' | 'held'; contactId: string }
+	| {
+			status: 'covered' | 'missing' | 'conflict' | 'other-owner' | 'unverified'
+	  }
+
+/** Asks drovr and our marks about every fact; throws when drovr is down. */
+async function judgeFacts(ports: SweepPorts, facts: readonly SweepFact[]) {
+	const addresses = ownerAddresses(facts.map((fact) => fact.email))
+	const answers = new Map<string, DrovrContactResolution>()
+	for (let at = 0; at < addresses.length; at += SWEEP_RESOLVE_BATCH) {
+		const batch = addresses.slice(at, at + SWEEP_RESOLVE_BATCH)
+		for (const [email, answer] of await ports.resolve(batch))
+			answers.set(email, answer)
+	}
+	const contactOwners = await ports.contactOwners(
+		[...answers.values()].flatMap((answer) =>
+			answer.status === 'resolved' ? [answer.contactId] : [],
+		),
+	)
+	const delivered = await ports.readDelivered(
+		facts.map((fact) => fact.reference),
+	)
+	const decide = (fact: SweepFact) => {
+		const [address] = ownerAddresses([fact.email])
+		const mark = delivered.get(fact.reference)
+		return decideOwnerAddress({
+			answer: address ? answers.get(address) : undefined,
+			holders: new Set(mark ? [mark] : []),
+			ownerUserId: fact.ownerUserId,
+			contactOwners,
+		})
+	}
+	// Our marks could not settle these: drovr says what it holds.
+	const unproven = facts.flatMap((fact) => {
+		const decision = decide(fact)
+		return decision.status === 'deliver'
+			? [{ contactId: decision.contactId, productId: fact.productId }]
+			: []
+	})
+	const ownership: SweepOwnership | undefined = unproven.length
+		? await ports.readOwnership?.({
+				contactIds: [...new Set(unproven.map((one) => one.contactId))],
+				productIds: [...new Set(unproven.map((one) => one.productId))],
+			})
+		: undefined
+	return (fact: SweepFact): SweepVerdict => {
+		const decision = decide(fact)
+		if (decision.status !== 'deliver') return { status: decision.status }
+		const { contactId } = decision
+		if (!ports.readOwnership) return { status: 'due', contactId }
+		const verdict = ownership?.get(contactId)?.get(fact.productId)
+		if (verdict === 'owned') return { status: 'held', contactId }
+		if (verdict === 'not-owned') return { status: 'due', contactId }
+		return { status: 'unverified' }
+	}
+}
+
+function countVerdict(
+	counts: SweepCounts,
+	fact: SweepFact,
+	verdict: SweepVerdict,
+) {
+	counts.facts += 1
+	if (fact.recordedOn.size === 0) {
+		if (fact.kind === 'grant') counts.grantsUnrecorded += 1
+		else counts.purchasesUnrecorded += 1
+	}
+	if (verdict.status !== 'missing' && verdict.status !== 'conflict')
+		counts.resolved += 1
+	if (verdict.status === 'held') counts.covered += 1
+	else if (verdict.status === 'other-owner') counts.otherOwner += 1
+	else if (verdict.status !== 'due') counts[verdict.status] += 1
+}
+
+/** Best effort: an unmarked fact goes out once more and drovr drops it. */
+async function mark(ports: SweepPorts, fact: SweepFact, contactId: string) {
+	try {
+		await ports.markDelivered(fact.reference, contactId)
+		return true
+	} catch {
+		return false
+	}
+}
+
+/** One paced post. Both sides are read again after the wait, not before it. */
+async function postFact(
+	ports: SweepPorts,
+	fact: SweepFact,
+	contactId: string,
+	counts: SweepCounts,
+): Promise<
+	| { status: 'accepted' | 'rejected' | 'changed' }
+	| { status: 'failed'; error: unknown }
+> {
+	if (fact.kind === 'grant') counts.dueGrants += 1
+	else counts.duePurchases += 1
+	if (fact.recordedOn.has(contactId)) counts.dueRecorded += 1
+	await ports.sleep(SWEEP_POST_INTERVAL_MS)
+	const events = await fact.eventsFor(contactId)
+	const [stillTrue, owners] = await Promise.all([
+		fact.stillTrue(),
+		ports.contactOwners([contactId]),
+	])
+	const linkedUser = owners.get(contactId)
+	if (!stillTrue || (linkedUser && linkedUser !== fact.ownerUserId)) {
+		counts.changed += 1
+		return { status: 'changed' }
+	}
+	let result: { accepted: number; rejected: number }
+	try {
+		result = await ports.deliver(events)
+	} catch (error) {
+		counts.failed += 1
+		return { status: 'failed', error }
+	}
+	counts.accepted += result.accepted
+	counts.rejected += result.rejected
+	if (result.accepted === 0 || result.rejected > 0)
+		return { status: 'rejected' }
+	if (!(await mark(ports, fact, contactId))) counts.unmarked += 1
+	return { status: 'accepted' }
+}
+
+/**
+ * Failed facts first, read afresh. A run with a range tries only the ones in
+ * it. One that is settled leaves the set; any other goes to the back of the
+ * line, so a few bad facts cannot keep the rest waiting. Only backpressure
+ * stops the run here: the page after this one finds out if drovr is down.
+ */
+export async function retryFailedFacts(args: {
+	ports: SweepPorts
+	since: string
+	until: string
+	/** The range covers every purchase, so a fact not found in it is gone. */
+	everything: boolean
+	maxDeliveries?: number
+}): Promise<{ counts: SweepCounts; stop?: SweepStop }> {
+	const { ports } = args
+	const maxDeliveries = args.maxDeliveries ?? SWEEP_RETRY_DELIVERIES
+	const counts = emptySweepCounts()
+	const waiting = await ports.readRetries(SWEEP_RETRY_READ)
+	if (waiting.length === 0) return { counts }
+	const purchaseIds = [...new Set(waiting.map((retry) => retry.purchaseId))]
+	const purchases = await ports.readPage({
+		after: null,
+		since: args.since,
+		until: args.until,
+		limit: purchaseIds.length,
+		purchaseIds,
+	})
+	const found = new Map(
+		purchases.flatMap((purchase) =>
+			purchase.facts.map((fact) => [fact.reference, fact] as const),
+		),
+	)
+	const turns: { retry: SweepRetry; fact: SweepFact }[] = []
+	for (const retry of waiting) {
+		const fact = found.get(retry.reference)
+		if (fact) turns.push({ retry, fact })
+		// Refunded or deleted since: there is nothing left to say.
+		else if (args.everything) await ports.dropRetry(retry)
+	}
+	const taken = turns.slice(0, maxDeliveries)
+	if (taken.length === 0) return { counts }
+	let judge: Awaited<ReturnType<typeof judgeFacts>>
+	try {
+		judge = await judgeFacts(
+			ports,
+			taken.map(({ fact }) => fact),
+		)
+	} catch (error) {
+		return { counts, stop: stopForLookup(error) }
+	}
+	let failuresInARow = 0
+	for (const { retry, fact } of taken) {
+		const verdict = judge(fact)
+		countVerdict(counts, fact, verdict)
+		if (verdict.status !== 'due') {
+			if (verdict.status === 'held') await mark(ports, fact, verdict.contactId)
+			const settled =
+				verdict.status === 'held' ||
+				verdict.status === 'covered' ||
+				verdict.status === 'other-owner'
+			await (settled ? ports.dropRetry(retry) : ports.addRetry(retry))
+			continue
+		}
+		counts.retried += 1
+		const posted = await postFact(ports, fact, verdict.contactId, counts)
+		if (posted.status === 'accepted' || posted.status === 'rejected') {
+			failuresInARow = 0
+			await ports.dropRetry(retry)
+			continue
+		}
+		await ports.addRetry(retry)
+		if (posted.status !== 'failed') continue
+		failuresInARow += 1
+		if (posted.error instanceof DrovrBackpressureError)
+			return { counts, stop: stopFor(posted.error) }
+		if (failuresInARow >= SWEEP_BREAK_AFTER_FAILURES) break
+	}
+	return { counts }
+}
+
 export async function sweepPurchaseAddressPage(args: {
 	ports: SweepPorts
 	after: SweepCursor | null
@@ -185,7 +416,9 @@ export async function sweepPurchaseAddressPage(args: {
 	maxDeliveries?: number
 }): Promise<{
 	counts: SweepCounts
-	/** Where the next page starts; null once the range is done. */
+	/** The range is done. A null `next` alone only means "from the start". */
+	done: boolean
+	/** The last purchase finished; the next page starts after it. */
 	next: SweepCursor | null
 	stop?: SweepStop
 }> {
@@ -193,153 +426,75 @@ export async function sweepPurchaseAddressPage(args: {
 	const pageSize = args.pageSize ?? SWEEP_PAGE_SIZE
 	const maxDeliveries = args.maxDeliveries ?? SWEEP_PAGE_DELIVERIES
 	const counts = emptySweepCounts()
+	let next: SweepCursor | null = args.after
 	const page = await ports.readPage({
 		after: args.after,
 		since: args.since,
 		until: args.until,
 		limit: pageSize,
 	})
-	const addresses = ownerAddresses(
-		page.flatMap((purchase) => purchase.facts.map((fact) => fact.email)),
-	)
-	const answers = new Map<string, DrovrContactResolution>()
+	let judge: Awaited<ReturnType<typeof judgeFacts>>
 	try {
-		for (let at = 0; at < addresses.length; at += SWEEP_RESOLVE_BATCH) {
-			const batch = addresses.slice(at, at + SWEEP_RESOLVE_BATCH)
-			for (const [email, answer] of await ports.resolve(batch))
-				answers.set(email, answer)
-		}
+		judge = await judgeFacts(
+			ports,
+			page.flatMap((purchase) => purchase.facts),
+		)
 	} catch (error) {
-		return { counts, next: args.after, stop: stopFor(error) }
-	}
-	const contactOwners = await ports.contactOwners(
-		[...answers.values()].flatMap((answer) =>
-			answer.status === 'resolved' ? [answer.contactId] : [],
-		),
-	)
-	const delivered = await ports.readDelivered(
-		page.flatMap((purchase) => purchase.facts.map((fact) => fact.reference)),
-	)
-	const decide = (fact: SweepFact) => {
-		const [address] = ownerAddresses([fact.email])
-		const mark = delivered.get(fact.reference)
-		const answer = address ? answers.get(address) : undefined
-		return {
-			resolved: answer?.status === 'resolved',
-			decision: decideOwnerAddress({
-				answer,
-				holders: new Set(mark ? [mark] : []),
-				ownerUserId: fact.ownerUserId,
-				contactOwners,
-			}),
-		}
-	}
-	// Our marks could not settle these: drovr says what it holds.
-	const unproven = page.flatMap((purchase) =>
-		purchase.facts.flatMap((fact) => {
-			const { decision } = decide(fact)
-			return decision.status === 'deliver'
-				? [{ contactId: decision.contactId, productId: fact.productId }]
-				: []
-		}),
-	)
-	let ownership: SweepOwnership | undefined
-	try {
-		ownership = unproven.length
-			? await ports.readOwnership?.({
-					contactIds: [...new Set(unproven.map((one) => one.contactId))],
-					productIds: [...new Set(unproven.map((one) => one.productId))],
-				})
-			: new Map()
-	} catch (error) {
-		return { counts, next: args.after, stop: stopFor(error) }
-	}
-
-	/** Best effort: an unmarked fact goes out once more and drovr drops it. */
-	const mark = async (fact: SweepFact, contactId: string) => {
-		try {
-			await ports.markDelivered(fact.reference, contactId)
-			return true
-		} catch {
-			return false
-		}
+		return { counts, done: false, next, stop: stopForLookup(error) }
 	}
 
 	let attempts = 0
 	let failuresInARow = 0
-	let next: SweepCursor | null = args.after
 	for (const purchase of page) {
-		const scan = emptySweepCounts()
-		scan.purchases = 1
-		const due: { fact: SweepFact; contactId: string }[] = []
-		const held: { fact: SweepFact; contactId: string }[] = []
-		for (const fact of purchase.facts) {
-			scan.facts += 1
-			if (fact.recordedOn.size === 0) {
-				if (fact.kind === 'grant') scan.grantsUnrecorded += 1
-				else scan.purchasesUnrecorded += 1
-			}
-			const { resolved, decision } = decide(fact)
-			if (resolved) scan.resolved += 1
-			if (decision.status === 'other-owner') scan.otherOwner += 1
-			else if (decision.status !== 'deliver') scan[decision.status] += 1
-			if (decision.status !== 'deliver') continue
-			const { contactId } = decision
-			const verdict = ownership
-				? ownership.get(contactId)?.get(fact.productId)
-				: 'not-owned'
-			if (verdict === 'owned') {
-				scan.covered += 1
-				held.push({ fact, contactId })
-			} else if (verdict === 'not-owned') due.push({ fact, contactId })
-			else scan.unverified += 1
-		}
+		const verdicts = purchase.facts.map((fact) => ({
+			fact,
+			verdict: judge(fact),
+		}))
+		const due = verdicts.filter(({ verdict }) => verdict.status === 'due')
 		// A purchase that does not fit goes whole to the next page, unless it
 		// alone is over the cap; then its marked facts are skipped there.
 		if (!args.dryRun && attempts > 0 && attempts + due.length > maxDeliveries)
-			return { counts, next }
-		Object.assign(counts, addSweepCounts(counts, scan))
-		if (!args.dryRun)
-			for (const { fact, contactId } of held) await mark(fact, contactId)
-		for (const { fact, contactId } of due) {
-			if (!args.dryRun && attempts >= maxDeliveries) return { counts, next }
-			if (fact.kind === 'grant') counts.dueGrants += 1
-			else counts.duePurchases += 1
-			if (fact.recordedOn.has(contactId)) counts.dueRecorded += 1
-			if (args.dryRun) continue
+			return { counts, done: false, next }
+		counts.purchases += 1
+		for (const { fact, verdict } of verdicts) {
+			countVerdict(counts, fact, verdict)
+			if (!args.dryRun && verdict.status === 'held')
+				await mark(ports, fact, verdict.contactId)
+		}
+		for (const { fact, verdict } of due) {
+			if (verdict.status !== 'due') continue
+			const { contactId } = verdict
+			if (args.dryRun) {
+				if (fact.kind === 'grant') counts.dueGrants += 1
+				else counts.duePurchases += 1
+				if (fact.recordedOn.has(contactId)) counts.dueRecorded += 1
+				continue
+			}
+			if (attempts >= maxDeliveries) return { counts, done: false, next }
 			attempts += 1
-			await ports.sleep(SWEEP_POST_INTERVAL_MS)
-			if (!(await fact.stillTrue())) {
-				counts.changed += 1
-				continue
+			const posted = await postFact(ports, fact, contactId, counts)
+			const retry = {
+				purchaseId: purchase.cursor.purchaseId,
+				reference: fact.reference,
 			}
-			let result: { accepted: number; rejected: number }
-			try {
-				result = await ports.deliver(await fact.eventsFor(contactId))
+			if (posted.status !== 'failed') {
 				failuresInARow = 0
-			} catch (error) {
-				counts.failed += 1
-				failuresInARow += 1
-				// The next run starts at this purchase; its marked facts are skipped.
-				if (
-					error instanceof DrovrBackpressureError ||
-					failuresInARow >= SWEEP_BREAK_AFTER_FAILURES
-				)
-					return { counts, next, stop: stopFor(error) }
 				continue
 			}
-			counts.accepted += result.accepted
-			counts.rejected += result.rejected
+			failuresInARow += 1
+			// Throws if it cannot be written: the cursor must not pass a fact
+			// nobody will come back to.
+			await ports.addRetry(retry)
+			// The next run starts at this purchase; its marked facts are skipped.
 			if (
-				result.accepted > 0 &&
-				result.rejected === 0 &&
-				!(await mark(fact, contactId))
+				posted.error instanceof DrovrBackpressureError ||
+				failuresInARow >= SWEEP_BREAK_AFTER_FAILURES
 			)
-				counts.unmarked += 1
+				return { counts, done: false, next, stop: stopFor(posted.error) }
 		}
 		next = purchase.cursor
 	}
-	return { counts, next: page.length < pageSize ? null : next }
+	return { counts, done: page.length < pageSize, next }
 }
 
 /** Stored as `<createdAt ISO>|<purchase id>`; '' starts a new pass. */
@@ -361,8 +516,42 @@ export function decodeSweepCursor(
 
 export type SweepMode = 'send' | 'dry-run' | 'off'
 
-/** AIH_PURCHASE_ADDRESS_SWEEP: only `send` posts; `off` stops; else counts. */
+/**
+ * AIH_PURCHASE_ADDRESS_SWEEP is the schedule's own switch: only `send` posts,
+ * anything else counts. `off` stops the schedule and requests alike.
+ */
 export function sweepModeOf(value: string | undefined): SweepMode {
 	const mode = value?.trim().toLowerCase()
 	return mode === 'off' || mode === 'send' ? mode : 'dry-run'
+}
+
+export type SweepRequest = { apply?: boolean; since?: string; until?: string }
+
+/**
+ * A request posts by its own `apply`, whatever the schedule does, but only
+ * with both ends of its range given.
+ */
+export function readSweepRequest(
+	request: SweepRequest,
+	now: number,
+):
+	| { ok: true; dryRun: boolean; since: string; until: string }
+	| { ok: false; reason: 'apply-needs-a-range' | 'bad-range' } {
+	const apply = request.apply === true
+	if (apply && (!request.since || !request.until))
+		return { ok: false, reason: 'apply-needs-a-range' }
+	const since = request.since
+		? Date.parse(request.since)
+		: now - SWEEP_WINDOW_DAYS * 86_400_000
+	const until = request.until
+		? Date.parse(request.until)
+		: now - SWEEP_MIN_AGE_MINUTES * 60_000
+	// NaN fails this too.
+	if (!(since < until)) return { ok: false, reason: 'bad-range' }
+	return {
+		ok: true,
+		dryRun: !apply,
+		since: new Date(since).toISOString(),
+		until: new Date(until).toISOString(),
+	}
 }

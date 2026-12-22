@@ -3,6 +3,8 @@ import { inngest } from '@/inngest/inngest.server'
 import {
 	addSweepCounts,
 	emptySweepCounts,
+	readSweepRequest,
+	retryFailedFacts,
 	SWEEP_CRON_PAGES,
 	SWEEP_MIN_AGE_MINUTES,
 	SWEEP_REQUESTED_PAGES,
@@ -10,6 +12,8 @@ import {
 	sweepModeOf,
 	sweepPurchaseAddressPage,
 	type SweepCursor,
+	type SweepPorts,
+	type SweepRequest,
 } from '@/lib/subscriber-marketing/purchase-address-sweep'
 
 /**
@@ -17,10 +21,11 @@ import {
  * at each owner's address told about the purchase and its included grants?
  * See purchase-address-sweep.
  *
- * Counts only, unless AIH_PURCHASE_ADDRESS_SWEEP is `send`; `off` stops it.
- * The cron walks the last 90 days with a stored cursor and starts over at the
- * end. The requested event covers its own range without moving that cursor,
- * and posts only with both `send` and `apply: true`.
+ * The cron only counts, unless AIH_PURCHASE_ADDRESS_SWEEP is `send`. It walks
+ * the last 90 days with a stored cursor and starts over at the end.
+ * The requested event is a repair by hand: it posts with `apply: true` and an
+ * explicit range, whatever the cron does, and leaves that cursor alone.
+ * `off` stops both. A run that posts tries earlier failures first.
  *
  * A 429, a 503 or a run of failures ends the run and holds later ones off.
  */
@@ -41,7 +46,11 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 			{ env },
 			{ log },
 			{ createPurchaseAddressSweepStore },
-			{ createPurchaseAddressSweepHold, createPurchaseAddressSweepMarks },
+			{
+				createPurchaseAddressSweepHold,
+				createPurchaseAddressSweepMarks,
+				createPurchaseAddressSweepRetries,
+			},
 			{ redis },
 			{ deliverResolvedPurchaseEvents, resolveDrovrContacts },
 			{ drovrApiKeyForTenant, DROVR_AUTHORITY_TENANT_ID },
@@ -57,17 +66,21 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 			import('@/lib/subscriber-marketing/drovr-shadow-emitter'),
 			import('@/lib/subscriber-marketing/drovr-unsubscribe-page'),
 		])
-		const request =
-			event.name === PURCHASE_ADDRESS_SWEEP_REQUESTED_EVENT
-				? (event.data as {
-						apply?: boolean
-						since?: string
-						until?: string
-					})
-				: undefined
 		const mode = sweepModeOf(env.AIH_PURCHASE_ADDRESS_SWEEP)
 		if (mode === 'off') return { status: 'skipped', reason: 'off' }
-		const dryRun = mode !== 'send' || (request ? request.apply !== true : false)
+		const requested = event.name === PURCHASE_ADDRESS_SWEEP_REQUESTED_EVENT
+		const request = await step.run('read request', () =>
+			requested
+				? readSweepRequest(event.data as SweepRequest, Date.now())
+				: null,
+		)
+		if (request && !request.ok) {
+			await log.warn('purchase_address_sweep.request_refused', {
+				reason: request.reason,
+			})
+			return { status: 'skipped', reason: request.reason }
+		}
+		const dryRun = request ? request.dryRun : mode !== 'send'
 
 		const ingestUrl = env.DROVR_SHADOW_INGEST_URL
 		const apiKey = drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID)
@@ -90,51 +103,70 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 		const start = await step.run('start', async () => {
 			const now = Date.now()
 			return {
-				since: new Date(
-					request?.since ?? now - SWEEP_WINDOW_DAYS * 86_400_000,
-				).toISOString(),
-				until: new Date(
-					request?.until ?? now - SWEEP_MIN_AGE_MINUTES * 60_000,
-				).toISOString(),
+				since:
+					request?.since ??
+					new Date(now - SWEEP_WINDOW_DAYS * 86_400_000).toISOString(),
+				until:
+					request?.until ??
+					new Date(now - SWEEP_MIN_AGE_MINUTES * 60_000).toISOString(),
 				after: request ? null : await store.readCursor(),
 			}
 		})
+		const retries = createPurchaseAddressSweepRetries(redis)
+		const ports: SweepPorts = {
+			readPage: store.readPage,
+			contactOwners: store.contactOwners,
+			...createPurchaseAddressSweepMarks(redis),
+			...retries,
+			sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+			resolve: (emails) =>
+				resolveDrovrContacts({ emails, config: { baseUrl, apiKey } }),
+			deliver: (events) =>
+				deliverResolvedPurchaseEvents({
+					events,
+					config: { ingestUrl, apiKey },
+				}),
+		}
 		const maxPages = request ? SWEEP_REQUESTED_PAGES : SWEEP_CRON_PAGES
 		let after: SweepCursor | null = start.after
 		let counts = emptySweepCounts()
 		let finished = false
 		let stopped: string | undefined
+		if (!dryRun) {
+			const tried = await step.run('retry failed facts', async () => {
+				const result = await retryFailedFacts({
+					ports,
+					since: request ? start.since : new Date(0).toISOString(),
+					until: start.until,
+					everything: !request,
+				})
+				if (result.stop) await holds.hold(result.stop.holdMs)
+				return result
+			})
+			counts = addSweepCounts(counts, tried.counts)
+			stopped = tried.stop?.reason
+		}
 		for (let page = 1; page <= maxPages && !finished && !stopped; page += 1) {
 			const result = await step.run(`sweep page ${page}`, async () => {
 				const swept = await sweepPurchaseAddressPage({
-					ports: {
-						readPage: store.readPage,
-						contactOwners: store.contactOwners,
-						...createPurchaseAddressSweepMarks(redis),
-						sleep: (ms) =>
-							new Promise<void>((resolve) => setTimeout(resolve, ms)),
-						resolve: (emails) =>
-							resolveDrovrContacts({ emails, config: { baseUrl, apiKey } }),
-						deliver: (events) =>
-							deliverResolvedPurchaseEvents({
-								events,
-								config: { ingestUrl, apiKey },
-							}),
-					},
+					ports,
 					after,
 					since: start.since,
 					until: start.until,
 					dryRun,
 				})
 				if (swept.stop) await holds.hold(swept.stop.holdMs)
-				if (!request) await store.writeCursor(swept.next)
+				if (!request) await store.writeCursor(swept.done ? null : swept.next)
 				return swept
 			})
 			counts = addSweepCounts(counts, result.counts)
 			after = result.next
 			stopped = result.stop?.reason
-			finished = !stopped && result.next === null
+			finished = result.done
 		}
+		const retryWaiting = await step.run('count retries', () =>
+			retries.waiting(),
+		)
 
 		// Counts only: no purchase, contact or address leaves this function.
 		const receipt = {
@@ -143,6 +175,8 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 			trigger: request ? ('requested' as const) : ('cron' as const),
 			dryRun,
 			...counts,
+			/** Failed facts still to be tried again. */
+			retryWaiting,
 		}
 		// Conflicts are expected here: drovr's own reconciler repairs them.
 		const refused = Boolean(stopped) || counts.rejected + counts.failed > 0

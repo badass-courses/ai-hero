@@ -202,6 +202,9 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 					isNotNull(purchases.userId),
 					inArray(purchases.status, [...REPLAY_PURCHASE_STATUSES]),
 					inWindow(new Date(args.since), new Date(args.until)),
+					args.purchaseIds
+						? inArray(purchases.id, [...args.purchaseIds])
+						: undefined,
 					args.after && after
 						? or(
 								gt(purchases.createdAt, after),

@@ -192,6 +192,11 @@ export type EntitlementEventPorts = {
 		  }
 		| undefined
 	>
+	/** The drovr contact checkout found at this address before it wrote one. */
+	checkoutContact: (
+		purchaseId: string,
+		address: string,
+	) => Promise<string | undefined>
 	/** Best effort: tells the ownership sweep this contact has the fact. */
 	markDelivered: (reference: string, contactId: string) => Promise<void>
 	now: () => string
@@ -282,6 +287,13 @@ const livePorts: EntitlementEventPorts = {
 				}),
 		}
 	},
+	checkoutContact: async (purchaseId, address) => {
+		const [{ redis }, { createCheckoutAddressContacts }] = await Promise.all([
+			import('@/server/redis-client'),
+			import('./subscriber-marketing/purchase-address-sweep-marks'),
+		])
+		return createCheckoutAddressContacts(redis).recall(purchaseId, address)
+	},
 	markDelivered: async (reference, contactId) => {
 		const { markAddressDeliverySafely } = await import(
 			'./subscriber-marketing/purchase-address-sweep-marks'
@@ -296,6 +308,8 @@ const livePorts: EntitlementEventPorts = {
  * ai-hero contact gets ContactEvents, whose awaited dispatch and outbox own
  * delivery. When drovr has another contact at the holder's address, the
  * fact is posted there directly too, as the purchase is (drovr-owner-address).
+ * drovr is asked before the local write, which can put a second contact at the
+ * address. When checkout already did, its own earlier answer is used.
  */
 export async function recordIncludedProductEntitlementEvents(args: {
 	purchaseId: string
@@ -317,6 +331,28 @@ export async function recordIncludedProductEntitlementEvents(args: {
 		email: people.get(fact.userId)?.email ?? null,
 		name: people.get(fact.userId)?.name ?? null,
 	}))
+	const addresses = ownerAddresses(sources.map((source) => source.email))
+	let client: Awaited<ReturnType<typeof ports.drovr>>
+	const answers = new Map<string, DrovrContactResolution>()
+	// A drovr failure must not cost the local record: thrown after the write.
+	let lookupError: unknown
+	try {
+		client = addresses.length ? await ports.drovr() : undefined
+		for (const [address, answer] of (await client?.resolve(addresses)) ?? []) {
+			const found =
+				answer.status === 'conflict'
+					? await ports
+							.checkoutContact(args.purchaseId, address)
+							.catch(() => undefined)
+					: undefined
+			answers.set(
+				address,
+				found ? { status: 'resolved', contactId: found } : answer,
+			)
+		}
+	} catch (error) {
+		lookupError = error ?? new Error('drovr lookup failed')
+	}
 	const { writeEntitlementRecordedContactEvents } = await import(
 		'./subscriber-marketing/lifecycle-contact-events'
 	)
@@ -325,21 +361,15 @@ export async function recordIncludedProductEntitlementEvents(args: {
 		rows: sources,
 		now,
 	})
-	const addresses = ownerAddresses(sources.map((source) => source.email))
-	const client = addresses.length ? await ports.drovr() : undefined
+	if (lookupError) throw lookupError
 	if (client) {
-		const answers = await client.resolve(addresses)
-		const contactOwners = await ports.contactOwners(
-			[...answers.values()].flatMap((answer) =>
-				answer.status === 'resolved' ? [answer.contactId] : [],
-			),
-		)
 		for (const source of sources) {
 			const [address] = ownerAddresses([source.email])
 			if (!address) continue
 			const sourceId = `${source.entitlementId}:${source.change}`
+			const answer = answers.get(address)
 			const decision = decideOwnerAddress({
-				answer: answers.get(address),
+				answer,
 				holders: new Set(
 					summary.decisions.flatMap((made) => {
 						if (made.sourceId !== sourceId) return []
@@ -348,7 +378,10 @@ export async function recordIncludedProductEntitlementEvents(args: {
 					}),
 				),
 				ownerUserId: source.userId,
-				contactOwners,
+				contactOwners:
+					answer?.status === 'resolved'
+						? await ports.contactOwners([answer.contactId])
+						: new Map(),
 			})
 			if (decision.status !== 'deliver') continue
 			drovr.resolved += 1

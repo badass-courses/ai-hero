@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	writeCursor: vi.fn(),
 	deliver: vi.fn(),
 	marks: {} as Record<string, string>,
+	retries: new Set<string>(),
 	exists: vi.fn(),
 	set: vi.fn(),
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -37,6 +38,12 @@ vi.mock('@/server/redis-client', () => ({
 			Object.assign(mocks.marks, values),
 		exists: mocks.exists,
 		set: mocks.set,
+		zadd: async (_key: string, { member }: { member: string }) =>
+			mocks.retries.add(member),
+		zrange: async () => [...mocks.retries],
+		zrem: async (_key: string, member: string) => mocks.retries.delete(member),
+		zcard: async () => mocks.retries.size,
+		expire: async () => 1,
 	},
 }))
 vi.mock('@/lib/subscriber-marketing/purchase-address-sweep-drizzle', () => ({
@@ -49,6 +56,7 @@ vi.mock('@/lib/subscriber-marketing/purchase-address-sweep-drizzle', () => ({
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-purchase-resolve', () => ({
 	DrovrBackpressureError: mocks.Backpressure,
+	DrovrResolveUnavailableError: Error,
 	normalizeResolveEmail: (email: string) => email.trim().toLowerCase(),
 	resolveDrovrContacts: async ({ emails }: { emails: string[] }) =>
 		new Map(
@@ -76,12 +84,22 @@ const requested = (data: object) => ({
 	name: PURCHASE_ADDRESS_SWEEP_REQUESTED_EVENT,
 	data,
 })
-const run = (event: object) => fn.handler({ event, step })
+/** Runs the paced posts without waiting for them. */
+const run = async (event: object) => {
+	let settled = false
+	const result = fn.handler({ event, step }).finally(() => {
+		settled = true
+	})
+	result.catch(() => undefined)
+	while (!settled) await vi.advanceTimersByTimeAsync(1000)
+	return result
+}
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 500 })
+	vi.useFakeTimers()
 	mocks.env.AIH_PURCHASE_ADDRESS_SWEEP = 'send'
+	mocks.retries.clear()
 	for (const key of Object.keys(mocks.marks)) delete mocks.marks[key]
 	mocks.exists.mockResolvedValue(0)
 	mocks.readCursor.mockResolvedValue(null)
@@ -110,11 +128,13 @@ afterEach(() => {
 })
 
 describe('sweep purchase owner addresses', () => {
+	const range = { since: '2026-11-01', until: '2026-11-03' }
+
 	it.each([undefined, 'dry-run', 'on'])(
-		'with the setting at %s it only counts, even when asked to apply',
+		'with the setting at %s the schedule only counts, and a repair by hand still posts',
 		async (setting) => {
 			mocks.env.AIH_PURCHASE_ADDRESS_SWEEP = setting
-			for (const event of [cron, requested({ apply: true })])
+			for (const event of [cron, requested({}), requested(range)])
 				expect(await run(event)).toMatchObject({
 					dryRun: true,
 					purchases: 1,
@@ -126,8 +146,71 @@ describe('sweep purchase owner addresses', () => {
 					accepted: 0,
 				})
 			expect(mocks.deliver).not.toHaveBeenCalled()
+
+			expect(await run(requested({ ...range, apply: true }))).toMatchObject({
+				dryRun: false,
+				accepted: 1,
+			})
 		},
 	)
+
+	it('with the schedule sending, a request still only counts without apply', async () => {
+		expect(await run(requested(range))).toMatchObject({ dryRun: true })
+		expect(mocks.deliver).not.toHaveBeenCalled()
+	})
+
+	it('refuses to apply without an explicit range', async () => {
+		for (const data of [
+			{ apply: true },
+			{ apply: true, since: '2026-11-01' },
+			{ apply: true, until: '2026-11-03' },
+		])
+			expect(await run(requested(data))).toEqual({
+				status: 'skipped',
+				reason: 'apply-needs-a-range',
+			})
+		expect(mocks.readPage).not.toHaveBeenCalled()
+		expect(mocks.deliver).not.toHaveBeenCalled()
+	})
+
+	it('off stops a repair by hand too', async () => {
+		mocks.env.AIH_PURCHASE_ADDRESS_SWEEP = 'off'
+		expect(await run(requested({ ...range, apply: true }))).toEqual({
+			status: 'skipped',
+			reason: 'off',
+		})
+	})
+
+	it('tries a failed fact first on the next run', async () => {
+		mocks.deliver.mockRejectedValueOnce(new Error('timeout'))
+		expect(await run(cron)).toMatchObject({ failed: 1, retryWaiting: 1 })
+		expect(mocks.writeCursor).toHaveBeenLastCalledWith(null)
+		expect(await run(cron)).toMatchObject({
+			retried: 1,
+			accepted: 1,
+			retryWaiting: 0,
+		})
+	})
+
+	it('goes on past an oversized first purchase instead of finishing', async () => {
+		const [purchase] = await mocks.readPage()
+		const [fact] = purchase.facts
+		mocks.readPage.mockResolvedValue([
+			{
+				...purchase,
+				facts: Array.from({ length: 61 }, (_, n) => ({
+					...fact,
+					reference: `fact-${n}`,
+				})),
+			},
+		])
+		mocks.readPage.mockClear()
+		expect(await run(cron)).toMatchObject({
+			status: 'finished',
+			accepted: 61,
+		})
+		expect(mocks.readPage).toHaveBeenCalledTimes(2)
+	})
 
 	it('a second pass posts nothing it already sent', async () => {
 		await run(cron)

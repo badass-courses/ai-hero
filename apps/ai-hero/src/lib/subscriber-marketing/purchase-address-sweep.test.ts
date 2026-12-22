@@ -11,6 +11,8 @@ import {
 import {
 	decodeSweepCursor,
 	encodeSweepCursor,
+	readSweepRequest,
+	retryFailedFacts,
 	SWEEP_HOLD_MS,
 	SWEEP_POST_INTERVAL_MS,
 	sweepModeOf,
@@ -18,9 +20,13 @@ import {
 	type SweepFact,
 	type SweepPorts,
 	type SweepPurchase,
+	type SweepRetry,
 } from './purchase-address-sweep'
 import {
+	createCheckoutAddressContacts,
 	createPurchaseAddressSweepMarks,
+	createPurchaseAddressSweepRetries,
+	PURCHASE_ADDRESS_SWEEP_RETRY_TTL_SECONDS,
 	PURCHASE_ADDRESS_SWEEP_MARKS_KEY,
 } from './purchase-address-sweep-marks'
 
@@ -84,16 +90,36 @@ function rig(
 		async (emails: readonly string[]) =>
 			new Map(emails.map((email) => [email, answer])),
 	)
+	let retries: SweepRetry[] = []
+	const addRetry = vi.fn(async (failed: SweepRetry) => {
+		retries = [
+			...retries.filter((one) => one.reference !== failed.reference),
+			failed,
+		]
+	})
 	const sleep = vi.fn(async (_ms: number) => undefined)
 	const ports: SweepPorts = {
-		readPage: async () => page,
+		// Pages for real, so a cursor that goes nowhere shows.
+		readPage: async ({ after, limit, purchaseIds }) =>
+			page
+				.filter(
+					({ cursor }) =>
+						(!after || cursor.createdAt > after.createdAt) &&
+						(!purchaseIds || purchaseIds.includes(cursor.purchaseId)),
+				)
+				.slice(0, limit),
 		resolve,
 		sleep,
-		contactOwners: async () => owners,
+		contactOwners: async () => new Map(owners),
 		deliver,
 		...(askDrovr ? { readOwnership } : {}),
 		readDelivered: async () => new Map(marks),
 		markDelivered,
+		readRetries: async (limit) => retries.slice(0, limit),
+		addRetry,
+		dropRetry: async (gone) => {
+			retries = retries.filter((one) => one.reference !== gone.reference)
+		},
 	}
 	const run = (
 		overrides: Partial<Parameters<typeof sweepPurchaseAddressPage>[0]> = {},
@@ -115,6 +141,16 @@ function rig(
 		resolve,
 		run,
 		sleep,
+		addRetry,
+		waiting: () => retries.map((one) => one.reference),
+		retry: (overrides: Partial<Parameters<typeof retryFailedFacts>[0]> = {}) =>
+			retryFailedFacts({
+				ports,
+				since: '1970-01-01T00:00:00.000Z',
+				until: '2026-12-01T00:00:00.000Z',
+				everything: true,
+				...overrides,
+			}),
 	}
 }
 
@@ -244,6 +280,27 @@ describe('purchase address sweep', () => {
 		expect([...marks.keys()]).toEqual(['p-1'])
 	})
 
+	it('skips a drovr contact linked to another user while the page was posting', async () => {
+		const owners = new Map<string, string | null>([['contact-minted', null]])
+		const { deliver, marks, run } = rig(
+			[purchase(1), purchase(2)],
+			undefined,
+			owners,
+		)
+		deliver.mockImplementationOnce(async () => {
+			owners.set('contact-minted', 'user-2')
+			return { accepted: 1, rejected: 0 }
+		})
+		expect((await run()).counts).toMatchObject({
+			duePurchases: 2,
+			otherOwner: 0,
+			changed: 1,
+			accepted: 1,
+		})
+		expect(deliver).toHaveBeenCalledTimes(1)
+		expect([...marks.keys()]).toEqual(['p-1'])
+	})
+
 	it('accepted, then the mark fails: a rerun does not post or count it again', async () => {
 		const { deliver, drovrOwns, markDelivered, run } = rig([purchase(1)])
 		deliver.mockImplementation(async () => {
@@ -308,24 +365,27 @@ describe('purchase address sweep', () => {
 		expect(next).toEqual(withGrants(1).cursor)
 	})
 
-	it('a purchase over the cap on its own is finished across pages', async () => {
-		const { deliver, run } = rig([
-			purchase(
-				1,
-				['p-1', 'g-1', 'g-2'].map((id) => fact(id)),
-			),
-		])
-		const after = purchase(0).cursor
-		expect(await run({ after, maxDeliveries: 2 })).toMatchObject({
-			next: after,
-			counts: { accepted: 2 },
-		})
-		expect(await run({ after, maxDeliveries: 2 })).toMatchObject({
-			next: null,
-			counts: { accepted: 1 },
-		})
-		expect(deliver).toHaveBeenCalledTimes(3)
-	})
+	it.each([
+		['the start', null],
+		['a cursor', purchase(0).cursor],
+	])(
+		'finishes an oversized first purchase, and the rest, from %s',
+		async (_name, start) => {
+			const { deliver, run } = rig([
+				purchase(
+					1,
+					['p-1', 'g-1', 'g-2'].map((id) => fact(id)),
+				),
+				purchase(2),
+			])
+			const first = await run({ after: start, maxDeliveries: 2 })
+			// Not done, though the cursor has not moved.
+			expect(first).toMatchObject({ done: false, next: start })
+			const second = await run({ after: first.next, maxDeliveries: 2 })
+			expect(second).toMatchObject({ done: true, counts: { accepted: 2 } })
+			expect(deliver).toHaveBeenCalledTimes(4)
+		},
+	)
 
 	it('stops at the delivery cap, on the last purchase it finished', async () => {
 		const { run } = rig([purchase(1), purchase(2), purchase(3)])
@@ -336,8 +396,11 @@ describe('purchase address sweep', () => {
 
 	it('a short page ends the pass; a full one goes on', async () => {
 		const { run } = rig([purchase(1), purchase(2)])
-		expect((await run({ pageSize: 3 })).next).toBeNull()
-		expect((await run({ pageSize: 2 })).next).toEqual(purchase(2).cursor)
+		expect((await run({ pageSize: 3 })).done).toBe(true)
+		expect(await run({ pageSize: 2 })).toMatchObject({
+			done: false,
+			next: purchase(2).cursor,
+		})
 	})
 
 	it('passes over one failure and marks no refused fact', async () => {
@@ -423,6 +486,146 @@ describe('purchase address sweep', () => {
 	})
 })
 
+describe('facts whose post failed', () => {
+	it('are kept when the cursor passes them, and tried first next time', async () => {
+		const { deliver, retry, run, waiting } = rig([purchase(1), purchase(2)])
+		deliver.mockRejectedValueOnce(new Error('timeout'))
+		expect(await run()).toMatchObject({
+			done: true,
+			counts: { failed: 1, accepted: 1 },
+		})
+		expect(waiting()).toEqual(['p-1'])
+
+		expect((await retry()).counts).toMatchObject({ retried: 1, accepted: 1 })
+		expect(waiting()).toEqual([])
+		expect((await retry()).counts.retried).toBe(0)
+	})
+
+	it('hold the cursor back when they cannot be recorded', async () => {
+		const { addRetry, deliver, run } = rig([purchase(1)])
+		deliver.mockRejectedValue(new Error('timeout'))
+		addRetry.mockRejectedValue(new Error('redis down'))
+		await expect(run()).rejects.toThrow('redis down')
+	})
+
+	it('are capped per run, and a bad one goes to the back of the line', async () => {
+		const pages = [1, 2, 3].map((n) => purchase(n))
+		const { addRetry, deliver, retry, waiting } = rig(pages)
+		for (const { cursor } of pages)
+			await addRetry({
+				purchaseId: cursor.purchaseId,
+				reference: cursor.purchaseId,
+			})
+		deliver.mockRejectedValueOnce(new Error('timeout'))
+		expect((await retry({ maxDeliveries: 2 })).counts).toMatchObject({
+			retried: 2,
+			failed: 1,
+			accepted: 1,
+		})
+		expect(waiting()).toEqual(['p-3', 'p-1'])
+	})
+
+	it('three bad ones do not stop the page after them; backpressure does', async () => {
+		const pages = [1, 2, 3, 4].map((n) => purchase(n))
+		const { addRetry, deliver, retry, waiting } = rig(pages)
+		for (const { cursor } of pages)
+			await addRetry({
+				purchaseId: cursor.purchaseId,
+				reference: cursor.purchaseId,
+			})
+		deliver.mockRejectedValue(new Error('timeout'))
+		expect((await retry()).stop).toBeUndefined()
+		expect(deliver).toHaveBeenCalledTimes(3)
+		expect(waiting()).toHaveLength(4)
+
+		deliver.mockRejectedValue(new DrovrBackpressureError(429))
+		expect((await retry()).stop?.reason).toBe('backpressure')
+		expect(deliver).toHaveBeenCalledTimes(4)
+		expect(waiting()).toHaveLength(4)
+	})
+
+	it('leave when the fact is gone, but not because a range missed it', async () => {
+		const { addRetry, deliver, retry, waiting } = rig([])
+		await addRetry({ purchaseId: 'p-9', reference: 'p-9' })
+		await retry({ everything: false })
+		expect(waiting()).toEqual(['p-9'])
+		await retry()
+		expect(waiting()).toEqual([])
+		expect(deliver).not.toHaveBeenCalled()
+	})
+
+	it('wait while drovr has a conflict at the address', async () => {
+		const { addRetry, deliver, retry, waiting } = rig([purchase(1)], {
+			status: 'conflict',
+		})
+		await addRetry({ purchaseId: 'p-1', reference: 'p-1' })
+		expect((await retry()).counts).toMatchObject({ conflict: 1, retried: 0 })
+		expect(waiting()).toEqual(['p-1'])
+		expect(deliver).not.toHaveBeenCalled()
+	})
+
+	it('outlive the 90-day window in Redis, oldest try first', async () => {
+		const scores = new Map<string, number>()
+		const expire = vi.fn(async (_key: string, _seconds: number) => 1)
+		let clock = 0
+		const retries = createPurchaseAddressSweepRetries(
+			{
+				zadd: async (_key, { score, member }) => scores.set(member, score),
+				zrange: async (_key, start, stop) =>
+					[...scores.keys()]
+						.sort((a, b) => scores.get(a)! - scores.get(b)!)
+						.slice(start, stop + 1),
+				zrem: async (_key, member) => scores.delete(member),
+				zcard: async () => scores.size,
+				expire,
+			},
+			() => (clock += 1),
+		)
+		const one = { purchaseId: 'p-1', reference: 'ai-hero:purchase:p-1' }
+		const two = { purchaseId: 'p-1', reference: 'ai-hero:entitlement:g:t' }
+		await retries.addRetry(one)
+		await retries.addRetry(two)
+		await retries.addRetry(one)
+		expect(await retries.readRetries(5)).toEqual([two, one])
+		expect(await retries.readRetries(1)).toEqual([two])
+		expect(PURCHASE_ADDRESS_SWEEP_RETRY_TTL_SECONDS).toBeGreaterThan(90 * 86400)
+		expect(expire).toHaveBeenLastCalledWith(
+			expect.any(String),
+			PURCHASE_ADDRESS_SWEEP_RETRY_TTL_SECONDS,
+		)
+		await retries.dropRetry(two)
+		expect(await retries.waiting()).toBe(1)
+	})
+})
+
+describe('a request', () => {
+	const now = Date.parse('2026-12-01T00:00:00.000Z')
+	it.each([
+		[{ apply: true }, 'apply-needs-a-range'],
+		[{ apply: true, since: '2026-08-21' }, 'apply-needs-a-range'],
+		[{ apply: true, since: 'nope', until: '2026-08-22' }, 'bad-range'],
+		[{ since: '2026-08-22', until: '2026-08-21' }, 'bad-range'],
+	])('%j is refused', (request, reason) => {
+		expect(readSweepRequest(request, now)).toEqual({ ok: false, reason })
+	})
+
+	it('posts only when it says apply, and counts 90 days by default', () => {
+		const range = { since: '2026-08-21', until: '2026-08-22' }
+		expect(readSweepRequest({ ...range, apply: true }, now)).toEqual({
+			ok: true,
+			dryRun: false,
+			since: '2026-08-21T00:00:00.000Z',
+			until: '2026-08-22T00:00:00.000Z',
+		})
+		expect(readSweepRequest({}, now)).toEqual({
+			ok: true,
+			dryRun: true,
+			since: '2026-09-02T00:00:00.000Z',
+			until: '2026-11-30T23:00:00.000Z',
+		})
+	})
+})
+
 describe('sweep state', () => {
 	it('round-trips the cursor and starts over on an unreadable one', () => {
 		const { cursor } = purchase(1)
@@ -466,6 +669,21 @@ describe('sweep state', () => {
 		expect(await marks.readDelivered(['p-1', 'p-2'])).toEqual(
 			new Map([['p-1', '12345678']]),
 		)
+	})
+})
+
+describe('what checkout leaves for the included grant', () => {
+	it('is found only for the same purchase and address', async () => {
+		const stored = new Map<string, unknown>()
+		const contacts = createCheckoutAddressContacts({
+			get: async (key) => stored.get(key) ?? null,
+			set: async (key, value) => stored.set(key, value),
+		})
+		await contacts.remember('p-1', 'Owner@Example.test ', 'contact-1')
+		expect(await contacts.recall('p-1', 'owner@example.test')).toBe('contact-1')
+		expect(await contacts.recall('p-2', 'owner@example.test')).toBeUndefined()
+		expect(await contacts.recall('p-1', 'other@example.test')).toBeUndefined()
+		expect([...stored.keys()].join()).not.toContain('@')
 	})
 })
 

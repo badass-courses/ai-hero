@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 	ensureBuyerContact: vi.fn(),
 	requestBuyerProfileSync: vi.fn(),
 	contactOwners: vi.fn(),
+	remember: vi.fn(async () => undefined),
 	mark: vi.fn(),
 	resolve: vi.fn(),
 	deliver: vi.fn(),
@@ -58,6 +59,7 @@ vi.mock('@/env.mjs', () => ({
 }))
 vi.mock('@/lib/subscriber-marketing/purchase-address-sweep-marks', () => ({
 	markAddressDeliverySafely: mocks.mark,
+	rememberCheckoutContactSafely: mocks.remember,
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-owner-address-drizzle', () => ({
 	readContactOwners: mocks.contactOwners,
@@ -323,6 +325,15 @@ describe('capture purchase contact event (row 194)', () => {
 			await runResult()
 
 			expect(mocks.resolve).toHaveBeenCalledTimes(1)
+			// Left for the included grant before the second contact exists.
+			expect(mocks.remember).toHaveBeenCalledWith(
+				'purch_1',
+				'buyer@example.com',
+				'contact-minted',
+			)
+			expect(mocks.remember.mock.invocationCallOrder[0]).toBeLessThan(
+				mocks.ensureBuyerContact.mock.invocationCallOrder[0]!,
+			)
 			expect(mocks.resolve.mock.invocationCallOrder[0]).toBeLessThan(
 				mocks.ensureBuyerContact.mock.invocationCallOrder[0]!,
 			)

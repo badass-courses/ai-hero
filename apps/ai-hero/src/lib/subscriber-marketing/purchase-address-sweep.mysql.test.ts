@@ -196,6 +196,20 @@ describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 		])
 	})
 
+	it('reads back only the purchases a retry names', async () => {
+		const named = await store.readPage({
+			after: null,
+			since: '1970-01-01T00:00:00.000Z',
+			until: '2026-11-03T00:00:00.000Z',
+			limit: 5,
+			purchaseIds: ['purchase-old', 'purchase-a', 'purchase-refunded'],
+		})
+		expect(named.map((row) => row.cursor.purchaseId)).toEqual([
+			'purchase-old',
+			'purchase-a',
+		])
+	})
+
 	it('sends each fact under the live path key, to the authority directory', async () => {
 		const row = (await page(null)).find(
 			({ cursor }) => cursor.purchaseId === 'purchase-a',
