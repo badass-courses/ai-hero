@@ -15,12 +15,21 @@ const mocks = vi.hoisted(() => ({
 	getEmail: vi.fn(),
 	addResourceToWorkshop: vi.fn(),
 	dbDelete: vi.fn(),
+	findWorkshop: vi.fn(),
 	send: vi.fn(),
 	revalidateTag: vi.fn(),
 }))
 vi.mock('next/cache', () => ({ revalidateTag: mocks.revalidateTag }))
-vi.mock('@/db', () => ({ db: { delete: mocks.dbDelete } }))
-vi.mock('@/db/schema', () => ({ contentResourceResource: {} }))
+vi.mock('@/db', () => ({
+	db: {
+		delete: mocks.dbDelete,
+		query: { contentResource: { findFirst: mocks.findWorkshop } },
+	},
+}))
+vi.mock('@/db/schema', () => ({
+	contentResource: {},
+	contentResourceResource: {},
+}))
 vi.mock('@/env.mjs', () => ({
 	env: {
 		NEXT_PUBLIC_URL: 'https://example.test',
@@ -106,6 +115,53 @@ const calls: Record<string, () => Promise<unknown>> = {
 
 beforeEach(() => {
 	vi.clearAllMocks()
+})
+
+describe('workshop email procedures for a contributor', () => {
+	const contributor = emailsRouter.createCaller({
+		...learnerCtx,
+		ability: createMongoAbility([
+			{ action: 'create', subject: 'Content' },
+			{ action: 'manage', subject: 'Content', conditions: { createdById: 'u1' } },
+		]),
+	})
+	const input = { workshopId: 'w1', emailId: 'email-1' }
+	const owned = (type: string, createdById: string) => ({
+		id: type,
+		type,
+		createdById,
+	})
+
+	it.each([
+		['someone else’s workshop', owned('workshop', 'other'), 'u1'],
+		['a workshop that does not exist', undefined, 'u1'],
+		['someone else’s email', owned('workshop', 'u1'), 'other'],
+	])('refuses adding to or from %s', async (_name, workshop, emailOwner) => {
+		mocks.findWorkshop.mockResolvedValue(workshop)
+		mocks.getEmail.mockResolvedValue(owned('email', emailOwner))
+		await expect(contributor.addEmailToWorkshop(input)).rejects.toMatchObject({
+			code: 'FORBIDDEN',
+		})
+		expect(mocks.addResourceToWorkshop).not.toHaveBeenCalled()
+	})
+
+	it('refuses removing from someone else’s workshop', async () => {
+		mocks.findWorkshop.mockResolvedValue(owned('workshop', 'other'))
+		await expect(
+			contributor.removeEmailFromWorkshop(input),
+		).rejects.toMatchObject({ code: 'FORBIDDEN' })
+		expect(mocks.dbDelete).not.toHaveBeenCalled()
+	})
+
+	it('allows both on content they own', async () => {
+		mocks.findWorkshop.mockResolvedValue(owned('workshop', 'u1'))
+		mocks.getEmail.mockResolvedValue(owned('email', 'u1'))
+		mocks.dbDelete.mockReturnValue({ where: async () => undefined })
+		await contributor.addEmailToWorkshop(input)
+		await contributor.removeEmailFromWorkshop(input)
+		expect(mocks.addResourceToWorkshop).toHaveBeenCalledOnce()
+		expect(mocks.dbDelete).toHaveBeenCalledOnce()
+	})
 })
 
 describe('cohort reminder and workshop email procedures', () => {

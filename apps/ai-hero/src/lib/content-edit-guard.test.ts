@@ -24,6 +24,7 @@ vi.mock('next/cache', () => ({
 }))
 vi.mock('@/db', () => ({
 	courseBuilderAdapter: {},
+	rawCourseBuilderAdapter: {},
 	db: {
 		query: {
 			contentResource: { findMany: mocks.findMany, findFirst: mocks.findFirst },
@@ -42,6 +43,7 @@ import {
 	updateResourcePosition,
 	updateResourcePositions,
 } from './tutorials-query'
+import { addResourceToWorkshop } from './workshops-query'
 
 const contributor = (id: string) =>
 	createMongoAbility([
@@ -212,6 +214,83 @@ describe('reorder and reparent server actions', () => {
 			resourceOfId: mine.id,
 			metadata: { tier: 'vip' },
 		})
+	})
+})
+
+describe('adding a resource to a parent', () => {
+	const tutorial = { id: 'tutorial-mine', type: 'tutorial', createdById: 'u1' }
+	const add = {
+		tutorial: (parentId: string, id: string) =>
+			addResourceToTutorial({
+				tutorialId: parentId,
+				resource: { id } as any,
+			}),
+		workshop: (parentId: string, id: string) =>
+			addResourceToWorkshop({
+				workshopId: parentId,
+				resource: { id } as any,
+			}),
+	}
+	const values = vi.fn(async (_row: unknown) => undefined)
+
+	beforeEach(() => {
+		mocks.insert.mockReturnValue({ values })
+		const rows = [theirs, mine, lesson, ownedLesson, tutorial]
+		mocks.findMany.mockImplementation(async ({ where }: { where: SQL }) => {
+			const { params } = dialect.sqlToQuery(where)
+			return rows.filter(({ id }) => params.includes(id))
+		})
+		// Matches the way MySQL would: every bound value has to equal the row's.
+		mocks.findFirst.mockImplementation(async ({ where }: { where: SQL }) => {
+			const { sql, params } = dialect.sqlToQuery(where)
+			expect(sql).not.toMatch(/ like /i)
+			const row = rows.find(
+				({ id, type }) => params.includes(id) && params.includes(type),
+			)
+			return row && { ...row, resources: [] }
+		})
+	})
+
+	it.each([
+		['tutorial', tutorial.id],
+		['workshop', mine.id],
+	] as const)(
+		'refuses a foreign child on an owned %s and accepts an owned one',
+		async (kind, parentId) => {
+			as(contributor('u1'))
+			await expect(add[kind](parentId, lesson.id)).rejects.toThrow(
+				'Unauthorized',
+			)
+			expect(mocks.insert).not.toHaveBeenCalled()
+			await add[kind](parentId, ownedLesson.id)
+			expect(values).toHaveBeenCalledWith({
+				resourceOfId: parentId,
+				resourceId: ownedLesson.id,
+				position: 0,
+			})
+		},
+	)
+
+	it('refuses an owned child on a foreign workshop, signed in or not', async () => {
+		for (const ability of [contributor('u1'), null]) {
+			as(ability)
+			await expect(add.workshop(theirs.id, ownedLesson.id)).rejects.toThrow(
+				'Unauthorized',
+			)
+		}
+		expect(mocks.insert).not.toHaveBeenCalled()
+	})
+
+	it('does not resolve a partial id or a parent of another type', async () => {
+		as(createMongoAbility([{ action: 'manage', subject: 'all' }]))
+		await expect(add.workshop('mine', ownedLesson.id)).rejects.toThrow()
+		await expect(add.workshop(tutorial.id, ownedLesson.id)).rejects.toThrow(
+			'not found',
+		)
+		await expect(add.tutorial(mine.id, ownedLesson.id)).rejects.toThrow(
+			'not found',
+		)
+		expect(mocks.insert).not.toHaveBeenCalled()
 	})
 })
 

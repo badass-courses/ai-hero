@@ -34,7 +34,6 @@ import {
 	eq,
 	inArray,
 	isNull,
-	like,
 	or,
 	sql,
 } from 'drizzle-orm'
@@ -45,7 +44,6 @@ import {
 	ContentResourceSchema,
 	productSchema,
 } from '@coursebuilder/core/schemas'
-import { last } from '@coursebuilder/nodash'
 
 import { upsertPostToTypeSense } from './typesense-query'
 
@@ -596,8 +594,12 @@ export const addResourceToWorkshop = async ({
 	resource: ContentResource
 	workshopId: string
 }) => {
+	await requireContentUpdate([workshopId, resource.id])
 	const workshop = await db.query.contentResource.findFirst({
-		where: like(contentResource.id, `%${last(workshopId.split('-'))}%`),
+		where: and(
+			eq(contentResource.id, workshopId),
+			eq(contentResource.type, 'workshop'),
+		),
 		with: {
 			resources: true,
 		},

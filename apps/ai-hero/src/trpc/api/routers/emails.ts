@@ -1,14 +1,39 @@
 import { revalidateTag } from 'next/cache'
+import type { AppAbility } from '@/ability'
 import { db } from '@/db'
-import { contentResourceResource } from '@/db/schema'
+import { contentResource, contentResourceResource } from '@/db/schema'
 import { EmailSchema, NewEmailSchema } from '@/lib/emails'
 import { createEmail, getEmail, getEmails } from '@/lib/emails-query'
 import { addResourceToWorkshop } from '@/lib/workshops-query'
 import { createTRPCRouter, protectedProcedure } from '@/trpc/api/trpc'
+import { subject } from '@casl/ability'
 import { TRPCError } from '@trpc/server'
 import { and, eq } from 'drizzle-orm'
 import { requireContentEditor } from '@/trpc/api/require-content-editor'
 import { z } from 'zod'
+
+/**
+ * requireContentEditor lets in every contributor, whose update rule covers only
+ * their own content, so changing a workshop needs a check on that workshop.
+ */
+async function requireWorkshopUpdate(
+	ctx: { ability: AppAbility },
+	workshopId: string,
+) {
+	const workshop = await db.query.contentResource.findFirst({
+		where: and(
+			eq(contentResource.id, workshopId),
+			eq(contentResource.type, 'workshop'),
+		),
+		columns: { id: true, type: true, createdById: true },
+	})
+	if (
+		!workshop ||
+		ctx.ability.cannot('update', subject('Content', workshop))
+	) {
+		throw new TRPCError({ code: 'FORBIDDEN' })
+	}
+}
 
 export const emailsRouter = createTRPCRouter({
 	// Drafts and unpublished copy: content editors only (sec-20261111-003).
@@ -46,9 +71,13 @@ export const emailsRouter = createTRPCRouter({
 		)
 		.mutation(async ({ ctx, input }) => {
 			requireContentEditor(ctx)
+			await requireWorkshopUpdate(ctx, input.workshopId)
 			const email = await getEmail(input.emailId)
 			if (!email) {
 				throw new Error('Email not found')
+			}
+			if (ctx.ability.cannot('update', subject('Content', email))) {
+				throw new TRPCError({ code: 'FORBIDDEN' })
 			}
 
 			const result = await addResourceToWorkshop({
@@ -72,6 +101,7 @@ export const emailsRouter = createTRPCRouter({
 		)
 		.mutation(async ({ ctx, input }) => {
 			requireContentEditor(ctx)
+			await requireWorkshopUpdate(ctx, input.workshopId)
 			const result = await db
 				.delete(contentResourceResource)
 				.where(
