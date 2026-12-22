@@ -5,6 +5,7 @@ import {
 	deliverResolvedPurchaseEvents,
 	DrovrBackpressureError,
 	drovrPurchaseRecordedEventsFor,
+	resolveBeforeWrite,
 	resolveDrovrContacts,
 	type DrovrContactResolution,
 } from './drovr-purchase-resolve'
@@ -23,10 +24,11 @@ import {
 	type SweepRetry,
 } from './purchase-address-sweep'
 import {
-	createCheckoutAddressContacts,
+	createAddressContacts,
 	createPurchaseAddressSweepMarks,
 	createPurchaseAddressSweepRetries,
 	PURCHASE_ADDRESS_SWEEP_RETRY_TTL_SECONDS,
+	settleAddressAnswer,
 	PURCHASE_ADDRESS_SWEEP_MARKS_KEY,
 } from './purchase-address-sweep-marks'
 
@@ -39,7 +41,7 @@ const fact = (
 	productId: `product-${reference}`,
 	ownerUserId: 'user-1',
 	email: 'owner@example.test',
-	recordedOn: new Set(),
+	recordedOn: new Map(),
 	stillTrue: async () => true,
 	eventsFor: async (contactId) => [{ reference, contactId }] as never,
 	...overrides,
@@ -113,7 +115,8 @@ function rig(
 		contactOwners: async () => new Map(owners),
 		deliver,
 		...(askDrovr ? { readOwnership } : {}),
-		readDelivered: async () => new Map(marks),
+		readDelivered: async () =>
+			new Map([...marks].map(([key, contact]) => [key, new Set([contact])])),
 		markDelivered,
 		readRetries: async (limit) => retries.slice(0, limit),
 		addRetry,
@@ -130,6 +133,7 @@ function rig(
 			since: '2026-10-01T00:00:00.000Z',
 			until: '2026-12-01T00:00:00.000Z',
 			dryRun: false,
+			grants: true,
 			...overrides,
 		})
 	return {
@@ -149,6 +153,7 @@ function rig(
 				since: '1970-01-01T00:00:00.000Z',
 				until: '2026-12-01T00:00:00.000Z',
 				everything: true,
+				grants: true,
 				...overrides,
 			}),
 	}
@@ -183,7 +188,7 @@ describe('purchase address sweep', () => {
 		const { deliver, run } = rig(
 			[
 				purchase(1, [
-					fact('p-1', { recordedOn: new Set(['checkout-contact']) }),
+					fact('p-1', { recordedOn: new Map([['checkout-contact', ['key']]]) }),
 				]),
 			],
 			{ status: 'resolved', contactId: 'older-contact' },
@@ -217,7 +222,9 @@ describe('purchase address sweep', () => {
 
 	it('a local ContactEvent is not proof: only a mark or drovr itself is', async () => {
 		const recorded = [
-			purchase(1, [fact('p-1', { recordedOn: new Set(['contact-minted']) })]),
+			purchase(1, [
+				fact('p-1', { recordedOn: new Map([['contact-minted', ['key']]]) }),
+			]),
 		]
 		const unproven = rig(recorded)
 		expect((await unproven.run()).counts).toMatchObject({
@@ -430,9 +437,9 @@ describe('purchase address sweep', () => {
 		const { deliver, run } = rig([purchase(1), purchase(2), purchase(3)])
 		deliver
 			.mockResolvedValueOnce({ accepted: 1, rejected: 0 })
-			.mockRejectedValueOnce(new DrovrBackpressureError(429, 40 * 60_000))
+			.mockRejectedValueOnce(new DrovrBackpressureError(429, 90 * 60_000))
 		expect(await run()).toMatchObject({
-			stop: { reason: 'backpressure', holdMs: 40 * 60_000 },
+			stop: { reason: 'backpressure', holdMs: 90 * 60_000 },
 			next: purchase(1).cursor,
 		})
 		expect(deliver).toHaveBeenCalledTimes(2)
@@ -605,6 +612,10 @@ describe('a request', () => {
 		[{ apply: true, since: '2026-08-21' }, 'apply-needs-a-range'],
 		[{ apply: true, since: 'nope', until: '2026-08-22' }, 'bad-range'],
 		[{ since: '2026-08-22', until: '2026-08-21' }, 'bad-range'],
+		[
+			{ apply: true, since: '2026-08-01', until: '2026-09-02' },
+			'apply-range-over-31-days',
+		],
 	])('%j is refused', (request, reason) => {
 		expect(readSweepRequest(request, now)).toEqual({ ok: false, reason })
 	})
@@ -626,7 +637,57 @@ describe('a request', () => {
 	})
 })
 
+describe('one fact that throws', () => {
+	it.each(['eventsFor', 'stillTrue'] as const)(
+		'in %s goes to the retry set and the page goes on',
+		async (broken) => {
+			const { deliver, run, waiting } = rig([
+				purchase(1, [
+					fact('p-1', {
+						[broken]: async () => {
+							throw new Error('unreadable row')
+						},
+					}),
+				]),
+				purchase(2),
+			])
+			expect(await run()).toMatchObject({
+				done: true,
+				next: purchase(2).cursor,
+				counts: { failed: 1, accepted: 1 },
+			})
+			expect(waiting()).toEqual(['p-1'])
+			expect(deliver).toHaveBeenCalledTimes(1)
+		},
+	)
+})
+
+describe('with grant events off', () => {
+	it('leaves grants alone, counted, and keeps the ones waiting', async () => {
+		const page = [purchase(1, [fact('p-1'), fact('g-1', { kind: 'grant' })])]
+		const { addRetry, deliver, retry, run, waiting } = rig(page)
+		await addRetry({ purchaseId: 'p-1', reference: 'g-1' })
+		expect((await retry({ grants: false })).counts).toMatchObject({
+			grantsOff: 1,
+			retried: 0,
+		})
+		expect(waiting()).toEqual(['g-1'])
+		expect((await run({ grants: false })).counts).toMatchObject({
+			facts: 1,
+			grantsOff: 1,
+			accepted: 1,
+		})
+		expect(deliver.mock.calls.map(([events]) => events[0])).toEqual([
+			{ reference: 'p-1', contactId: 'contact-minted' },
+		])
+	})
+})
+
 describe('sweep state', () => {
+	it('holds past the next scheduled run, 30 minutes on', () => {
+		expect(SWEEP_HOLD_MS).toBeGreaterThan(30 * 60_000)
+	})
+
 	it('round-trips the cursor and starts over on an unreadable one', () => {
 		const { cursor } = purchase(1)
 		expect(decodeSweepCursor(encodeSweepCursor(cursor))).toEqual(cursor)
@@ -667,23 +728,79 @@ describe('sweep state', () => {
 		})
 		await marks.markDelivered('p-1', '12345678')
 		expect(await marks.readDelivered(['p-1', 'p-2'])).toEqual(
-			new Map([['p-1', '12345678']]),
+			new Map([['p-1', new Set(['12345678'])]]),
+		)
+		// The owner's address moved: both contacts have the fact, so both stay.
+		await marks.markDelivered('p-1', 'contact-2')
+		await marks.markDelivered('p-1', '12345678')
+		expect((await marks.readDelivered(['p-1'])).get('p-1')).toEqual(
+			new Set(['12345678', 'contact-2']),
 		)
 	})
 })
 
-describe('what checkout leaves for the included grant', () => {
-	it('is found only for the same purchase and address', async () => {
+describe('the contact found before the local write', () => {
+	const redis = () => {
 		const stored = new Map<string, unknown>()
-		const contacts = createCheckoutAddressContacts({
-			get: async (key) => stored.get(key) ?? null,
-			set: async (key, value) => stored.set(key, value),
-		})
-		await contacts.remember('p-1', 'Owner@Example.test ', 'contact-1')
-		expect(await contacts.recall('p-1', 'owner@example.test')).toBe('contact-1')
-		expect(await contacts.recall('p-2', 'owner@example.test')).toBeUndefined()
-		expect(await contacts.recall('p-1', 'other@example.test')).toBeUndefined()
+		return {
+			stored,
+			contacts: createAddressContacts({
+				hget: async (_key, field) => stored.get(field) ?? null,
+				hset: async (_key, values) => {
+					for (const [field, value] of Object.entries(values))
+						stored.set(field, value)
+				},
+			}),
+		}
+	}
+	const found = { status: 'resolved', contactId: 'contact-1' } as const
+	const conflict = { status: 'conflict' } as const
+
+	it('answers a later conflict, for the same purchase and address only', async () => {
+		const { contacts, stored } = redis()
+		const settle = (
+			purchaseId: string,
+			email: string,
+			answer: DrovrContactResolution,
+		) => settleAddressAnswer(purchaseId, email, answer, contacts)
+		expect(await settle('p-1', 'Owner@Example.test ', conflict)).toBe(conflict)
+		expect(await settle('p-1', 'Owner@Example.test ', found)).toBe(found)
+		expect(await settle('p-1', 'owner@example.test', conflict)).toEqual(found)
+		expect(await settle('p-2', 'owner@example.test', conflict)).toBe(conflict)
+		expect(await settle('p-1', 'other@example.test', conflict)).toBe(conflict)
 		expect([...stored.keys()].join()).not.toContain('@')
+	})
+
+	it('a Redis failure leaves the answer as it was', async () => {
+		const down = async () => {
+			throw new Error('redis down')
+		}
+		const contacts = { remember: down, recall: down }
+		for (const answer of [found, conflict])
+			expect(
+				await settleAddressAnswer('p-1', 'a@b.test', answer, contacts),
+			).toBe(answer)
+	})
+})
+
+describe('the lookup before a local write', () => {
+	it('is tried three times, but not again after a 429', async () => {
+		const sleep = vi.fn(async (_ms: number) => undefined)
+		const blip = vi
+			.fn()
+			.mockRejectedValueOnce(new DrovrBackpressureError(503))
+			.mockRejectedValueOnce(new Error('timeout'))
+			.mockResolvedValue('found')
+		expect(await resolveBeforeWrite(blip, sleep)).toBe('found')
+		expect(blip).toHaveBeenCalledTimes(3)
+
+		const busy = vi.fn().mockRejectedValue(new DrovrBackpressureError(429))
+		await expect(resolveBeforeWrite(busy, sleep)).rejects.toThrow()
+		expect(busy).toHaveBeenCalledTimes(1)
+
+		const down = vi.fn().mockRejectedValue(new Error('down'))
+		await expect(resolveBeforeWrite(down, sleep)).rejects.toThrow('down')
+		expect(down).toHaveBeenCalledTimes(3)
 	})
 })
 

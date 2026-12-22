@@ -33,7 +33,15 @@ import {
 
 import { REPLAY_PURCHASE_STATUSES } from './contact-ownership-statuses'
 import { readContactOwners } from './drovr-owner-address-drizzle'
-import { drovrPurchaseRecordedEventsFor } from './drovr-purchase-resolve'
+import {
+	drovrPurchaseRecordedEventsFor,
+	purchaseRecordedSourceOf,
+} from './drovr-purchase-resolve'
+import {
+	purchaseRecordedBuyerSemanticKey,
+	purchaseRecordedOwnerSemanticKey,
+	purchaseRecordedSemanticKey,
+} from './lifecycle-contact-events'
 import {
 	decodeSweepCursor,
 	encodeSweepCursor,
@@ -57,14 +65,15 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 	readCursor(): Promise<SweepCursor | null>
 	writeCursor(cursor: SweepCursor | null): Promise<void>
 } {
-	/** Contacts with a ContactEvent, per providerReference. */
+	/** Contacts with a ContactEvent and its key, per providerReference. */
 	async function readRecorded(references: string[]) {
-		const recorded = new Map<string, Set<string>>()
+		const recorded = new Map<string, Map<string, string[]>>()
 		if (references.length === 0) return recorded
 		const rows = await db
 			.select({
 				reference: contactEvent.providerReference,
 				contactId: contactEvent.contactId,
+				key: contactEvent.semanticIdempotencyKey,
 			})
 			.from(contactEvent)
 			.where(
@@ -76,11 +85,15 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 					]),
 				),
 			)
-		for (const row of rows)
-			recorded.set(
-				row.reference,
-				(recorded.get(row.reference) ?? new Set()).add(row.contactId),
-			)
+		for (const row of rows) {
+			const contacts =
+				recorded.get(row.reference) ?? new Map<string, string[]>()
+			contacts.set(row.contactId, [
+				...(contacts.get(row.contactId) ?? []),
+				row.key,
+			])
+			recorded.set(row.reference, contacts)
+		}
 		return recorded
 	}
 
@@ -219,6 +232,24 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 			.orderBy(asc(purchases.createdAt), asc(purchases.id))
 			.limit(args.limit)
 
+		const moved = new Set(
+			orders.length
+				? (
+						await db
+							.select({ id: purchaseUserTransfer.purchaseId })
+							.from(purchaseUserTransfer)
+							.where(
+								and(
+									inArray(
+										purchaseUserTransfer.purchaseId,
+										orders.map((order) => order.id),
+									),
+									eq(purchaseUserTransfer.transferState, 'COMPLETED'),
+								),
+							)
+					).map((row) => row.id)
+				: [],
+		)
 		const bundles = orders.filter((order) =>
 			hasIncludedProductEntitlements(order.productId),
 		)
@@ -261,7 +292,7 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 		])
 		const recordedOn = (reference: string) => ({
 			reference,
-			recordedOn: recorded.get(reference) ?? new Set<string>(),
+			recordedOn: recorded.get(reference) ?? new Map<string, string[]>(),
 		})
 		const grantsByPurchase = new Map<string, SweepFact[]>()
 		for (const { purchaseId, ...grant } of grants) {
@@ -280,10 +311,26 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 		}
 		return orders.flatMap((order) => {
 			if (!order.userId) return []
-			const purchasedAt = order.createdAt.toISOString()
+			const { userId } = order
+			const source = purchaseRecordedSourceOf(order)
+			const holders =
+				recorded.get(purchaseReference(order.id)) ?? new Map<string, string[]>()
+			// The record the live writers would send this contact, under its own
+			// key, so a repeat is a repeat. A purchase that changed hands goes out
+			// as the re-home sends it.
+			const recordFor = (contactId: string) => {
+				const keys = holders.get(contactId) ?? []
+				if (keys.includes(purchaseRecordedSemanticKey(order.id))) return {}
+				if (keys.includes(purchaseRecordedBuyerSemanticKey(order.id)))
+					return { buyerCopy: true }
+				const asOwner =
+					moved.has(order.id) ||
+					keys.includes(purchaseRecordedOwnerSemanticKey(order.id, userId))
+				return asOwner ? { ownerUserId: userId } : {}
+			}
 			return [
 				{
-					cursor: { createdAt: purchasedAt, purchaseId: order.id },
+					cursor: { createdAt: source.purchasedAt, purchaseId: order.id },
 					facts: [
 						{
 							kind: 'purchase' as const,
@@ -299,14 +346,9 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 							...recordedOn(purchaseReference(order.id)),
 							eventsFor: async (contactId: string) =>
 								drovrPurchaseRecordedEventsFor(
-									{
-										purchaseId: order.id,
-										productId: order.productId,
-										status: order.status,
-										totalAmount: String(order.totalAmount),
-										purchasedAt,
-									},
+									source,
 									contactId,
+									recordFor(contactId),
 								),
 						},
 						...(grantsByPurchase.get(order.id) ?? []),

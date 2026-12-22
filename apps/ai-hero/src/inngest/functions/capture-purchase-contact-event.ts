@@ -12,7 +12,7 @@ import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/dr
 import { readContactOwners } from '@/lib/subscriber-marketing/drovr-owner-address-drizzle'
 import {
 	markAddressDeliverySafely,
-	rememberCheckoutContactSafely,
+	settleAddressAnswer,
 } from '@/lib/subscriber-marketing/purchase-address-sweep-marks'
 import { decideOwnerAddress } from '@/lib/subscriber-marketing/drovr-owner-address'
 import {
@@ -20,6 +20,9 @@ import {
 	drovrPurchaseRecordedEventsFor,
 	emailLogHash,
 	normalizeResolveEmail,
+	purchaseRecordedSourceOf,
+	RESOLVE_BEFORE_WRITE_TIMEOUT_MS,
+	resolveBeforeWrite,
 	resolveDrovrContacts,
 	type DrovrContactResolution,
 } from '@/lib/subscriber-marketing/drovr-purchase-resolve'
@@ -58,12 +61,22 @@ function drovrPurchaseConfig() {
 
 /** Who drovr has at the buyer's address. Throws when drovr is unavailable. */
 async function resolveBuyer(
+	purchaseId: string,
 	email: string,
+	timeoutMs?: number,
 ): Promise<DrovrContactResolution | { status: 'not-configured' }> {
 	const config = drovrPurchaseConfig()
 	if (!config) return { status: 'not-configured' }
-	const answers = await resolveDrovrContacts({ emails: [email], config })
-	return answers.get(normalizeResolveEmail(email)) ?? { status: 'missing' }
+	const answers = await resolveDrovrContacts({
+		emails: [email],
+		config,
+		timeoutMs,
+	})
+	return settleAddressAnswer(
+		purchaseId,
+		email,
+		answers.get(normalizeResolveEmail(email)) ?? { status: 'missing' },
+	)
 }
 
 /**
@@ -157,16 +170,15 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 		}
 
 		const source: PurchaseRecordedSource = {
-			purchaseId: purchase.id,
+			...purchaseRecordedSourceOf({
+				...purchase,
+				createdAt: purchase.purchasedAt,
+			}),
 			userId: purchase.userId,
 			email:
 				user?.email ??
 				('customerEmail' in event.data ? event.data.customerEmail : null),
 			name: user?.name,
-			productId: purchase.productId,
-			status: purchase.status,
-			totalAmount: purchase.totalAmount,
-			purchasedAt: purchase.purchasedAt,
 			...(evergreenOffer?.status === 'redeemed'
 				? { evergreenOffer: evergreenOffer.redemption }
 				: {}),
@@ -178,17 +190,16 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 		const before = buyerEmail
 			? await step.run('find drovr contact at buyer address', async () => {
 					try {
-						const answer = await resolveBuyer(buyerEmail)
-						// For the included grant, which may ask after the write.
-						if (answer.status === 'resolved')
-							await rememberCheckoutContactSafely(
+						return await resolveBeforeWrite(() =>
+							resolveBuyer(
 								purchase.id,
 								buyerEmail,
-								answer.contactId,
-							)
-						return answer
+								RESOLVE_BEFORE_WRITE_TIMEOUT_MS,
+							),
+						)
 					} catch {
-						// The local record must not wait on drovr; asked again below.
+						// The local record must not wait on drovr any longer. Asked
+						// again below, though the write may have made it a conflict.
 						return { status: 'unavailable' as const }
 					}
 				})
@@ -251,7 +262,7 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 				step.run('record purchase on drovr address contact', async () => {
 					const answer =
 						before.status === 'unavailable'
-							? await resolveBuyer(buyerEmail)
+							? await resolveBuyer(purchase.id, buyerEmail)
 							: before
 					if (answer.status === 'not-configured') return answer
 					const decision = decideOwnerAddress({
@@ -283,8 +294,11 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 				drovr = await recordAtAddress()
 			} catch (error) {
 				// Retries are spent. With no local record this purchase reached
-				// nobody, so the run fails; otherwise the ownership sweep
-				// (sweep-purchase-owner-address) delivers it later.
+				// nobody, so the run fails. Otherwise the ownership sweep
+				// (sweep-purchase-owner-address) can deliver it, but only if drovr
+				// has one contact at the address by then. If our write put a
+				// second one there it answers conflict, which the sweep never
+				// posts to: drovr's own reconciler has those.
 				if (!recordedLocally) throw error
 				await log.warn('contact_event.purchase_recorded.drovr_deferred', {
 					purchaseId: purchase.id,

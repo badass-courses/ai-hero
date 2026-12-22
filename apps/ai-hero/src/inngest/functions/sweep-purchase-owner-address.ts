@@ -7,6 +7,7 @@ import {
 	retryFailedFacts,
 	SWEEP_CRON_PAGES,
 	SWEEP_MIN_AGE_MINUTES,
+	SWEEP_REFUSALS,
 	SWEEP_REQUESTED_PAGES,
 	SWEEP_WINDOW_DAYS,
 	sweepModeOf,
@@ -55,6 +56,7 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 			{ deliverResolvedPurchaseEvents, resolveDrovrContacts },
 			{ drovrApiKeyForTenant, DROVR_AUTHORITY_TENANT_ID },
 			{ resolveDrovrApiBaseUrl },
+			{ entitlementEventsEnabled },
 		] = await Promise.all([
 			import('@/db'),
 			import('@/env.mjs'),
@@ -65,6 +67,7 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 			import('@/lib/subscriber-marketing/drovr-purchase-resolve'),
 			import('@/lib/subscriber-marketing/drovr-shadow-emitter'),
 			import('@/lib/subscriber-marketing/drovr-unsubscribe-page'),
+			import('@/lib/included-product-entitlement-events'),
 		])
 		const mode = sweepModeOf(env.AIH_PURCHASE_ADDRESS_SWEEP)
 		if (mode === 'off') return { status: 'skipped', reason: 'off' }
@@ -77,6 +80,7 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 		if (request && !request.ok) {
 			await log.warn('purchase_address_sweep.request_refused', {
 				reason: request.reason,
+				detail: SWEEP_REFUSALS[request.reason],
 			})
 			return { status: 'skipped', reason: request.reason }
 		}
@@ -95,6 +99,8 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 			return { status: 'skipped', reason: 'drovr-not-configured' }
 		}
 
+		// The live path's own switch: off there means off here.
+		const grants = entitlementEventsEnabled(env)
 		const holds = createPurchaseAddressSweepHold(redis)
 		if (await step.run('check hold', () => holds.held()))
 			return { status: 'skipped', reason: 'held' }
@@ -132,60 +138,79 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 		let counts = emptySweepCounts()
 		let finished = false
 		let stopped: string | undefined
-		if (!dryRun) {
-			const tried = await step.run('retry failed facts', async () => {
-				const result = await retryFailedFacts({
-					ports,
-					since: request ? start.since : new Date(0).toISOString(),
-					until: start.until,
-					everything: !request,
+		let retryWaiting: number | null = null
+		let crashed: unknown
+		try {
+			if (!dryRun) {
+				const tried = await step.run('retry failed facts', async () => {
+					const result = await retryFailedFacts({
+						ports,
+						since: request ? start.since : new Date(0).toISOString(),
+						until: start.until,
+						everything: !request,
+						grants,
+					})
+					if (result.stop) await holds.hold(result.stop.holdMs)
+					return result
 				})
-				if (result.stop) await holds.hold(result.stop.holdMs)
-				return result
-			})
-			counts = addSweepCounts(counts, tried.counts)
-			stopped = tried.stop?.reason
-		}
-		for (let page = 1; page <= maxPages && !finished && !stopped; page += 1) {
-			const result = await step.run(`sweep page ${page}`, async () => {
-				const swept = await sweepPurchaseAddressPage({
-					ports,
-					after,
-					since: start.since,
-					until: start.until,
-					dryRun,
+				counts = addSweepCounts(counts, tried.counts)
+				stopped = tried.stop?.reason
+			}
+			for (let page = 1; page <= maxPages && !finished && !stopped; page += 1) {
+				const result = await step.run(`sweep page ${page}`, async () => {
+					const swept = await sweepPurchaseAddressPage({
+						ports,
+						after,
+						since: start.since,
+						until: start.until,
+						dryRun,
+						grants,
+					})
+					if (swept.stop) await holds.hold(swept.stop.holdMs)
+					if (!request) await store.writeCursor(swept.done ? null : swept.next)
+					return swept
 				})
-				if (swept.stop) await holds.hold(swept.stop.holdMs)
-				if (!request) await store.writeCursor(swept.done ? null : swept.next)
-				return swept
-			})
-			counts = addSweepCounts(counts, result.counts)
-			after = result.next
-			stopped = result.stop?.reason
-			finished = result.done
+				counts = addSweepCounts(counts, result.counts)
+				after = result.next
+				stopped = result.stop?.reason
+				finished = result.done
+			}
+			retryWaiting = await step.run('count retries', () => retries.waiting())
+		} catch (error) {
+			// A step out of retries. Its page is counted by no one, so say so
+			// before failing: silence would look like a run that never started.
+			crashed = error ?? new Error('sweep failed')
 		}
-		const retryWaiting = await step.run('count retries', () =>
-			retries.waiting(),
-		)
 
 		// Counts only: no purchase, contact or address leaves this function.
 		const receipt = {
-			status: stopped ? 'stopped' : finished ? 'finished' : 'more',
+			status: crashed
+				? 'error'
+				: stopped
+					? 'stopped'
+					: finished
+						? 'finished'
+						: 'more',
 			...(stopped ? { stopped } : {}),
 			trigger: request ? ('requested' as const) : ('cron' as const),
 			dryRun,
+			grants,
 			...counts,
 			/** Failed facts still to be tried again. */
 			retryWaiting,
 		}
 		// Conflicts are expected here: drovr's own reconciler repairs them.
-		const refused = Boolean(stopped) || counts.rejected + counts.failed > 0
+		const refused =
+			Boolean(crashed) ||
+			Boolean(stopped) ||
+			counts.rejected + counts.failed > 0
 		await step.run('log receipt', async () => {
 			await (refused ? log.warn : log.info)(
 				'purchase_address_sweep.completed',
 				receipt,
 			)
 		})
+		if (crashed) throw crashed
 		return receipt
 	},
 )

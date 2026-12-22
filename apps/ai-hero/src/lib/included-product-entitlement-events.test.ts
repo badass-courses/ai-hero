@@ -250,6 +250,7 @@ describe('an included grant and the drovr contact at the holder address', () => 
 		createdAt: '2026-10-01T00:00:00.000Z',
 		updatedAt: '2026-10-01T00:00:00.000Z',
 	}
+	const posted: { contactId: string; type: string }[] = []
 	/** drovr as it is: two contacts at one address is a conflict. */
 	const record = async (
 		atAddress: string[],
@@ -267,7 +268,8 @@ describe('an included grant and the drovr contact at the holder address', () => 
 				readUsers: async () =>
 					new Map([['user-1', { email: 'Holder@example.test', name: null }]]),
 				contactOwners: async () => new Map([['aih-1', 'user-1']]),
-				checkoutContact: async () => undefined,
+				settleAnswer: async (_purchaseId, _address, answer) => answer,
+				deliveredTo: async () => new Map(),
 				markDelivered: async (...mark) => {
 					marked.push(mark)
 				},
@@ -341,12 +343,12 @@ describe('an included grant and the drovr contact at the holder address', () => 
 	it('reaches the contact checkout found, when checkout already wrote a second one', async () => {
 		const asked: string[][] = []
 		const { delivered, marked } = await record(['contact-minted', 'aih-1'], {
-			checkoutContact: async (...args) => {
-				asked.push(args)
-				return 'contact-minted'
+			settleAnswer: async (purchaseId, address, answer) => {
+				asked.push([purchaseId, address, answer.status])
+				return { status: 'resolved', contactId: 'contact-minted' }
 			},
 		})
-		expect(asked).toEqual([['purch_1', 'holder@example.test']])
+		expect(asked).toEqual([['purch_1', 'holder@example.test', 'conflict']])
 		expect(delivered.map((event) => event.contactId)).toEqual([
 			'contact-minted',
 		])
@@ -361,11 +363,52 @@ describe('an included grant and the drovr contact at the holder address', () => 
 
 	it('never tells a contact linked to another user, even one checkout found', async () => {
 		const { delivered } = await record(['contact-minted', 'aih-1'], {
-			checkoutContact: async () => 'contact-minted',
+			settleAnswer: async () => ({
+				status: 'resolved',
+				contactId: 'contact-minted',
+			}),
 			contactOwners: async () => new Map([['contact-minted', 'user-2']]),
 		})
 		expect(delivered).toEqual([])
 	})
+
+	it.each([
+		['one contact at the address', ['contact-newer']],
+		['a conflict there', ['contact-minted', 'aih-1']],
+		['nobody drovr can find', []],
+	])(
+		'ends on every contact it was given to, with %s now',
+		async (_name, atAddress) => {
+			const { delivered, marked } = await record(atAddress, {
+				readRows: async () => [
+					{ ...row, deletedAt: '2026-12-01T00:00:00.000Z' },
+				],
+				deliveredTo: async (references) => {
+					expect(references).toEqual(['ai-hero:entitlement:c5_cc_row'])
+					return new Map([
+						[references[0]!, new Set(['contact-minted', 'contact-older'])],
+					])
+				},
+				...(atAddress.length === 0
+					? {
+							drovr: async () => ({
+								resolve: async () => new Map(),
+								deliver: async (events) => {
+									posted.push(...events)
+									return { accepted: events.length, rejected: 0 }
+								},
+							}),
+						}
+					: {}),
+			})
+			const sent = [...delivered, ...posted.splice(0)]
+			expect(sent.map((event) => [event.contactId, event.type])).toEqual([
+				['contact-minted', 'entitlement.revoked'],
+				['contact-older', 'entitlement.revoked'],
+			])
+			expect(marked).toEqual([])
+		},
+	)
 
 	it('writes the local record when the drovr lookup fails, then reports it', async () => {
 		const { error, written } = await record([], {

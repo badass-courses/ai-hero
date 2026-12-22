@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 	env: {
 		DROVR_SHADOW_INGEST_URL: 'https://drovr.test/events',
 		AIH_PURCHASE_ADDRESS_SWEEP: undefined as string | undefined,
+		AIH_ENTITLEMENT_EVENTS_ENABLED: undefined as string | undefined,
 	},
 	readPage: vi.fn(),
 	readCursor: vi.fn(),
@@ -114,7 +115,7 @@ beforeEach(() => {
 					productId: 'product-1',
 					ownerUserId: 'user-1',
 					email: 'owner@example.test',
-					recordedOn: new Set(),
+					recordedOn: new Map(),
 					stillTrue: async () => true,
 					eventsFor: async () => [{}],
 				},
@@ -171,6 +172,50 @@ describe('sweep purchase owner addresses', () => {
 			})
 		expect(mocks.readPage).not.toHaveBeenCalled()
 		expect(mocks.deliver).not.toHaveBeenCalled()
+	})
+
+	it('refuses to apply more than 31 days, and says so', async () => {
+		const wide = { since: '2026-08-01', until: '2026-09-02' }
+		expect(await run(requested({ ...wide, apply: true }))).toMatchObject({
+			reason: 'apply-range-over-31-days',
+		})
+		expect(mocks.log.warn).toHaveBeenCalledWith(
+			'purchase_address_sweep.request_refused',
+			expect.objectContaining({
+				detail: expect.stringContaining('at most 31 days'),
+			}),
+		)
+		// Only counting is free to look wider.
+		expect(await run(requested(wide))).toMatchObject({ dryRun: true })
+	})
+
+	it.each([
+		[undefined, false],
+		['on', true],
+	])('with grant events %s, grants included is %s', async (flag, grants) => {
+		mocks.env.AIH_ENTITLEMENT_EVENTS_ENABLED = flag
+		const [purchase] = await mocks.readPage()
+		mocks.readPage.mockResolvedValue([
+			{
+				...purchase,
+				facts: [{ ...purchase.facts[0], kind: 'grant', reference: 'g-1' }],
+			},
+		])
+		expect(await run(cron)).toMatchObject({
+			grants,
+			accepted: grants ? 1 : 0,
+			grantsOff: grants ? 0 : 1,
+		})
+	})
+
+	it('still logs the completed line, at warn, when a step gives up', async () => {
+		mocks.readPage.mockRejectedValue(new Error('database down'))
+		await expect(run(cron)).rejects.toThrow('database down')
+		expect(mocks.writeCursor).not.toHaveBeenCalled()
+		expect(mocks.log.warn).toHaveBeenCalledWith(
+			'purchase_address_sweep.completed',
+			expect.objectContaining({ status: 'error', retryWaiting: null }),
+		)
 	})
 
 	it('off stops a repair by hand too', async () => {
@@ -230,7 +275,7 @@ describe('sweep purchase owner addresses', () => {
 		expect(mocks.deliver).toHaveBeenCalledTimes(1)
 		expect(mocks.writeCursor).toHaveBeenCalledWith(after)
 		expect(mocks.set).toHaveBeenCalledWith(expect.any(String), 'held', {
-			px: 15 * 60_000,
+			px: 45 * 60_000,
 		})
 
 		mocks.exists.mockResolvedValue(1)

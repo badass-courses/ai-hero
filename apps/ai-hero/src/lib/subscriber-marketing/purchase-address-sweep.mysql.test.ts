@@ -17,6 +17,10 @@ import {
 	type PurchaseRecordedSource,
 } from './lifecycle-contact-events'
 import type { SweepCursor } from './purchase-address-sweep'
+import {
+	drovrPurchaseRecordedEventsFor,
+	purchaseRecordedSourceOf,
+} from './drovr-purchase-resolve'
 import { createPurchaseAddressSweepStore } from './purchase-address-sweep-drizzle'
 
 const serverUrl = process.env.AIH_EVERGREEN_JOURNEY_MYSQL_TEST_SERVER_URL
@@ -173,7 +177,7 @@ describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 				kind,
 				reference,
 				email,
-				recordedOn: [...recordedOn],
+				recordedOn: [...recordedOn.keys()],
 			})),
 		).toEqual([
 			{
@@ -189,11 +193,82 @@ describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 				recordedOn: [],
 			},
 		])
-		expect([...rows[3]!.facts[0]!.recordedOn]).toEqual(['contact-b'])
+		expect([...rows[3]!.facts[0]!.recordedOn.keys()]).toEqual(['contact-b'])
 		expect(rows[0]!.facts.map((fact) => fact.reference)).toEqual([
 			'ai-hero:purchase:purchase-late',
 			'ai-hero:entitlement:c5_cc_late',
 		])
+	})
+
+	it('posts what the live path posts, byte for byte: plain, coupon, team and seat', async () => {
+		const plain = {
+			id: 'purchase-c',
+			productId: 'product-s00zs',
+			status: 'Valid',
+			totalAmount: '10',
+			createdAt: new Date(AT.getTime() + 1),
+		}
+		const shapes = {
+			plain: {},
+			coupon: { couponId: 'eoj-coupon:fixture' },
+			team: { bulkCouponId: 'coupon-team' },
+			seat: { redeemedBulkCouponId: 'coupon-team', totalAmount: '0' },
+		}
+		for (const [name, columns] of Object.entries(shapes)) {
+			await db
+				.update(schema.purchases)
+				.set({
+					couponId: null,
+					bulkCouponId: null,
+					redeemedBulkCouponId: null,
+					totalAmount: '10',
+					...columns,
+				})
+				.where(eq(schema.purchases.id, plain.id))
+			const [live] = await db
+				.select()
+				.from(schema.purchases)
+				.where(eq(schema.purchases.id, plain.id))
+			// As capture-purchase-contact-event builds it.
+			const checkout = drovrPurchaseRecordedEventsFor(
+				{
+					...purchaseRecordedSourceOf(live!),
+					userId: 'user-c',
+					email: 'c@example.test',
+					name: 'C',
+					...(name === 'coupon'
+						? {
+								evergreenOffer: {
+									couponId: 'eoj-coupon:fixture',
+									contactId: 'contact-offer',
+								},
+							}
+						: {}),
+				},
+				'contact-minted',
+			)
+			const row = (await page(null)).find(
+				({ cursor }) => cursor.purchaseId === plain.id,
+			)!
+			expect(
+				JSON.stringify(await row.facts[0]!.eventsFor('contact-minted')),
+				name,
+			).toBe(JSON.stringify(checkout))
+		}
+	})
+
+	it('posts a purchase that changed hands as the re-home does', async () => {
+		const row = (await page(null)).find(
+			({ cursor }) => cursor.purchaseId === 'purchase-moved',
+		)!
+		const [event] = (await row.facts[0]!.eventsFor('contact-minted')).filter(
+			({ tenantId }) => tenantId === 'org-aihero',
+		)
+		expect(event).toMatchObject({
+			idempotencyKey:
+				'aihero:ai-hero:purchase.recorded:purchase:purchase-moved:owner:user-moved',
+			payload: { productId: 'product-s00zs', via: 'transfer' },
+		})
 	})
 
 	it('reads back only the purchases a retry names', async () => {

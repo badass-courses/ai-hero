@@ -43,8 +43,13 @@ export const SWEEP_RETRY_DELIVERIES = 20
 export const SWEEP_RETRY_READ = 500
 /** drovr is down, not one fact bad: stop the run. */
 export const SWEEP_BREAK_AFTER_FAILURES = 3
-/** How long every run stays away after a stop; a longer Retry-After wins. */
-export const SWEEP_HOLD_MS = 15 * 60_000
+/**
+ * How long every run stays away after a stop; a longer Retry-After wins.
+ * Longer than the 30 minutes between scheduled runs, so the next one skips.
+ */
+export const SWEEP_HOLD_MS = 45 * 60_000
+/** The widest range one request may post. */
+export const SWEEP_APPLY_MAX_DAYS = 31
 export const SWEEP_MAX_HOLD_MS = 6 * 60 * 60_000
 
 export type SweepCursor = { createdAt: string; purchaseId: string }
@@ -56,8 +61,8 @@ export type SweepFact = {
 	productId: string
 	ownerUserId: string
 	email: string | null
-	/** Contacts with a local ContactEvent for it. Counted, never proof. */
-	recordedOn: ReadonlySet<string>
+	/** Contacts with a local ContactEvent for it, and its keys. Never proof. */
+	recordedOn: ReadonlyMap<string, readonly string[]>
 	/** Read now: same owner and address, not refunded, grant not deleted. */
 	stillTrue: () => Promise<boolean>
 	eventsFor: (contactId: string) => Promise<DrovrShadowEvent[]>
@@ -78,6 +83,8 @@ export type SweepCounts = {
 	otherOwner: number
 	/** drovr was asked and could not say: not posted. */
 	unverified: number
+	/** Grants left alone because AIH_ENTITLEMENT_EVENTS_ENABLED is off. */
+	grantsOff: number
 	/** Grants with no ContactEvent at all. */
 	grantsUnrecorded: number
 	/** Purchases with no ContactEvent at all. */
@@ -110,6 +117,7 @@ export const emptySweepCounts = (): SweepCounts => ({
 	conflict: 0,
 	otherOwner: 0,
 	unverified: 0,
+	grantsOff: 0,
 	grantsUnrecorded: 0,
 	purchasesUnrecorded: 0,
 	duePurchases: 0,
@@ -167,10 +175,10 @@ export type SweepPorts = {
 	deliver(
 		events: readonly DrovrShadowEvent[],
 	): Promise<{ accepted: number; rejected: number }>
-	/** The contact an earlier pass last delivered each reference to. */
+	/** The contacts each reference was delivered to. */
 	readDelivered(
 		references: readonly string[],
-	): Promise<ReadonlyMap<string, string>>
+	): Promise<ReadonlyMap<string, ReadonlySet<string>>>
 	markDelivered(reference: string, contactId: string): Promise<void>
 	/** Facts whose post failed, longest-waiting first. */
 	readRetries(limit: number): Promise<SweepRetry[]>
@@ -227,10 +235,9 @@ async function judgeFacts(ports: SweepPorts, facts: readonly SweepFact[]) {
 	)
 	const decide = (fact: SweepFact) => {
 		const [address] = ownerAddresses([fact.email])
-		const mark = delivered.get(fact.reference)
 		return decideOwnerAddress({
 			answer: address ? answers.get(address) : undefined,
-			holders: new Set(mark ? [mark] : []),
+			holders: delivered.get(fact.reference) ?? new Set(),
 			ownerUserId: fact.ownerUserId,
 			contactOwners,
 		})
@@ -287,7 +294,10 @@ async function mark(ports: SweepPorts, fact: SweepFact, contactId: string) {
 	}
 }
 
-/** One paced post. Both sides are read again after the wait, not before it. */
+/**
+ * One paced post. Both sides are read again after the wait, not before it.
+ * Never throws: whatever goes wrong with one fact is that fact's failure.
+ */
 async function postFact(
 	ports: SweepPorts,
 	fact: SweepFact,
@@ -301,18 +311,18 @@ async function postFact(
 	else counts.duePurchases += 1
 	if (fact.recordedOn.has(contactId)) counts.dueRecorded += 1
 	await ports.sleep(SWEEP_POST_INTERVAL_MS)
-	const events = await fact.eventsFor(contactId)
-	const [stillTrue, owners] = await Promise.all([
-		fact.stillTrue(),
-		ports.contactOwners([contactId]),
-	])
-	const linkedUser = owners.get(contactId)
-	if (!stillTrue || (linkedUser && linkedUser !== fact.ownerUserId)) {
-		counts.changed += 1
-		return { status: 'changed' }
-	}
 	let result: { accepted: number; rejected: number }
 	try {
+		const events = await fact.eventsFor(contactId)
+		const [stillTrue, owners] = await Promise.all([
+			fact.stillTrue(),
+			ports.contactOwners([contactId]),
+		])
+		const linkedUser = owners.get(contactId)
+		if (!stillTrue || (linkedUser && linkedUser !== fact.ownerUserId)) {
+			counts.changed += 1
+			return { status: 'changed' }
+		}
 		result = await ports.deliver(events)
 	} catch (error) {
 		counts.failed += 1
@@ -338,6 +348,8 @@ export async function retryFailedFacts(args: {
 	until: string
 	/** The range covers every purchase, so a fact not found in it is gone. */
 	everything: boolean
+	/** AIH_ENTITLEMENT_EVENTS_ENABLED: off leaves grants waiting. */
+	grants: boolean
 	maxDeliveries?: number
 }): Promise<{ counts: SweepCounts; stop?: SweepStop }> {
 	const { ports } = args
@@ -361,7 +373,8 @@ export async function retryFailedFacts(args: {
 	const turns: { retry: SweepRetry; fact: SweepFact }[] = []
 	for (const retry of waiting) {
 		const fact = found.get(retry.reference)
-		if (fact) turns.push({ retry, fact })
+		if (fact?.kind === 'grant' && !args.grants) counts.grantsOff += 1
+		else if (fact) turns.push({ retry, fact })
 		// Refunded or deleted since: there is nothing left to say.
 		else if (args.everything) await ports.dropRetry(retry)
 	}
@@ -412,6 +425,8 @@ export async function sweepPurchaseAddressPage(args: {
 	since: string
 	until: string
 	dryRun: boolean
+	/** AIH_ENTITLEMENT_EVENTS_ENABLED: off skips grants, as the live path does. */
+	grants: boolean
 	pageSize?: number
 	maxDeliveries?: number
 }): Promise<{
@@ -427,12 +442,19 @@ export async function sweepPurchaseAddressPage(args: {
 	const maxDeliveries = args.maxDeliveries ?? SWEEP_PAGE_DELIVERIES
 	const counts = emptySweepCounts()
 	let next: SweepCursor | null = args.after
-	const page = await ports.readPage({
+	const read = await ports.readPage({
 		after: args.after,
 		since: args.since,
 		until: args.until,
 		limit: pageSize,
 	})
+	const page = args.grants
+		? read
+		: read.map((purchase) => {
+				const facts = purchase.facts.filter((fact) => fact.kind !== 'grant')
+				counts.grantsOff += purchase.facts.length - facts.length
+				return { ...purchase, facts }
+			})
 	let judge: Awaited<ReturnType<typeof judgeFacts>>
 	try {
 		judge = await judgeFacts(
@@ -527,16 +549,28 @@ export function sweepModeOf(value: string | undefined): SweepMode {
 
 export type SweepRequest = { apply?: boolean; since?: string; until?: string }
 
+type SweepRefusal =
+	| 'apply-needs-a-range'
+	| 'bad-range'
+	| 'apply-range-over-31-days'
+
+export const SWEEP_REFUSALS: Record<SweepRefusal, string> = {
+	'apply-needs-a-range': 'apply: true needs both since and until.',
+	'bad-range': 'since and until must be dates, with since first.',
+	'apply-range-over-31-days': `apply: true covers at most ${SWEEP_APPLY_MAX_DAYS} days per request. Send one request per range.`,
+}
+
 /**
  * A request posts by its own `apply`, whatever the schedule does, but only
- * with both ends of its range given.
+ * with both ends of its range given, and at most 31 days between them. A
+ * request that only counts may cover any range.
  */
 export function readSweepRequest(
 	request: SweepRequest,
 	now: number,
 ):
 	| { ok: true; dryRun: boolean; since: string; until: string }
-	| { ok: false; reason: 'apply-needs-a-range' | 'bad-range' } {
+	| { ok: false; reason: SweepRefusal } {
 	const apply = request.apply === true
 	if (apply && (!request.since || !request.until))
 		return { ok: false, reason: 'apply-needs-a-range' }
@@ -548,6 +582,8 @@ export function readSweepRequest(
 		: now - SWEEP_MIN_AGE_MINUTES * 60_000
 	// NaN fails this too.
 	if (!(since < until)) return { ok: false, reason: 'bad-range' }
+	if (apply && until - since > SWEEP_APPLY_MAX_DAYS * 86_400_000)
+		return { ok: false, reason: 'apply-range-over-31-days' }
 	return {
 		ok: true,
 		dryRun: !apply,

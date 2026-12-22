@@ -20,7 +20,9 @@ const mocks = vi.hoisted(() => ({
 	ensureBuyerContact: vi.fn(),
 	requestBuyerProfileSync: vi.fn(),
 	contactOwners: vi.fn(),
-	remember: vi.fn(async () => undefined),
+	settle: vi.fn(
+		async (_purchaseId: string, _email: string, answer: unknown) => answer,
+	),
 	mark: vi.fn(),
 	resolve: vi.fn(),
 	deliver: vi.fn(),
@@ -59,12 +61,29 @@ vi.mock('@/env.mjs', () => ({
 }))
 vi.mock('@/lib/subscriber-marketing/purchase-address-sweep-marks', () => ({
 	markAddressDeliverySafely: mocks.mark,
-	rememberCheckoutContactSafely: mocks.remember,
+	settleAddressAnswer: mocks.settle,
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-owner-address-drizzle', () => ({
 	readContactOwners: mocks.contactOwners,
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-purchase-resolve', () => ({
+	RESOLVE_BEFORE_WRITE_TIMEOUT_MS: 3000,
+	// The real one, without the waits.
+	resolveBeforeWrite: async (lookup: () => Promise<unknown>) => {
+		for (let tries = 0; tries < 2; tries += 1) {
+			try {
+				return await lookup()
+			} catch {}
+		}
+		return lookup()
+	},
+	purchaseRecordedSourceOf: ({ id, createdAt, ...row }: any) => ({
+		purchaseId: id,
+		productId: row.productId,
+		status: row.status,
+		totalAmount: String(row.totalAmount),
+		purchasedAt: createdAt,
+	}),
 	normalizeResolveEmail: (email: string) => email.trim().toLowerCase(),
 	resolveDrovrContacts: mocks.resolve,
 	deliverResolvedPurchaseEvents: mocks.deliver,
@@ -326,17 +345,70 @@ describe('capture purchase contact event (row 194)', () => {
 
 			expect(mocks.resolve).toHaveBeenCalledTimes(1)
 			// Left for the included grant before the second contact exists.
-			expect(mocks.remember).toHaveBeenCalledWith(
+			expect(mocks.settle).toHaveBeenCalledWith(
 				'purch_1',
 				'buyer@example.com',
-				'contact-minted',
+				{ status: 'resolved', contactId: 'contact-minted' },
 			)
-			expect(mocks.remember.mock.invocationCallOrder[0]).toBeLessThan(
+			expect(mocks.settle.mock.invocationCallOrder[0]).toBeLessThan(
 				mocks.ensureBuyerContact.mock.invocationCallOrder[0]!,
 			)
 			expect(mocks.resolve.mock.invocationCallOrder[0]).toBeLessThan(
 				mocks.ensureBuyerContact.mock.invocationCallOrder[0]!,
 			)
+		})
+
+		it('tries a drovr blip again before the write, so the write cannot make it a conflict', async () => {
+			// drovr as it is: our write puts a second contact at the address.
+			let conflict = false
+			mocks.ensureBuyerContact.mockImplementationOnce(async () => {
+				conflict = true
+			})
+			let blips = 2
+			mocks.resolve.mockImplementation(async () => {
+				if (blips-- > 0) throw new Error('drovr down')
+				return new Map([
+					[
+						'buyer@example.com',
+						conflict
+							? { status: 'conflict' }
+							: { status: 'resolved', contactId: 'contact-minted' },
+					],
+				])
+			})
+			expect(await runResult()).toMatchObject({ status: 'written' })
+			expect(mocks.deliver.mock.calls[0]?.[0].events).toEqual([
+				expect.objectContaining({ contactId: 'contact-minted' }),
+			])
+		})
+
+		it('down until after the write, then conflict: recorded here, posted nowhere, and said', async () => {
+			let written = false
+			mocks.ensureBuyerContact.mockImplementationOnce(async () => {
+				written = true
+			})
+			mocks.resolve.mockImplementation(async () => {
+				if (!written) throw new Error('drovr down')
+				return new Map([['buyer@example.com', { status: 'conflict' }]])
+			})
+			expect(await runResult()).toMatchObject({ status: 'written' })
+			expect(mocks.deliver).not.toHaveBeenCalled()
+			expect(mocks.log.warn).toHaveBeenCalledWith(
+				'contact_event.purchase_recorded.drovr_conflict',
+				expect.anything(),
+			)
+		})
+
+		it('reuses the contact the grant found when the grant ran first', async () => {
+			resolvesTo({ status: 'conflict' })
+			mocks.settle.mockResolvedValueOnce({
+				status: 'resolved',
+				contactId: 'contact-minted',
+			})
+			await runResult()
+			expect(mocks.deliver.mock.calls[0]?.[0].events).toEqual([
+				expect.objectContaining({ contactId: 'contact-minted' }),
+			])
 		})
 
 		it('sends nothing twice when that contact is the one written', async () => {
