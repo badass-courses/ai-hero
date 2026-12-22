@@ -65,17 +65,27 @@ type GithubSourceReadOptions<T> = {
 	retryWaitBudgetMs?: number
 }
 
+/** The only GitHub token type that can be limited to chosen repos. */
+const FINE_GRAINED_TOKEN_PREFIX = 'github_pat_'
+
+/**
+ * Uses a token only when it is fine-grained. A classic or OAuth token reads
+ * every repo its owner can, so it is ignored and reads stay anonymous, which
+ * is enough for our public sources. GitHub doesn't expose a token's repo list
+ * here: whoever creates it must select only `GITHUB_SOURCE_REPOS`.
+ */
 export function resolveGithubAuth(
 	environment: Record<string, string | undefined> = process.env,
 ): GithubAuth {
-	const githubToken = environment.GITHUB_TOKEN?.trim()
-	if (githubToken) {
-		return { token: githubToken, mode: 'token', source: 'GITHUB_TOKEN' }
-	}
-
-	const ghToken = environment.GH_TOKEN?.trim()
-	if (ghToken) {
-		return { token: ghToken, mode: 'token', source: 'GH_TOKEN' }
+	for (const source of ['GITHUB_TOKEN', 'GH_TOKEN'] as const) {
+		const token = environment[source]?.trim()
+		if (!token) continue
+		if (token.startsWith(FINE_GRAINED_TOKEN_PREFIX)) {
+			return { token, mode: 'token', source }
+		}
+		console.warn(
+			`${source} ignored: GitHub sources only accept a fine-grained token (${FINE_GRAINED_TOKEN_PREFIX}...) limited to the source repos. Reading anonymously.`,
+		)
 	}
 
 	return { token: undefined, mode: 'anonymous', source: null }

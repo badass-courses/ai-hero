@@ -14,7 +14,7 @@ vi.mock('@octokit/rest', () => ({
 	},
 }))
 
-import { fetchGithubMarkdownFile } from './github-markdown'
+import { fetchGithubMarkdownFile, parseGithubSource } from './github-markdown'
 
 const ref = {
 	owner: 'mattpocock',
@@ -22,6 +22,44 @@ const ref = {
 	path: 'README.md',
 	ref: 'abc123',
 }
+
+describe('parseGithubSource', () => {
+	it.each([
+		[
+			'https://github.com/mattpocock/skills/blob/main/docs/engineering/tdd.md',
+			'docs/engineering/tdd.md',
+		],
+		[
+			'https://raw.githubusercontent.com/MattPocock/Skills/main/README.md',
+			'README.md',
+		],
+		['mattpocock/skills/docs/productivity/grill-me.md', 'docs/productivity/grill-me.md'],
+		['mattpocock/sandcastle/docs/guide/intro.md', 'docs/guide/intro.md'],
+	])('accepts %s', (source, path) => {
+		expect(parseGithubSource(source)).toMatchObject({ ref: 'main', path })
+	})
+
+	it.each([
+		'https://github.com/someone/private/blob/main/README.md',
+		'https://raw.githubusercontent.com/someone/private/main/README.md',
+		'someone/private/README.md',
+		'https://github.com/mattpocock/private/blob/main/README.md',
+		'mattpocock/skills-private/README.md',
+	])('refuses a repo off the list: %s', (source) => {
+		expect(parseGithubSource(source)).toBeNull()
+	})
+
+	it.each([
+		'mattpocock/skills/../../someone/private/main/README.md',
+		'mattpocock/skills/docs/./README.md',
+		'https://github.com/mattpocock/skills/blob/main/..%2F..%2F..%2Fsomeone/private/main/README.md',
+		'https://github.com/mattpocock/skills/blob/main/..%5C..%5Csomeone/README.md',
+		'https://github.com/mattpocock/skills/blob/main%2F..%2F..%2F..%2Fsomeone%2Fprivate/main/README.md',
+		'https://github.com/mattpocock%2Fskills/x/blob/main/README.md',
+	])('refuses a path that climbs out of an allowed repo: %s', (source) => {
+		expect(parseGithubSource(source)).toBeNull()
+	})
+})
 
 describe('fetchGithubMarkdownFile', () => {
 	beforeEach(() => {
