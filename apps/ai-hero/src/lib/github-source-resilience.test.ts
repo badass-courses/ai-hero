@@ -22,14 +22,36 @@ describe('resolveGithubAuth', () => {
 	it('uses a trimmed GITHUB_TOKEN without exposing it in the result metadata', () => {
 		expect(
 			resolveGithubAuth({
-				GITHUB_TOKEN: '  github-secret  ',
-				GH_TOKEN: 'other-secret',
+				GITHUB_TOKEN: '  github_pat_test  ',
+				GH_TOKEN: 'github_pat_other',
 			}),
 		).toEqual({
-			token: 'github-secret',
+			token: 'github_pat_test',
 			mode: 'token',
 			source: 'GITHUB_TOKEN',
 		})
+	})
+
+	it('ignores tokens that cannot be limited to the source repos', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+		for (const token of ['ghp_classic', 'gho_oauth', 'legacyhex']) {
+			expect(resolveGithubAuth({ GITHUB_TOKEN: token })).toEqual({
+				token: undefined,
+				mode: 'anonymous',
+				source: null,
+			})
+		}
+		expect(warn).toHaveBeenCalledTimes(3)
+		expect(JSON.stringify(warn.mock.calls)).not.toMatch(
+			/ghp_classic|gho_oauth|legacyhex/,
+		)
+		expect(
+			resolveGithubAuth({
+				GITHUB_TOKEN: 'ghp_classic',
+				GH_TOKEN: 'github_pat_test',
+			}),
+		).toMatchObject({ mode: 'token', source: 'GH_TOKEN' })
+		warn.mockRestore()
 	})
 
 	it('reports anonymous mode when no usable token is configured', () => {

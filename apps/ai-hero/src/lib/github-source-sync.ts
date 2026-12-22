@@ -8,6 +8,7 @@ import { contentResource } from '@/db/schema'
 import { getGithubSourceErrorStatus } from '@/lib/github-source-resilience'
 import {
 	fetchGithubMarkdownFile,
+	GITHUB_SOURCE_REPOS,
 	parseGithubSource,
 } from '@/lib/github-markdown'
 import { upsertPostToTypeSense } from '@/lib/typesense-query'
@@ -120,7 +121,7 @@ export async function syncPostFromGithubSource(
 			id: resource.id,
 			slug,
 			status: 'error',
-			reason: 'unparseable githubSource',
+			reason: `githubSource must be a file in one of: ${GITHUB_SOURCE_REPOS.join(', ')}`,
 		}
 	}
 

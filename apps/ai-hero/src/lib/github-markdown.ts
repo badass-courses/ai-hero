@@ -29,6 +29,38 @@ export type GithubMarkdownFileRef = {
 	transport?: 'api-first' | 'raw-only'
 }
 
+/**
+ * Repos a post may source its body from: the ones that push to our GitHub
+ * webhooks. Editors type the source, so without this list a server-side token
+ * would let them publish any file that token can read. Add a repo here before
+ * pointing a post at it.
+ */
+export const GITHUB_SOURCE_REPOS = [
+	'mattpocock/skills',
+	'mattpocock/sandcastle',
+	'mattpocock/dictionary-of-ai-coding',
+	'mattpocock/ai-coding-dictionary',
+] as const
+
+const allowedRepos: ReadonlySet<string> = new Set(GITHUB_SOURCE_REPOS)
+
+/**
+ * Refuses other repos, and refs or paths that climb out of an allowed one:
+ * `fetch` resolves `..`, so `skills/main/../../../other/repo` would leave it.
+ */
+function allowedFileRef(
+	owner: string,
+	repo: string,
+	ref: string,
+	path: string,
+): GithubMarkdownFileRef | null {
+	if (!allowedRepos.has(`${owner}/${repo}`.toLowerCase())) return null
+	if (/[/\\]/.test(ref)) return null
+	const segments = [ref, ...path.split(/[/\\]/)]
+	if (segments.some((segment) => ['', '.', '..'].includes(segment))) return null
+	return { owner, repo, ref, path }
+}
+
 function safeDecode(segment: string): string {
 	try {
 		return decodeURIComponent(segment)
@@ -40,7 +72,8 @@ function safeDecode(segment: string): string {
 /**
  * Parse a source string into a concrete repo file reference. Accepts a GitHub
  * blob URL, a raw.githubusercontent URL, or an `owner/repo/path/to/file.md`
- * shorthand (defaulting to the `main` ref).
+ * shorthand (defaulting to the `main` ref). Null for anything else, including
+ * a repo that isn't in `GITHUB_SOURCE_REPOS`.
  *
  * Note: the ref is taken as a single path segment, so branch/tag names that
  * contain `/` (e.g. `feature/x`) can't be disambiguated from a URL alone and
@@ -63,7 +96,7 @@ export function parseGithubSource(
 			// /{owner}/{repo}/blob/{ref}/{...path}
 			const [owner, repo, kind, ref, ...rest] = segments
 			if (owner && repo && kind === 'blob' && ref && rest.length) {
-				return { owner, repo, ref, path: rest.join('/') }
+				return allowedFileRef(owner, repo, ref, rest.join('/'))
 			}
 			return null
 		}
@@ -72,7 +105,7 @@ export function parseGithubSource(
 			// /{owner}/{repo}/{ref}/{...path}
 			const [owner, repo, ref, ...rest] = segments
 			if (owner && repo && ref && rest.length) {
-				return { owner, repo, ref, path: rest.join('/') }
+				return allowedFileRef(owner, repo, ref, rest.join('/'))
 			}
 			return null
 		}
@@ -83,7 +116,7 @@ export function parseGithubSource(
 		const segments = trimmed.split('/').filter(Boolean)
 		const [owner, repo, ...rest] = segments
 		if (owner && repo && rest.length) {
-			return { owner, repo, ref: 'main', path: rest.join('/') }
+			return allowedFileRef(owner, repo, 'main', rest.join('/'))
 		}
 		return null
 	}
@@ -107,7 +140,7 @@ async function fetchFromRawHost(ref: GithubMarkdownFileRef): Promise<string> {
 			: undefined
 
 	const response = await fetch(
-		`https://raw.githubusercontent.com/${owner}/${repo}/${gitRef}/${path
+		`https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(gitRef)}/${path
 			.split('/')
 			.map(encodeURIComponent)
 			.join('/')}`,
