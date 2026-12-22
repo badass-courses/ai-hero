@@ -468,6 +468,22 @@ describe('recordClick', () => {
 		})
 	})
 
+	it('cuts headers to the column length so the click row still saves', async () => {
+		const link = { id: 'shortlink_resolved', slug: 'test-link', metadata: null }
+		const referrer = `https://example.com/?q=${'r'.repeat(2000)}`
+		await recordClick(
+			'test-link',
+			{ referrer, userAgent: 'u'.repeat(2000) },
+			link,
+		)
+		expect(mocks.insertValues).toHaveBeenCalledWith(
+			expect.objectContaining({
+				referrer: referrer.slice(0, 500),
+				userAgent: 'u'.repeat(500),
+			}),
+		)
+	})
+
 	it('warns without writing when the slug lookup finds no link', async () => {
 		mocks.findFirst.mockResolvedValueOnce(undefined)
 		await expect(recordClick('missing-link', {})).resolves.toBeUndefined()
