@@ -1,4 +1,8 @@
 import { INCLUDED_PRODUCTS } from './included-product-policy'
+import {
+	decideOwnerAddress,
+	ownerAddresses,
+} from './subscriber-marketing/drovr-owner-address'
 import type { DrovrContactResolution } from './subscriber-marketing/drovr-purchase-resolve'
 import type { DrovrShadowEvent } from './subscriber-marketing/drovr-shadow-emitter'
 import type { ContactEventWriteRepository } from './subscriber-marketing/contact-event-normalizer-preview'
@@ -172,6 +176,10 @@ export type EntitlementEventPorts = {
 		userIds: readonly string[],
 	) => Promise<Map<string, { email: string | null; name: string | null }>>
 	repository: () => Promise<ContactEventWriteRepository>
+	/** AI Hero user id per contact id; a contact AI Hero lacks is absent. */
+	contactOwners: (
+		contactIds: readonly string[],
+	) => Promise<ReadonlyMap<string, string | null>>
 	/** drovr's resolve and post, or undefined when drovr is not configured. */
 	drovr: () => Promise<
 		| {
@@ -239,6 +247,13 @@ const livePorts: EntitlementEventPorts = {
 		])
 		return new DrizzleCaptureMarketingRepository(db)
 	},
+	contactOwners: async (contactIds) => {
+		const [{ db }, { readContactOwners }] = await Promise.all([
+			import('@/db'),
+			import('./subscriber-marketing/drovr-owner-address-drizzle'),
+		])
+		return readContactOwners(db, contactIds)
+	},
 	drovr: async () => {
 		const [{ env }, emitter, resolver, page] = await Promise.all([
 			import('@/env.mjs'),
@@ -271,8 +286,8 @@ const livePorts: EntitlementEventPorts = {
 /**
  * Record what a purchase's included grants are now. A holder with an
  * ai-hero contact gets ContactEvents, whose awaited dispatch and outbox own
- * delivery. A holder drovr knows only by email is resolved there and
- * posted directly, as an uncontacted buyer's purchase is.
+ * delivery. When drovr has another contact at the holder's address, the
+ * fact is posted there directly too, as the purchase is (drovr-owner-address).
  */
 export async function recordIncludedProductEntitlementEvents(args: {
 	purchaseId: string
@@ -302,28 +317,35 @@ export async function recordIncludedProductEntitlementEvents(args: {
 		rows: sources,
 		now,
 	})
-	const uncontacted = sources.filter((source) =>
-		summary.decisions.some(
-			(decision) =>
-				decision.status === 'skipped' &&
-				decision.reason === 'no-existing-contact' &&
-				decision.sourceId === `${source.entitlementId}:${source.change}`,
-		),
-	)
-	const emailOf = (source: EntitlementRecordedSource) =>
-		source.email?.trim().toLowerCase()
-	const reachable = uncontacted.filter((source) => emailOf(source))
-	const client = reachable.length ? await ports.drovr() : undefined
+	const addresses = ownerAddresses(sources.map((source) => source.email))
+	const client = addresses.length ? await ports.drovr() : undefined
 	if (client) {
-		const answers = await client.resolve(
-			reachable.map((source) => emailOf(source)!),
+		const answers = await client.resolve(addresses)
+		const contactOwners = await ports.contactOwners(
+			[...answers.values()].flatMap((answer) =>
+				answer.status === 'resolved' ? [answer.contactId] : [],
+			),
 		)
-		for (const source of reachable) {
-			const answer = answers.get(emailOf(source)!)
-			if (answer?.status !== 'resolved') continue
+		for (const source of sources) {
+			const [address] = ownerAddresses([source.email])
+			if (!address) continue
+			const sourceId = `${source.entitlementId}:${source.change}`
+			const decision = decideOwnerAddress({
+				answer: answers.get(address),
+				holders: new Set(
+					summary.decisions.flatMap((made) => {
+						if (made.sourceId !== sourceId) return []
+						if (made.status === 'eligible') return [made.contactId]
+						return made.existing ? [made.existing.contactId] : []
+					}),
+				),
+				ownerUserId: source.userId,
+				contactOwners,
+			})
+			if (decision.status !== 'deliver') continue
 			drovr.resolved += 1
 			const result = await client.deliver(
-				await drovrEntitlementEventsFor(source, answer.contactId),
+				await drovrEntitlementEventsFor(source, decision.contactId),
 			)
 			drovr.accepted += result.accepted
 			drovr.rejected += result.rejected

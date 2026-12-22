@@ -118,6 +118,7 @@ import {
 	performPurchaseRehome,
 	reconcilePurchaseOwnerFacts,
 } from './functions/rehome-purchase-contact-event'
+import { sweepPurchaseOwnerAddress } from './functions/sweep-purchase-owner-address'
 import { captureTeamSeatContactEvent } from './functions/capture-team-seat-contact-event'
 import { workshopInterestSync } from './functions/workshop-interest-sync'
 import { interestFactRecord } from './functions/interest-fact-record'
@@ -249,6 +250,7 @@ const allFunctions = [
 	rehomePurchaseContactEvent,
 	performPurchaseRehome,
 	reconcilePurchaseOwnerFacts,
+	sweepPurchaseOwnerAddress,
 	captureTeamSeatContactEvent,
 	captureContactUnsubscribed,
 	applyEmailPreferenceChangeFunction,

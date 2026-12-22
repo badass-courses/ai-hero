@@ -27,3 +27,21 @@ export type PurchaseRehomeRequested = {
 	name: typeof PURCHASE_REHOME_REQUESTED_EVENT
 	data: { purchaseId: string; ownerUserId: string }
 }
+
+/**
+ * By hand: check a range of purchases for owners whose drovr address contact
+ * never got the fact (sweep-purchase-owner-address). Counts only unless
+ * `apply` is true.
+ */
+export const PURCHASE_ADDRESS_SWEEP_REQUESTED_EVENT =
+	'ai-hero/purchase.address-sweep-requested'
+
+export type PurchaseAddressSweepRequested = {
+	name: typeof PURCHASE_ADDRESS_SWEEP_REQUESTED_EVENT
+	data: {
+		apply?: boolean
+		/** ISO instants on Purchase.createdAt. Defaults: 90 days ago, 1 hour ago. */
+		since?: string
+		until?: string
+	}
+}

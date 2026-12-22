@@ -4,6 +4,7 @@ import {
 	drovrEntitlementEventsFor,
 	entitlementEventsEnabled,
 	includedEntitlementFacts,
+	recordIncludedProductEntitlementEvents,
 } from './included-product-entitlement-events'
 import { fanOutOwnedEvents } from './subscriber-marketing/drovr-ownership'
 import {
@@ -226,5 +227,84 @@ describe('AIH_ENTITLEMENT_EVENTS_ENABLED', () => {
 		expect(
 			entitlementEventsEnabled({ AIH_ENTITLEMENT_EVENTS_ENABLED: value }),
 		).toBe(enabled)
+	})
+})
+
+describe('an included grant and the drovr contact at the holder address', () => {
+	const row = {
+		id: 'c5_cc_row',
+		userId: 'user-1',
+		createdAt: '2026-10-01T00:00:00.000Z',
+		deletedAt: null,
+		metadata: {
+			contentIds: ['workshop-2ozd9'],
+			bundlePolicy: 'c5-includes-crash-course-v1',
+			includedByProductId: 'product-s00zs',
+		},
+	}
+	const holder = {
+		id: 'aih-1',
+		userId: 'user-1',
+		email: 'holder@example.test',
+		createdAt: '2026-10-01T00:00:00.000Z',
+		updatedAt: '2026-10-01T00:00:00.000Z',
+	}
+	const record = async (resolvedId: string) => {
+		const delivered: { contactId: string; type: string }[] = []
+		const result = await recordIncludedProductEntitlementEvents({
+			purchaseId: 'purch_1',
+			enabled: true,
+			ports: {
+				readRows: async () => [row],
+				readUsers: async () =>
+					new Map([['user-1', { email: 'Holder@example.test', name: null }]]),
+				contactOwners: async () => new Map([['aih-1', 'user-1']]),
+				repository: async () =>
+					({
+						findProviderIdentity: async () => ({
+							id: 'identity-1',
+							contactId: 'aih-1',
+							provider: 'ai-hero',
+							externalId: 'user-1',
+						}),
+						findContactById: async () => holder,
+						findContactEventBySemanticKey: async () => undefined,
+						createContactEvent: async (event: object) => ({
+							...event,
+							id: 'event-1',
+						}),
+					}) as never,
+				drovr: async () => ({
+					resolve: async (emails) =>
+						new Map(
+							emails.map((email) => [
+								email,
+								{ status: 'resolved' as const, contactId: resolvedId },
+							]),
+						),
+					deliver: async (events) => {
+						delivered.push(...events)
+						return { accepted: events.length, rejected: 0 }
+					},
+				}),
+			},
+		})
+		return { result, delivered }
+	}
+
+	it('is told to a second contact there, as well as the recorded one', async () => {
+		const { result, delivered } = await record('contact-minted')
+		expect(result).toMatchObject({ written: 1, drovr: { accepted: 1 } })
+		expect(delivered).toEqual([
+			expect.objectContaining({
+				contactId: 'contact-minted',
+				type: 'entitlement.granted',
+			}),
+		])
+	})
+
+	it('is not sent twice when the recorded contact is the one there', async () => {
+		const { delivered } = await record('aih-1')
+		expect(delivered).toEqual([])
 	})
 })

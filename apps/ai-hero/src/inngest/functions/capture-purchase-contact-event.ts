@@ -9,11 +9,15 @@ import { env } from '@/env.mjs'
 import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubscribe-page'
 import { requestBuyerProfileSync } from '@/lib/subscriber-marketing/buyer-profile-sync'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
+import { readContactOwners } from '@/lib/subscriber-marketing/drovr-owner-address-drizzle'
+import { decideOwnerAddress } from '@/lib/subscriber-marketing/drovr-owner-address'
 import {
 	deliverResolvedPurchaseEvents,
 	drovrPurchaseRecordedEventsFor,
 	emailLogHash,
+	normalizeResolveEmail,
 	resolveDrovrContacts,
+	type DrovrContactResolution,
 } from '@/lib/subscriber-marketing/drovr-purchase-resolve'
 import {
 	DROVR_AUTHORITY_TENANT_ID,
@@ -35,6 +39,29 @@ import { eq } from 'drizzle-orm'
 import { FULL_PRICE_COUPON_REDEEMED_EVENT } from '@coursebuilder/core/events/commerce'
 import { NEW_PURCHASE_CREATED_EVENT } from '@coursebuilder/core/events/commerce'
 
+/** drovr's read and ingest config, or undefined when it is not configured. */
+function drovrPurchaseConfig() {
+	const ingestUrl = env.DROVR_SHADOW_INGEST_URL
+	const apiKey = drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID)
+	const baseUrl = resolveDrovrApiBaseUrl({
+		DROVR_API_BASE_URL: env.DROVR_API_BASE_URL,
+		DROVR_SHADOW_INGEST_URL: ingestUrl,
+	})
+	return ingestUrl && apiKey && baseUrl
+		? { ingestUrl, apiKey, baseUrl }
+		: undefined
+}
+
+/** Who drovr has at the buyer's address. Throws when drovr is unavailable. */
+async function resolveBuyer(
+	email: string,
+): Promise<DrovrContactResolution | { status: 'not-configured' }> {
+	const config = drovrPurchaseConfig()
+	if (!config) return { status: 'not-configured' }
+	const answers = await resolveDrovrContacts({ emails: [email], config })
+	return answers.get(normalizeResolveEmail(email)) ?? { status: 'missing' }
+}
+
 /**
  * Mirrors every new purchase into the ContactEvent log as purchase.recorded so
  * marketing history replays can see that the contact bought. Runs beside the
@@ -44,6 +71,10 @@ import { NEW_PURCHASE_CREATED_EVENT } from '@coursebuilder/core/events/commerce'
  * An evergreen coupon purchase is recorded on the contact the coupon was
  * issued to, not only the buyer's (row 194): that contact's offer is the one
  * still pitching.
+ *
+ * drovr can have its own contact at the buyer's address, one AI Hero does not
+ * hold: a Kit subscriber it could not bind. The record goes there too, because
+ * a sale email goes to that address whatever contact AI Hero just created.
  */
 export const capturePurchaseContactEvent = inngest.createFunction(
 	{
@@ -137,6 +168,20 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 				: {}),
 		}
 
+		// Asked before the write: the write can create an AI Hero contact at this
+		// address, after which drovr has two there and may answer conflict.
+		const buyerEmail = source.email?.trim()
+		const before = buyerEmail
+			? await step.run('find drovr contact at buyer address', async () => {
+					try {
+						return await resolveBuyer(buyerEmail)
+					} catch {
+						// The local record must not wait on drovr; asked again below.
+						return { status: 'unavailable' as const }
+					}
+				})
+			: undefined
+
 		// Only counts and the log string leave the step: the full summary's
 		// decisions/written arrays drag Drizzle record types through Jsonify.
 		const summary = await step.run(
@@ -152,6 +197,14 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 				requestBuyerProfileSync(result)
 				return {
 					counts: result.counts,
+					holderIds: [
+						...result.written.map((record) => record.contactId),
+						...result.decisions.flatMap((decision) =>
+							decision.status === 'skipped' && decision.existing
+								? [decision.existing.contactId]
+								: [],
+						),
+					],
 					identityResolutionPath: result.decisions
 						.map((decision) =>
 							decision.status === 'eligible'
@@ -174,56 +227,79 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 				: null,
 		})
 
-		// Defensive fallback for unresolved local identity evidence. Normal
-		// buyers now get a Contact above; an existing drovr contact can still
-		// receive the fact if the local lifecycle writer could not attach it.
-		const buyerEmail = source.email?.trim()
-		if (
-			summary.counts.written === 0 &&
-			(summary.counts.skippedByReason['no-existing-contact'] ||
-				summary.counts.skippedByReason['dangling-provider-identity']) &&
-			buyerEmail
-		) {
-			const drovr = await step.run('resolve buyer in drovr', async () => {
-				const ingestUrl = env.DROVR_SHADOW_INGEST_URL
-				const apiKey = drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID)
-				const baseUrl = resolveDrovrApiBaseUrl({
-					DROVR_API_BASE_URL: env.DROVR_API_BASE_URL,
-					DROVR_SHADOW_INGEST_URL: ingestUrl,
+		const { written, skippedByReason } = summary.counts
+		const recordedLocally =
+			written > 0 ||
+			!(
+				skippedByReason['no-existing-contact'] ||
+				skippedByReason['dangling-provider-identity']
+			)
+		if (buyerEmail && before) {
+			const recordAtAddress = () =>
+				step.run('record purchase on drovr address contact', async () => {
+					const answer =
+						before.status === 'unavailable'
+							? await resolveBuyer(buyerEmail)
+							: before
+					if (answer.status === 'not-configured') return answer
+					const decision = decideOwnerAddress({
+						answer,
+						holders: new Set(summary.holderIds),
+						ownerUserId: source.userId ?? null,
+						contactOwners:
+							answer.status === 'resolved'
+								? await readContactOwners(db, [answer.contactId])
+								: new Map(),
+					})
+					if (decision.status !== 'deliver') return { status: decision.status }
+					const config = drovrPurchaseConfig()
+					if (!config) return { status: 'not-configured' as const }
+					const result = await deliverResolvedPurchaseEvents({
+						events: drovrPurchaseRecordedEventsFor(source, decision.contactId),
+						config,
+					})
+					return { status: 'resolved' as const, ...result }
 				})
-				if (!ingestUrl || !apiKey || !baseUrl) {
-					return { status: 'not-configured' as const }
+			let drovr: Awaited<ReturnType<typeof recordAtAddress>>
+			try {
+				drovr = await recordAtAddress()
+			} catch (error) {
+				// Retries are spent. With no local record this purchase reached
+				// nobody, so the run fails; otherwise the ownership sweep
+				// (sweep-purchase-owner-address) delivers it later.
+				if (!recordedLocally) throw error
+				await log.warn('contact_event.purchase_recorded.drovr_deferred', {
+					purchaseId: purchase.id,
+					emailHash: emailLogHash(buyerEmail),
+				})
+				return {
+					status: written > 0 ? 'written' : 'skipped',
+					counts: summary.counts,
 				}
-				const answers = await resolveDrovrContacts({
-					emails: [buyerEmail],
-					config: { baseUrl, apiKey },
-				})
-				const answer = answers.get(buyerEmail.toLowerCase())
-				if (answer?.status !== 'resolved') {
-					return { status: answer?.status ?? ('missing' as const) }
+			}
+			// Most buyers have no second contact: nothing to say about them.
+			const quiet =
+				drovr.status === 'covered' ||
+				(recordedLocally &&
+					(drovr.status === 'missing' || drovr.status === 'not-configured'))
+			if (!quiet) {
+				const fields = {
+					purchaseId: purchase.id,
+					emailHash: emailLogHash(buyerEmail),
+					...(drovr.status === 'resolved'
+						? { accepted: drovr.accepted, rejected: drovr.rejected }
+						: {}),
 				}
-				const result = await deliverResolvedPurchaseEvents({
-					events: drovrPurchaseRecordedEventsFor(source, answer.contactId),
-					config: { ingestUrl, apiKey },
-				})
-				return { status: 'resolved' as const, ...result }
-			})
-			const logName =
-				drovr.status === 'resolved'
-					? 'contact_event.purchase_recorded.drovr_resolved'
-					: drovr.status === 'conflict'
-						? 'contact_event.purchase_recorded.drovr_conflict'
-						: drovr.status === 'missing'
-							? 'contact_event.purchase_recorded.drovr_missing'
-							: 'contact_event.purchase_recorded.drovr_not_configured'
-			await (drovr.status === 'conflict' ? log.warn : log.info)(logName, {
-				purchaseId: purchase.id,
-				emailHash: emailLogHash(buyerEmail),
-				...(drovr.status === 'resolved'
-					? { accepted: drovr.accepted, rejected: drovr.rejected }
-					: {}),
-			})
-			return { status: `drovr-${drovr.status}`, counts: summary.counts }
+				const logName = `contact_event.purchase_recorded.drovr_${drovr.status.replaceAll('-', '_')}`
+				const refused =
+					drovr.status === 'conflict' ||
+					drovr.status === 'other-owner' ||
+					(drovr.status === 'resolved' && drovr.rejected > 0)
+				await (refused ? log.warn : log.info)(logName, fields)
+			}
+			if (!recordedLocally) {
+				return { status: `drovr-${drovr.status}`, counts: summary.counts }
+			}
 		}
 
 		return {
