@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { unstable_cache } from 'next/cache'
 import { courseBuilderAdapter } from '@/db'
+import { toClientPricingProps } from '@/lib/cohort-client-shape'
 import { getPricingData } from '@/lib/pricing-query'
 import { getProduct } from '@/lib/products-query'
 import { getCachedAllWorkshopProducts } from '@/lib/workshops-query'
@@ -157,5 +158,5 @@ async function renderPublicPricing(
 		props.product?.fields.visibility === 'public',
 	)
 
-	return children({ ...props, allowPurchase })
+	return children(toClientPricingProps({ ...props, allowPurchase }))
 }

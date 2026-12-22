@@ -185,6 +185,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 		totalQuantity,
 		hasPurchasedCurrentProduct,
 		hasAccessToCohort,
+		readableWorkshopIds,
 		existingPurchase,
 		defaultCoupon,
 		resolvedLoaderCoupon,
@@ -308,9 +309,11 @@ export async function CohortPageView(props: CohortPageViewProps) {
 		? buyerBody || ''
 		: (props.bodySource ?? cohort.fields.body ?? '')
 
-	const displayWorkshops = hasCohortAccess
-		? workshops
-		: workshops.map(toPublicWorkshopListing)
+	const displayWorkshops = workshops.map((workshop) =>
+		hasCohortAccess || readableWorkshopIds.has(workshop.id)
+			? workshop
+			: toPublicWorkshopListing(workshop),
+	)
 	const railWorkshops = displayWorkshops.map((workshop) => ({
 		title: workshop.fields.title,
 		slug: workshop.fields.slug,

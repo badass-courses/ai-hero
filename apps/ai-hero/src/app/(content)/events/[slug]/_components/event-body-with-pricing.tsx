@@ -6,6 +6,7 @@ import { DiscountDeadline } from '@/components/pricing/discount-deadline'
 import { HasPurchased } from '@/components/pricing/has-purchased'
 import { PricingInline } from '@/components/pricing/pricing-inline'
 import { db } from '@/db'
+import { resolveCouponIdForPricing } from '@/lib/pricing-decisions'
 import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { products } from '@/db/schema'
@@ -131,6 +132,7 @@ export async function EventBodyWithPricing({
 				return product && !hasPurchasedCurrentProduct && allowPurchase ? (
 					<Pricing.Root
 						{...pricingProps}
+						couponId={resolveCouponIdForPricing(pricingProps)}
 						product={product}
 						country={country}
 						options={{

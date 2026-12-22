@@ -75,6 +75,7 @@ export default async function Workshops() {
 							<Suspense
 								fallback={
 									<WorkshopsIndexPricingFallback
+										purchasedHref={pricing.purchasedHref}
 										product={pricing.product}
 										initialCommerceProps={pricing.commerceProps}
 										pricingData={pricing.pricingData}
@@ -83,6 +84,7 @@ export default async function Workshops() {
 								}
 							>
 								<WorkshopsIndexPricing
+									purchasedHref={pricing.purchasedHref}
 									product={pricing.product}
 									initialCommerceProps={pricing.commerceProps}
 									pricingData={pricing.pricingData}

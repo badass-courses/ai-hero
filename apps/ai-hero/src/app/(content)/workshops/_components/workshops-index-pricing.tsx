@@ -5,19 +5,21 @@ import { PricingWidget } from '@/components/commerce/home-pricing-widget'
 import { api } from '@/trpc/react'
 import { useSession } from 'next-auth/react'
 
-import type { Product } from '@coursebuilder/core/schemas'
+import type { ClientProduct } from '@/lib/cohort-client-shape'
 import type { CommerceProps, PricingData } from '@coursebuilder/commerce/types'
 
 import { readCommerceUrlParams } from './commerce-url-params'
 
 type WorkshopsIndexPricingProps = {
-	product: Product
+	purchasedHref?: string
+	product: ClientProduct
 	initialCommerceProps: CommerceProps
 	pricingData: PricingData
 	initialAllowPurchase?: boolean
 }
 
 export function WorkshopsIndexPricing({
+	purchasedHref,
 	product,
 	initialCommerceProps,
 	pricingData,
@@ -48,12 +50,14 @@ export function WorkshopsIndexPricing({
 		<WorkshopsIndexPricingView
 			product={product}
 			pricingData={pricingData}
+			purchasedHref={purchasedHref}
 			commerceProps={commerceProps}
 		/>
 	)
 }
 
 export function WorkshopsIndexPricingFallback({
+	purchasedHref,
 	product,
 	initialCommerceProps,
 	pricingData,
@@ -65,17 +69,20 @@ export function WorkshopsIndexPricingFallback({
 		<WorkshopsIndexPricingView
 			product={product}
 			pricingData={pricingData}
+			purchasedHref={purchasedHref}
 			commerceProps={initialCommerceProps}
 		/>
 	)
 }
 
 function WorkshopsIndexPricingView({
+	purchasedHref,
 	product,
 	pricingData,
 	commerceProps,
 }: {
-	product: Product
+	purchasedHref?: string
+	product: ClientProduct
 	pricingData: PricingData
 	commerceProps: CommerceProps
 }) {
@@ -95,6 +102,7 @@ function WorkshopsIndexPricingView({
 			<div className="flex items-center justify-center border-y">
 				<div className="bg-background flex w-full max-w-md flex-col border-x p-8">
 					<PricingWidget
+						purchasedHref={purchasedHref}
 						quantityAvailable={pricingData.quantityAvailable}
 						pricingDataLoader={Promise.resolve(pricingData)}
 						commerceProps={commerceProps}

@@ -6,6 +6,8 @@ import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-cou
 import { getEvent } from '@/lib/events-query'
 import { visibleToViewer } from '@/lib/viewer-visibility'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
+import { toClientPricingProps } from '@/lib/cohort-client-shape'
+import { resolvePricingLoaderCoupon } from '@/lib/pricing-decisions'
 import { getPricingData } from '@/lib/pricing-query'
 import { getServerAuthSession } from '@/server/auth'
 import { eq } from 'drizzle-orm'
@@ -57,10 +59,6 @@ export async function EventPricing({
 	if (productParsed.success) {
 		product = productParsed.data
 
-		const pricingDataLoader = getPricingData({
-			productId: product.id,
-		})
-
 		const countryCode =
 			(await headers()).get('x-vercel-ip-country') ||
 			process.env.DEFAULT_COUNTRY ||
@@ -79,6 +77,17 @@ export async function EventPricing({
 			courseBuilderAdapter,
 		)
 
+		const { merchantCouponId, usedCouponId } = await resolvePricingLoaderCoupon({
+			couponIdFromCoupon: commerceProps.couponIdFromCoupon,
+			couponFromCode: commerceProps.couponFromCode,
+			lookupCouponById: (couponId) =>
+				courseBuilderAdapter.couponForIdOrCode({ couponId }),
+		})
+		const pricingDataLoader = getPricingData({
+			productId: product.id,
+			merchantCouponId,
+			usedCouponId,
+		})
 		const purchaseCount = await getPurchaseCount(product.id)
 
 		const productWithQuantityAvailable = await db
@@ -163,5 +172,9 @@ export async function EventPricing({
 		product?.fields.state === 'published' ||
 		couponBypassesSoldOut
 
-	return <>{children({ ...eventProps, allowPurchase: ALLOW_PURCHASE })}</>
+	const clientProps = toClientPricingProps({
+		...eventProps,
+		allowPurchase: ALLOW_PURCHASE,
+	})
+	return <>{children(clientProps)}</>
 }

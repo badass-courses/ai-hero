@@ -16,6 +16,7 @@ import { skipPreviewEffect } from '@/lib/preview-effects'
 import { CHECKOUT_ASYNC_PAYMENT_SUCCEEDED_EVENT } from '@/inngest/events/checkout-async-payment'
 import { INVOICE_SHORTFALL_RECONCILE_EVENT } from '@/inngest/events/invoice-shortfall'
 import { inngest } from '@/inngest/inngest.server'
+import { withoutContent } from '@/lib/cohort-client-shape'
 import { createdCheckoutSessionId } from '@/lib/c5-pricing/checkout-siblings'
 import { expireC5SiblingSessions } from '@/lib/c5-pricing/server-checkout'
 import {
@@ -283,15 +284,16 @@ const courseBuilderPOSTWithCashBalanceReconciliation = async (
 			keepSessionId: createdSessionId,
 		})
 	}
+	// A widget refresh returns the formatted product, just like initial pricing.
 	if (
-		paidCouponUsedUp &&
-		request.nextUrl.pathname.endsWith('/prices-formatted') &&
-		response.ok
+		/\/prices-formatted\/?$/.test(request.nextUrl.pathname) &&
+		response.ok &&
+		response.body
 	) {
 		const headers = new Headers(response.headers)
 		headers.delete('content-length')
 		return Response.json(
-			{ ...(await response.json()), paidCouponUsedUp },
+			withoutContent({ ...(await response.json()), paidCouponUsedUp }),
 			{
 				status: response.status,
 				headers,

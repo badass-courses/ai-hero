@@ -1,15 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getPricingData } from './pricing-query'
+import { getPricingData, getPricingProps, getPublicPricingProps } from './pricing-query'
 
 const mocks = vi.hoisted(() => {
 	const getSeatsTaken = vi.fn()
 	const getProduct = vi.fn()
+	const getProducts = vi.fn()
+	const commerce = vi.fn()
 	const getPurchase = vi.fn()
 	const formatPricesForProduct = vi.fn()
 	return {
 		getSeatsTaken,
 		getProduct,
+		getProducts,
+		commerce,
 		getPurchase,
 		formatPricesForProduct,
 	}
@@ -32,7 +36,7 @@ vi.mock('@/server/auth', () => ({
 }))
 
 vi.mock('next/headers', () => ({
-	headers: vi.fn(),
+	headers: async () => new Headers(),
 }))
 
 vi.mock('next/cache', () => ({
@@ -44,12 +48,45 @@ vi.mock('@coursebuilder/commerce', () => ({
 }))
 
 vi.mock('@coursebuilder/commerce/props-for-commerce', () => ({
-	propsForCommerce: vi.fn(),
+	propsForCommerce: mocks.commerce,
 }))
 
 vi.mock('./products-query', () => ({
-	getProducts: vi.fn(),
+	getProducts: mocks.getProducts,
 }))
+
+it('keeps the purchased link without sending workshop index product graphs', async () => {
+	const product = {
+		id: 'ticket',
+		fields: { slug: 'ticket', visibility: 'public' },
+		quantityAvailable: -1,
+		resources: [
+			{
+				resource: {
+					type: 'event',
+					fields: { slug: 'live', location: 'PRIVATE_JOIN' },
+				},
+			},
+		],
+	}
+	mocks.getProduct.mockResolvedValue(product)
+	mocks.getProducts.mockResolvedValue([product])
+	mocks.commerce.mockResolvedValue({ products: [product] })
+	mocks.formatPricesForProduct.mockResolvedValue({
+		...product,
+		calculatedPrice: 89,
+	})
+
+	const props = await getPublicPricingProps()
+	expect(props?.purchasedHref).toBe('/events/live')
+	expect(props?.pricingData.formattedPrice?.calculatedPrice).toBe(89)
+	expect(JSON.stringify(props)).not.toContain('PRIVATE_JOIN')
+
+	const dynamic = await getPricingProps({})
+	const price = await dynamic.pricingDataLoader
+	expect(price?.formattedPrice?.calculatedPrice).toBe(89)
+	expect(JSON.stringify({ dynamic, price })).not.toContain('PRIVATE_JOIN')
+})
 
 describe('getPricingData quantityAvailable', () => {
 	beforeEach(() => {

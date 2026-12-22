@@ -135,6 +135,7 @@ const mocks = vi.hoisted(() => {
 		defaultCoupon,
 		defaultMerchantCoupon,
 		findProducts: vi.fn(),
+	commerce: vi.fn(),
 		entitlement,
 		formatPricesForProduct: vi.fn(),
 		getEntitlementsForUser,
@@ -170,7 +171,7 @@ vi.mock('@coursebuilder/commerce', () => ({
 	formatPricesForProduct: mocks.formatPricesForProduct,
 }))
 vi.mock('@coursebuilder/commerce/props-for-commerce', () => ({
-	propsForCommerce: vi.fn(),
+	propsForCommerce: mocks.commerce,
 }))
 
 import { pricingRouter } from './pricing'
@@ -191,6 +192,23 @@ const formattedInput = {
 		type: mocks.protectedMerchantCoupon.type,
 	},
 }
+
+it('projects the products and purchases returned by pricing.propsForCommerce', async () => {
+	mocks.getServerAuthSession.mockResolvedValue({ session: null })
+	mocks.findProducts.mockResolvedValue([])
+	const product = {
+		id: 'ticket',
+		fields: { slug: 'event', location: 'PRIVATE_LOCATION' },
+		resources: [{ resource: { fields: { body: 'PRIVATE_BODY' } } }],
+	}
+	mocks.commerce.mockResolvedValueOnce({
+		products: [product],
+		purchases: [{ product }],
+	})
+	const props = await caller().propsForCommerce({})
+	expect(props.products?.[0]).toMatchObject({ id: product.id, resources: [] })
+	expect(JSON.stringify(props)).not.toContain('PRIVATE_')
+})
 
 it('returns only public product identity with a default coupon', async () => {
 	mocks.getServerAuthSession.mockResolvedValue({ session: null })
@@ -242,6 +260,18 @@ describe('pricing.formatted exclusive coupon authorization', () => {
 						: mocks.defaultMerchantCoupon,
 			}
 		})
+	})
+
+	it('returns the price without event resources or nested join details', async () => {
+		mocks.getServerAuthSession.mockResolvedValue({ session: null })
+		mocks.formatPricesForProduct.mockResolvedValueOnce({
+			calculatedPrice: 199,
+			resources: [{ resource: { id: 'PRIVATE_EVENT' } }],
+			upgradedProduct: { fields: { location: 'PRIVATE_LOCATION' } },
+		})
+		const result = await caller().formatted(formattedInput)
+		expect(result.calculatedPrice).toBe(199)
+		expect(JSON.stringify(result)).not.toContain('PRIVATE_')
 	})
 
 	it('falls back to the $199 default for a logged-out replay', async () => {

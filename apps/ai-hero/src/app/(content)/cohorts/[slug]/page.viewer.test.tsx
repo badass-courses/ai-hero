@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
 	discord: vi.fn(),
 	auth: vi.fn(),
 	contents: vi.fn(),
+	entitlements: vi.fn(),
+	commerce: vi.fn(),
 	compile: vi.fn(),
 }))
 vi.mock('react', async (original) => ({
@@ -36,6 +38,37 @@ vi.mock('@/lib/cohorts-query', () => ({
 	loadCohortPageData: mocks.data,
 }))
 vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.auth }))
+// The shared-workshop tests run the real page loader against synthetic rows.
+vi.mock('next/cache', () => ({ unstable_cache: (load: unknown) => load }))
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
+vi.mock('@/db', () => ({
+	db: {
+		select: () => ({ from: () => ({ where: async () => [] }) }),
+		query: {
+			contentResource: { findFirst: mocks.cohort },
+			entitlementTypes: { findFirst: async () => ({ id: 'cohort-access' }) },
+		},
+	},
+	courseBuilderAdapter: { getPurchaseDetails: async () => ({}) },
+}))
+vi.mock('@/ability', () => ({ createAppAbility: createMongoAbility }))
+vi.mock('@/lib/entitlements-query', () => ({
+	getAllUserEntitlements: mocks.entitlements,
+}))
+vi.mock('@/lib/certificates', () => ({
+	checkCohortCertificateEligibilityFromWorkshops: async () => ({
+		hasCompletedCohort: false,
+	}),
+}))
+vi.mock('@/lib/progress', () => ({
+	getModuleProgressForUser: async () => null,
+}))
+vi.mock('@/lib/coupon-display', () => ({ propsForCommerce: mocks.commerce }))
+vi.mock('@/lib/default-coupon', () => ({ getCachedDefaultCoupon: vi.fn() }))
+vi.mock('@/lib/purchase-count', () => ({ getPurchaseCount: vi.fn() }))
+vi.mock('@/lib/pricing-query', () => ({ getPricingData: vi.fn() }))
+vi.mock('@/lib/sale-banner', () => ({ getSaleBannerData: vi.fn() }))
+vi.mock('@/server/logger', () => ({ log: { error: vi.fn() } }))
 vi.mock('@/lib/users', () => ({
 	discordAccountsForCurrentUser: mocks.discord,
 }))
@@ -194,6 +227,7 @@ beforeEach(() => {
 		cohort,
 		session: { user: { id: 'learner' } },
 		hasAccessToCohort: true,
+		readableWorkshopIds: new Set(),
 		hasPurchasedCurrentProduct: true,
 		commerceProps: {},
 		workshops: [
@@ -275,6 +309,107 @@ describe('hidden cohorts', () => {
 	})
 })
 
+describe('workshop coverage across cohorts', () => {
+	const cohortA = ['shared', 'only-a']
+	const grant = (contentIds: string[]) => ({
+		entitlementType: 'cohort-access',
+		metadata: { contentIds },
+	})
+	beforeEach(async () => {
+		const query = await vi.importActual<typeof import('@/lib/cohorts-query')>(
+			'@/lib/cohorts-query',
+		)
+		mocks.data.mockImplementation(query.loadCohortPageData)
+		mocks.commerce.mockResolvedValue({})
+		mocks.auth.mockResolvedValue({
+			session: data.session,
+			ability: createMongoAbility([]),
+		})
+		Object.assign(cohort, {
+			id: 'cohort-b',
+			organizationId: null,
+			createdByOrganizationMembershipId: null,
+			createdAt: null,
+			updatedAt: null,
+			deletedAt: null,
+			resources: ['shared', 'only-b'].map((id) => ({
+				resourceId: id,
+				resourceOfId: 'cohort-b',
+				createdAt: null,
+				updatedAt: null,
+				deletedAt: null,
+				resource: {
+					...workshop(id, 'published'),
+					fields: {
+						slug: id,
+						title: id,
+						state: 'published',
+						body: `paid-${id}`,
+					},
+				},
+			})),
+		})
+		cohort.fields.postPurchaseBody = 'Private B <OfficeHoursSchedule />'
+	})
+
+	it('a buyer of A sees the shared workshop but not B-only content, body or office hours', async () => {
+		mocks.entitlements.mockResolvedValue([
+			grant(cohortA),
+			{ ...grant(['only-b']), entitlementType: 'other' },
+		])
+		const html = await render()
+		expect(html).toContain('Sales pitch')
+		expect(html).not.toContain('Private B')
+		expect(mocks.compile.mock.calls[0]![1].OfficeHoursSchedule).toBeUndefined()
+		const sent = JSON.stringify(mocks.contents.mock.calls)
+		expect(sent).toContain('paid-shared')
+		expect(sent).toContain('only-b')
+		expect(sent).not.toContain('paid-only-b')
+	})
+
+	it('keeps a cohort buyer covered when a new workshop is missing from the original grant', async () => {
+		const product = {
+			...data.product,
+			type: 'cohort',
+			createdAt: null,
+			fields: { slug: 'cohort-b', state: 'published' },
+		}
+		cohort.resourceProducts = [
+			{
+				resourceId: cohort.id,
+				productId: product.id,
+				createdAt: null,
+				updatedAt: null,
+				deletedAt: null,
+				product,
+			},
+		]
+		mocks.entitlements.mockResolvedValue([grant(['shared'])])
+		mocks.commerce.mockResolvedValue({
+			purchases: [{ id: 'seat', productId: product.id, status: 'Valid' }],
+		})
+		expect(await render()).toContain('Private B')
+		expect(JSON.stringify(mocks.contents.mock.calls)).toContain('paid-only-b')
+		const widget = mocks.compile.mock.calls[0]![1].OfficeHoursSchedule({})
+		expect(renderToStaticMarkup(widget)).toContain('synthetic-private')
+	})
+
+	it('does not treat an empty cohort as fully covered', async () => {
+		cohort.resources = []
+		mocks.entitlements.mockResolvedValue([grant(cohortA)])
+		expect(await render()).toContain('Sales pitch')
+		expect(mocks.compile.mock.calls[0]![1].OfficeHoursSchedule).toBeUndefined()
+	})
+
+	it('combines active grants covering all of B, keeping its workshops and office hours', async () => {
+		mocks.entitlements.mockResolvedValue([grant(cohortA), grant(['only-b'])])
+		expect(await render()).toContain('Private B')
+		expect(JSON.stringify(mocks.contents.mock.calls)).toContain('paid-only-b')
+		const widget = mocks.compile.mock.calls[0]![1].OfficeHoursSchedule({})
+		expect(renderToStaticMarkup(widget)).toContain('synthetic-private')
+	})
+})
+
 describe('cohort page viewers', () => {
 	it('sends a non-buyer listing fields only for each workshop', async () => {
 		data.hasAccessToCohort = false
@@ -329,7 +464,8 @@ describe('cohort page viewers', () => {
 		expect(html).not.toContain('synthetic-private')
 		expect(mocks.discord).not.toHaveBeenCalled()
 	})
-	it('authored post-purchase copy fills the body slot with an access-gated office-hours widget', async () => {
+	it('a direct purchase keeps the buyer body and office hours even without workshop grants', async () => {
+		data.hasAccessToCohort = false
 		cohort.fields.postPurchaseBody =
 			'Setup steps, Discord, Before We Start <OfficeHoursSchedule variant="lesson" />'
 		const html = await render()

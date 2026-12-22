@@ -1,44 +1,91 @@
+import type { ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { createMongoAbility } from '@casl/ability'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ event: vi.fn(), auth: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+	event: vi.fn(),
+	auth: vi.fn(),
+	coupon: vi.fn(),
+	defaultCoupon: vi.fn(),
+	purchases: vi.fn(),
+	product: vi.fn(),
+	pricing: vi.fn(),
+	inline: vi.fn(),
+	widget: vi.fn(),
+	sidebar: vi.fn(),
+	structured: vi.fn(),
+	instructions: vi.fn(),
+}))
 vi.mock('next/navigation', () => ({
 	notFound: () => {
 		throw new Error('not found')
 	},
 }))
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
-vi.mock('@/db', () => ({ db: {}, courseBuilderAdapter: {} }))
+vi.mock('@/db', () => ({
+	db: { select: () => ({ from: () => ({ where: async () => [] }) }) },
+	courseBuilderAdapter: {
+		getPurchaseDetails: async () => ({}),
+		getPurchasesForUser: mocks.purchases,
+		getCoupon: mocks.coupon,
+		couponForIdOrCode: mocks.coupon,
+		getProduct: mocks.product,
+		getPriceForProduct: async () => ({ unitAmount: 89 }),
+		getDefaultCoupon: async () => null,
+		getMerchantCouponForTypeAndPercent: async () => null,
+		availableUpgradesForProduct: async () => [],
+	},
+}))
+vi.mock('@/config', () => ({ default: { sameAs: [] } }))
 vi.mock('@/db/schema', () => ({ products: {} }))
 vi.mock('@/env.mjs', () => ({ env: {} }))
 vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.auth }))
 vi.mock('@/lib/events-query', () => ({ getEvent: mocks.event }))
-vi.mock('@/lib/default-coupon', () => ({ getCachedDefaultCoupon: vi.fn() }))
+vi.mock('@/lib/default-coupon', () => ({ getCachedDefaultCoupon: mocks.defaultCoupon }))
 vi.mock('@/lib/purchase-count', () => ({
 	getPurchaseCount: vi.fn(),
 	remainingFromPurchaseCount: vi.fn(),
 }))
-vi.mock('@/lib/pricing-query', () => ({ getPricingData: vi.fn() }))
+vi.mock('@/lib/pricing-query', () => ({ getPricingData: mocks.pricing }))
 vi.mock('@/lib/sale-banner', () => ({ getSaleBannerData: vi.fn() }))
-vi.mock('@/lib/coupon-display', () => ({ propsForCommerce: vi.fn() }))
-vi.mock('@/lib/structured-data', () => ({ StructuredDataScript: () => null }))
+vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }))
+vi.mock('@/lib/products-query', () => ({ getProducts: vi.fn() }))
+vi.mock('@/lib/seats-taken-query', () => ({ getSeatsTaken: vi.fn() }))
+vi.mock('@/lib/structured-data', () => ({ StructuredDataScript: mocks.structured }))
 vi.mock('@/utils/compile-mdx', () => ({
-	compileMDX: async () => ({ content: null }),
+	compileMDX: async (source: string) => ({ content: source }),
 }))
 vi.mock('@/components/cld-image', () => ({ CldImage: () => null }))
 vi.mock('@/components/contributor', () => ({ Contributor: () => null }))
-vi.mock('@/components/layout-client', () => ({ default: () => null }))
+vi.mock('@/components/layout-client', () => ({
+	default: ({ children }: { children: ReactNode }) => children,
+}))
 vi.mock('./_components/event-attendee-instructions', () => ({
-	AttendeeInstructions: () => null,
+	AttendeeInstructions: mocks.instructions,
 }))
 vi.mock('./_components/event-body-with-pricing', () => ({
-	EventBodyWithPricing: () => null,
+	// The server compiles the sales body and spreads only pricingProps into Pricing.Root.
+	EventBodyWithPricing: ({
+		rawBody,
+		pricingProps,
+	}: {
+		rawBody: string
+		pricingProps: unknown
+	}) => {
+		mocks.inline(pricingProps)
+		return rawBody
+	},
 }))
-vi.mock('./_components/event-details', () => ({ EventDetails: () => null }))
 vi.mock('./_components/event-pricing-widget-container', () => ({
-	EventPricingWidgetContainer: () => null,
+	EventPricingWidgetContainer: mocks.widget,
 }))
-vi.mock('./_components/event-sidebar', () => ({ EventSidebar: () => null }))
+vi.mock('./_components/event-sidebar', () => ({
+	EventSidebar: ({ children, ...props }: { children: ReactNode }) => {
+		mocks.sidebar(props)
+		return children
+	},
+}))
 
 import { EventPricing } from './_components/event-pricing-server'
 import EventPage, { generateMetadata } from './page'
@@ -83,6 +130,177 @@ const signInAs = (author?: string) =>
 				: [{ action: 'read', subject: 'Content' }],
 		),
 	})
+
+describe('event client payloads', () => {
+	const fields = {
+		attendeeInstructions: 'PRIVATE_INSTRUCTIONS',
+		location: 'https://meet.example.test/PRIVATE_LOCATION',
+		body: 'PRIVATE_BODY',
+		solution: 'PRIVATE_SOLUTION',
+	}
+	const product = {
+		id: 'ticket',
+		name: 'Ticket',
+		type: 'live',
+		createdAt: null,
+		fields: {
+			slug: 'ticket',
+			state: 'published',
+			body: 'PRIVATE_PRODUCT_BODY',
+		},
+		resources: [
+			{
+				resourceId: 'series',
+				productId: 'ticket',
+				createdAt: null,
+				updatedAt: null,
+				deletedAt: null,
+				resource: {
+					type: 'event-series',
+					resources: [{ resource: event(fields) }],
+				},
+			},
+		],
+	}
+	beforeEach(() => {
+		vi.clearAllMocks()
+		signInAs()
+		mocks.event.mockResolvedValue({
+			...event({ ...fields, body: 'Public event description' }),
+			resourceProducts: [{ product }],
+		})
+		mocks.purchases.mockResolvedValue([])
+		mocks.defaultCoupon.mockResolvedValue(null)
+		mocks.coupon.mockResolvedValue(null)
+		mocks.product.mockResolvedValue({ ...product, quantityAvailable: -1 })
+		mocks.pricing.mockResolvedValue({
+			formattedPrice: { ...product, calculatedPrice: 89 },
+			purchaseToUpgrade: { product, fields },
+		})
+	})
+
+	it('keeps content out of signed-out sidebar, inline, widget and render-prop pricing, including deferred prices', async () => {
+		renderToStaticMarkup(await EventPage(props()))
+		const children = vi.fn()
+		await EventPricing({
+			eventSlug: 'hidden-event',
+			searchParams: {},
+			children,
+		})
+		expect(mocks.instructions).not.toHaveBeenCalled()
+		expect(mocks.sidebar).toHaveBeenCalledOnce()
+		expect(JSON.stringify(mocks.sidebar.mock.calls)).not.toContain('PRIVATE_')
+		for (const boundary of [mocks.inline, mocks.widget, children]) {
+			expect(boundary).toHaveBeenCalledOnce()
+			const sent = boundary.mock.calls[0]![0]
+			const price = await sent.pricingDataLoader
+			expect(price.formattedPrice.calculatedPrice).toBe(89)
+			expect(sent.product.id).toBe('ticket')
+			expect(sent.product.resources).toEqual([])
+			expect(price.formattedPrice.resources).toEqual([])
+			expect(JSON.stringify({ sent, price })).not.toContain('PRIVATE_')
+		}
+	})
+
+	it('keeps the public body but not the join link or nested content with real formatted prices', async () => {
+		const { getPricingData } = await vi.importActual<
+			typeof import('@/lib/pricing-query')
+		>('@/lib/pricing-query')
+		mocks.pricing.mockImplementationOnce(getPricingData)
+		const html = renderToStaticMarkup(await EventPage(props()))
+		expect(html).toContain('Public event description')
+		expect(html).toContain('Event Details')
+		expect(html).not.toContain('PRIVATE_')
+		const raw = await mocks.pricing.mock.results[0]!.value
+		expect(JSON.stringify(raw.formattedPrice)).toContain('PRIVATE_LOCATION')
+		expect(mocks.structured).toHaveBeenCalledTimes(2)
+		const serialized = JSON.stringify({
+			metadata: await generateMetadata(props(), Promise.resolve({}) as never),
+			structuredData: mocks.structured.mock.calls,
+			sidebar: mocks.sidebar.mock.calls,
+			inline: mocks.inline.mock.calls,
+			widget: mocks.widget.mock.calls,
+			resolved: await mocks.widget.mock.calls[0]![0].pricingDataLoader,
+		})
+		expect(serialized).toContain('"calculatedPrice":89')
+		expect(serialized).not.toContain('PRIVATE_')
+	})
+
+	it('applies a late-buyer code instead of the default sale without forwarding the raw query', async () => {
+		const coupon = {
+			id: 'late-coupon',
+			merchantCoupon: { id: 'late-merchant' },
+			restrictedToProductId: product.id,
+			fields: { bypassSoldOut: true },
+		}
+		mocks.coupon.mockResolvedValue(coupon)
+		mocks.defaultCoupon.mockResolvedValue({
+			defaultCoupon: { id: 'sale', merchantCouponId: 'sale-merchant' },
+		})
+		const searchParams = { code: 'late-buyer', other: 'PRIVATE_QUERY' }
+		renderToStaticMarkup(
+			await EventPage({
+				...props(),
+				searchParams: Promise.resolve(searchParams),
+			}),
+		)
+		const children = vi.fn()
+		await EventPricing({ eventSlug: 'hidden-event', searchParams, children })
+		expect(mocks.coupon).toHaveBeenCalledWith('late-buyer')
+		expect(mocks.pricing).toHaveBeenCalledTimes(2)
+		for (const [input] of mocks.pricing.mock.calls) {
+			expect(input).toEqual({
+				productId: product.id,
+				merchantCouponId: 'late-merchant',
+				usedCouponId: 'late-coupon',
+			})
+		}
+		for (const boundary of [mocks.inline, mocks.widget, children]) {
+			const sent = boundary.mock.calls[0]![0]
+			expect(sent.couponFromCode).toMatchObject({
+				id: coupon.id,
+				isValid: true,
+			})
+			expect(sent.couponIdFromCoupon).toBe(coupon.id)
+			expect(JSON.stringify(sent)).not.toContain('PRIVATE_QUERY')
+		}
+	})
+
+	it.each([
+		{ status: 'Refunded' },
+		{ status: 'Valid', bulkCouponId: 'unredeemed-team-seats' },
+	])(
+		'hides attendee details for a non-ticket purchase (%j)',
+		async (purchase) => {
+			mocks.auth.mockResolvedValue({
+				session: { user: { id: 'viewer' } },
+				ability: createMongoAbility([]),
+			})
+			mocks.purchases.mockResolvedValue([
+				{ id: 'purchase', productId: product.id, ...purchase },
+			])
+			expect(renderToStaticMarkup(await EventPage(props()))).not.toContain(
+				'PRIVATE_',
+			)
+			expect(mocks.instructions).not.toHaveBeenCalled()
+		},
+	)
+
+	it('shows the ticket holder the compiled instructions and join link', async () => {
+		mocks.auth.mockResolvedValue({
+			session: { user: { id: 'buyer' } },
+			ability: createMongoAbility([]),
+		})
+		mocks.purchases.mockResolvedValue([
+			{ id: 'purchase', productId: product.id, status: 'Valid' },
+		])
+		const html = renderToStaticMarkup(await EventPage(props()))
+		expect(html).toContain(`href="${fields.location}"`)
+		expect(mocks.instructions.mock.calls[0]?.[0]).toEqual({
+			attendeeInstructions: fields.attendeeInstructions,
+		})
+	})
+})
 
 const hidden = [
 	event({ state: 'draft' }),

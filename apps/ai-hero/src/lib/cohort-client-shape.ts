@@ -51,14 +51,17 @@ export function toClientCohort(cohort: Cohort): ClientCohort {
 	} as unknown as ClientCohort
 }
 
+/** A pricing card cannot derive a destination from an erased resource graph. */
+export type ClientProduct = Omit<Product, 'resources'> & { resources: [] }
+
 /** Product display and commerce facts, never the attached content graph. */
-export function toClientProduct(product: Product): Product {
+export function toClientProduct(product: Product): ClientProduct {
 	const fields = Object.fromEntries(
 		CLIENT_PRODUCT_FIELDS.filter(
 			(key) => product.fields[key] !== undefined,
 		).map((key) => [key, product.fields[key]]),
 	) as Pick<Product['fields'], (typeof CLIENT_PRODUCT_FIELDS)[number]>
-	return withoutContent({
+	return withoutContent<ClientProduct>({
 		id: product.id,
 		organizationId: product.organizationId,
 		name: product.name,
@@ -80,7 +83,7 @@ export function toClientProduct(product: Product): Product {
  * Preserve dates and promises rather than JSON-roundtripping commerce facts.
  * The compatibility type retains the existing widget API, not full server data.
  */
-function withoutContent<T>(value: T): T {
+export function withoutContent<T>(value: T): T {
 	if (value === null || typeof value !== 'object' || value instanceof Date) {
 		return value
 	}
@@ -90,7 +93,15 @@ function withoutContent<T>(value: T): T {
 	if (Array.isArray(value)) return value.map(withoutContent) as T
 	return Object.fromEntries(
 		Object.entries(value).flatMap(([key, item]) => {
-			if (/body$/i.test(key) || key === 'solution') return []
+			if (
+				/body$/i.test(key) ||
+				key === 'solution' ||
+				key === 'attendeeInstructions' ||
+				key === 'location' ||
+				key === 'officeHoursSessions'
+			) {
+				return []
+			}
 			return [
 				[
 					key,
@@ -103,7 +114,7 @@ function withoutContent<T>(value: T): T {
 	) as T
 }
 
-/** Shared boundary for main-page and team-page pricing, including prop spreads. */
+/** Shared boundary for client pricing, including prop spreads. */
 export function toClientPricingProps<
 	T extends { product?: Product | null; products?: Product[] },
 >(props: T): T {

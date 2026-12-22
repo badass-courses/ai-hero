@@ -11,6 +11,7 @@ import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { getCohort } from '@/lib/cohorts-query'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
+import { toClientCohort, toClientPricingProps } from '@/lib/cohort-client-shape'
 import { getPricingData } from '@/lib/pricing-query'
 import { getProduct } from '@/lib/products-query'
 import { getSubscriberForGating } from '@/lib/subscriber-gate'
@@ -36,16 +37,11 @@ export async function PricingWidgetServer({
 	const user = session?.user
 
 	const product = await getProduct(productId)
-	let resource
-
-	if (product?.type === 'self-paced') {
-		resource = await getWorkshop(product.resources?.[0]?.resource?.fields?.slug)
-	}
-	if (product?.type === 'cohort') {
-		resource = await getCohort(product.resources?.[0]?.resource?.fields?.slug)
-	}
-
 	if (!product) return null
+	const slug = product.resources?.[0]?.resource?.fields?.slug
+	const cohort = product.type === 'cohort' ? await getCohort(slug) : null
+	const resource = product.type === 'self-paced' ? await getWorkshop(slug) : cohort
+	if (!resource) return null
 
 	const gatingSubscriber =
 		product.type === 'cohort' ? await getSubscriberForGating() : null
@@ -140,7 +136,7 @@ export async function PricingWidgetServer({
 			slug: resource.fields.slug,
 		})) || []
 
-	if (!resource) return null
+	const client = toClientPricingProps(productProps)
 
 	return productProps.hasPurchasedCurrentProduct ? (
 		<div className="flex w-full flex-col items-center justify-center gap-2 px-10 pt-3 text-center text-lg sm:flex-row">
@@ -158,13 +154,13 @@ export async function PricingWidgetServer({
 			purchasedProductIds={purchasedProductIds}
 			organizationId={organizationId}
 		>
-			{product?.type === 'cohort' && (
+			{cohort && (
 				<CohortPricingWidgetContainer
 					className="**:aria-[live='polite']:text-6xl border-b-0 pt-10"
-					{...productProps}
-					{...productProps.commerceProps}
+					{...client}
+					{...client.commerceProps}
 					workshops={cohortWorkshops}
-					cohort={resource}
+					cohort={toClientCohort(cohort)}
 					searchParams={searchParams}
 					pricingWidgetOptions={{
 						withTitle: true,
@@ -183,11 +179,11 @@ export async function PricingWidgetServer({
 							slug: resource.fields.slug,
 						},
 					]}
-					commerceProps={{ ...commerceProps, products: [product] }}
+					commerceProps={{ ...client.commerceProps, products: [client.product] }}
 					hasPurchasedCurrentProduct={productProps.hasPurchasedCurrentProduct}
-					product={product}
+					product={client.product}
 					quantityAvailable={quantityAvailable}
-					pricingDataLoader={pricingDataLoader}
+					pricingDataLoader={client.pricingDataLoader}
 					pricingWidgetOptions={{
 						withImage: false,
 						withGuaranteeBadge: true,
@@ -197,7 +193,7 @@ export async function PricingWidgetServer({
 						isPPPEnabled: true,
 						cancelUrl: checkoutCancelUrl(env.NEXT_PUBLIC_URL, '', isPreviewDeployment()),
 					}}
-					{...commerceProps}
+					{...client.commerceProps}
 				/>
 			)}
 		</PriceCheckProvider>
