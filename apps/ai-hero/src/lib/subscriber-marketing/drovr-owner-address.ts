@@ -1,7 +1,5 @@
-import {
-	normalizeResolveEmail,
-	type DrovrContactResolution,
-} from './drovr-purchase-resolve'
+// Types only: fulfilment loads this file and must not load drovr's modules.
+import type { DrovrContactResolution } from './drovr-purchase-resolve'
 
 /**
  * One person can be two drovr contacts: the AI Hero contact that holds the
@@ -46,7 +44,7 @@ export const ownerAddresses = (
 ): string[] => [
 	...new Set(
 		emails.flatMap((email) => {
-			const normalized = email ? normalizeResolveEmail(email) : ''
+			const normalized = email?.trim().toLowerCase() ?? ''
 			return normalized.includes('@') ? [normalized] : []
 		}),
 	),

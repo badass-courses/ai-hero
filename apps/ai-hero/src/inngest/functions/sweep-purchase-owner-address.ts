@@ -17,10 +17,12 @@ import {
  * at each owner's address told about the purchase and its included grants?
  * See purchase-address-sweep.
  *
+ * Counts only, unless AIH_PURCHASE_ADDRESS_SWEEP is `send`; `off` stops it.
  * The cron walks the last 90 days with a stored cursor and starts over at the
- * end. AIH_PURCHASE_ADDRESS_SWEEP=dry-run counts without sending, `off` stops
- * it. The requested event covers its own range without moving that cursor, and
- * only counts unless it says `apply: true`.
+ * end. The requested event covers its own range without moving that cursor,
+ * and posts only with both `send` and `apply: true`.
+ *
+ * A 429, a 503 or a run of failures ends the run and holds later ones off.
  */
 export const sweepPurchaseOwnerAddress = inngest.createFunction(
 	{
@@ -39,7 +41,7 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 			{ env },
 			{ log },
 			{ createPurchaseAddressSweepStore },
-			{ createPurchaseAddressSweepMarks },
+			{ createPurchaseAddressSweepHold, createPurchaseAddressSweepMarks },
 			{ redis },
 			{ deliverResolvedPurchaseEvents, resolveDrovrContacts },
 			{ drovrApiKeyForTenant, DROVR_AUTHORITY_TENANT_ID },
@@ -65,7 +67,7 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 				: undefined
 		const mode = sweepModeOf(env.AIH_PURCHASE_ADDRESS_SWEEP)
 		if (mode === 'off') return { status: 'skipped', reason: 'off' }
-		const dryRun = mode === 'dry-run' || (request ? request.apply !== true : false)
+		const dryRun = mode !== 'send' || (request ? request.apply !== true : false)
 
 		const ingestUrl = env.DROVR_SHADOW_INGEST_URL
 		const apiKey = drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID)
@@ -79,6 +81,10 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 			})
 			return { status: 'skipped', reason: 'drovr-not-configured' }
 		}
+
+		const holds = createPurchaseAddressSweepHold(redis)
+		if (await step.run('check hold', () => holds.held()))
+			return { status: 'skipped', reason: 'held' }
 
 		const store = createPurchaseAddressSweepStore(db)
 		const start = await step.run('start', async () => {
@@ -97,13 +103,20 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 		let after: SweepCursor | null = start.after
 		let counts = emptySweepCounts()
 		let finished = false
-		for (let page = 1; page <= maxPages && !finished; page += 1) {
+		let stopped: string | undefined
+		for (
+			let page = 1;
+			page <= maxPages && !finished && !stopped;
+			page += 1
+		) {
 			const result = await step.run(`sweep page ${page}`, async () => {
 				const swept = await sweepPurchaseAddressPage({
 					ports: {
 						readPage: store.readPage,
 						contactOwners: store.contactOwners,
 						...createPurchaseAddressSweepMarks(redis),
+						sleep: (ms) =>
+							new Promise<void>((resolve) => setTimeout(resolve, ms)),
 						resolve: (emails) =>
 							resolveDrovrContacts({ emails, config: { baseUrl, apiKey } }),
 						deliver: (events) =>
@@ -117,22 +130,26 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 					until: start.until,
 					dryRun,
 				})
+				if (swept.stop) await holds.hold(swept.stop.holdMs)
 				if (!request) await store.writeCursor(swept.next)
 				return swept
 			})
 			counts = addSweepCounts(counts, result.counts)
 			after = result.next
-			finished = result.next === null
+			stopped = result.stop?.reason
+			finished = !stopped && result.next === null
 		}
 
 		// Counts only: no purchase, contact or address leaves this function.
 		const receipt = {
-			status: finished ? ('finished' as const) : ('more' as const),
+			status: stopped ? 'stopped' : finished ? 'finished' : 'more',
+			...(stopped ? { stopped } : {}),
 			trigger: request ? ('requested' as const) : ('cron' as const),
 			dryRun,
 			...counts,
 		}
-		const refused = counts.conflict + counts.rejected + counts.failed > 0
+		// Conflicts are expected here: drovr's own reconciler repairs them.
+		const refused = Boolean(stopped) || counts.rejected + counts.failed > 0
 		await step.run('log receipt', async () => {
 			await (refused ? log.warn : log.info)(
 				'purchase_address_sweep.completed',

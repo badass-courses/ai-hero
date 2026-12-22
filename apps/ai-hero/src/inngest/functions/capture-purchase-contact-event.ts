@@ -10,6 +10,7 @@ import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubsc
 import { requestBuyerProfileSync } from '@/lib/subscriber-marketing/buyer-profile-sync'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
 import { readContactOwners } from '@/lib/subscriber-marketing/drovr-owner-address-drizzle'
+import { markAddressDeliverySafely } from '@/lib/subscriber-marketing/purchase-address-sweep-marks'
 import { decideOwnerAddress } from '@/lib/subscriber-marketing/drovr-owner-address'
 import {
 	deliverResolvedPurchaseEvents,
@@ -258,6 +259,12 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 						events: drovrPurchaseRecordedEventsFor(source, decision.contactId),
 						config,
 					})
+					if (result.accepted > 0 && result.rejected === 0) {
+						await markAddressDeliverySafely(
+							`ai-hero:purchase:${source.purchaseId}`,
+							decision.contactId,
+						)
+					}
 					return { status: 'resolved' as const, ...result }
 				})
 			let drovr: Awaited<ReturnType<typeof recordAtAddress>>

@@ -7,6 +7,7 @@ import {
 	type DrovrDeliveryOutcome,
 	type DrovrShadowEvent,
 } from './drovr-shadow-emitter'
+import { parseRetryAfterMs } from './drovr-retry-after'
 import {
 	buildPurchaseRecordedEvent,
 	type PurchaseRecordedSource,
@@ -33,6 +34,23 @@ export class DrovrResolveUnavailableError extends Error {
 		this.name = 'DrovrResolveUnavailableError'
 	}
 }
+
+/** drovr asked us to slow down (429 or 503). Stop; never retry at once. */
+export class DrovrBackpressureError extends DrovrResolveUnavailableError {
+	constructor(
+		readonly httpStatus: number,
+		readonly retryAfterMs?: number,
+		call: 'resolve' | 'delivery' = 'resolve',
+	) {
+		super(`status ${httpStatus}`)
+		if (call === 'delivery')
+			this.message = `drovr purchase delivery failed: status ${httpStatus}`
+		this.name = 'DrovrBackpressureError'
+	}
+}
+
+const isBackpressure = (status: number | undefined): status is 429 | 503 =>
+	status === 429 || status === 503
 
 export const normalizeResolveEmail = (email: string) =>
 	email.trim().toLowerCase()
@@ -82,6 +100,12 @@ export async function resolveDrovrContacts(args: {
 					signal: controller.signal,
 				},
 			)
+			if (isBackpressure(response.status)) {
+				throw new DrovrBackpressureError(
+					response.status,
+					parseRetryAfterMs(response.headers?.get?.('retry-after'), Date.now()),
+				)
+			}
 			if (response.status !== 200) {
 				throw new DrovrResolveUnavailableError(`status ${response.status}`)
 			}
@@ -187,6 +211,13 @@ export async function deliverResolvedPurchaseEvents(args: {
 		)
 	}
 	for (const outcome of outcomes) {
+		if (outcome.status !== 'accepted' && isBackpressure(outcome.httpStatus)) {
+			throw new DrovrBackpressureError(
+				outcome.httpStatus,
+				outcome.status === 'failed' ? outcome.retryAfterMs : undefined,
+				'delivery',
+			)
+		}
 		if (outcome.status === 'accepted') accepted += 1
 		else if (outcome.status === 'rejected') {
 			rejected += 1

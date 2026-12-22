@@ -192,6 +192,8 @@ export type EntitlementEventPorts = {
 		  }
 		| undefined
 	>
+	/** Best effort: tells the ownership sweep this contact has the fact. */
+	markDelivered: (reference: string, contactId: string) => Promise<void>
 	now: () => string
 }
 
@@ -280,6 +282,12 @@ const livePorts: EntitlementEventPorts = {
 				}),
 		}
 	},
+	markDelivered: async (reference, contactId) => {
+		const { markAddressDeliverySafely } = await import(
+			'./subscriber-marketing/purchase-address-sweep-marks'
+		)
+		await markAddressDeliverySafely(reference, contactId)
+	},
 	now: () => new Date().toISOString(),
 }
 
@@ -349,6 +357,15 @@ export async function recordIncludedProductEntitlementEvents(args: {
 			)
 			drovr.accepted += result.accepted
 			drovr.rejected += result.rejected
+			if (
+				source.change === 'granted' &&
+				result.accepted > 0 &&
+				result.rejected === 0
+			)
+				await ports.markDelivered(
+					`ai-hero:entitlement:${source.entitlementId}`,
+					decision.contactId,
+				)
 		}
 	}
 	return {

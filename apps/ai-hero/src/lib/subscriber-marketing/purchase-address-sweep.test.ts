@@ -1,9 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { DrovrContactResolution } from './drovr-purchase-resolve'
+import { drovrEntitlementEventsFor } from '../included-product-entitlement-events'
+import {
+	deliverResolvedPurchaseEvents,
+	DrovrBackpressureError,
+	drovrPurchaseRecordedEventsFor,
+	resolveDrovrContacts,
+	type DrovrContactResolution,
+} from './drovr-purchase-resolve'
 import {
 	decodeSweepCursor,
 	encodeSweepCursor,
+	SWEEP_HOLD_MS,
+	SWEEP_POST_INTERVAL_MS,
 	sweepModeOf,
 	sweepPurchaseAddressPage,
 	type SweepFact,
@@ -45,9 +54,15 @@ function rig(
 		accepted: events.length,
 		rejected: 0,
 	}))
+	const resolve = vi.fn(
+		async (emails: readonly string[]) =>
+			new Map(emails.map((email) => [email, answer])),
+	)
+	const sleep = vi.fn(async (_ms: number) => undefined)
 	const ports: SweepPorts = {
 		readPage: async () => page,
-		resolve: async (emails) => new Map(emails.map((email) => [email, answer])),
+		resolve,
+		sleep,
 		contactOwners: async () => owners,
 		deliver,
 		readDelivered: async () => new Map(marks),
@@ -66,7 +81,7 @@ function rig(
 			dryRun: false,
 			...overrides,
 		})
-	return { ports, deliver, run }
+	return { ports, deliver, resolve, sleep, run }
 }
 
 describe('purchase address sweep', () => {
@@ -156,10 +171,75 @@ describe('purchase address sweep', () => {
 		expect((await run()).counts).toMatchObject({ accepted: 2, covered: 1 })
 	})
 
-	it('throws after three failures in a row, so the step retries', async () => {
-		const { deliver, run } = rig([purchase(1), purchase(2), purchase(3)])
+	it('stops after three failures in a row, and still moves on next time', async () => {
+		const { deliver, run } = rig(
+			[1, 2, 3, 4].map((n) => purchase(n)),
+		)
 		deliver.mockRejectedValue(new Error('drovr down'))
-		await expect(run()).rejects.toThrow('drovr down')
+		expect(await run()).toMatchObject({
+			stop: { reason: 'unavailable', holdMs: SWEEP_HOLD_MS },
+			next: purchase(2).cursor,
+		})
+		expect(deliver).toHaveBeenCalledTimes(3)
+	})
+
+	it('stops at the first 429 or 503, resuming at that purchase after Retry-After', async () => {
+		const { deliver, run } = rig([purchase(1), purchase(2), purchase(3)])
+		deliver
+			.mockResolvedValueOnce({ accepted: 1, rejected: 0 })
+			.mockRejectedValueOnce(new DrovrBackpressureError(429, 40 * 60_000))
+		expect(await run()).toMatchObject({
+			stop: { reason: 'backpressure', holdMs: 40 * 60_000 },
+			next: purchase(1).cursor,
+		})
+		expect(deliver).toHaveBeenCalledTimes(2)
+	})
+
+	it('a refused resolve stops the page before any post', async () => {
+		const { deliver, resolve, run } = rig([purchase(1)])
+		resolve.mockRejectedValue(new DrovrBackpressureError(503))
+		const after = purchase(0).cursor
+		expect(await run({ after })).toMatchObject({
+			stop: { reason: 'backpressure', holdMs: SWEEP_HOLD_MS },
+			next: after,
+		})
+		expect(resolve).toHaveBeenCalledTimes(1)
+		expect(deliver).not.toHaveBeenCalled()
+	})
+
+	it('resolves at most 100 addresses at a time, one batch in flight', async () => {
+		const { resolve, run } = rig(
+			Array.from({ length: 250 }, (_, n) =>
+				purchase(n, [fact(`p-${n}`, { email: `o${n}@example.test` })]),
+			),
+			{ status: 'missing' },
+		)
+		let inFlight = 0
+		resolve.mockImplementation(async (emails) => {
+			inFlight += 1
+			expect(inFlight).toBe(1)
+			await Promise.resolve()
+			inFlight -= 1
+			return new Map(emails.map((email) => [email, { status: 'missing' }]))
+		})
+		expect((await run()).counts.missing).toBe(250)
+		expect(resolve.mock.calls.map(([emails]) => emails.length)).toEqual([
+			100, 100, 50,
+		])
+	})
+
+	it('waits a second before every post: at most 60 a minute', async () => {
+		const { deliver, sleep, run } = rig([purchase(1), purchase(2)])
+		await run()
+		expect(SWEEP_POST_INTERVAL_MS).toBeGreaterThanOrEqual(1000)
+		expect(sleep.mock.calls).toEqual([
+			[SWEEP_POST_INTERVAL_MS],
+			[SWEEP_POST_INTERVAL_MS],
+		])
+		for (const n of [0, 1])
+			expect(sleep.mock.invocationCallOrder[n]).toBeLessThan(
+				deliver.mock.invocationCallOrder[n]!,
+			)
 	})
 })
 
@@ -172,10 +252,13 @@ describe('sweep state', () => {
 	})
 
 	it.each([
-		[undefined, 'apply'],
+		[undefined, 'dry-run'],
+		['', 'dry-run'],
+		['apply', 'dry-run'],
+		['send', 'send'],
 		['off', 'off'],
 		['Dry-Run ', 'dry-run'],
-		['on', 'apply'],
+		['on', 'dry-run'],
 	])('mode %s is %s', (value, mode) => {
 		expect(sweepModeOf(value)).toBe(mode)
 	})
@@ -202,4 +285,70 @@ describe('sweep state', () => {
 			new Map([['p-1', '12345678']]),
 		)
 	})
+})
+
+describe('what the sweep puts on the wire', () => {
+	it('uses the live path keys, so a repeat on one contact dedupes', async () => {
+		const events = [
+			...drovrPurchaseRecordedEventsFor(
+				{
+					purchaseId: 'purch_1',
+					productId: 'product-s00zs',
+					status: 'Valid',
+					totalAmount: '10',
+					purchasedAt: '2026-11-02T12:00:00.000Z',
+				},
+				'contact-minted',
+			),
+			...(await drovrEntitlementEventsFor(
+				{
+					change: 'granted',
+					entitlementId: 'c5_cc_row',
+					userId: 'user-1',
+					productId: 'product-ma254',
+					viaProductId: 'product-s00zs',
+					bundlePolicy: 'c5-includes-crash-course-v1',
+					occurredAt: '2026-11-02T12:00:00.000Z',
+				},
+				'contact-minted',
+			)),
+		].filter((event) => event.tenantId === 'org-aihero')
+		expect(events.map((event) => event.idempotencyKey)).toEqual([
+			'aihero:ai-hero:purchase.recorded:purchase:purch_1',
+			'aihero:ai-hero:entitlement.granted:c5_cc_row',
+		])
+	})
+
+	it.each([429, 503])(
+		'reads a %s as backpressure on both calls, with Retry-After',
+		async (status) => {
+			const fetcher = vi.fn(
+				async () =>
+					new Response('{}', { status, headers: { 'retry-after': '1200' } }),
+			) as unknown as typeof fetch
+			await expect(
+				resolveDrovrContacts({
+					emails: ['owner@example.test'],
+					config: { baseUrl: 'https://drovr.test', apiKey: 'k' },
+					fetcher,
+				}),
+			).rejects.toMatchObject({ httpStatus: status, retryAfterMs: 1_200_000 })
+			await expect(
+				deliverResolvedPurchaseEvents({
+					events: drovrPurchaseRecordedEventsFor(
+						{
+							purchaseId: 'purch_1',
+							productId: 'product-s00zs',
+							status: 'Valid',
+							totalAmount: '10',
+							purchasedAt: '2026-11-02T12:00:00.000Z',
+						},
+						'contact-minted',
+					),
+					config: { ingestUrl: 'https://drovr.test/events', apiKey: 'k' },
+					fetcher,
+				}),
+			).rejects.toBeInstanceOf(DrovrBackpressureError)
+		},
+	)
 })

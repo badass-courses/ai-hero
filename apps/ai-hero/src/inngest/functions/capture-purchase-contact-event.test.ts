@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 	ensureBuyerContact: vi.fn(),
 	requestBuyerProfileSync: vi.fn(),
 	contactOwners: vi.fn(),
+	mark: vi.fn(),
 	resolve: vi.fn(),
 	deliver: vi.fn(),
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -54,6 +55,9 @@ vi.mock('@/env.mjs', () => ({
 		DROVR_SHADOW_INGEST_URL: 'https://drovr.test/events',
 		DROVR_API_KEY_ORG_AIHERO: 'key',
 	},
+}))
+vi.mock('@/lib/subscriber-marketing/purchase-address-sweep-marks', () => ({
+	markAddressDeliverySafely: mocks.mark,
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-owner-address-drizzle', () => ({
 	readContactOwners: mocks.contactOwners,
@@ -307,6 +311,10 @@ describe('capture purchase contact event (row 194)', () => {
 			expect(mocks.deliver.mock.calls[0]?.[0].events).toEqual([
 				expect.objectContaining({ contactId: 'contact-minted' }),
 			])
+			expect(mocks.mark).toHaveBeenCalledWith(
+				'ai-hero:purchase:purch_1',
+				'contact-minted',
+			)
 		})
 
 		it('asks drovr before the write creates a second contact there', async () => {

@@ -251,6 +251,7 @@ describe('an included grant and the drovr contact at the holder address', () => 
 	}
 	const record = async (resolvedId: string) => {
 		const delivered: { contactId: string; type: string }[] = []
+		const marked: string[][] = []
 		const result = await recordIncludedProductEntitlementEvents({
 			purchaseId: 'purch_1',
 			enabled: true,
@@ -259,6 +260,9 @@ describe('an included grant and the drovr contact at the holder address', () => 
 				readUsers: async () =>
 					new Map([['user-1', { email: 'Holder@example.test', name: null }]]),
 				contactOwners: async () => new Map([['aih-1', 'user-1']]),
+				markDelivered: async (...mark) => {
+					marked.push(mark)
+				},
 				repository: async () =>
 					({
 						findProviderIdentity: async () => ({
@@ -289,11 +293,14 @@ describe('an included grant and the drovr contact at the holder address', () => 
 				}),
 			},
 		})
-		return { result, delivered }
+		return { result, delivered, marked }
 	}
 
 	it('is told to a second contact there, as well as the recorded one', async () => {
-		const { result, delivered } = await record('contact-minted')
+		const { result, delivered, marked } = await record('contact-minted')
+		expect(marked).toEqual([
+			['ai-hero:entitlement:c5_cc_row', 'contact-minted'],
+		])
 		expect(result).toMatchObject({ written: 1, drovr: { accepted: 1 } })
 		expect(delivered).toEqual([
 			expect.objectContaining({
