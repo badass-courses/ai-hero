@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	auth: vi.fn(),
 	contents: vi.fn(),
 	entitlements: vi.fn(),
+	commerce: vi.fn(),
 	compile: vi.fn(),
 }))
 vi.mock('react', async (original) => ({
@@ -42,12 +43,13 @@ vi.mock('next/cache', () => ({ unstable_cache: (load: unknown) => load }))
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
 vi.mock('@/db', () => ({
 	db: {
+		select: () => ({ from: () => ({ where: async () => [] }) }),
 		query: {
 			contentResource: { findFirst: mocks.cohort },
 			entitlementTypes: { findFirst: async () => ({ id: 'cohort-access' }) },
 		},
 	},
-	courseBuilderAdapter: {},
+	courseBuilderAdapter: { getPurchaseDetails: async () => ({}) },
 }))
 vi.mock('@/ability', () => ({ createAppAbility: createMongoAbility }))
 vi.mock('@/lib/entitlements-query', () => ({
@@ -61,7 +63,7 @@ vi.mock('@/lib/certificates', () => ({
 vi.mock('@/lib/progress', () => ({
 	getModuleProgressForUser: async () => null,
 }))
-vi.mock('@/lib/coupon-display', () => ({ propsForCommerce: async () => ({}) }))
+vi.mock('@/lib/coupon-display', () => ({ propsForCommerce: mocks.commerce }))
 vi.mock('@/lib/default-coupon', () => ({ getCachedDefaultCoupon: vi.fn() }))
 vi.mock('@/lib/purchase-count', () => ({ getPurchaseCount: vi.fn() }))
 vi.mock('@/lib/pricing-query', () => ({ getPricingData: vi.fn() }))
@@ -318,6 +320,7 @@ describe('workshop coverage across cohorts', () => {
 			'@/lib/cohorts-query',
 		)
 		mocks.data.mockImplementation(query.loadCohortPageData)
+		mocks.commerce.mockResolvedValue({})
 		mocks.auth.mockResolvedValue({
 			session: data.session,
 			ability: createMongoAbility([]),
@@ -362,6 +365,33 @@ describe('workshop coverage across cohorts', () => {
 		expect(sent).toContain('paid-shared')
 		expect(sent).toContain('only-b')
 		expect(sent).not.toContain('paid-only-b')
+	})
+
+	it('keeps a cohort buyer covered when a new workshop is missing from the original grant', async () => {
+		const product = {
+			...data.product,
+			type: 'cohort',
+			createdAt: null,
+			fields: { slug: 'cohort-b', state: 'published' },
+		}
+		cohort.resourceProducts = [
+			{
+				resourceId: cohort.id,
+				productId: product.id,
+				createdAt: null,
+				updatedAt: null,
+				deletedAt: null,
+				product,
+			},
+		]
+		mocks.entitlements.mockResolvedValue([grant(['shared'])])
+		mocks.commerce.mockResolvedValue({
+			purchases: [{ id: 'seat', productId: product.id, status: 'Valid' }],
+		})
+		expect(await render()).toContain('Private B')
+		expect(JSON.stringify(mocks.contents.mock.calls)).toContain('paid-only-b')
+		const widget = mocks.compile.mock.calls[0]![1].OfficeHoursSchedule({})
+		expect(renderToStaticMarkup(widget)).toContain('synthetic-private')
 	})
 
 	it('does not treat an empty cohort as fully covered', async () => {

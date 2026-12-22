@@ -5,14 +5,14 @@ import { PricingWidget } from '@/components/commerce/home-pricing-widget'
 import { api } from '@/trpc/react'
 import { useSession } from 'next-auth/react'
 
-import type { Product } from '@coursebuilder/core/schemas'
+import type { ClientProduct } from '@/lib/cohort-client-shape'
 import type { CommerceProps, PricingData } from '@coursebuilder/commerce/types'
 
 import { readCommerceUrlParams } from './commerce-url-params'
 
 type WorkshopsIndexPricingProps = {
 	purchasedHref?: string
-	product: Product
+	product: ClientProduct
 	initialCommerceProps: CommerceProps
 	pricingData: PricingData
 	initialAllowPurchase?: boolean
@@ -82,7 +82,7 @@ function WorkshopsIndexPricingView({
 	commerceProps,
 }: {
 	purchasedHref?: string
-	product: Product
+	product: ClientProduct
 	pricingData: PricingData
 	commerceProps: CommerceProps
 }) {

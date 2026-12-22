@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getPricingData, getPublicPricingProps } from './pricing-query'
+import { getPricingData, getPricingProps, getPublicPricingProps } from './pricing-query'
 
 const mocks = vi.hoisted(() => {
 	const getSeatsTaken = vi.fn()
@@ -36,7 +36,7 @@ vi.mock('@/server/auth', () => ({
 }))
 
 vi.mock('next/headers', () => ({
-	headers: vi.fn(),
+	headers: async () => new Headers(),
 }))
 
 vi.mock('next/cache', () => ({
@@ -81,6 +81,11 @@ it('keeps the purchased link without sending workshop index product graphs', asy
 	expect(props?.purchasedHref).toBe('/events/live')
 	expect(props?.pricingData.formattedPrice?.calculatedPrice).toBe(89)
 	expect(JSON.stringify(props)).not.toContain('PRIVATE_JOIN')
+
+	const dynamic = await getPricingProps({})
+	const price = await dynamic.pricingDataLoader
+	expect(price?.formattedPrice?.calculatedPrice).toBe(89)
+	expect(JSON.stringify({ dynamic, price })).not.toContain('PRIVATE_JOIN')
 })
 
 describe('getPricingData quantityAvailable', () => {

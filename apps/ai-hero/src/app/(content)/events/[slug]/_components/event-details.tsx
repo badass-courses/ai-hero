@@ -13,7 +13,9 @@ import { buildEtzLink } from '@coursebuilder/utils/build-etz-link'
 
 export const EventDetails: React.FC<{
 	event: EventPageProps['event']
-}> = ({ event }) => {
+	attendeeLocation?: string | null
+}> = ({ event, attendeeLocation }) => {
+	const location = attendeeLocation?.trim()
 	const { startsAt, endsAt } = event.fields
 	const PT = 'America/Los_Angeles'
 	const eventDate =
@@ -80,8 +82,19 @@ export const EventDetails: React.FC<{
 					<span className="inline-flex items-center gap-1 font-light opacity-90">
 						<MapPinIcon className="h-5 w-5 opacity-50" /> Location
 					</span>{' '}
-					Online (remote) - A calendar invite will be sent to your email when
-					you purchase.
+					{location && /^https:\/\//i.test(location) ? (
+						<a
+							href={location}
+							target="_blank"
+							rel="noopener noreferrer"
+							className="decoration-foreground/50 hover:text-primary underline underline-offset-2"
+						>
+							Join the event
+						</a>
+					) : (
+						location ||
+						'Online (remote) - A calendar invite will be sent to your email when you purchase.'
+					)}
 				</div>
 			</div>
 		</div>

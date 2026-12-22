@@ -12,7 +12,11 @@ import {
 	type FormatPricesForProductOptions,
 } from '@coursebuilder/commerce/types'
 
-import { toClientPricingProps } from './cohort-client-shape'
+import {
+	toClientPricingProps,
+	toClientProduct,
+	withoutContent,
+} from './cohort-client-shape'
 import { excludeC5CompsFromCapacity } from './coupon-batches/capacity'
 import { PRODUCT as C5_COMP_PRODUCT } from './coupon-batches/namespace'
 import { paidCouponPricingView } from './paid-coupon-pricing-view'
@@ -114,8 +118,12 @@ export async function getPublicPricingProps() {
 	const purchasedHref =
 		resource?.type && resource.fields?.slug
 			? `/${pluralize(resource.type)}/${resource.fields.slug}`
-			: `/products/${props.product.fields.slug}`
-	return toClientPricingProps({ ...props, purchasedHref })
+			: `/products/${props.product.fields.slug || props.product.id}`
+	return withoutContent({
+		...props,
+		product: toClientProduct(props.product),
+		purchasedHref,
+	})
 }
 
 export async function getPricingProps({

@@ -51,14 +51,17 @@ export function toClientCohort(cohort: Cohort): ClientCohort {
 	} as unknown as ClientCohort
 }
 
+/** A pricing card cannot derive a destination from an erased resource graph. */
+export type ClientProduct = Omit<Product, 'resources'> & { resources: [] }
+
 /** Product display and commerce facts, never the attached content graph. */
-export function toClientProduct(product: Product): Product {
+export function toClientProduct(product: Product): ClientProduct {
 	const fields = Object.fromEntries(
 		CLIENT_PRODUCT_FIELDS.filter(
 			(key) => product.fields[key] !== undefined,
 		).map((key) => [key, product.fields[key]]),
 	) as Pick<Product['fields'], (typeof CLIENT_PRODUCT_FIELDS)[number]>
-	return withoutContent({
+	return withoutContent<ClientProduct>({
 		id: product.id,
 		organizationId: product.organizationId,
 		name: product.name,

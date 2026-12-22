@@ -108,6 +108,30 @@ const product = {
 } as any
 const loader = Promise.resolve({ formattedPrice: null, quantityAvailable: -1 })
 
+it.each([
+	['/events/live', '/events/live'],
+	[undefined, '/products/synthetic-cohort'],
+])(
+	'links a purchased card to the server href or the product slug (%s)',
+	(purchasedHref, expected) => {
+		mocks.pricing = {
+			...decisionWith('priced'),
+			product,
+			isPreviouslyPurchased: true,
+		}
+		const html = renderToStaticMarkup(
+			<HomePricingWidget
+				product={{ ...product, resources: [] }}
+				purchasedHref={purchasedHref}
+				quantityAvailable={-1}
+				pricingDataLoader={loader}
+				commerceProps={{}}
+			/>,
+		)
+		expect(html).toContain(`href="${expected}"`)
+	},
+)
+
 it('shows a spent-code notice in the home buy box for a non-owner', () => {
 	const course = { ...product, id: 'product-ma254', type: 'self-paced' }
 	mocks.pricing = {
@@ -168,11 +192,12 @@ const decisionWith = (kind: string, reasons: string[] = []) => ({
 	options: {},
 })
 
-async function eventEnroll() {
+async function eventEnroll(couponIdFromCoupon?: string) {
 	await EventBodyWithPricing({
 		rawBody: '<Enroll />',
 		pricingProps: {
 			event: { id: 'event-1', fields: { slug: 'event' } },
+			couponIdFromCoupon,
 			product,
 			hasPurchasedCurrentProduct: false,
 			pricingDataLoader: loader,
@@ -185,6 +210,11 @@ async function eventEnroll() {
 	})
 	return mocks.mdxComponents.Enroll!({})
 }
+
+it('keeps the resolved code on the inline event buy button for price refreshes', async () => {
+	const enroll = await eventEnroll('late-coupon')
+	expect(enroll).toMatchObject({ props: { couponId: 'late-coupon' } })
+})
 
 const SURFACES: readonly [
 	string,

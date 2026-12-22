@@ -18,6 +18,7 @@ import { getEvent } from '@/lib/events-query'
 import { visibleToViewer } from '@/lib/viewer-visibility'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import { toClientPricingProps } from '@/lib/cohort-client-shape'
+import { resolvePricingLoaderCoupon } from '@/lib/pricing-decisions'
 import { getPricingData } from '@/lib/pricing-query'
 import { getSaleBannerData } from '@/lib/sale-banner'
 import { StructuredDataScript } from '@/lib/structured-data'
@@ -125,25 +126,14 @@ export default async function EventPage(props: {
 
 		const defaultCouponFromAdapter = couponResult?.defaultCoupon ?? null
 
-		// Determine the active merchant coupon for pricing data
-		let merchantCouponId: string | undefined
-		let usedCouponId: string | undefined
-
-		if (defaultCouponFromAdapter?.merchantCouponId) {
-			merchantCouponId = defaultCouponFromAdapter.merchantCouponId
-			usedCouponId = defaultCouponFromAdapter.id
-		} else if (commerceProps.couponIdFromCoupon) {
-			const coupon = await courseBuilderAdapter.couponForIdOrCode({
-				couponId: commerceProps.couponIdFromCoupon,
-			})
-			if (coupon?.merchantCoupon?.id) {
-				merchantCouponId = coupon.merchantCoupon.id
-				usedCouponId = coupon.id
-			}
-		} else if (commerceProps.couponFromCode?.merchantCoupon?.id) {
-			merchantCouponId = commerceProps.couponFromCode.merchantCoupon.id
-			usedCouponId = commerceProps.couponFromCode.id
-		}
+		// Seed the first quote with the same explicit code as later price refreshes.
+		const { merchantCouponId, usedCouponId } = await resolvePricingLoaderCoupon({
+			couponIdFromCoupon: commerceProps.couponIdFromCoupon,
+			couponFromCode: commerceProps.couponFromCode,
+			defaultCoupon: defaultCouponFromAdapter,
+			lookupCouponById: (couponId) =>
+				courseBuilderAdapter.couponForIdOrCode({ couponId }),
+		})
 
 		// Create pricing data loader with coupon information
 		const pricingDataLoader = getPricingData({
@@ -280,9 +270,10 @@ export default async function EventPage(props: {
 		? await compileMDX(event.fields.body || '')
 		: { content: null }
 
-	const isAdmin = ability.can('update', 'Content')
+	const canViewAttendeeDetails =
+		eventProps.hasPurchasedCurrentProduct || ability.can('update', 'Content')
 	const attendeeInstructions =
-		(eventProps.hasPurchasedCurrentProduct || isAdmin) &&
+		canViewAttendeeDetails &&
 		event.fields.attendeeInstructions &&
 		(await compileMDX(event.fields.attendeeInstructions))
 
@@ -405,7 +396,10 @@ export default async function EventPage(props: {
 								searchParams={{ allowPurchase }}
 							/>
 						)}
-						<EventDetails event={eventDisplay} />
+						<EventDetails
+							event={eventDisplay}
+							attendeeLocation={canViewAttendeeDetails ? fields.location : null}
+						/>
 					</EventSidebar>
 				</div>
 			</main>
