@@ -1,16 +1,26 @@
 import type { DbExecutor } from '@/db/client'
 import { contactSyncCursor } from '@/db/contact-sync-schema'
-import { contactEvent, entitlements, purchases, users } from '@/db/schema'
+import {
+	contactEvent,
+	entitlements,
+	purchases,
+	purchaseUserTransfer,
+	users,
+} from '@/db/schema'
 import { EntitlementSourceType } from '@/lib/entitlement-source-type'
 import {
 	drovrEntitlementEventsFor,
 	includedEntitlementFacts,
 } from '@/lib/included-product-entitlement-events'
-import { hasIncludedProductEntitlements } from '@/lib/included-product-policy'
+import {
+	hasIncludedProductEntitlements,
+	INCLUDED_PRODUCTS,
+} from '@/lib/included-product-policy'
 import {
 	and,
 	asc,
 	eq,
+	exists,
 	gt,
 	gte,
 	inArray,
@@ -18,6 +28,7 @@ import {
 	isNull,
 	lt,
 	or,
+	sql,
 } from 'drizzle-orm'
 
 import { REPLAY_PURCHASE_STATUSES } from './contact-ownership-statuses'
@@ -47,9 +58,9 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 	writeCursor(cursor: SweepCursor | null): Promise<void>
 } {
 	/** Contacts with a ContactEvent, per providerReference. */
-	async function readHolders(references: string[]) {
-		const holders = new Map<string, Set<string>>()
-		if (references.length === 0) return holders
+	async function readRecorded(references: string[]) {
+		const recorded = new Map<string, Set<string>>()
+		if (references.length === 0) return recorded
 		const rows = await db
 			.select({
 				reference: contactEvent.providerReference,
@@ -65,13 +76,109 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 					]),
 				),
 			)
-		for (const row of rows) {
-			holders.set(
+		for (const row of rows)
+			recorded.set(
 				row.reference,
-				(holders.get(row.reference) ?? new Set()).add(row.contactId),
+				(recorded.get(row.reference) ?? new Set()).add(row.contactId),
 			)
-		}
-		return holders
+		return recorded
+	}
+
+	/**
+	 * Bought, transferred, or given an included grant in the window. A
+	 * transfer that restores a grant is a transfer, so it counts as one.
+	 */
+	const inWindow = (since: Date, until: Date) =>
+		or(
+			and(gte(purchases.createdAt, since), lt(purchases.createdAt, until)),
+			exists(
+				db
+					.select({ one: sql`1` })
+					.from(purchaseUserTransfer)
+					.where(
+						and(
+							eq(purchaseUserTransfer.purchaseId, purchases.id),
+							eq(purchaseUserTransfer.transferState, 'COMPLETED'),
+							gte(purchaseUserTransfer.completedAt, since),
+							lt(purchaseUserTransfer.completedAt, until),
+						),
+					),
+			),
+			and(
+				inArray(purchases.productId, Object.keys(INCLUDED_PRODUCTS)),
+				exists(
+					db
+						.select({ one: sql`1` })
+						.from(entitlements)
+						.where(
+							and(
+								eq(entitlements.sourceId, purchases.id),
+								eq(entitlements.sourceType, EntitlementSourceType.PURCHASE),
+								isNull(entitlements.deletedAt),
+								gte(entitlements.createdAt, since),
+								lt(entitlements.createdAt, until),
+							),
+						),
+				),
+			),
+		)
+
+	/** The purchase is still live, and this user still has this address. */
+	async function purchaseStillTrue(read: {
+		purchaseId: string
+		userId: string | null
+		email: string | null
+	}) {
+		const [now] = await db
+			.select({
+				userId: purchases.userId,
+				status: purchases.status,
+				email: users.email,
+			})
+			.from(purchases)
+			.innerJoin(users, eq(users.id, purchases.userId))
+			.where(eq(purchases.id, read.purchaseId))
+			.limit(1)
+		return (
+			now !== undefined &&
+			now.userId === read.userId &&
+			now.email === read.email &&
+			REPLAY_PURCHASE_STATUSES.some((live) => live === now.status)
+		)
+	}
+
+	async function grantStillTrue(read: {
+		entitlementId: string
+		userId: string
+		email: string | null
+	}) {
+		const [now] = await db
+			.select({
+				id: entitlements.id,
+				userId: entitlements.userId,
+				metadata: entitlements.metadata,
+				createdAt: entitlements.createdAt,
+				deletedAt: entitlements.deletedAt,
+				status: purchases.status,
+				email: users.email,
+			})
+			.from(entitlements)
+			.innerJoin(purchases, eq(purchases.id, entitlements.sourceId))
+			.innerJoin(users, eq(users.id, entitlements.userId))
+			// A restored grant's fact id is `<row id>:<transfer id>`.
+			.where(eq(entitlements.id, read.entitlementId.split(':')[0]!))
+			.limit(1)
+		return (
+			now !== undefined &&
+			now.email === read.email &&
+			REPLAY_PURCHASE_STATUSES.some((live) => live === now.status) &&
+			includedEntitlementFacts([now]).some(
+				(fact) =>
+					fact.change === 'granted' &&
+					fact.entitlementId === read.entitlementId &&
+					fact.userId === read.userId,
+			)
+		)
 	}
 
 	async function readPage(
@@ -94,8 +201,7 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 				and(
 					isNotNull(purchases.userId),
 					inArray(purchases.status, [...REPLAY_PURCHASE_STATUSES]),
-					gte(purchases.createdAt, new Date(args.since)),
-					lt(purchases.createdAt, new Date(args.until)),
+					inWindow(new Date(args.since), new Date(args.until)),
 					args.after && after
 						? or(
 								gt(purchases.createdAt, after),
@@ -140,15 +246,19 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 		const grants = grantRows.flatMap((row) =>
 			includedEntitlementFacts([row])
 				.filter((fact) => fact.change === 'granted')
-				.map((fact) => ({ ...fact, email: row.email, purchaseId: row.sourceId })),
+				.map((fact) => ({
+					...fact,
+					email: row.email,
+					purchaseId: row.sourceId,
+				})),
 		)
-		const holders = await readHolders([
+		const recorded = await readRecorded([
 			...orders.map((order) => purchaseReference(order.id)),
 			...grants.map((grant) => grantReference(grant.entitlementId)),
 		])
 		const recordedOn = (reference: string) => ({
 			reference,
-			holders: holders.get(reference) ?? new Set<string>(),
+			recordedOn: recorded.get(reference) ?? new Set<string>(),
 		})
 		const grantsByPurchase = new Map<string, SweepFact[]>()
 		for (const { purchaseId, ...grant } of grants) {
@@ -156,6 +266,8 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 			const facts = grantsByPurchase.get(purchaseId) ?? []
 			facts.push({
 				kind: 'grant',
+				productId: grant.productId,
+				stillTrue: () => grantStillTrue(grant),
 				ownerUserId: grant.userId,
 				email: grant.email,
 				...recordedOn(grantReference(grant.entitlementId)),
@@ -172,6 +284,13 @@ export function createPurchaseAddressSweepStore(db: DbExecutor): Pick<
 					facts: [
 						{
 							kind: 'purchase' as const,
+							productId: order.productId,
+							stillTrue: () =>
+								purchaseStillTrue({
+									purchaseId: order.id,
+									userId: order.userId,
+									email: order.email,
+								}),
 							ownerUserId: order.userId,
 							email: order.email,
 							...recordedOn(purchaseReference(order.id)),

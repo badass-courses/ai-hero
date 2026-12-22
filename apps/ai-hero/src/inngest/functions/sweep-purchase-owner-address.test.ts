@@ -93,9 +93,11 @@ beforeEach(() => {
 				{
 					kind: 'purchase',
 					reference: 'ai-hero:purchase:purch_1',
+					productId: 'product-1',
 					ownerUserId: 'user-1',
 					email: 'owner@example.test',
-					holders: new Set(),
+					recordedOn: new Set(),
+					stillTrue: async () => true,
 					eventsFor: async () => [{}],
 				},
 			],

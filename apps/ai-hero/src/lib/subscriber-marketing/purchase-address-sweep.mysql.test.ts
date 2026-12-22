@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/mysql2'
 import mysql from 'mysql2/promise'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -24,6 +25,8 @@ const makeDb = (pool: mysql.Pool) =>
 	drizzle(preserveQueryResultShape(pool), { schema, mode: 'default' })
 
 const AT = new Date('2026-11-02T12:00:00.123Z')
+/** Bought long before the window. */
+const OLD = new Date('2026-02-01T00:00:00.000Z')
 
 describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 	const database = createDisposableDatabaseName()
@@ -45,14 +48,12 @@ describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 		db = makeDb(pool)
 		store = createPurchaseAddressSweepStore(db as unknown as DbExecutor)
 
-		await db
-			.insert(schema.users)
-			.values(
-				['a', 'b', 'c', 'refunded'].map((id) => ({
-					id: `user-${id}`,
-					email: `${id}@example.test`,
-				})),
-			)
+		await db.insert(schema.users).values(
+			['a', 'b', 'c', 'refunded', 'moved', 'late', 'old'].map((id) => ({
+				id: `user-${id}`,
+				email: `${id}@example.test`,
+			})),
+		)
 		const order = (id: string, createdAt: Date, status = 'Valid') => ({
 			id: `purchase-${id}`,
 			productId: 'product-s00zs',
@@ -69,13 +70,33 @@ describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 				order('b', AT),
 				order('c', new Date(AT.getTime() + 1)),
 				order('refunded', AT, 'Refunded'),
+				order('moved', OLD),
+				order('late', OLD),
+				order('old', OLD),
 			])
-		const grant = (id: string, metadata: object, deletedAt?: Date) => ({
+		const transfer = (id: string, completedAt: Date | null) => ({
+			id: `transfer-${id}`,
+			purchaseId: `purchase-${id}`,
+			transferState: (completedAt ? 'COMPLETED' : 'AVAILABLE') as 'COMPLETED',
+			sourceUserId: 'user-a',
+			targetUserId: `user-${id}`,
+			createdAt: OLD,
+			completedAt,
+		})
+		await db
+			.insert(schema.purchaseUserTransfer)
+			.values([transfer('moved', AT), transfer('old', null)])
+		const grant = (
+			id: string,
+			metadata: object,
+			deletedAt?: Date,
+			owner = 'a',
+		) => ({
 			id,
 			entitlementType: 'fixture-type',
-			userId: 'user-a',
+			userId: `user-${owner}`,
 			sourceType: 'PURCHASE',
-			sourceId: 'purchase-a',
+			sourceId: `purchase-${owner}`,
 			metadata: metadata as never,
 			createdAt: AT,
 			deletedAt: deletedAt ?? null,
@@ -89,10 +110,12 @@ describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 			.values([
 				grant('c5_cc_live', { ...bundle, contentIds: ['workshop-2ozd9'] }),
 				grant('c5_cc_dr_role', { ...bundle, discordRoleId: 'role' }),
+				grant('c5_cc_gone', { ...bundle, contentIds: ['workshop-2ozd9'] }, AT),
 				grant(
-					'c5_cc_gone',
+					'c5_cc_late',
 					{ ...bundle, contentIds: ['workshop-2ozd9'] },
-					AT,
+					undefined,
+					'late',
 				),
 			])
 		const source: PurchaseRecordedSource = {
@@ -135,39 +158,48 @@ describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 			limit,
 		})
 
-	it('reads live purchases with their live included grants and holders', async () => {
+	it('reads purchases bought, transferred or granted in the window, with their grants', async () => {
 		const rows = await page(null)
+		// 'old' was bought before the window and nothing happened to it since.
 		expect(rows.map((row) => row.cursor.purchaseId)).toEqual([
+			'purchase-late',
+			'purchase-moved',
 			'purchase-a',
 			'purchase-b',
 			'purchase-c',
 		])
 		expect(
-			rows[0]!.facts.map(({ kind, reference, email, holders }) => ({
+			rows[2]!.facts.map(({ kind, reference, email, recordedOn }) => ({
 				kind,
 				reference,
 				email,
-				holders: [...holders],
+				recordedOn: [...recordedOn],
 			})),
 		).toEqual([
 			{
 				kind: 'purchase',
 				reference: 'ai-hero:purchase:purchase-a',
 				email: 'a@example.test',
-				holders: [],
+				recordedOn: [],
 			},
 			{
 				kind: 'grant',
 				reference: 'ai-hero:entitlement:c5_cc_live',
 				email: 'a@example.test',
-				holders: [],
+				recordedOn: [],
 			},
 		])
-		expect([...rows[1]!.facts[0]!.holders]).toEqual(['contact-b'])
+		expect([...rows[3]!.facts[0]!.recordedOn]).toEqual(['contact-b'])
+		expect(rows[0]!.facts.map((fact) => fact.reference)).toEqual([
+			'ai-hero:purchase:purchase-late',
+			'ai-hero:entitlement:c5_cc_late',
+		])
 	})
 
 	it('sends each fact under the live path key, to the authority directory', async () => {
-		const [row] = await page(null, 1)
+		const row = (await page(null)).find(
+			({ cursor }) => cursor.purchaseId === 'purchase-a',
+		)
 		const events = await Promise.all(
 			row!.facts.map((fact) => fact.eventsFor('contact-minted')),
 		)
@@ -197,7 +229,7 @@ describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 	it('pages through equal instants without skipping or repeating', async () => {
 		const seen: string[] = []
 		let after: SweepCursor | null = null
-		for (let i = 0; i < 4; i += 1) {
+		for (let i = 0; i < 6; i += 1) {
 			const [row] = await page(after, 1)
 			if (!row) break
 			seen.push(row.cursor.purchaseId)
@@ -205,9 +237,50 @@ describe.skipIf(!serverUrl)('purchase address sweep store, on MySQL', () => {
 			after = await store.readCursor()
 			expect(after).toEqual(row.cursor)
 		}
-		expect(seen).toEqual(['purchase-a', 'purchase-b', 'purchase-c'])
+		expect(seen).toEqual([
+			'purchase-late',
+			'purchase-moved',
+			'purchase-a',
+			'purchase-b',
+			'purchase-c',
+		])
 		await store.writeCursor(null)
 		expect(await store.readCursor()).toBeNull()
+	})
+
+	it('sees a transfer, refund, new address or deleted grant after the page read', async () => {
+		const factsOf = async (id: string) =>
+			(await page(null)).find(({ cursor }) => cursor.purchaseId === id)!.facts
+		const check = async (facts: Awaited<ReturnType<typeof factsOf>>) =>
+			Promise.all(facts.map((fact) => fact.stillTrue()))
+		const order = (set: object) =>
+			db
+				.update(schema.purchases)
+				.set(set)
+				.where(eq(schema.purchases.id, 'purchase-late'))
+		const late = await factsOf('purchase-late')
+		expect(await check(late)).toEqual([true, true])
+
+		await order({ userId: 'user-b' })
+		expect(await check(late)).toEqual([false, true])
+		await order({ userId: 'user-late', status: 'Refunded' })
+		expect(await check(late)).toEqual([false, false])
+		await order({ status: 'Valid' })
+
+		const email = (value: string) =>
+			db
+				.update(schema.users)
+				.set({ email: value })
+				.where(eq(schema.users.id, 'user-late'))
+		await email('elsewhere@example.test')
+		expect(await check(late)).toEqual([false, false])
+		await email('late@example.test')
+
+		await db
+			.update(schema.entitlements)
+			.set({ deletedAt: AT })
+			.where(eq(schema.entitlements.id, 'c5_cc_late'))
+		expect(await check(late)).toEqual([true, false])
 	})
 
 	it('reads contact owners, leaving out contacts only drovr has', async () => {

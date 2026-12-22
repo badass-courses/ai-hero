@@ -15,16 +15,18 @@ import type { DrovrShadowEvent } from './drovr-shadow-emitter'
  * the address because drovr had no contact there until weeks later, another
  * recorded on a contact whose account then changed address.
  *
- * Idempotent: drovr dedupes a repeated key, and a delivered fact is marked so
- * later passes skip it. Losing the marks costs a repeat, never a wrong fact.
- * Counts are the only output.
+ * A local ContactEvent is not proof that drovr took the fact. Only our mark
+ * of an accepted post counts as covered, or drovr's own ownership read once
+ * it is wired in. Without proof the fact is due, and drovr drops a repeat.
+ * Ownership here is read again just before each post. drovr dedupes a
+ * repeated key. Counts are the only output.
  */
 
 export const SWEEP_WINDOW_DAYS = 90
 /** Leaves a fresh purchase to its own capture and grant runs. */
 export const SWEEP_MIN_AGE_MINUTES = 60
 export const SWEEP_PAGE_SIZE = 500
-/** Facts posted per page; the next page takes the rest. */
+/** Facts posted per page, a hard cap; the next page takes the rest. */
 export const SWEEP_PAGE_DELIVERIES = 60
 /** One batch in flight at a time. */
 export const SWEEP_RESOLVE_BATCH = 100
@@ -44,10 +46,13 @@ export type SweepFact = {
 	kind: 'purchase' | 'grant'
 	/** The fact's ContactEvent providerReference; the delivery mark's key. */
 	reference: string
+	productId: string
 	ownerUserId: string
 	email: string | null
-	/** Contacts with a ContactEvent for this fact. */
-	holders: ReadonlySet<string>
+	/** Contacts with a local ContactEvent for it. Counted, never proof. */
+	recordedOn: ReadonlySet<string>
+	/** Read now: same owner and address, not refunded, grant not deleted. */
+	stillTrue: () => Promise<boolean>
 	eventsFor: (contactId: string) => Promise<DrovrShadowEvent[]>
 }
 
@@ -58,12 +63,14 @@ export type SweepCounts = {
 	facts: number
 	/** drovr has one contact at the address: covered, other-owner or due. */
 	resolved: number
-	/** The contact at the address already has it. */
+	/** drovr has it on the contact at the address, by mark or by its own read. */
 	covered: number
 	/** drovr has nobody at the address. */
 	missing: number
 	conflict: number
 	otherOwner: number
+	/** drovr was asked and could not say: not posted. */
+	unverified: number
 	/** Grants with no ContactEvent at all. */
 	grantsUnrecorded: number
 	/** Purchases with no ContactEvent at all. */
@@ -71,9 +78,15 @@ export type SweepCounts = {
 	/** Facts to deliver, by kind; the only non-zero work in a dry run. */
 	duePurchases: number
 	dueGrants: number
+	/** Due facts with a local event on that same contact: likely repeats. */
+	dueRecorded: number
+	/** Due, but refunded, moved or deleted by the time of the post. */
+	changed: number
 	accepted: number
 	rejected: number
 	failed: number
+	/** Accepted, but the mark was not written: a later pass repeats it. */
+	unmarked: number
 }
 
 export const emptySweepCounts = (): SweepCounts => ({
@@ -84,20 +97,31 @@ export const emptySweepCounts = (): SweepCounts => ({
 	missing: 0,
 	conflict: 0,
 	otherOwner: 0,
+	unverified: 0,
 	grantsUnrecorded: 0,
 	purchasesUnrecorded: 0,
 	duePurchases: 0,
 	dueGrants: 0,
+	dueRecorded: 0,
+	changed: 0,
 	accepted: 0,
 	rejected: 0,
 	failed: 0,
+	unmarked: 0,
 })
 
 export const addSweepCounts = (a: SweepCounts, b: SweepCounts): SweepCounts => {
 	const sum = { ...a }
-	for (const key of Object.keys(sum) as (keyof SweepCounts)[]) sum[key] += b[key]
+	for (const key of Object.keys(sum) as (keyof SweepCounts)[])
+		sum[key] += b[key]
 	return sum
 }
+
+/** Contact id -> product id -> drovr's verdict. */
+export type SweepOwnership = ReadonlyMap<
+	string,
+	ReadonlyMap<string, 'owned' | 'not-owned' | 'unknown'>
+>
 
 export type SweepPorts = {
 	/** Purchases after the cursor, oldest first. */
@@ -113,6 +137,16 @@ export type SweepPorts = {
 	contactOwners(
 		contactIds: readonly string[],
 	): Promise<ReadonlyMap<string, string | null>>
+	/**
+	 * What drovr says each contact owns, by purchase or grant. Anything it
+	 * did not answer is `unknown` or absent, and is never posted. Throws when
+	 * drovr is unavailable. Not wired yet: drovr is building
+	 * `read_product_ownership`. Without it, an unmarked fact is due.
+	 */
+	readOwnership?(args: {
+		contactIds: readonly string[]
+		productIds: readonly string[]
+	}): Promise<SweepOwnership>
 	/** Throws on a transient failure; a final refusal is counted. */
 	deliver(
 		events: readonly DrovrShadowEvent[],
@@ -186,42 +220,102 @@ export async function sweepPurchaseAddressPage(args: {
 	const delivered = await ports.readDelivered(
 		page.flatMap((purchase) => purchase.facts.map((fact) => fact.reference)),
 	)
+	const decide = (fact: SweepFact) => {
+		const [address] = ownerAddresses([fact.email])
+		const mark = delivered.get(fact.reference)
+		const answer = address ? answers.get(address) : undefined
+		return {
+			resolved: answer?.status === 'resolved',
+			decision: decideOwnerAddress({
+				answer,
+				holders: new Set(mark ? [mark] : []),
+				ownerUserId: fact.ownerUserId,
+				contactOwners,
+			}),
+		}
+	}
+	// Our marks could not settle these: drovr says what it holds.
+	const unproven = page.flatMap((purchase) =>
+		purchase.facts.flatMap((fact) => {
+			const { decision } = decide(fact)
+			return decision.status === 'deliver'
+				? [{ contactId: decision.contactId, productId: fact.productId }]
+				: []
+		}),
+	)
+	let ownership: SweepOwnership | undefined
+	try {
+		ownership = unproven.length
+			? await ports.readOwnership?.({
+					contactIds: [...new Set(unproven.map((one) => one.contactId))],
+					productIds: [...new Set(unproven.map((one) => one.productId))],
+				})
+			: new Map()
+	} catch (error) {
+		return { counts, next: args.after, stop: stopFor(error) }
+	}
+
+	/** Best effort: an unmarked fact goes out once more and drovr drops it. */
+	const mark = async (fact: SweepFact, contactId: string) => {
+		try {
+			await ports.markDelivered(fact.reference, contactId)
+			return true
+		} catch {
+			return false
+		}
+	}
+
 	let attempts = 0
 	let failuresInARow = 0
 	let next: SweepCursor | null = args.after
 	for (const purchase of page) {
-		// Whole purchases only, so the cursor never splits one.
-		if (!args.dryRun && attempts >= maxDeliveries) return { counts, next }
-		counts.purchases += 1
+		const scan = emptySweepCounts()
+		scan.purchases = 1
+		const due: { fact: SweepFact; contactId: string }[] = []
+		const held: { fact: SweepFact; contactId: string }[] = []
 		for (const fact of purchase.facts) {
-			counts.facts += 1
-			if (fact.holders.size === 0) {
-				if (fact.kind === 'grant') counts.grantsUnrecorded += 1
-				else counts.purchasesUnrecorded += 1
+			scan.facts += 1
+			if (fact.recordedOn.size === 0) {
+				if (fact.kind === 'grant') scan.grantsUnrecorded += 1
+				else scan.purchasesUnrecorded += 1
 			}
-			const [address] = ownerAddresses([fact.email])
-			const answer = address ? answers.get(address) : undefined
-			if (answer?.status === 'resolved') counts.resolved += 1
-			const deliveredTo = delivered.get(fact.reference)
-			const decision = decideOwnerAddress({
-				answer,
-				holders: deliveredTo
-					? new Set([...fact.holders, deliveredTo])
-					: fact.holders,
-				ownerUserId: fact.ownerUserId,
-				contactOwners,
-			})
-			if (decision.status === 'other-owner') counts.otherOwner += 1
-			else if (decision.status !== 'deliver') counts[decision.status] += 1
+			const { resolved, decision } = decide(fact)
+			if (resolved) scan.resolved += 1
+			if (decision.status === 'other-owner') scan.otherOwner += 1
+			else if (decision.status !== 'deliver') scan[decision.status] += 1
 			if (decision.status !== 'deliver') continue
+			const { contactId } = decision
+			const verdict = ownership
+				? ownership.get(contactId)?.get(fact.productId)
+				: 'not-owned'
+			if (verdict === 'owned') {
+				scan.covered += 1
+				held.push({ fact, contactId })
+			} else if (verdict === 'not-owned') due.push({ fact, contactId })
+			else scan.unverified += 1
+		}
+		// A purchase that does not fit goes whole to the next page, unless it
+		// alone is over the cap; then its marked facts are skipped there.
+		if (!args.dryRun && attempts > 0 && attempts + due.length > maxDeliveries)
+			return { counts, next }
+		Object.assign(counts, addSweepCounts(counts, scan))
+		if (!args.dryRun)
+			for (const { fact, contactId } of held) await mark(fact, contactId)
+		for (const { fact, contactId } of due) {
+			if (!args.dryRun && attempts >= maxDeliveries) return { counts, next }
 			if (fact.kind === 'grant') counts.dueGrants += 1
 			else counts.duePurchases += 1
+			if (fact.recordedOn.has(contactId)) counts.dueRecorded += 1
 			if (args.dryRun) continue
 			attempts += 1
 			await ports.sleep(SWEEP_POST_INTERVAL_MS)
+			if (!(await fact.stillTrue())) {
+				counts.changed += 1
+				continue
+			}
 			let result: { accepted: number; rejected: number }
 			try {
-				result = await ports.deliver(await fact.eventsFor(decision.contactId))
+				result = await ports.deliver(await fact.eventsFor(contactId))
 				failuresInARow = 0
 			} catch (error) {
 				counts.failed += 1
@@ -236,8 +330,12 @@ export async function sweepPurchaseAddressPage(args: {
 			}
 			counts.accepted += result.accepted
 			counts.rejected += result.rejected
-			if (result.accepted > 0 && result.rejected === 0)
-				await ports.markDelivered(fact.reference, decision.contactId)
+			if (
+				result.accepted > 0 &&
+				result.rejected === 0 &&
+				!(await mark(fact, contactId))
+			)
+				counts.unmarked += 1
 		}
 		next = purchase.cursor
 	}

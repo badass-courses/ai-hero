@@ -104,11 +104,7 @@ export const sweepPurchaseOwnerAddress = inngest.createFunction(
 		let counts = emptySweepCounts()
 		let finished = false
 		let stopped: string | undefined
-		for (
-			let page = 1;
-			page <= maxPages && !finished && !stopped;
-			page += 1
-		) {
+		for (let page = 1; page <= maxPages && !finished && !stopped; page += 1) {
 			const result = await step.run(`sweep page ${page}`, async () => {
 				const swept = await sweepPurchaseAddressPage({
 					ports: {

@@ -30,9 +30,11 @@ const fact = (
 ): SweepFact => ({
 	kind: 'purchase',
 	reference,
+	productId: `product-${reference}`,
 	ownerUserId: 'user-1',
 	email: 'owner@example.test',
-	holders: new Set(),
+	recordedOn: new Set(),
+	stillTrue: async () => true,
 	eventsFor: async (contactId) => [{ reference, contactId }] as never,
 	...overrides,
 })
@@ -48,8 +50,32 @@ function rig(
 		contactId: 'contact-minted',
 	},
 	owners: Map<string, string | null> = new Map(),
+	/** Off: how it runs until drovr ships the read. */
+	askDrovr = true,
 ) {
 	const marks = new Map<string, string>()
+	/** What drovr's ownership read answers: products, per contact. */
+	const drovrOwns = new Map<string, Set<string>>()
+	const readOwnership = vi.fn<
+		Parameters<NonNullable<SweepPorts['readOwnership']>>,
+		ReturnType<NonNullable<SweepPorts['readOwnership']>>
+	>(
+		async ({ contactIds, productIds }) =>
+			new Map(
+				contactIds.map((id) => [
+					id,
+					new Map(
+						productIds.map((product) => [
+							product,
+							drovrOwns.get(id)?.has(product) ? 'owned' : 'not-owned',
+						]),
+					),
+				]),
+			),
+	)
+	const markDelivered = vi.fn(async (reference: string, contactId: string) => {
+		marks.set(reference, contactId)
+	})
 	const deliver = vi.fn(async (events: readonly unknown[]) => ({
 		accepted: events.length,
 		rejected: 0,
@@ -65,10 +91,9 @@ function rig(
 		sleep,
 		contactOwners: async () => owners,
 		deliver,
+		...(askDrovr ? { readOwnership } : {}),
 		readDelivered: async () => new Map(marks),
-		markDelivered: async (reference, contactId) => {
-			marks.set(reference, contactId)
-		},
+		markDelivered,
 	}
 	const run = (
 		overrides: Partial<Parameters<typeof sweepPurchaseAddressPage>[0]> = {},
@@ -81,16 +106,22 @@ function rig(
 			dryRun: false,
 			...overrides,
 		})
-	return { ports, deliver, resolve, sleep, run }
+	return {
+		deliver,
+		drovrOwns,
+		markDelivered,
+		marks,
+		readOwnership,
+		resolve,
+		run,
+		sleep,
+	}
 }
 
 describe('purchase address sweep', () => {
 	it('tells a contact drovr made after the purchase about it and its included grant, once', async () => {
 		const { deliver, run } = rig([
-			purchase(1, [
-				fact('p-1'),
-				fact('g-1', { kind: 'grant', holders: new Set() }),
-			]),
+			purchase(1, [fact('p-1'), fact('g-1', { kind: 'grant' })]),
 		])
 
 		const first = await run()
@@ -114,7 +145,11 @@ describe('purchase address sweep', () => {
 
 	it('reaches the older contact at an address the account moved to', async () => {
 		const { deliver, run } = rig(
-			[purchase(1, [fact('p-1', { holders: new Set(['checkout-contact']) })])],
+			[
+				purchase(1, [
+					fact('p-1', { recordedOn: new Set(['checkout-contact']) }),
+				]),
+			],
 			{ status: 'resolved', contactId: 'older-contact' },
 			new Map([['older-contact', null]]),
 		)
@@ -123,13 +158,12 @@ describe('purchase address sweep', () => {
 	})
 
 	it.each([
-		['covered', { status: 'resolved', contactId: 'holder' }, 'covered'],
 		['missing', { status: 'missing' }, 'missing'],
 		['conflict', { status: 'conflict' }, 'conflict'],
 		['another user', { status: 'resolved', contactId: 'theirs' }, 'otherOwner'],
 	] as const)('sends nothing when %s', async (_name, answer, count) => {
 		const { deliver, run } = rig(
-			[purchase(1, [fact('p-1', { holders: new Set(['holder']) })])],
+			[purchase(1)],
 			answer,
 			new Map([['theirs', 'user-2']]),
 		)
@@ -139,10 +173,158 @@ describe('purchase address sweep', () => {
 
 	it('a dry run counts what is due and sends nothing', async () => {
 		const { deliver, run } = rig([purchase(1), purchase(2)])
-		expect((await run({ dryRun: true, maxDeliveries: 1 })).counts).toMatchObject(
-			{ duePurchases: 2, accepted: 0 },
-		)
+		expect(
+			(await run({ dryRun: true, maxDeliveries: 1 })).counts,
+		).toMatchObject({ duePurchases: 2, accepted: 0 })
 		expect(deliver).not.toHaveBeenCalled()
+	})
+
+	it('a local ContactEvent is not proof: only a mark or drovr itself is', async () => {
+		const recorded = [
+			purchase(1, [fact('p-1', { recordedOn: new Set(['contact-minted']) })]),
+		]
+		const unproven = rig(recorded)
+		expect((await unproven.run()).counts).toMatchObject({
+			covered: 0,
+			dueRecorded: 1,
+			accepted: 1,
+		})
+
+		const held = rig(recorded)
+		held.drovrOwns.set('contact-minted', new Set(['product-p-1']))
+		expect((await held.run()).counts).toMatchObject({ covered: 1 })
+		expect(held.deliver).not.toHaveBeenCalled()
+		// Marked from drovr's answer, so the next pass need not ask.
+		await held.run()
+		expect(held.readOwnership).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		['no answer', new Map()],
+		[
+			'unknown',
+			new Map([
+				['contact-minted', new Map([['product-p-1', 'unknown' as const]])],
+			]),
+		],
+	])('posts nothing when drovr says %s', async (_name, answer) => {
+		const { deliver, readOwnership, run } = rig([purchase(1)])
+		readOwnership.mockResolvedValue(answer)
+		expect((await run()).counts).toMatchObject({ unverified: 1, accepted: 0 })
+		expect(deliver).not.toHaveBeenCalled()
+	})
+
+	it('a refused ownership read stops the page before any post', async () => {
+		const { deliver, readOwnership, run } = rig([purchase(1)])
+		readOwnership.mockRejectedValue(new DrovrBackpressureError(429))
+		expect(await run()).toMatchObject({
+			stop: { reason: 'backpressure' },
+			next: null,
+		})
+		expect(deliver).not.toHaveBeenCalled()
+	})
+
+	it('skips and counts a fact that changed between the read and its post', async () => {
+		let owner = 'user-1'
+		const { deliver, marks, run } = rig([
+			purchase(1),
+			purchase(2, [fact('p-2', { stillTrue: async () => owner === 'user-1' })]),
+		])
+		// The second purchase is transferred while the first is being posted.
+		deliver.mockImplementationOnce(async () => {
+			owner = 'user-2'
+			return { accepted: 1, rejected: 0 }
+		})
+		expect((await run()).counts).toMatchObject({
+			duePurchases: 2,
+			changed: 1,
+			accepted: 1,
+		})
+		expect(deliver).toHaveBeenCalledTimes(1)
+		expect([...marks.keys()]).toEqual(['p-1'])
+	})
+
+	it('accepted, then the mark fails: a rerun does not post or count it again', async () => {
+		const { deliver, drovrOwns, markDelivered, run } = rig([purchase(1)])
+		deliver.mockImplementation(async () => {
+			drovrOwns.set('contact-minted', new Set(['product-p-1']))
+			return { accepted: 1, rejected: 0 }
+		})
+		markDelivered.mockRejectedValueOnce(new Error('redis down'))
+		expect((await run()).counts).toMatchObject({ accepted: 1, unmarked: 1 })
+		expect((await run()).counts).toMatchObject({
+			accepted: 0,
+			covered: 1,
+			duePurchases: 0,
+		})
+		expect(deliver).toHaveBeenCalledTimes(1)
+	})
+
+	it('a repeat that does go out is the same event, so drovr dedupes it', async () => {
+		// The mark failed, and there is no drovr read to catch it.
+		const page = [
+			purchase(1, [
+				fact('p-1', {
+					eventsFor: async (contactId) =>
+						drovrPurchaseRecordedEventsFor(
+							{
+								purchaseId: 'purch_1',
+								productId: 'product-s00zs',
+								status: 'Valid',
+								totalAmount: '10',
+								purchasedAt: '2026-11-02T12:00:00.000Z',
+							},
+							contactId,
+						).filter((event) => event.tenantId === 'org-aihero'),
+				}),
+			]),
+		]
+		const { deliver, markDelivered, run } = rig(
+			page,
+			undefined,
+			undefined,
+			false,
+		)
+		markDelivered.mockRejectedValueOnce(new Error('redis down'))
+		expect((await run()).counts).toMatchObject({ accepted: 1, unmarked: 1 })
+		expect((await run()).counts).toMatchObject({ accepted: 1, unmarked: 0 })
+		expect(deliver.mock.calls[1]).toEqual(deliver.mock.calls[0])
+		// Marked now: a third pass leaves it alone.
+		expect((await run()).counts).toMatchObject({ accepted: 0, covered: 1 })
+		expect(deliver).toHaveBeenCalledTimes(2)
+	})
+
+	it('the cap counts facts: a purchase that does not fit waits whole', async () => {
+		const withGrants = (n: number) =>
+			purchase(n, [
+				fact(`p-${n}`),
+				fact(`g-${n}a`, { kind: 'grant' }),
+				fact(`g-${n}b`, { kind: 'grant' }),
+			])
+		const { deliver, run } = rig([withGrants(1), withGrants(2)])
+		const { next, counts } = await run({ maxDeliveries: 5 })
+		expect(deliver).toHaveBeenCalledTimes(3)
+		expect(counts).toMatchObject({ purchases: 1, facts: 3, accepted: 3 })
+		expect(next).toEqual(withGrants(1).cursor)
+	})
+
+	it('a purchase over the cap on its own is finished across pages', async () => {
+		const { deliver, run } = rig([
+			purchase(
+				1,
+				['p-1', 'g-1', 'g-2'].map((id) => fact(id)),
+			),
+		])
+		const after = purchase(0).cursor
+		expect(await run({ after, maxDeliveries: 2 })).toMatchObject({
+			next: after,
+			counts: { accepted: 2 },
+		})
+		expect(await run({ after, maxDeliveries: 2 })).toMatchObject({
+			next: null,
+			counts: { accepted: 1 },
+		})
+		expect(deliver).toHaveBeenCalledTimes(3)
 	})
 
 	it('stops at the delivery cap, on the last purchase it finished', async () => {
@@ -172,9 +354,7 @@ describe('purchase address sweep', () => {
 	})
 
 	it('stops after three failures in a row, and still moves on next time', async () => {
-		const { deliver, run } = rig(
-			[1, 2, 3, 4].map((n) => purchase(n)),
-		)
+		const { deliver, run } = rig([1, 2, 3, 4].map((n) => purchase(n)))
 		deliver.mockRejectedValue(new Error('drovr down'))
 		expect(await run()).toMatchObject({
 			stop: { reason: 'unavailable', holdMs: SWEEP_HOLD_MS },
@@ -278,7 +458,9 @@ describe('sweep state', () => {
 				Object.assign(stored, values)
 			},
 			hmget: async (_key, ...fields) =>
-				Object.fromEntries(fields.map((field) => [field, parse(stored[field])])),
+				Object.fromEntries(
+					fields.map((field) => [field, parse(stored[field])]),
+				),
 		})
 		await marks.markDelivered('p-1', '12345678')
 		expect(await marks.readDelivered(['p-1', 'p-2'])).toEqual(
