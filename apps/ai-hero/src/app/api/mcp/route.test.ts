@@ -1020,9 +1020,12 @@ describe('Drovr wire contracts', () => {
 		mocks.fetch.mockResolvedValueOnce(
 			Response.json({ tenantId, asOf, broadcasts: [row] }),
 		)
+		const timeout = vi.spyOn(AbortSignal, 'timeout')
 		const result = await call(rawToken, 'drovr__broadcast_engagement', {
 			broadcastIds: ['send'],
 		})
+		expect(timeout).toHaveBeenCalledWith(20000)
+		timeout.mockRestore()
 		expect(
 			result.body.result.structuredContent.data.broadcasts[0].clicks,
 		).toEqual({ people: 1, clicks: 2 })

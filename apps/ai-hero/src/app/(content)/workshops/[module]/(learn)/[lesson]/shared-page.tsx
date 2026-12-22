@@ -96,6 +96,10 @@ export async function LessonPage({
 		ability.canViewLesson ? renderTimingParts : accessTimingParts,
 	)
 
+	// Access comes from the workshop, product or entitlement ability. A lesson,
+	// section or solution's own `state` is not an access gate: course sync and
+	// the CMS keep children of published workshops in draft, so gating on it
+	// locks out buyers.
 	if (!ability.canViewLesson) {
 		redirect(
 			deniedRedirectPath(
