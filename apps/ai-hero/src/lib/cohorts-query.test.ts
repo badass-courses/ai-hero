@@ -83,6 +83,7 @@ vi.mock('next/headers', () => ({
 
 import {
 	getAllWorkshopsInCohort,
+	getCachedCohort,
 	getCohort,
 	loadCohortPageData,
 } from './cohorts-query'
@@ -157,6 +158,38 @@ describe('loadCohortPageData pricing loader coupon precedence and comp-cookie co
 			process.env.AIH_COUPON_BATCH_ENABLED = originalCompFlag
 		}
 		vi.clearAllMocks()
+	})
+
+	it.each([
+		{ state: 'draft' },
+		{ state: 'archived' },
+		{ visibility: 'private' },
+	])('keeps a %j cohort out of the public loaders', async (hidden) => {
+		const row = makeCohortRow()
+		const hiddenRow = { ...row, fields: { ...row.fields, ...hidden } }
+		mocks.findFirst.mockResolvedValueOnce(hiddenRow)
+		await expect(getCachedCohort('cohort-1')).resolves.toBeNull()
+		mocks.findFirst.mockResolvedValueOnce(hiddenRow)
+		// Server jobs load by id whatever the state.
+		await expect(getCohort('cohort-1')).resolves.toMatchObject({
+			id: 'cohort-1',
+		})
+		mocks.findFirst.mockResolvedValueOnce(hiddenRow)
+		const noAbility = { session: null, ability: { can: () => false } } as never
+		mocks.getServerAuthSession
+			.mockResolvedValueOnce(noAbility)
+			.mockResolvedValueOnce(noAbility)
+		await expect(loadCohortPageData('cohort-1', {})).rejects.toThrow(
+			'Cohort not found',
+		)
+	})
+
+	it('keeps a deleted cohort out of the public loader', async () => {
+		mocks.findFirst.mockResolvedValueOnce({
+			...makeCohortRow(),
+			deletedAt: new Date(),
+		})
+		await expect(getCachedCohort('cohort-1')).resolves.toBeNull()
 	})
 
 	function makeCohortRow(productId = COMP_PRODUCT) {

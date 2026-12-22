@@ -15,6 +15,7 @@ import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-cou
 import { env } from '@/env.mjs'
 import type { Event } from '@/lib/events'
 import { getEvent } from '@/lib/events-query'
+import { visibleToViewer } from '@/lib/viewer-visibility'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import { getPricingData } from '@/lib/pricing-query'
 import { getSaleBannerData } from '@/lib/sale-banner'
@@ -47,7 +48,7 @@ export async function generateMetadata(
 	parent: ResolvingMetadata,
 ): Promise<Metadata> {
 	const params = await props.params
-	const event = await getEvent(params.slug)
+	const event = await visibleToViewer(await getEvent(params.slug))
 
 	if (!event) {
 		return parent as Metadata
@@ -80,7 +81,7 @@ export default async function EventPage(props: {
 	const { session, ability } = await getServerAuthSession()
 	const user = session?.user
 
-	const event = await getEvent(params.slug)
+	const event = await visibleToViewer(await getEvent(params.slug))
 
 	if (!event) {
 		notFound()

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { createMongoAbility, type AnyMongoAbility } from '@casl/ability'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +7,8 @@ const mocks = vi.hoisted(() => ({
 	cohort: vi.fn(),
 	data: vi.fn(),
 	discord: vi.fn(),
+	auth: vi.fn(),
+	contents: vi.fn(),
 	compile: vi.fn(),
 }))
 vi.mock('react', async (original) => ({
@@ -29,9 +32,10 @@ vi.mock('@/components/layout-client', () => ({
 	default: ({ children }: { children: ReactNode }) => children,
 }))
 vi.mock('@/lib/cohorts-query', () => ({
-	getCachedCohort: mocks.cohort,
+	getCachedCohortAnyState: mocks.cohort,
 	loadCohortPageData: mocks.data,
 }))
+vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.auth }))
 vi.mock('@/lib/users', () => ({
 	discordAccountsForCurrentUser: mocks.discord,
 }))
@@ -122,7 +126,10 @@ vi.mock('./_components/cohort-enroll-price', () => ({
 	CohortEnrollPrice: () => null,
 }))
 vi.mock('./_components/cohort-contents', () => ({
-	CohortContents: () => <p>The workshops, including locked workshops</p>,
+	CohortContents: (props: any) => {
+		mocks.contents(props)
+		return <p>The workshops, including locked workshops</p>
+	},
 }))
 vi.mock('@/components/office-hours-schedule', () => ({
 	OfficeHoursSchedule: (props: any) => (
@@ -130,7 +137,10 @@ vi.mock('@/components/office-hours-schedule', () => ({
 	),
 }))
 
-import { CohortPageView } from './_components/cohort-page-view'
+import {
+	CohortPageView,
+	generateDynamicCohortMetadata,
+} from './_components/cohort-page-view'
 
 const workshop = (id: string, state: string, startsAt?: string) => ({
 	id,
@@ -167,12 +177,15 @@ beforeEach(() => {
 	cohort = {
 		id: 'cohort-test',
 		type: 'cohort',
+		createdById: 'author',
 		fields: {
 			slug: 'software-factories',
 			title: 'Software Factories for Real Engineers',
 			body: 'Sales pitch',
 			startsAt: '2026-11-02T17:00:00Z',
 			timezone: 'America/New_York',
+			state: 'published',
+			visibility: 'public',
 			officeHoursSessions: sessions,
 		},
 		resources: [],
@@ -207,7 +220,88 @@ afterEach(() => {
 	vi.useRealTimers()
 })
 
+const signInWith = (ability: AnyMongoAbility) =>
+	mocks.auth.mockResolvedValue({ session: null, ability })
+
+describe('hidden cohorts', () => {
+	const hidden = [
+		{ state: 'draft', visibility: 'public' },
+		{ state: 'archived', visibility: 'public' },
+		{ state: 'deleted', visibility: 'public' },
+		{ state: 'published', visibility: 'private' },
+	]
+	const metadata = () =>
+		generateDynamicCohortMetadata(
+			{
+				params: Promise.resolve({ slug: 'software-factories' }),
+				searchParams: Promise.resolve({}),
+			},
+			Promise.resolve({}) as any,
+		)
+
+	it.each(hidden)('404s %j for a reader and hides its title', async (fields) => {
+		Object.assign(cohort.fields, fields)
+		signInWith(createMongoAbility([{ action: 'read', subject: 'Content' }]))
+		await expect(render()).rejects.toThrow('not found')
+		expect(mocks.data).not.toHaveBeenCalled()
+		expect((await metadata()).title).toBeUndefined()
+	})
+
+	it('404s a deleted cohort that is still marked published', async () => {
+		cohort.deletedAt = '2026-12-01T00:00:00.000Z'
+		signInWith(createMongoAbility([]))
+		await expect(render()).rejects.toThrow('not found')
+	})
+
+	it.each(hidden)('shows %j to someone who can edit it', async (fields) => {
+		Object.assign(cohort.fields, fields)
+		signInWith(
+			createMongoAbility([
+				{
+					action: 'update',
+					subject: 'Content',
+					conditions: { createdById: 'author' },
+				},
+			]),
+		)
+		expect(await render()).toContain('You have purchased a ticket')
+		expect((await metadata()).title).toBe(cohort.fields.title)
+	})
+
+	it('shows an unlisted cohort without reading the session', async () => {
+		cohort.fields.visibility = 'unlisted'
+		await render()
+		expect(mocks.auth).not.toHaveBeenCalled()
+	})
+})
+
 describe('cohort page viewers', () => {
+	it('sends a non-buyer listing fields only for each workshop', async () => {
+		data.hasAccessToCohort = false
+		data.hasPurchasedCurrentProduct = false
+		const paid = workshop('paid', 'published')
+		data.workshops = [
+			{
+				...paid,
+				fields: { ...paid.fields, body: 'SECRET_WORKSHOP_BODY' },
+				resourceProducts: [{ product: { name: 'SECRET_PRODUCT_ROW' } }],
+				resources: [
+					{
+						resource: {
+							id: 'lesson-1',
+							type: 'lesson',
+							fields: { title: 'Lesson 1', body: 'SECRET_LESSON_BODY' },
+						},
+					},
+				],
+			},
+		]
+		await render()
+		const sent = JSON.stringify(mocks.contents.mock.calls)
+		expect(sent).toContain('Lesson 1')
+		expect(sent).not.toContain('SECRET_')
+	})
+
 	it('a buyer without post-purchase copy keeps the standard page and never sees the sales pitch', async () => {
 		const html = await render()
 		expect(html).toContain('You have purchased a ticket to this cohort.')

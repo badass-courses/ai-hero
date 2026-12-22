@@ -21,6 +21,26 @@ export function isWithheldFromPublicRoute(fields: VisibilityFields): boolean {
 	return fields?.state === 'archived' || fields?.visibility === 'private'
 }
 
+/**
+ * True when anyone with the URL may see an event, cohort or boss letter:
+ * published, public or unlisted, and not deleted (security desk sec-072,
+ * sec-074, sec-085). Stricter than `isWithheldFromPublicRoute`: a draft of one
+ * of these isn't delivered content, so nobody is sent to it by link.
+ */
+export function isPubliclyViewable(
+	resource:
+		| { deletedAt?: Date | string | null; fields?: VisibilityFields }
+		| null
+		| undefined,
+): boolean {
+	const fields = resource?.fields
+	return (
+		!resource?.deletedAt &&
+		fields?.state === 'published' &&
+		(fields.visibility === 'public' || fields.visibility === 'unlisted')
+	)
+}
+
 /** Search engines index only published resources. */
 export function publicRouteRobots(
 	fields: VisibilityFields,
