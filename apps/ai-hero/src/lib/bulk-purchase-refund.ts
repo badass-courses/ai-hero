@@ -2,6 +2,7 @@ import { db, type DbExecutor } from '@/db'
 import {
 	coupon,
 	entitlements,
+	merchantSession,
 	organizationMemberships,
 	products,
 	purchases,
@@ -10,6 +11,14 @@ import {
 	EntitlementSourceType,
 	softDeleteEntitlementsForPurchase,
 } from '@/lib/entitlements'
+import {
+	liveSeatQuantityReader,
+	type SeatQuantityReader,
+} from '@/lib/bulk-purchase-seat-quantity'
+import {
+	endCrashCourseSeatAlumniCredit,
+	grantsCrashCourseAlumniCredit,
+} from '@/lib/crash-course-seat-alumni-credit'
 import { partitionDiscordRoleRemovals } from '@/inngest/functions/discord/discord-role-retention'
 import { getDiscordAccount } from '@/lib/discord-query'
 import {
@@ -18,7 +27,9 @@ import {
 } from '@/lib/discord-role-entitlement-queries'
 import { removeDiscordRole } from '@/lib/discord-utils'
 import { invalidatePurchaseCounts } from '@/lib/purchase-count-invalidation'
+import { updatePurchaseFields } from '@/lib/purchase-fields-write'
 import { revokeLegendIfBelowThreshold } from '@/lib/revoke-legend-discord-role'
+import { isTeamPurchaseManagerRole } from '@/lib/team-roles'
 import { log } from '@/server/logger'
 import { bustSessionAccessForUser } from '@/server/session-access-runtime'
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
@@ -35,18 +46,21 @@ export async function getAllRelatedPurchases(originalPurchase: any) {
 	}
 
 	// Add-seat purchases can share a coupon. A surviving paid parent still
-	// funds the claimed seats, so only revoke this parent's own grants.
+	// funds some claimed seats: releaseSharedCouponSeats ends only the extra.
 	if (await hasSurvivingBulkParent(originalPurchase)) {
 		return [originalPurchase]
 	}
 
 	// Find all purchases that redeemed this bulk coupon
-	const redeemedPurchases = await db.query.purchases.findMany({
-		where: eq(purchases.redeemedBulkCouponId, originalPurchase.bulkCouponId),
-		with: {
-			user: true,
-		},
-	})
+	const redeemedPurchases = [
+		...(await db.query.purchases.findMany({
+			where: eq(purchases.redeemedBulkCouponId, originalPurchase.bulkCouponId),
+			with: {
+				user: true,
+			},
+		})),
+		...(await findSingleSeatClaims(originalPurchase)),
+	]
 
 	await log.info('bulk_refund.found_related_purchases', {
 		originalPurchaseId: originalPurchase.id,
@@ -56,6 +70,27 @@ export async function getAllRelatedPurchases(originalPurchase: any) {
 	})
 
 	return [originalPurchase, ...redeemedPurchases]
+}
+
+/**
+ * While a coupon's cap is 1, Course Builder records a claimed seat under
+ * couponId instead of redeemedBulkCouponId. Such a seat costs nothing; a paid
+ * purchase is never a claim. couponId has no index, so never lock this read.
+ */
+async function findSingleSeatClaims(parent: {
+	bulkCouponId: string
+	productId: string
+}) {
+	const claims = await db.query.purchases.findMany({
+		where: and(
+			eq(purchases.couponId, parent.bulkCouponId),
+			eq(purchases.productId, parent.productId),
+			isNull(purchases.bulkCouponId),
+			isNull(purchases.redeemedBulkCouponId),
+		),
+		with: { user: true },
+	})
+	return claims.filter((claim) => Number(claim.totalAmount) === 0)
 }
 
 async function hasSurvivingBulkParent(originalPurchase: any) {
@@ -68,6 +103,218 @@ async function hasSurvivingBulkParent(originalPurchase: any) {
 			parent.id !== originalPurchase.id &&
 			(parent.status === 'Valid' || parent.status === 'Restricted'),
 	)
+}
+
+const isLive = (purchase: { status: string }) =>
+	purchase.status === 'Valid' || purchase.status === 'Restricted'
+
+/** End one purchase: its entitlements and its status, for parents and seats. */
+async function endPurchase(purchaseId: string, executor: DbExecutor) {
+	const result = await softDeleteEntitlementsForPurchase(purchaseId, executor)
+	const statusResult = await executor
+		.update(purchases)
+		.set({ status: 'Refunded' })
+		.where(eq(purchases.id, purchaseId))
+	return { result, statusResult }
+}
+
+/** What this refund took off the shared coupon, kept on the refunded purchase. */
+type SeatReleaseRecord = {
+	couponId: string
+	seats: number
+	maxUses: number
+	endedPurchaseIds: string[]
+	releasedAt: string
+}
+const releaseRecordOf = (fields: unknown) =>
+	(fields as { bulkSeatRelease?: SeatReleaseRecord } | null)?.bulkSeatRelease
+
+type SeatRelease =
+	| { status: 'held'; reason: string }
+	| {
+			status: 'released'
+			record: SeatReleaseRecord
+			/** Rows removed per seat by this run. Empty when a run before did it. */
+			entitlementsRemoved: Map<string, number>
+	  }
+
+const held = (reason: string): SeatRelease => ({ status: 'held', reason })
+const released = (
+	record: SeatReleaseRecord,
+	entitlementsRemoved = new Map<string, number>(),
+): SeatRelease => ({ status: 'released', record, entitlementsRemoved })
+
+/**
+ * Refund one purchase whose bulk coupon another live purchase still funds:
+ * take this purchase's seats off the coupon and end the newest claimed seats
+ * the lower cap no longer covers.
+ *
+ * Two events can deliver one refund, and the step can retry. The release is
+ * recorded on the refunded purchase in the same transaction, so it happens
+ * once, and a retry gets the same ended seats back for the follow-up work.
+ */
+async function releaseSharedCouponSeats(
+	originalPurchase: { id: string; bulkCouponId: string },
+	readSeats: SeatQuantityReader,
+): Promise<SeatRelease> {
+	const couponId = originalPurchase.bulkCouponId
+	const refunded = await db.query.purchases.findFirst({
+		where: eq(purchases.id, originalPurchase.id),
+	})
+	if (!refunded) return held('purchase_not_found')
+	const recorded = releaseRecordOf(refunded.fields)
+	if (recorded) return released(recorded)
+
+	// Remote read first: nothing below may wait on Stripe while holding locks.
+	const session = refunded.merchantSessionId
+		? await db.query.merchantSession.findFirst({
+				where: eq(merchantSession.id, refunded.merchantSessionId),
+			})
+		: undefined
+	const quantity = await readSeats({
+		fields: refunded.fields,
+		orderIdentifier: session?.identifier ?? null,
+	})
+	if ('hold' in quantity) return held(quantity.hold)
+
+	// Found without locks here, then locked by primary key below. No new ones
+	// can appear: this coupon's cap is above 1 until the release commits.
+	const singleSeatClaims = await findSingleSeatClaims({
+		bulkCouponId: couponId,
+		productId: refunded.productId,
+	})
+
+	return db.transaction(async (tx): Promise<SeatRelease> => {
+		// The coupon row first: redemptions and add-seat orders also start there,
+		// so no seat can be claimed or bought until this commits.
+		const [bulkCoupon] = await tx
+			.select()
+			.from(coupon)
+			.where(eq(coupon.id, couponId))
+			.for('update')
+		if (!bulkCoupon) return held('coupon_not_found')
+		const parents = await tx
+			.select()
+			.from(purchases)
+			.where(eq(purchases.bulkCouponId, couponId))
+			.for('update')
+		const releasedMeanwhile = releaseRecordOf(
+			parents.find((parent) => parent.id === refunded.id)?.fields,
+		)
+		if (releasedMeanwhile) return released(releasedMeanwhile)
+		const survivors = parents.filter(
+			(parent) => parent.id !== refunded.id && isLive(parent),
+		)
+		// The sibling ended too. A retry takes the full-refund path.
+		if (survivors.length === 0)
+			throw new Error('Surviving bulk purchase ended during the refund')
+
+		// Every surviving purchase bought at least one seat. A cap of 0 or less
+		// also means unlimited seats to Course Builder, so never write one.
+		const maxUses = bulkCoupon.maxUses - quantity.seats
+		if (maxUses < survivors.length) return held('coupon_cap_too_low')
+
+		const claimed = await tx
+			.select()
+			.from(purchases)
+			.where(eq(purchases.redeemedBulkCouponId, couponId))
+			.for('update')
+		if (singleSeatClaims.length > 0)
+			claimed.push(
+				...(await tx
+					.select()
+					.from(purchases)
+					.where(
+						inArray(
+							purchases.id,
+							singleSeatClaims.map(({ id }) => id),
+						),
+					)
+					.for('update')),
+			)
+		const liveSeats = claimed
+			.filter(isLive)
+			.sort(
+				(a, b) =>
+					Number(b.createdAt) - Number(a.createdAt) || (a.id < b.id ? 1 : -1),
+			)
+		const extra = liveSeats.slice(0, Math.max(0, liveSeats.length - maxUses))
+
+		const entitlementsRemoved = new Map<string, number>()
+		for (const seat of extra) {
+			const { result } = await endPurchase(seat.id, tx)
+			entitlementsRemoved.set(seat.id, result.rowsAffected || 0)
+		}
+		// Give the ended seats' uses back, or seats bought later on this coupon
+		// could not be claimed. Never report more used than the new cap.
+		const usedCount = Math.max(
+			liveSeats.length - extra.length,
+			Math.min(bulkCoupon.usedCount - extra.length, maxUses),
+		)
+		await tx
+			.update(coupon)
+			.set({ maxUses, usedCount })
+			.where(eq(coupon.id, couponId))
+		const record: SeatReleaseRecord = {
+			couponId,
+			seats: quantity.seats,
+			maxUses,
+			endedPurchaseIds: extra.map((seat) => seat.id),
+			releasedAt: new Date().toISOString(),
+		}
+		await updatePurchaseFields({
+			purchaseId: refunded.id,
+			patch: { bulkSeatRelease: record },
+			executor: tx,
+		})
+		return released(record, entitlementsRemoved)
+	})
+}
+
+/** A team that keeps paid seats keeps the people who manage it. */
+async function managesTeam(userId: string, organizationId: string) {
+	const membership = await db.query.organizationMemberships.findFirst({
+		where: and(
+			eq(organizationMemberships.userId, userId),
+			eq(organizationMemberships.organizationId, organizationId),
+		),
+		with: { organizationMembershipRoles: { with: { role: true } } },
+	})
+	return (membership?.organizationMembershipRoles ?? []).some(
+		({ active, deletedAt, role }) =>
+			active &&
+			!deletedAt &&
+			role.active &&
+			!role.deletedAt &&
+			isTeamPurchaseManagerRole(role.name),
+	)
+}
+
+/** End the Crash Course credit of everyone whose seat this refund ended. */
+async function endSeatAlumniCredits(
+	originalPurchaseId: string,
+	seats: { id: string; userId: string | null; productId: string }[],
+) {
+	const handled = new Set<string>()
+	for (const seat of seats) {
+		if (!seat.userId || handled.has(seat.userId)) continue
+		if (!grantsCrashCourseAlumniCredit(seat.productId)) continue
+		handled.add(seat.userId)
+		const { status, creditId } = await endCrashCourseSeatAlumniCredit(
+			db,
+			seat.userId,
+		)
+		const ids = {
+			originalPurchaseId,
+			purchaseId: seat.id,
+			userId: seat.userId,
+			creditEntitlementId: creditId,
+		}
+		if (status === 'ended') await log.info('bulk_refund.seat_credit_ended', ids)
+		// Possible, not proven: only the Stripe checkout names the credit it spent.
+		if (status === 'used')
+			await log.warn('bulk_refund.seat_credit_possible_loss', ids)
+	}
 }
 
 /**
@@ -237,7 +484,12 @@ async function revokeRefundedSeatDiscordRoles({
  * @param originalPurchase - The original bulk purchase to refund
  * @returns Summary of refund operations
  */
-export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
+export async function refundBulkPurchaseEntitlements(
+	originalPurchase: any,
+	{
+		readSeats = liveSeatQuantityReader,
+	}: { readSeats?: SeatQuantityReader } = {},
+) {
 	const startTime = Date.now()
 
 	try {
@@ -276,15 +528,7 @@ export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
 					)
 						return null
 				}
-				const result = await softDeleteEntitlementsForPurchase(
-					purchase.id,
-					executor,
-				)
-				const statusResult = await executor
-					.update(purchases)
-					.set({ status: 'Refunded' })
-					.where(eq(purchases.id, purchase.id))
-				return { result, statusResult }
+				return endPurchase(purchase.id, executor)
 			}
 			const cleaned =
 				purchase.id === originalPurchase.id
@@ -310,6 +554,66 @@ export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
 			// Do not widen deletion to other purchases in the organization.
 		}
 
+		// Step 2b: another live purchase still funds this coupon, so only this
+		// purchase's share of the seats ends. The steps below then treat those
+		// seats exactly like the seats of a full refund.
+		let seatRelease: SeatRelease | null = null
+		let organizationId = originalPurchase.organizationId
+		if (await hasSurvivingBulkParent(originalPurchase)) {
+			seatRelease = await releaseSharedCouponSeats(originalPurchase, readSeats)
+			if (seatRelease.status === 'held') {
+				await log.error('bulk_refund.held_for_review', {
+					originalPurchaseId: originalPurchase.id,
+					bulkCouponId: originalPurchase.bulkCouponId,
+					reason: seatRelease.reason,
+				})
+			} else {
+				const { record, entitlementsRemoved } = seatRelease
+				await invalidatePurchaseCounts()
+				// Add-seat orders can record no organization; the coupon has it.
+				organizationId ??= (
+					await db.query.coupon.findFirst({
+						where: eq(coupon.id, record.couponId),
+						columns: { organizationId: true },
+					})
+				)?.organizationId
+				const endedSeats = record.endedPurchaseIds.length
+					? await db.query.purchases.findMany({
+							where: and(
+								inArray(purchases.id, record.endedPurchaseIds),
+								eq(purchases.status, 'Refunded'),
+							),
+							with: { user: true },
+						})
+					: []
+				for (const seat of endedSeats) {
+					// A seat claimed just before the refund can be fulfilled just after
+					// it. Repeating this lets the next delivery or retry end those rows.
+					const late = await softDeleteEntitlementsForPurchase(seat.id)
+					refundedPurchases.push(seat)
+					entitlementResults.push({
+						purchaseId: seat.id,
+						userId: seat.userId,
+						rowsAffected:
+							(entitlementsRemoved.get(seat.id) ?? 0) +
+							(late.rowsAffected || 0),
+					})
+					purchaseStatusResults.push({
+						purchaseId: seat.id,
+						userId: seat.userId,
+						statusUpdated: entitlementsRemoved.has(seat.id),
+					})
+				}
+				await log.info('bulk_refund.shared_coupon_seats_released', {
+					originalPurchaseId: originalPurchase.id,
+					bulkCouponId: record.couponId,
+					seatsReleased: record.seats,
+					maxUses: record.maxUses,
+					endedPurchaseIds: record.endedPurchaseIds,
+				})
+			}
+		}
+
 		// Step 3: Remove organization memberships for redeemed users only
 		// Keep the original purchaser in their organization (it might be their personal org)
 		const membershipResults = []
@@ -320,13 +624,12 @@ export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
 		for (const purchase of redeemedPurchases) {
 			// Extra safety: Never remove the original purchaser's organization membership
 			// even if they claimed a seat for themselves
-			if (
-				originalPurchase.organizationId &&
-				purchase.userId !== originalPurchase.userId
-			) {
+			if (organizationId && purchase.userId !== originalPurchase.userId) {
+				if (seatRelease && (await managesTeam(purchase.userId, organizationId)))
+					continue
 				const result = await removeOrganizationMembership(
 					purchase.userId,
-					originalPurchase.organizationId,
+					organizationId,
 				)
 				membershipResults.push({
 					userId: purchase.userId,
@@ -361,6 +664,8 @@ export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
 				throw error
 			}
 		}
+
+		await endSeatAlumniCredits(originalPurchase.id, redeemedPurchases)
 
 		// Only redeemed seats need this path. The purchase-status workflow
 		// handles the original buyer's own purchase.
@@ -441,6 +746,8 @@ export async function refundBulkPurchaseEntitlements(originalPurchase: any) {
 			totalMembershipsRemoved,
 			totalPurchasesMarkedRefunded,
 			couponRevoked,
+			heldForReview:
+				seatRelease?.status === 'held' ? seatRelease.reason : null,
 			affectedUsers: refundedPurchases.map((p) => ({
 				userId: p.userId,
 				purchaseId: p.id,

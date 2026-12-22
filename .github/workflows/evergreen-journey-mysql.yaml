@@ -117,6 +117,8 @@ on:
       - "apps/ai-hero/src/scripts/contact-integrity-maintenance*"
       - "apps/ai-hero/src/lib/test-principals/**"
       - "apps/ai-hero/src/lib/synthetic-principal*"
+      - "apps/ai-hero/src/lib/bulk-purchase-*"
+      - "apps/ai-hero/src/lib/crash-course-seat-alumni-credit*"
       - "apps/ai-hero/src/lib/purchase-dispute*"
       - "apps/ai-hero/src/lib/purchase-fields-write*"
       - "apps/ai-hero/src/lib/entitlements-query.ts"
@@ -256,6 +258,8 @@ on:
       - "apps/ai-hero/src/scripts/contact-integrity-maintenance*"
       - "apps/ai-hero/src/lib/test-principals/**"
       - "apps/ai-hero/src/lib/synthetic-principal*"
+      - "apps/ai-hero/src/lib/bulk-purchase-*"
+      - "apps/ai-hero/src/lib/crash-course-seat-alumni-credit*"
       - "apps/ai-hero/src/lib/purchase-dispute*"
       - "apps/ai-hero/src/lib/purchase-fields-write*"
       - "apps/ai-hero/src/lib/entitlements-query.ts"
@@ -398,3 +402,11 @@ jobs:
           mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE IF NOT EXISTS early_access_test'
           pnpm --filter ai-hero exec node scripts/test-mysql-schema.mjs "$AIH_EARLY_ACCESS_MYSQL_URL"
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/team-invoice/early-access-payer.mysql.test.ts
+
+      - name: Run guarded team refund suite
+        env:
+          AIH_BULK_REFUND_MYSQL_URL: mysql://root:aih_test_password@127.0.0.1:3307/bulk_refund_test
+        run: |
+          mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE IF NOT EXISTS bulk_refund_test'
+          pnpm --filter ai-hero exec node scripts/test-mysql-schema.mjs "$AIH_BULK_REFUND_MYSQL_URL"
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/bulk-purchase-refund.mysql.test.ts
