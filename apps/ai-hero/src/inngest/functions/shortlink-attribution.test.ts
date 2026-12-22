@@ -4,8 +4,6 @@ const mocks = vi.hoisted(() => ({
 	createFunction: vi.fn((_config, _trigger, handler) => handler),
 	createAttribution: vi.fn(),
 	sendGA4Event: vi.fn(),
-	extractGA4ClientId: vi.fn(),
-	resolveClientId: vi.fn(),
 	log: { info: vi.fn(), warn: vi.fn() },
 }))
 vi.mock('@/inngest/inngest.server', () => ({
@@ -16,15 +14,12 @@ vi.mock('@/lib/shortlinks-query', () => ({
 }))
 vi.mock('@/lib/ga4-measurement', () => ({
 	sendGA4Event: mocks.sendGA4Event,
-	extractGA4ClientId: mocks.extractGA4ClientId,
-}))
-vi.mock('@/lib/ga4-purchase-fields', () => ({
-	resolvePurchaseGA4ClientId: mocks.resolveClientId,
 }))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 
 import { shortlinkAttribution } from './shortlink-attribution'
 
+const sessionId = String(Math.floor(Date.now() / 1000) - 600)
 const event = {
 	data: {
 		purchaseId: 'purchase-1',
@@ -37,7 +32,7 @@ const purchase = {
 	productId: 'product-1',
 	userId: 'user-1',
 	totalAmount: '199.00',
-	fields: { gaClientId: 'stored-client' },
+	fields: { attribution: { ga: { clientId: `S.${sessionId}.123.456` } } },
 }
 const product = { id: 'product-1', name: 'Test Course' }
 const user = { id: 'user-1', email: 'buyer@example.com' }
@@ -75,8 +70,6 @@ beforeEach(() => {
 	getCheckoutSession.mockResolvedValue({
 		metadata: { shortlinkRef: 'test-link' },
 	})
-	mocks.resolveClientId.mockReturnValue('stored-client')
-	mocks.extractGA4ClientId.mockReturnValue('123.456')
 	mocks.sendGA4Event.mockResolvedValue(receipt)
 })
 
@@ -113,10 +106,6 @@ describe('shortlink attribution', () => {
 				productType: 'self-paced',
 			},
 		})
-		expect(mocks.resolveClientId).toHaveBeenCalledOnce()
-		expect(mocks.resolveClientId).toHaveBeenCalledWith(purchase.fields)
-		expect(mocks.extractGA4ClientId).toHaveBeenCalledOnce()
-		expect(mocks.extractGA4ClientId).toHaveBeenCalledWith('stored-client')
 		expect(mocks.sendGA4Event).toHaveBeenCalledWith({
 			client_id: '123.456',
 			user_id: user.id,
@@ -124,6 +113,8 @@ describe('shortlink attribution', () => {
 				{
 					name: 'purchase',
 					params: {
+						session_id: sessionId,
+						engagement_time_msec: 100,
 						transaction_id: purchase.id,
 						value: 199,
 						currency: 'USD',
@@ -221,6 +212,31 @@ describe('shortlink attribution', () => {
 		expect(mocks.createAttribution).not.toHaveBeenCalled()
 		expect(mocks.sendGA4Event).toHaveBeenCalledOnce()
 	})
+
+	it('falls back to Stripe metadata when the snapshot shed the GA4 identity', async () => {
+		db.getPurchase.mockResolvedValue({ ...purchase, fields: {} })
+		getCheckoutSession.mockResolvedValue({
+			metadata: { gaClientId: `S.${sessionId}.777.888` },
+		})
+		await handler({ event, step: createStep(), db, paymentProvider })
+		expect(mocks.sendGA4Event).toHaveBeenCalledWith(
+			expect.objectContaining({ client_id: '777.888' }),
+		)
+	})
+
+	it.each([{}, { gaClientId: 'not-a-ga-client-id' }])(
+		'skips GA4 instead of making up a client id for fields %o',
+		async (fields) => {
+			db.getPurchase.mockResolvedValue({ ...purchase, fields })
+			await expect(
+				handler({ event, step: createStep(), db, paymentProvider }),
+			).resolves.toMatchObject({
+				recorded: true,
+				ga4: { status: 'skipped_missing_client_id' },
+			})
+			expect(mocks.sendGA4Event).not.toHaveBeenCalled()
+		},
+	)
 
 	it('still emits GA4 after an attribution error', async () => {
 		mocks.createAttribution.mockRejectedValue(
