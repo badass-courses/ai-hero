@@ -5,6 +5,7 @@ import {
 	LessonError,
 	updateLesson,
 } from '@/lib/lessons/lessons.service'
+import { sanitizeResourcePayload } from '@/lib/resource-api-sanitizer'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { bodyVideoPolicyForRequest } from '@/server/body-video-policy-for-request'
 import { log } from '@/server/logger'
@@ -55,7 +56,7 @@ const getLessonsHandler = async (request: NextRequest) => {
 			resultCount: Array.isArray(result) ? result.length : 1,
 		})
 
-		return NextResponse.json(result, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(result), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof LessonError) {
 			await log.error('api.lessons.get.error', {
@@ -197,7 +198,7 @@ const updateLessonHandler = async (request: NextRequest) => {
 			lessonId: id,
 		})
 
-		return NextResponse.json(result, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(result), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof LessonError) {
 			await log.error('api.lessons.put.error', {

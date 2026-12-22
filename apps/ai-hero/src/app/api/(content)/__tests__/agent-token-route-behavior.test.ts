@@ -1040,6 +1040,115 @@ describe('agent token route behavior', () => {
 		expect(JSON.stringify(body)).not.toContain('playback-secret')
 	})
 
+	describe('strips nested Mux ids from content route responses', () => {
+		const withMux = {
+			id: 'resource_1',
+			type: 'post',
+			fields: { title: 'Kept title', muxAssetId: 'asset-secret' },
+			resources: [
+				{
+					resource: {
+						id: 'video_1',
+						type: 'videoResource',
+						fields: { muxPlaybackId: 'playback-secret' },
+					},
+				},
+			],
+		}
+		const dates = { createdAt: null, updatedAt: null, deletedAt: null }
+		const base = 'http://localhost:3000/api'
+		const solution = `${base}/lessons/lesson_1/solution`
+		const context = () => ({
+			params: Promise.resolve({ lessonId: 'lesson_1' }),
+		})
+
+		it.each<
+			[string, () => unknown, () => Response | Promise<Response>]
+		>([
+			[
+				'GET /api/lessons',
+				() => mocks.getLessons.mockResolvedValueOnce([withMux]),
+				() => getLessons(new NextRequest(`${base}/lessons`)),
+			],
+			[
+				'PUT /api/lessons',
+				() => mocks.updateLesson.mockResolvedValueOnce(withMux),
+				() =>
+					updateLesson(jsonRequest(`${base}/lessons?id=lesson_1`, 'PUT', {})),
+			],
+			[
+				'GET /api/lessons/[lessonId]/solution',
+				() => mocks.getSolution.mockResolvedValueOnce(withMux),
+				() => getSolution(new NextRequest(solution), context()),
+			],
+			[
+				'PUT /api/lessons/[lessonId]/solution',
+				() => mocks.updateSolution.mockResolvedValueOnce(withMux),
+				() => updateSolution(jsonRequest(solution, 'PUT', {}), context()),
+			],
+			[
+				'POST /api/lessons/[lessonId]/solution',
+				() => mocks.createLessonSolution.mockResolvedValueOnce(withMux),
+				() => createSolution(jsonRequest(solution, 'POST', {}), context()),
+			],
+			[
+				'GET /api/posts',
+				() => mocks.getPosts.mockResolvedValueOnce([withMux]),
+				() => getPosts(new NextRequest(`${base}/posts`)),
+			],
+			[
+				'POST /api/posts',
+				() => mocks.createPost.mockResolvedValueOnce(withMux),
+				() => createPost(jsonRequest(`${base}/posts`, 'POST', {})),
+			],
+			[
+				'PUT /api/posts',
+				() => mocks.updatePost.mockResolvedValueOnce(withMux),
+				() => updatePost(jsonRequest(`${base}/posts?id=post_1`, 'PUT', {})),
+			],
+			[
+				'POST /api/skills/changelog',
+				() =>
+					mocks.contentResourceFindFirst.mockResolvedValueOnce({
+						...withMux,
+						...dates,
+						createdById: 'user_1',
+						organizationId: null,
+						createdByOrganizationMembershipId: null,
+						resources: [
+							{
+								resourceId: 'video_1',
+								resourceOfId: 'resource_1',
+								position: 0,
+								metadata: {},
+								...dates,
+								resource: {
+									...withMux.resources[0]!.resource,
+									createdById: 'user_1',
+								},
+							},
+						],
+					}),
+				() =>
+					createSkillChangelog(
+						jsonRequest(`${base}/skills/changelog`, 'POST', {
+							title: 'Changelog',
+						}),
+					),
+			],
+		])('%s', async (_name, arrange, run) => {
+			mocks.getUserAbilityForRequest.mockResolvedValue(adminAuth)
+			arrange()
+			const response = await run()
+			const body = await response.text()
+			expect(response.ok).toBe(true)
+			expect(body).toContain('Kept title')
+			expect(body).toContain('video_1')
+			expect(body).not.toContain('asset-secret')
+			expect(body).not.toContain('playback-secret')
+		})
+	})
+
 	it('denies signed URL capability to content:read PATs', async () => {
 		mocks.getUserAbilityForRequest.mockResolvedValue(personalAccessTokenAuth)
 

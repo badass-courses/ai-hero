@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	auth: vi.fn(),
 	getPage: vi.fn(),
+	findPages: vi.fn(),
 	updateContentResourceFields: vi.fn(),
 	getProduct: vi.fn(),
 	updateProduct: vi.fn(),
@@ -18,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/db', () => ({
-	db: {},
+	db: { query: { contentResource: { findMany: mocks.findPages } } },
 	courseBuilderAdapter: {
 		updateContentResourceFields: mocks.updateContentResourceFields,
 		getProduct: mocks.getProduct,
@@ -55,7 +56,7 @@ import {
 	GET as getAttendees,
 	POST as postAttendee,
 } from '@/app/api/calendar/attendees/route'
-import { PUT as putPage } from '@/app/api/pages/route'
+import { GET as getPages, PUT as putPage } from '@/app/api/pages/route'
 
 const contributor = createMongoAbility([
 	{ action: 'manage', subject: 'Content', conditions: { createdById: 'u1' } },
@@ -122,6 +123,57 @@ describe('PUT /api/pages', () => {
 		mocks.getPage.mockResolvedValue(page('u1'))
 		const res = await put({ title: 'Edited' })
 		expect(res.status).toBe(200)
+	})
+})
+
+describe('/api/pages responses', () => {
+	const dates = { createdAt: null, updatedAt: null, deletedAt: null }
+	const withMux = {
+		...page('u1'),
+		fields: { ...page('u1').fields, title: 'Page' },
+		...dates,
+		organizationId: null,
+		createdByOrganizationMembershipId: null,
+		resources: [
+			{
+				resourceId: 'video_1',
+				resourceOfId: 'page_1',
+				position: 0,
+				metadata: {},
+				...dates,
+				resource: {
+					id: 'video_1',
+					type: 'videoResource',
+					createdById: 'u1',
+					fields: {
+						muxAssetId: 'asset-secret',
+						muxPlaybackId: 'playback-secret',
+					},
+				},
+			},
+		],
+	}
+	const url = 'http://localhost/api/pages'
+
+	it.each<[string, () => Response | Promise<Response>]>([
+		['GET one', () => getPages(new NextRequest(`${url}?slugOrId=p`))],
+		['GET all', () => getPages(new NextRequest(url))],
+		[
+			'PUT',
+			() =>
+				putPage(json(`${url}?id=page_1`, 'PUT', { fields: { title: 'Edited' } })),
+		],
+	])('%s carries no Mux ids', async (_name, run) => {
+		as(admin)
+		mocks.getPage.mockResolvedValue(withMux)
+		mocks.findPages.mockResolvedValue([withMux])
+		mocks.updateContentResourceFields.mockResolvedValue(withMux)
+		const res = await run()
+		const body = await res.text()
+		expect(res.status).toBe(200)
+		expect(body).toContain('video_1')
+		expect(body).not.toContain('asset-secret')
+		expect(body).not.toContain('playback-secret')
 	})
 })
 
