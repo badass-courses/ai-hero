@@ -141,7 +141,12 @@ describe.skipIf(!mysqlUrl)('C5 cap reads with the production queries', () => {
 			id: cohort,
 			type: 'cohort',
 			createdById: user,
-			fields: { title: 'Synthetic C5 capacity', slug: cohort },
+			fields: {
+				title: 'Synthetic C5 capacity',
+				slug: cohort,
+				state: 'published',
+				visibility: 'public',
+			},
 		})
 		await db
 			.insert(schema.contentResourceProduct)
