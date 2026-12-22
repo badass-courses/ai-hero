@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import type { db as database } from '../db/client'
@@ -21,6 +21,9 @@ const cohortCoupons = Object.entries(alumni.sourceProductCoupons)
 const cohortIds = cohortCoupons.map(([id]) => id)
 const couponIds: readonly string[] = Object.values(alumni.sourceProductCoupons)
 const couponSource = EntitlementSourceType.COUPON
+/** A seat on one of these products grants the credit. */
+export const grantsCrashCourseAlumniCredit = (productId: string | null) =>
+	productId !== null && cohortIds.includes(productId)
 const list = (values: readonly string[]) =>
 	sql.join(
 		values.map((value) => sql`${value}`),
@@ -170,6 +173,66 @@ export async function grantCrashCourseSeatAlumniCredit(
 			ORDER BY s.membershipId LIMIT 1
 		`),
 	)
+}
+
+/**
+ * Ends the alumni credit once the refunded seat was the user's last cohort
+ * purchase that would grant it. Call after the seat itself is Refunded.
+ *
+ * A credit's deletedAt is set both when it is spent and when it is revoked, so
+ * a deleted credit counts as used only if the user bought the Crash Course.
+ */
+export async function endCrashCourseSeatAlumniCredit(
+	db: Database,
+	userId: string,
+): Promise<{ status: 'none' | 'kept' | 'ended' | 'used'; creditId: string }> {
+	const creditId = crashCourseAlumniCreditId(userId)
+	const [credit] = await db.query.entitlements.findMany({
+		where: and(
+			eq(entitlements.id, creditId),
+			eq(entitlements.userId, userId),
+			eq(entitlements.sourceType, couponSource),
+		),
+		columns: { sourceId: true, deletedAt: true },
+	})
+	if (!credit || !isCrashCourseAlumniCoupon(credit.sourceId))
+		return { status: 'none', creditId }
+
+	const cohorts = await db.query.purchases.findMany({
+		where: and(
+			eq(purchases.userId, userId),
+			inArray(purchases.productId, cohortIds),
+			inArray(purchases.status, ['Valid', 'Restricted']),
+			isNull(purchases.bulkCouponId),
+		),
+		columns: { redeemedBulkCouponId: true, totalAmount: true },
+	})
+	// The grant's own rule: a team seat, or a purchase someone paid for.
+	if (
+		cohorts.some(
+			(row) => row.redeemedBulkCouponId || Number(row.totalAmount) > 0,
+		)
+	)
+		return { status: 'kept', creditId }
+
+	if (!credit.deletedAt) {
+		const { rowsAffected } = await db
+			.update(entitlements)
+			.set({ deletedAt: new Date() })
+			.where(and(eq(entitlements.id, creditId), isNull(entitlements.deletedAt)))
+		if (rowsAffected > 0) return { status: 'ended', creditId }
+		// Spent between the read and the write: fall through to the used check.
+	}
+
+	const crashCourse = await db.query.purchases.findFirst({
+		where: and(
+			eq(purchases.userId, userId),
+			eq(purchases.productId, alumni.targetProductId),
+			isNull(purchases.redeemedBulkCouponId),
+		),
+		columns: { id: true },
+	})
+	return { status: crashCourse ? 'used' : 'none', creditId }
 }
 
 const seatFact = z.object({

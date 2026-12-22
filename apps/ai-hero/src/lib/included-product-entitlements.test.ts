@@ -245,6 +245,7 @@ import {
 	users,
 } from '@/db/schema'
 import { refundBulkPurchaseEntitlements } from '@/lib/bulk-purchase-refund'
+import { crashCourseAlumniCreditId } from '@/lib/crash-course-seat-alumni-credit'
 import { refundEntitlements } from '@/inngest/functions/refund/refund-entitlements'
 import {
 	PURCHASE_STATUS_UPDATED_EVENT,
@@ -647,6 +648,106 @@ describe('included product fulfillment policy', () => {
 		await expect(grantIncludedProductEntitlements(context)).rejects.toThrow(
 			'seat origin',
 		)
+	})
+})
+
+describe('team refund and the seat holder\'s Crash Course credit', () => {
+	const cohort = 'product-3vfob'
+	const creditId = crashCourseAlumniCreditId(context.userId)
+	function teamSeatWithCredit(credit: Record<string, unknown> = {}) {
+		seat()
+		for (const row of rows(purchases)) row.productId = cohort
+		const parent = rows(purchases).find((row) => row.id === 'parent')!
+		parent.status = 'Refunded'
+		seed(entitlements, {
+			id: creditId,
+			userId: context.userId,
+			sourceType: 'COUPON',
+			sourceId: 'coupon_f5bae',
+			entitlementType: 'credit-type',
+			deletedAt: null,
+			...credit,
+		})
+		return () => refundBulkPurchaseEntitlements(parent)
+	}
+	const credit = () => rows(entitlements).find((row) => row.id === creditId)!
+	const ids = {
+		originalPurchaseId: 'parent',
+		purchaseId: context.purchaseId,
+		userId: context.userId,
+		creditEntitlementId: creditId,
+	}
+
+	it('ends an unused credit with the seat, and a retry reports no loss', async () => {
+		const refund = teamSeatWithCredit()
+		expect(await refund()).toMatchObject({ success: true })
+		expect(credit().deletedAt).toBeInstanceOf(Date)
+		expect(fake.log.info).toHaveBeenCalledWith(
+			'bulk_refund.seat_credit_ended',
+			ids,
+		)
+		expect(await refund()).toMatchObject({ success: true })
+		expect(fake.log.warn).not.toHaveBeenCalledWith(
+			'bulk_refund.seat_credit_loss',
+			expect.anything(),
+		)
+	})
+
+	it('leaves a used credit alone and logs the loss with ids only', async () => {
+		const usedAt = new Date('2026-09-01T00:00:00Z')
+		const refund = teamSeatWithCredit({ deletedAt: usedAt })
+		seed(purchases, {
+			id: 'crash-course-purchase',
+			userId: context.userId,
+			productId: 'product-ma254',
+			status: 'Valid',
+			bulkCouponId: null,
+			redeemedBulkCouponId: null,
+			totalAmount: '99',
+		})
+		expect(await refund()).toMatchObject({ success: true })
+		expect(credit().deletedAt).toBe(usedAt)
+		expect(fake.log.warn).toHaveBeenCalledWith('bulk_refund.seat_credit_loss', {
+			...ids,
+			financialLoss: true,
+		})
+	})
+
+	it.each([
+		['another cohort seat', { redeemedBulkCouponId: 'other', totalAmount: '0' }],
+		['a paid cohort purchase', { status: 'Restricted', totalAmount: '200' }],
+	])('keeps the credit when the holder still has %s', async (_name, other) => {
+		const refund = teamSeatWithCredit()
+		seed(purchases, {
+			id: 'other-cohort',
+			userId: context.userId,
+			productId: 'product-pqkk5',
+			status: 'Valid',
+			bulkCouponId: null,
+			redeemedBulkCouponId: null,
+			...other,
+		})
+		expect(await refund()).toMatchObject({ success: true })
+		expect(credit().deletedAt).toBeNull()
+	})
+
+	it.each([
+		['a refunded cohort seat', { status: 'Refunded', totalAmount: '0', redeemedBulkCouponId: 'other' }],
+		['a team order they bought for others', { bulkCouponId: 'theirs', totalAmount: '2000' }],
+		['a free comp', { totalAmount: '0' }],
+	])('does not count %s, which grants no credit', async (_name, other) => {
+		const refund = teamSeatWithCredit()
+		seed(purchases, {
+			id: 'other-cohort',
+			userId: context.userId,
+			productId: 'product-pqkk5',
+			status: 'Valid',
+			bulkCouponId: null,
+			redeemedBulkCouponId: null,
+			...other,
+		})
+		expect(await refund()).toMatchObject({ success: true })
+		expect(credit().deletedAt).toBeInstanceOf(Date)
 	})
 })
 
