@@ -39,6 +39,13 @@ export interface FirstTouchAttribution {
 
 const COOKIE_NAME = 'ft_attr'
 const COOKIE_TTL_DAYS = 90
+
+const GA4_HOLD_COOKIE = 'ga4_hold'
+/**
+ * How long a login checkout freezes the GA4 identity, in every tab. Must outlast
+ * the login handoff (10 minutes, `HANDOFF_TTL_MS` in checkout-login-handoff.ts).
+ */
+export const GA4_HOLD_MS = 15 * 60 * 1000
 const PAID_CLICK_ID_KEYS = [
 	'gclid',
 	'gbraid',
@@ -90,6 +97,25 @@ function cookieExpiry(): Date {
 	const expires = new Date()
 	expires.setDate(expires.getDate() + COOKIE_TTL_DAYS)
 	return expires
+}
+
+/**
+ * Login checkout is the one checkout whose Stripe idempotency key outlives a
+ * request: `checkoutLoginHandoffProviderIdempotencyKey` (checkout-login-handoff.ts),
+ * passed to Stripe by `createLoggedInCheckoutSession`. Retrying a handoff reuses
+ * the key, and Stripe refuses a reused key whose metadata changed, which is a
+ * failed checkout. ft_attr feeds that metadata, so the GA4 identity must not
+ * move while a handoff can still be retried.
+ *
+ * Only `/subscribe/verify-login` issues handoffs, so its first render starts the
+ * hold. It is a cookie because a product page open in another tab shares ft_attr.
+ */
+function isGA4IdentityHeld(): boolean {
+	if (window.location.pathname.startsWith('/subscribe/')) {
+		setCookie(GA4_HOLD_COOKIE, '1', new Date(Date.now() + GA4_HOLD_MS))
+		return true
+	}
+	return getCookieValue(GA4_HOLD_COOKIE) !== null
 }
 
 function readGA4Identity(): string | undefined {
@@ -193,7 +219,7 @@ export function captureFirstTouch(): void {
 		delete attribution.landing_variant
 	}
 
-	const gaIdentity = readGA4Identity()
+	const gaIdentity = isGA4IdentityHeld() ? undefined : readGA4Identity()
 	if (gaIdentity) attribution.ga_client_id = gaIdentity
 
 	const expires = cookieExpiry()
@@ -210,9 +236,7 @@ export function captureFirstTouch(): void {
  */
 export function refreshGA4Identity(): void {
 	if (typeof document === 'undefined') return
-	// A retried login checkout reuses its Stripe idempotency key, and Stripe
-	// refuses the key if the metadata changed. Hold ft_attr still in that flow.
-	if (window.location.pathname.startsWith('/subscribe/')) return
+	if (isGA4IdentityHeld()) return
 
 	const gaIdentity = readGA4Identity()
 	const attribution = readFirstTouch()

@@ -57,13 +57,16 @@ export const shortlinkAttribution = inngest.createFunction(
 
 		// Purchase attribution inserts a new row on every call. Keep its checkpoint
 		// separate from reads and GA4 so retries do not introduce extra inserts.
-		const result = await step.run('record attribution', async () => {
+		// It also hands on the GA4 value from the session it already fetched.
+		const recorded = await step.run('record attribution', async () => {
+			let gaClientId: string | undefined
 			try {
 				const checkoutSession =
 					await paymentProvider.options.paymentsAdapter.getCheckoutSession(
 						checkoutSessionId,
 					)
 
+				gaClientId = checkoutSession.metadata?.gaClientId
 				const shortlinkRef = checkoutSession.metadata?.shortlinkRef
 
 				if (!shortlinkRef) {
@@ -77,6 +80,7 @@ export const shortlinkAttribution = inngest.createFunction(
 					return {
 						skipped: true,
 						reason: 'No shortlink reference in metadata',
+						gaClientId,
 					}
 				}
 
@@ -112,6 +116,7 @@ export const shortlinkAttribution = inngest.createFunction(
 					recorded: true,
 					shortlinkRef,
 					userId: user.id,
+					gaClientId,
 				}
 			} catch (error: any) {
 				await log.warn('shortlink.attribution.error', {
@@ -119,22 +124,17 @@ export const shortlinkAttribution = inngest.createFunction(
 					purchaseId: purchase.id,
 					error: error.message,
 				})
-				return { error: error.message }
+				return { error: error.message, gaClientId }
 			}
 		})
+		const { gaClientId: metadataGA4ClientId, ...result } = recorded
 
 		const ga4Result = await step.run('emit-ga4-purchase', async () => {
 			// Course Builder drops `ga` from a snapshot that would exceed Stripe's
 			// 500-character limit, but keeps the flat metadata key.
 			const identity =
 				decodeGA4Identity(resolvePurchaseGA4ClientId(purchase.fields)) ??
-				decodeGA4Identity(
-					(
-						await paymentProvider.options.paymentsAdapter.getCheckoutSession(
-							checkoutSessionId,
-						)
-					).metadata?.gaClientId,
-				)
+				decodeGA4Identity(metadataGA4ClientId)
 
 			// GA4 needs the client_id its own tag generated. It counts any other id as
 			// a new user with no traffic source, so a made-up one books the revenue as

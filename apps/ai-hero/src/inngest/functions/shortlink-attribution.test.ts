@@ -222,6 +222,19 @@ describe('shortlink attribution', () => {
 		expect(mocks.sendGA4Event).toHaveBeenCalledWith(
 			expect.objectContaining({ client_id: '777.888' }),
 		)
+		expect(getCheckoutSession).toHaveBeenCalledOnce()
+	})
+
+	it('does not fail or retry the GA4 step when Stripe is down', async () => {
+		db.getPurchase.mockResolvedValue({ ...purchase, fields: {} })
+		getCheckoutSession.mockRejectedValue(new Error('Stripe unavailable'))
+		await expect(
+			handler({ event, step: createStep(), db, paymentProvider }),
+		).resolves.toMatchObject({
+			error: 'Stripe unavailable',
+			ga4: { status: 'skipped_missing_client_id' },
+		})
+		expect(getCheckoutSession).toHaveBeenCalledOnce()
 	})
 
 	it.each([{}, { gaClientId: 'not-a-ga-client-id' }])(

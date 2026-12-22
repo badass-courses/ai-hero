@@ -1,14 +1,18 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createCheckoutLoginHandoffEnvelope } from '@/lib/checkout-login-handoff'
+
 import {
 	captureFirstTouch,
+	GA4_HOLD_MS,
 	readFirstTouch,
 	refreshGA4Identity,
 } from './first-touch'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 let jar: Map<string, string>
+let expiries: Map<string, number>
 let writes: string[]
 
 const visit = (path: string) =>
@@ -20,15 +24,19 @@ beforeEach(() => {
 	vi.useFakeTimers({ now: new Date('2026-12-21T12:00:00.000Z') })
 	vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANALYTICS', 'G-TEST1')
 	jar = new Map()
+	expiries = new Map()
 	writes = []
 	vi.spyOn(document, 'cookie', 'get').mockImplementation(() =>
-		[...jar].map(([name, value]) => `${name}=${value}`).join('; '),
+		[...jar]
+			.filter(([name]) => (expiries.get(name) ?? Infinity) > Date.now())
+			.map(([name, value]) => `${name}=${value}`).join('; '),
 	)
 	vi.spyOn(document, 'cookie', 'set').mockImplementation((write) => {
 		writes.push(write)
 		const [pair] = write.split('; ')
 		const at = pair!.indexOf('=')
 		jar.set(pair!.slice(0, at), pair!.slice(at + 1))
+		expiries.set(pair!.slice(0, at), expiryOf(write))
 	})
 	;(window as any).happyDOM?.setURL('https://www.aihero.dev/')
 	visit('/')
@@ -103,12 +111,44 @@ describe('GA4 identity in ft_attr', () => {
 		expect(readFirstTouch()?.ga_client_id).toBe('S.1766300000.123.456')
 	})
 
-	it('leaves ft_attr alone during login checkout', () => {
-		setGA4Cookies('1766300000')
-		captureFirstTouch()
-		visit('/subscribe/error?reason=x')
-		setGA4Cookies('1766310000')
-		refreshGA4Identity()
-		expect(readFirstTouch()?.ga_client_id).toBe('S.1766300000.123.456')
+	describe('during a login checkout, whose retries reuse a Stripe key', () => {
+		beforeEach(() => {
+			visit('/cohorts?utm_source=google')
+			setGA4Cookies('1766300000')
+			captureFirstTouch()
+			visit('/subscribe/verify-login?productId=x')
+			refreshGA4Identity()
+			setGA4Cookies('1766310000')
+		})
+
+		it('leaves ft_attr alone on the checkout pages', () => {
+			const before = jar.get('ft_attr')
+			visit('/subscribe/error?reason=x')
+			refreshGA4Identity()
+			expect(jar.get('ft_attr')).toBe(before)
+		})
+
+		it('leaves the identity alone in other tabs until the handoff is dead', () => {
+			vi.setSystemTime(Date.now() + GA4_HOLD_MS - 1000)
+			visit('/cohorts?utm_source=google')
+			refreshGA4Identity()
+			captureFirstTouch()
+			expect(readFirstTouch()?.ga_client_id).toBe('S.1766300000.123.456')
+
+			vi.setSystemTime(Date.now() + 2000)
+			refreshGA4Identity()
+			expect(readFirstTouch()?.ga_client_id).toBe('S.1766310000.123.456')
+		})
+
+		it('holds for longer than a handoff can be retried', () => {
+			const { payload } = createCheckoutLoginHandoffEnvelope({
+				secret: 'test',
+				country: 'US',
+				pppSelected: false,
+				productId: 'x',
+				quantity: 1,
+			})
+			expect(GA4_HOLD_MS).toBeGreaterThan(payload.expiresAt - payload.issuedAt)
+		})
 	})
 })
