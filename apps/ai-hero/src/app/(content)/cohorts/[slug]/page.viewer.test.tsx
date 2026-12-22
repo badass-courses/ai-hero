@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('react', async (original) => ({
 	...(await original<typeof import('react')>()),
-	Suspense: () => null,
+	Suspense: ({ fallback }: { fallback?: ReactNode }) => fallback ?? null,
 }))
 vi.mock('next/link', () => ({
 	default: ({ children, href, ...props }: any) => (
@@ -135,7 +135,7 @@ vi.mock('@/lib/structured-data', () => ({
 }))
 vi.mock('@coursebuilder/commerce-next/pricing/pricing', () => ({}))
 vi.mock('../../_components/cohort-certificate-container', () => ({
-	Certificate: () => null,
+	Certificate: () => <p>Certificate tile</p>,
 }))
 vi.mock('../../workshops/_components/edit-workshop-button', () => ({
 	EditWorkshopButton: () => null,
@@ -407,6 +407,121 @@ describe('workshop coverage across cohorts', () => {
 		expect(JSON.stringify(mocks.contents.mock.calls)).toContain('paid-only-b')
 		const widget = mocks.compile.mock.calls[0]![1].OfficeHoursSchedule({})
 		expect(renderToStaticMarkup(widget)).toContain('synthetic-private')
+	})
+})
+
+describe('reviewer access', () => {
+	const reviewer = { name: 'reviewer', active: true, deletedAt: null }
+	const viewAs = (user: object | null, rules: any[] = []) =>
+		mocks.auth.mockResolvedValue({
+			session: user ? { user } : null,
+			ability: createMongoAbility(rules),
+		})
+	beforeEach(async () => {
+		const query = await vi.importActual<typeof import('@/lib/cohorts-query')>(
+			'@/lib/cohorts-query',
+		)
+		mocks.data.mockImplementation(query.loadCohortPageData)
+		mocks.commerce.mockResolvedValue({})
+		mocks.entitlements.mockResolvedValue([])
+		Object.assign(cohort, {
+			organizationId: null,
+			createdByOrganizationMembershipId: null,
+			createdAt: null,
+			updatedAt: null,
+			deletedAt: null,
+			resources: ['one', 'two'].map((id) => ({
+				resourceId: id,
+				resourceOfId: cohort.id,
+				createdAt: null,
+				updatedAt: null,
+				deletedAt: null,
+				resource: {
+					...workshop(id, 'published'),
+					fields: {
+						slug: id,
+						title: id,
+						state: 'published',
+						body: `paid-${id}`,
+					},
+				},
+			})),
+		})
+		cohort.fields.postPurchaseBody = 'Private body <OfficeHoursSchedule />'
+	})
+
+	const expectSalesPage = async () => {
+		const html = await render()
+		expect(html).toContain('Sales pitch')
+		expect(html).not.toContain('Private body')
+		expect(mocks.compile.mock.calls[0]![1].OfficeHoursSchedule).toBeUndefined()
+		expect(JSON.stringify(mocks.contents.mock.calls)).not.toContain('paid-')
+	}
+
+	it('shows a reviewer the buyer body, office hours and every workshop, with nothing owned', async () => {
+		viewAs({ id: 'reviewer', roles: [reviewer] }, [
+			{ action: 'read', subject: 'Content' },
+		])
+		const html = await render()
+		expect(html).toContain('Private body')
+		expect(html).not.toContain('Sales pitch')
+		const widget = mocks.compile.mock.calls[0]![1].OfficeHoursSchedule({})
+		expect(renderToStaticMarkup(widget)).toContain('synthetic-private')
+		const sent = JSON.stringify(mocks.contents.mock.calls)
+		expect(sent).toContain('paid-one')
+		expect(sent).toContain('paid-two')
+		expect(mocks.entitlements).not.toHaveBeenCalled()
+		expect(html).not.toContain('You have purchased a ticket')
+		expect(html).not.toContain('Certificate tile')
+		expect(await mocks.data.mock.results[0]!.value).toMatchObject({
+			hasAccessToCohort: true,
+			hasPurchasedCurrentProduct: false,
+			existingPurchase: null,
+		})
+	})
+
+	it.each([
+		['inactive', { ...reviewer, active: false }],
+		['deleted', { ...reviewer, deletedAt: '2026-12-01T00:00:00.000Z' }],
+	])('keeps the sales page for a viewer whose reviewer role is %s', async (_, role) => {
+		viewAs({ id: 'former-reviewer', roles: [role] })
+		await expectSalesPage()
+	})
+
+	it.each([
+		['an anonymous viewer', null],
+		['a plain signed-in user', { id: 'learner', roles: [] }],
+	])('keeps the sales page for %s with a conditional read rule', async (_, user) => {
+		viewAs(user, [
+			{ action: 'read', subject: 'Content', conditions: { id: 'free-lesson' } },
+		])
+		await expectSalesPage()
+	})
+
+	it('keeps the ticket and certificate for a reviewer who bought the cohort', async () => {
+		const product = {
+			...data.product,
+			type: 'cohort',
+			createdAt: null,
+			fields: { slug: 'software-factories', state: 'published' },
+		}
+		cohort.resourceProducts = [
+			{
+				resourceId: cohort.id,
+				productId: product.id,
+				createdAt: null,
+				updatedAt: null,
+				deletedAt: null,
+				product,
+			},
+		]
+		mocks.commerce.mockResolvedValue({
+			purchases: [{ id: 'seat', productId: product.id, status: 'Valid' }],
+		})
+		viewAs({ id: 'reviewer', roles: [reviewer] })
+		const html = await render()
+		expect(html).toContain('You have purchased a ticket')
+		expect(html).toContain('Certificate tile')
 	})
 })
 

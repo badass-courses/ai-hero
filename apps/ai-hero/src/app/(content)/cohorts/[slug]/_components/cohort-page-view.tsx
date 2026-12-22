@@ -185,6 +185,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 		totalQuantity,
 		hasPurchasedCurrentProduct,
 		hasAccessToCohort,
+		isReviewOnlyAccess,
 		readableWorkshopIds,
 		existingPurchase,
 		defaultCoupon,
@@ -244,6 +245,8 @@ export async function CohortPageView(props: CohortPageViewProps) {
 
 	const { fields } = cohort
 	const hasCohortAccess = hasPurchasedCurrentProduct || hasAccessToCohort
+	// A reviewer reads the buyer page without a ticket or a certificate.
+	const showsOwnership = hasCohortAccess && !isReviewOnlyAccess
 	const campaignVariant = hasCohortAccess
 		? undefined
 		: props.campaignLanding?.variant
@@ -562,7 +565,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 					product={clientCohortProps.product}
 				/>
 
-				{hasCohortAccess ? (
+				{showsOwnership ? (
 					<div className="px-4.5 flex w-full flex-col items-center justify-between gap-3 border-b py-2 text-left sm:flex-row">
 						<div className="flex items-center text-sm">
 							<CheckCircle className="mr-2 size-4 text-emerald-600 dark:text-emerald-300" />{' '}
@@ -693,22 +696,24 @@ export async function CohortPageView(props: CohortPageViewProps) {
 									workshopProgressMap={workshopProgressMap}
 									timezone={PT}
 								/>
-								<div className="border-t p-3">
-									<React.Suspense
-										fallback={
-											<Certificate
+								{showsOwnership ? (
+									<div className="border-t p-3">
+										<React.Suspense
+											fallback={
+												<Certificate
+													isCompleted={hasCompletedCohort}
+													resourceSlugOrId={cohort.fields?.slug}
+												/>
+											}
+										>
+											<CohortCertificateProgress
 												isCompleted={hasCompletedCohort}
 												resourceSlugOrId={cohort.fields?.slug}
+												workshopProgressMap={workshopProgressMap}
 											/>
-										}
-									>
-										<CohortCertificateProgress
-											isCompleted={hasCompletedCohort}
-											resourceSlugOrId={cohort.fields?.slug}
-											workshopProgressMap={workshopProgressMap}
-										/>
-									</React.Suspense>
-								</div>
+										</React.Suspense>
+									</div>
+								) : null}
 							</div>
 						) : privateCompAvailable && product ? (
 							<PrivateCompOffer

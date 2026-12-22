@@ -1,3 +1,4 @@
+import { hasRole } from '@/ability/has-role'
 import { skipPreviewEffect } from '@/lib/preview-effects'
 import { unstable_cache } from 'next/cache'
 import { cookies, headers } from 'next/headers'
@@ -202,6 +203,8 @@ export type CohortPageData = {
 	totalQuantity: number
 	hasPurchasedCurrentProduct: boolean
 	hasAccessToCohort: boolean
+	/** Access comes from the reviewer role alone: they can read it, not own it. */
+	isReviewOnlyAccess: boolean
 	readableWorkshopIds: ReadonlySet<string>
 	existingPurchase:
 		| Awaited<
@@ -476,7 +479,9 @@ export async function loadCohortPageData(
 	const workshops = getWorkshopResourcesFromCohort(cohort)
 	const readableWorkshopIds = new Set<string>()
 	const isEditor = ability?.can('update', 'Content') ?? false
-	if (!isEditor && user?.id && workshops.length > 0) {
+	// Not `ability.can('read', 'Content')`: any conditional read rule passes that.
+	const isReviewer = !isEditor && hasRole({ user, role: 'reviewer' })
+	if (!isEditor && !isReviewer && user?.id && workshops.length > 0) {
 		const cohortEntitlementType = await db.query.entitlementTypes.findFirst({
 			where: eq(entitlementTypes.name, 'cohort_content_access'),
 		})
@@ -497,6 +502,7 @@ export async function loadCohortPageData(
 	// A shared workshop is not a ticket to the rest of its cohort.
 	const hasAccessToCohort =
 		isEditor ||
+		isReviewer ||
 		(workshops.length > 0 &&
 			workshops.every(({ id }) => readableWorkshopIds.has(id)))
 
@@ -665,6 +671,7 @@ export async function loadCohortPageData(
 		totalQuantity,
 		hasPurchasedCurrentProduct,
 		hasAccessToCohort,
+		isReviewOnlyAccess: isReviewer && !hasPurchasedCurrentProduct,
 		readableWorkshopIds,
 		existingPurchase,
 		defaultCoupon,
