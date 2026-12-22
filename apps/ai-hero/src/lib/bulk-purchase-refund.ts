@@ -52,12 +52,15 @@ export async function getAllRelatedPurchases(originalPurchase: any) {
 	}
 
 	// Find all purchases that redeemed this bulk coupon
-	const redeemedPurchases = await db.query.purchases.findMany({
-		where: eq(purchases.redeemedBulkCouponId, originalPurchase.bulkCouponId),
-		with: {
-			user: true,
-		},
-	})
+	const redeemedPurchases = [
+		...(await db.query.purchases.findMany({
+			where: eq(purchases.redeemedBulkCouponId, originalPurchase.bulkCouponId),
+			with: {
+				user: true,
+			},
+		})),
+		...(await findSingleSeatClaims(originalPurchase)),
+	]
 
 	await log.info('bulk_refund.found_related_purchases', {
 		originalPurchaseId: originalPurchase.id,
@@ -67,6 +70,27 @@ export async function getAllRelatedPurchases(originalPurchase: any) {
 	})
 
 	return [originalPurchase, ...redeemedPurchases]
+}
+
+/**
+ * While a coupon's cap is 1, Course Builder records a claimed seat under
+ * couponId instead of redeemedBulkCouponId. Such a seat costs nothing; a paid
+ * purchase is never a claim. couponId has no index, so never lock this read.
+ */
+async function findSingleSeatClaims(parent: {
+	bulkCouponId: string
+	productId: string
+}) {
+	const claims = await db.query.purchases.findMany({
+		where: and(
+			eq(purchases.couponId, parent.bulkCouponId),
+			eq(purchases.productId, parent.productId),
+			isNull(purchases.bulkCouponId),
+			isNull(purchases.redeemedBulkCouponId),
+		),
+		with: { user: true },
+	})
+	return claims.filter((claim) => Number(claim.totalAmount) === 0)
 }
 
 async function hasSurvivingBulkParent(originalPurchase: any) {
@@ -153,21 +177,12 @@ async function releaseSharedCouponSeats(
 	})
 	if ('hold' in quantity) return held(quantity.hold)
 
-	// While a coupon's cap is 1, Course Builder records a claimed seat under
-	// couponId instead of redeemedBulkCouponId. couponId has no index, so find
-	// those without locks and lock them by primary key below. No new ones can
-	// appear: this coupon's cap is above 1 until the release commits.
-	const singleSeatClaims = (
-		await db.query.purchases.findMany({
-			where: and(
-				eq(purchases.couponId, couponId),
-				eq(purchases.productId, refunded.productId),
-				isNull(purchases.bulkCouponId),
-				isNull(purchases.redeemedBulkCouponId),
-			),
-			columns: { id: true, totalAmount: true },
-		})
-	).filter((claim) => Number(claim.totalAmount) === 0)
+	// Found without locks here, then locked by primary key below. No new ones
+	// can appear: this coupon's cap is above 1 until the release commits.
+	const singleSeatClaims = await findSingleSeatClaims({
+		bulkCouponId: couponId,
+		productId: refunded.productId,
+	})
 
 	return db.transaction(async (tx): Promise<SeatRelease> => {
 		// The coupon row first: redemptions and add-seat orders also start there,
@@ -296,11 +311,9 @@ async function endSeatAlumniCredits(
 			creditEntitlementId: creditId,
 		}
 		if (status === 'ended') await log.info('bulk_refund.seat_credit_ended', ids)
+		// Possible, not proven: only the Stripe checkout names the credit it spent.
 		if (status === 'used')
-			await log.warn('bulk_refund.seat_credit_loss', {
-				...ids,
-				financialLoss: true,
-			})
+			await log.warn('bulk_refund.seat_credit_possible_loss', ids)
 	}
 }
 
@@ -574,11 +587,16 @@ export async function refundBulkPurchaseEntitlements(
 						})
 					: []
 				for (const seat of endedSeats) {
+					// A seat claimed just before the refund can be fulfilled just after
+					// it. Repeating this lets the next delivery or retry end those rows.
+					const late = await softDeleteEntitlementsForPurchase(seat.id)
 					refundedPurchases.push(seat)
 					entitlementResults.push({
 						purchaseId: seat.id,
 						userId: seat.userId,
-						rowsAffected: entitlementsRemoved.get(seat.id) ?? 0,
+						rowsAffected:
+							(entitlementsRemoved.get(seat.id) ?? 0) +
+							(late.rowsAffected || 0),
 					})
 					purchaseStatusResults.push({
 						purchaseId: seat.id,

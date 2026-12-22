@@ -179,60 +179,77 @@ export async function grantCrashCourseSeatAlumniCredit(
  * Ends the alumni credit once the refunded seat was the user's last cohort
  * purchase that would grant it. Call after the seat itself is Refunded.
  *
- * A credit's deletedAt is set both when it is spent and when it is revoked, so
- * a deleted credit counts as used only if the user bought the Crash Course.
+ * A credit's deletedAt is set both when it is spent and when it is revoked. The
+ * database does not say which, so 'used' means likely: the user holds a Crash
+ * Course purchase made before the credit was deleted.
  */
 export async function endCrashCourseSeatAlumniCredit(
 	db: Database,
 	userId: string,
 ): Promise<{ status: 'none' | 'kept' | 'ended' | 'used'; creditId: string }> {
 	const creditId = crashCourseAlumniCreditId(userId)
-	const [credit] = await db.query.entitlements.findMany({
-		where: and(
-			eq(entitlements.id, creditId),
-			eq(entitlements.userId, userId),
-			eq(entitlements.sourceType, couponSource),
-		),
-		columns: { sourceId: true, deletedAt: true },
+	const isCredit = and(
+		eq(entitlements.id, creditId),
+		eq(entitlements.userId, userId),
+		eq(entitlements.sourceType, couponSource),
+	)
+	const [found] = await db.query.entitlements.findMany({
+		where: isCredit,
+		columns: { sourceId: true },
 	})
-	if (!credit || !isCrashCourseAlumniCoupon(credit.sourceId))
+	if (!found || !isCrashCourseAlumniCoupon(found.sourceId))
 		return { status: 'none', creditId }
 
-	const cohorts = await db.query.purchases.findMany({
-		where: and(
-			eq(purchases.userId, userId),
-			inArray(purchases.productId, cohortIds),
-			inArray(purchases.status, ['Valid', 'Restricted']),
-			isNull(purchases.bulkCouponId),
-		),
-		columns: { redeemedBulkCouponId: true, totalAmount: true },
-	})
-	// The grant's own rule: a team seat, or a purchase someone paid for.
-	if (
-		cohorts.some(
-			(row) => row.redeemedBulkCouponId || Number(row.totalAmount) > 0,
+	const outcome = await db.transaction(async (tx) => {
+		// Locks the user's cohort purchases and the gaps between them, so one that
+		// is being bought now is either seen here or waits for this to commit.
+		const cohorts = await tx
+			.select()
+			.from(purchases)
+			.where(
+				and(
+					eq(purchases.userId, userId),
+					inArray(purchases.status, ['Valid', 'Restricted']),
+					inArray(purchases.productId, cohortIds),
+				),
+			)
+			.for('update')
+		// The grant's own rule: a team seat, or a purchase someone paid for.
+		if (
+			cohorts.some(
+				(row) =>
+					!row.bulkCouponId &&
+					(row.redeemedBulkCouponId || Number(row.totalAmount) > 0),
+			)
 		)
-	)
-		return { status: 'kept', creditId }
-
-	if (!credit.deletedAt) {
-		const { rowsAffected } = await db
+			return { status: 'kept' as const }
+		const [credit] = await tx
+			.select()
+			.from(entitlements)
+			.where(isCredit)
+			.for('update')
+		if (!credit) return { status: 'none' as const }
+		if (credit.deletedAt)
+			return { status: 'deleted' as const, deletedAt: credit.deletedAt }
+		await tx
 			.update(entitlements)
 			.set({ deletedAt: new Date() })
-			.where(and(eq(entitlements.id, creditId), isNull(entitlements.deletedAt)))
-		if (rowsAffected > 0) return { status: 'ended', creditId }
-		// Spent between the read and the write: fall through to the used check.
-	}
+			.where(eq(entitlements.id, creditId))
+		return { status: 'ended' as const }
+	})
+	if (outcome.status !== 'deleted') return { status: outcome.status, creditId }
 
-	const crashCourse = await db.query.purchases.findFirst({
+	const crashCourses = await db.query.purchases.findMany({
 		where: and(
 			eq(purchases.userId, userId),
 			eq(purchases.productId, alumni.targetProductId),
+			inArray(purchases.status, ['Valid', 'Restricted']),
 			isNull(purchases.redeemedBulkCouponId),
 		),
-		columns: { id: true },
+		columns: { createdAt: true },
 	})
-	return { status: crashCourse ? 'used' : 'none', creditId }
+	const used = crashCourses.some((row) => row.createdAt <= outcome.deletedAt)
+	return { status: used ? 'used' : 'none', creditId }
 }
 
 const seatFact = z.object({

@@ -688,29 +688,47 @@ describe('team refund and the seat holder\'s Crash Course credit', () => {
 		)
 		expect(await refund()).toMatchObject({ success: true })
 		expect(fake.log.warn).not.toHaveBeenCalledWith(
-			'bulk_refund.seat_credit_loss',
+			'bulk_refund.seat_credit_possible_loss',
 			expect.anything(),
 		)
 	})
 
-	it('leaves a used credit alone and logs the loss with ids only', async () => {
-		const usedAt = new Date('2026-09-01T00:00:00Z')
+	const usedAt = new Date('2026-09-01T00:00:00Z')
+	const crashCourse = {
+		id: 'crash-course-purchase',
+		userId: context.userId,
+		productId: 'product-ma254',
+		status: 'Valid',
+		bulkCouponId: null,
+		redeemedBulkCouponId: null,
+		totalAmount: '99',
+		createdAt: new Date('2026-08-31T23:59:00Z'),
+	}
+
+	it('leaves a used credit alone and logs the possible loss with ids only', async () => {
 		const refund = teamSeatWithCredit({ deletedAt: usedAt })
-		seed(purchases, {
-			id: 'crash-course-purchase',
-			userId: context.userId,
-			productId: 'product-ma254',
-			status: 'Valid',
-			bulkCouponId: null,
-			redeemedBulkCouponId: null,
-			totalAmount: '99',
-		})
+		seed(purchases, crashCourse)
 		expect(await refund()).toMatchObject({ success: true })
-		expect(credit().deletedAt).toBe(usedAt)
-		expect(fake.log.warn).toHaveBeenCalledWith('bulk_refund.seat_credit_loss', {
-			...ids,
-			financialLoss: true,
-		})
+		expect(credit().deletedAt).toEqual(usedAt)
+		expect(fake.log.warn).toHaveBeenCalledWith(
+			'bulk_refund.seat_credit_possible_loss',
+			ids,
+		)
+	})
+
+	it.each([
+		['was refunded', { status: 'Refunded' }],
+		['came after the credit ended', { createdAt: new Date('2026-09-02') }],
+		['was a team seat', { redeemedBulkCouponId: 'other' }],
+	])('logs no loss when the Crash Course purchase %s', async (_name, other) => {
+		const refund = teamSeatWithCredit({ deletedAt: usedAt })
+		seed(purchases, { ...crashCourse, ...other })
+		expect(await refund()).toMatchObject({ success: true })
+		expect(credit().deletedAt).toEqual(usedAt)
+		expect(fake.log.warn).not.toHaveBeenCalledWith(
+			'bulk_refund.seat_credit_possible_loss',
+			expect.anything(),
+		)
 	})
 
 	it.each([

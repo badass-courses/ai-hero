@@ -39,6 +39,10 @@ vi.mock('@/lib/discord-query', () => ({ getDiscordAccount: async () => null }))
 vi.mock('@/lib/discord-utils', () => ({ removeDiscordRole: vi.fn() }))
 
 import { refundBulkPurchaseEntitlements } from './bulk-purchase-refund'
+import {
+	crashCourseAlumniCreditId,
+	endCrashCourseSeatAlumniCredit,
+} from './crash-course-seat-alumni-credit'
 
 // A database prepared by `scripts/test-mysql.sh schema <db>`.
 const uri = process.env.AIH_BULK_REFUND_MYSQL_URL
@@ -54,6 +58,8 @@ function assertLoopbackTestDatabase(raw: string): string {
 		throw new Error('unsafe-bulk-refund-mysql-test-url')
 	return raw
 }
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // Any product: the credit tests cover the cohort-only rules.
 const PRODUCT = `product-${randomUUID().slice(0, 8)}`
@@ -341,34 +347,225 @@ suite('team refund on a shared bulk coupon, real MySQL', () => {
 		const couponId = ten.bulkCouponId!
 		const seats = await claimMany(couponId, 2)
 		const [, late] = await Promise.all([refund(ten), claim(couponId, 3)])
-		const all = late ? [...seats, late] : seats
-		expect((await live(all)).purchases).toHaveLength(2)
+		// The claim's fulfilment can write its rows after the refund ended the
+		// seat. The refund's second event, or a retry, ends those too.
+		await deliver(ten)
+		expect(await live(late ? [...seats, late] : seats)).toEqual(only(1, 2))
 		expect(await readCoupon(couponId)).toMatchObject({
 			maxUses: 2,
 			usedCount: 2,
 		})
 	})
 
-	it('keeps a billing admin in the team when their own seat ends', async () => {
+	it('ends every row of a seat whose claim commits while the refund waits', async () => {
 		const ten = await buy(10, 'ten')
 		await buy(1, 'one')
-		const seats = await claimMany(ten.bulkCouponId!, 3)
-		await db.insert(schema.roles).values({
-			id: id('role'),
-			name: 'billing_admin',
-			organizationId: id('org'),
+		const couponId = ten.bulkCouponId!
+		const [first] = await claimMany(couponId, 1)
+		const late = {
+			id: id('late'),
+			userId: id('late-user'),
+			membershipId: id('late-member'),
+		}
+		await db
+			.insert(schema.users)
+			.values({ id: late.userId, email: `${late.userId}@example.test` })
+
+		let refunding: ReturnType<typeof refund> | undefined
+		let settled = false
+		await db.transaction(async (tx) => {
+			// The claim's own order: take a use of the coupon, then add the seat.
+			await tx
+				.update(schema.coupon)
+				.set({ usedCount: 2 })
+				.where(eq(schema.coupon.id, couponId))
+			await tx.insert(schema.purchases).values({
+				id: late.id,
+				userId: late.userId,
+				productId: PRODUCT,
+				organizationId: id('org'),
+				redeemedBulkCouponId: couponId,
+				totalAmount: '0',
+			})
+			await tx.insert(schema.organizationMemberships).values({
+				id: late.membershipId,
+				organizationId: id('org'),
+				userId: late.userId,
+				invitedById: id('buyer'),
+			})
+			await tx.insert(schema.entitlements).values({
+				id: id('late-grant'),
+				userId: late.userId,
+				organizationId: id('org'),
+				organizationMembershipId: late.membershipId,
+				entitlementType: 'content',
+				sourceType: 'PURCHASE',
+				sourceId: late.id,
+			})
+			refunding = refund(ten).finally(() => (settled = true))
+			await wait(300)
+			expect(settled).toBe(false)
 		})
-		await db.insert(schema.organizationMembershipRoles).values({
-			organizationMembershipId: seats[2]!.membershipId,
-			roleId: id('role'),
-			organizationId: id('org'),
+		expect(await refunding).toMatchObject({ success: true })
+
+		expect(await live([first!, late])).toEqual(only(1))
+		expect(await readCoupon(couponId)).toMatchObject({
+			maxUses: 1,
+			usedCount: 1,
 		})
+	})
+
+	it('the next delivery ends access that fulfilment wrote after the seat ended', async () => {
+		const ten = await buy(10, 'ten')
+		await buy(1, 'one')
+		const seats = await claimMany(ten.bulkCouponId!, 2)
 		await refund(ten)
+		const ended = seats[1]!
+		await db.insert(schema.entitlements).values({
+			id: id('late-grant'),
+			userId: ended.userId,
+			organizationId: id('org'),
+			organizationMembershipId: ended.membershipId,
+			entitlementType: 'content',
+			sourceType: 'PURCHASE',
+			sourceId: ended.id,
+		})
+		expect((await live(seats)).entitlements).toEqual([1, 2])
+		await deliver(ten)
+		expect(await live(seats)).toEqual(only(1))
+	})
+
+	it('cleans up a seat claimed after a partial refund left the cap at 1', async () => {
+		const ten = await buy(10, 'ten')
+		const one = await buy(1, 'one')
+		const couponId = ten.bulkCouponId!
+		await refund(ten)
+		expect(await readCoupon(couponId)).toMatchObject({
+			maxUses: 1,
+			usedCount: 0,
+		})
+		const seat = await claim(couponId, 1)
+		expect(
+			await db.query.purchases.findFirst({
+				where: eq(schema.purchases.id, seat!.id),
+			}),
+		).toMatchObject({ couponId, redeemedBulkCouponId: null })
+
+		const result = await refund(one)
+
+		expect(await live([seat!])).toEqual(only())
+		expect((await readCoupon(couponId)).status).toBe(0)
+		expect(result).toMatchObject({ success: true, couponRevoked: true })
+		expect(result.affectedUsers.map(({ purchaseId }) => purchaseId)).toEqual([
+			one.id,
+			seat!.id,
+		])
+	})
+
+	it('a retry finishes the cleanup when a run dies right after the release commits', async () => {
+		const ten = await buy(10, 'ten')
+		await buy(1, 'one')
+		const couponId = ten.bulkCouponId!
+		const seats = await claimMany(couponId, 3)
+		state.log.info.mockImplementation(async (event: string) => {
+			if (event === 'bulk_refund.shared_coupon_seats_released')
+				throw new Error('run died')
+		})
+		const died = await refund(ten)
+		state.log.info.mockReset()
+		expect(died).toMatchObject({ success: false })
 		expect(await live(seats)).toEqual({
 			purchases: [1],
 			entitlements: [1],
-			memberships: [1, 3],
+			memberships: [1, 2, 3],
 		})
+
+		const retried = await deliver(ten)
+
+		expect(retried).toMatchObject({ success: true })
+		expect(retried.affectedUsers).toHaveLength(3)
+		expect(await live(seats)).toEqual(only(1))
+		expect(await readCoupon(couponId)).toMatchObject({
+			maxUses: 1,
+			usedCount: 1,
+		})
+	})
+
+	it('uses the coupon organization when the refunded order recorded none', async () => {
+		const ten = await buy(10, 'ten')
+		await buy(1, 'one')
+		const seats = await claimMany(ten.bulkCouponId!, 2)
+		await db
+			.update(schema.purchases)
+			.set({ organizationId: null })
+			.where(eq(schema.purchases.id, ten.id))
+		await refund(ten)
+		expect(await live(seats)).toEqual(only(1))
+	})
+
+	it.each(['owner', 'billing_admin'])(
+		'keeps a team %s in the team when their own seat ends',
+		async (name) => {
+			const ten = await buy(10, 'ten')
+			await buy(1, 'one')
+			const seats = await claimMany(ten.bulkCouponId!, 3)
+			await db
+				.insert(schema.roles)
+				.values({ id: id('role'), name, organizationId: id('org') })
+			await db.insert(schema.organizationMembershipRoles).values({
+				organizationMembershipId: seats[2]!.membershipId,
+				roleId: id('role'),
+				organizationId: id('org'),
+			})
+			await refund(ten)
+			expect(await live(seats)).toEqual({
+				purchases: [1],
+				entitlements: [1],
+				memberships: [1, 3],
+			})
+		},
+	)
+
+	it('keeps the credit when a cohort purchase commits while the credit is checked', async () => {
+		const userId = id('credit-user')
+		const creditId = crashCourseAlumniCreditId(userId)
+		const creditDeletedAt = async () =>
+			(await db.query.entitlements.findFirst({
+				where: eq(schema.entitlements.id, creditId),
+			}))!.deletedAt
+		await db.insert(schema.entitlements).values({
+			id: creditId,
+			userId,
+			organizationId: id('org'),
+			organizationMembershipId: id('credit-member'),
+			entitlementType: 'credit',
+			sourceType: 'COUPON',
+			sourceId: 'coupon_f5bae',
+		})
+		let ending: ReturnType<typeof endCrashCourseSeatAlumniCredit> | undefined
+		await db.transaction(async (tx) => {
+			await tx.insert(schema.purchases).values({
+				id: id('cohort'),
+				userId,
+				productId: 'product-pqkk5',
+				totalAmount: '200',
+				status: 'Valid',
+			})
+			ending = endCrashCourseSeatAlumniCredit(db as any, userId)
+			await wait(300)
+		})
+		expect(await ending).toEqual({ status: 'kept', creditId })
+		expect(await creditDeletedAt()).toBeNull()
+
+		await db
+			.update(schema.purchases)
+			.set({ status: 'Refunded' })
+			.where(eq(schema.purchases.id, id('cohort')))
+		expect(await endCrashCourseSeatAlumniCredit(db as any, userId)).toEqual({
+			status: 'ended',
+			creditId,
+		})
+		expect(await creditDeletedAt()).toBeInstanceOf(Date)
 	})
 
 	it.each([
