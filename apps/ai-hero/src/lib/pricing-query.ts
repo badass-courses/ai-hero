@@ -2,6 +2,7 @@ import { headers } from 'next/headers'
 import { unstable_cache } from 'next/cache'
 import { courseBuilderAdapter } from '@/db'
 import { getServerAuthSession } from '@/server/auth'
+import pluralize from 'pluralize'
 
 import { formatPricesForProduct } from '@coursebuilder/commerce'
 import { propsForCommerce } from '@/lib/coupon-display'
@@ -11,6 +12,7 @@ import {
 	type FormatPricesForProductOptions,
 } from '@coursebuilder/commerce/types'
 
+import { toClientPricingProps } from './cohort-client-shape'
 import { excludeC5CompsFromCapacity } from './coupon-batches/capacity'
 import { PRODUCT as C5_COMP_PRODUCT } from './coupon-batches/namespace'
 import { paidCouponPricingView } from './paid-coupon-pricing-view'
@@ -101,9 +103,19 @@ const getCachedPublicPricingPropsWithCompCapacity = publicPricingPropsCache(
 
 /** Anonymous-safe pricing state for prerendered pages. */
 export async function getPublicPricingProps() {
-	return excludeC5CompsFromCapacity(C5_COMP_PRODUCT)
+	const props = await (excludeC5CompsFromCapacity(C5_COMP_PRODUCT)
 		? getCachedPublicPricingPropsWithCompCapacity()
-		: getCachedPublicPricingProps()
+		: getCachedPublicPricingProps())
+	if (!props) return null
+
+	// The purchased card needs a link, not the resource graph. Shape after the
+	// cache read so previously cached products are safe too.
+	const resource = props.product.resources?.[0]?.resource
+	const purchasedHref =
+		resource?.type && resource.fields?.slug
+			? `/${pluralize(resource.type)}/${resource.fields.slug}`
+			: `/products/${props.product.fields.slug}`
+	return toClientPricingProps({ ...props, purchasedHref })
 }
 
 export async function getPricingProps({
@@ -185,5 +197,5 @@ export async function getPricingProps({
 			hasPurchased: false,
 		}
 	}
-	return pricingProps
+	return toClientPricingProps(pricingProps)
 }

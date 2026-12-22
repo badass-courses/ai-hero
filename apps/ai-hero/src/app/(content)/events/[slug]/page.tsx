@@ -17,6 +17,7 @@ import type { Event } from '@/lib/events'
 import { getEvent } from '@/lib/events-query'
 import { visibleToViewer } from '@/lib/viewer-visibility'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
+import { toClientPricingProps } from '@/lib/cohort-client-shape'
 import { getPricingData } from '@/lib/pricing-query'
 import { getSaleBannerData } from '@/lib/sale-banner'
 import { StructuredDataScript } from '@/lib/structured-data'
@@ -267,8 +268,11 @@ export default async function EventPage(props: {
 		product?.fields.state === 'published' ||
 		couponBypassesSoldOut
 
-	// Add allowPurchase to eventProps for MDX components
-	eventProps = { ...eventProps, allowPurchase: ALLOW_PURCHASE }
+	// Both the MDX pricing components and the sidebar serialize these props.
+	eventProps = toClientPricingProps({
+		...eventProps,
+		allowPurchase: ALLOW_PURCHASE,
+	})
 
 	// For events with products, body is compiled inside EventBodyWithPricing with pricing-aware components
 	// For events without products, compile body here without pricing context
@@ -398,10 +402,10 @@ export default async function EventPage(props: {
 							<EventPricingWidgetContainer
 								{...eventProps}
 								hideFeatures
-								searchParams={searchParams}
+								searchParams={{ allowPurchase }}
 							/>
 						)}
-						<EventDetails event={event} />
+						<EventDetails event={eventDisplay} />
 					</EventSidebar>
 				</div>
 			</main>

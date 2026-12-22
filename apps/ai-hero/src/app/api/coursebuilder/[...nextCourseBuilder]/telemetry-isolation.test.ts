@@ -116,6 +116,41 @@ it('reads the amount from the completed webhook, not a telemetry retrieval', asy
 		{ amountCents: 90650 },
 	)
 })
+it.each([true, false])(
+	'strips content on price refresh (authoritative: %s)',
+	async (authoritative) => {
+		mocks.authoritativeQuote = authoritative || undefined
+		const handler = authoritative ? mocks.core : mocks.legacy
+		handler.mockResolvedValue(
+			Response.json({
+				calculatedPrice: 89,
+				resources: [
+					{
+						resource: {
+							type: 'event-series',
+							fields: { body: 'PRIVATE_BODY' },
+						},
+					},
+				],
+				fields: {
+					attendeeInstructions: 'PRIVATE_JOIN',
+					location: 'PRIVATE_LOCATION',
+				},
+			}),
+		)
+		const response = await POST(
+			new NextRequest('http://localhost/api/coursebuilder/prices-formatted', {
+				method: 'POST',
+			}),
+		)
+		expect(await response.json()).toEqual({
+			calculatedPrice: 89,
+			resources: [],
+			fields: {},
+		})
+	},
+)
+
 it('keeps a used-coupon quote successful and exposes the notice to the buy box', async () => {
 	mocks.paidCouponUsedUp = true
 	mocks.legacy.mockResolvedValue(Response.json({ calculatedPrice: 74.75 }))

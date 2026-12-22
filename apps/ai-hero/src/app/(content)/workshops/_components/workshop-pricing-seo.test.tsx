@@ -48,7 +48,10 @@ describe('workshop SEO pricing slot', () => {
 			price: { unitAmount: 247, fields: {} },
 		}
 		mocks.products.mockResolvedValue([product])
-		mocks.getProduct.mockResolvedValue(product)
+		mocks.getProduct.mockResolvedValue({
+			...product,
+			resources: [{ resource: { fields: { location: 'PRIVATE_LOCATION' } } }],
+		})
 		mocks.getPricingData.mockResolvedValue({
 			formattedPrice: { price: 59, discountedPrice: 59 },
 			quantityAvailable: 0,
@@ -71,7 +74,10 @@ describe('workshop SEO pricing slot', () => {
 		expect(markup).not.toContain('"price":59')
 		expect(metadata.mock.calls[0]?.[0]).toBe(widget.mock.calls[0]?.[0])
 		expect(metadata).toHaveBeenCalledWith(
-			expect.objectContaining({ product, quantityAvailable: 0 }),
+			expect.objectContaining({
+				product: expect.objectContaining({ ...product, resources: [] }),
+				quantityAvailable: 0,
+			}),
 		)
 		expect(mocks.getProduct).toHaveBeenCalledTimes(1)
 		expect(mocks.getPricingData).toHaveBeenCalledTimes(1)

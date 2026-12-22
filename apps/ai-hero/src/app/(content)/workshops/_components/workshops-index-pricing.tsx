@@ -11,6 +11,7 @@ import type { CommerceProps, PricingData } from '@coursebuilder/commerce/types'
 import { readCommerceUrlParams } from './commerce-url-params'
 
 type WorkshopsIndexPricingProps = {
+	purchasedHref?: string
 	product: Product
 	initialCommerceProps: CommerceProps
 	pricingData: PricingData
@@ -18,6 +19,7 @@ type WorkshopsIndexPricingProps = {
 }
 
 export function WorkshopsIndexPricing({
+	purchasedHref,
 	product,
 	initialCommerceProps,
 	pricingData,
@@ -48,12 +50,14 @@ export function WorkshopsIndexPricing({
 		<WorkshopsIndexPricingView
 			product={product}
 			pricingData={pricingData}
+			purchasedHref={purchasedHref}
 			commerceProps={commerceProps}
 		/>
 	)
 }
 
 export function WorkshopsIndexPricingFallback({
+	purchasedHref,
 	product,
 	initialCommerceProps,
 	pricingData,
@@ -65,16 +69,19 @@ export function WorkshopsIndexPricingFallback({
 		<WorkshopsIndexPricingView
 			product={product}
 			pricingData={pricingData}
+			purchasedHref={purchasedHref}
 			commerceProps={initialCommerceProps}
 		/>
 	)
 }
 
 function WorkshopsIndexPricingView({
+	purchasedHref,
 	product,
 	pricingData,
 	commerceProps,
 }: {
+	purchasedHref?: string
 	product: Product
 	pricingData: PricingData
 	commerceProps: CommerceProps
@@ -95,6 +102,7 @@ function WorkshopsIndexPricingView({
 			<div className="flex items-center justify-center border-y">
 				<div className="bg-background flex w-full max-w-md flex-col border-x p-8">
 					<PricingWidget
+						purchasedHref={purchasedHref}
 						quantityAvailable={pricingData.quantityAvailable}
 						pricingDataLoader={Promise.resolve(pricingData)}
 						commerceProps={commerceProps}

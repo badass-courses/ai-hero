@@ -244,6 +244,18 @@ describe('pricing.formatted exclusive coupon authorization', () => {
 		})
 	})
 
+	it('returns the price without event resources or nested join details', async () => {
+		mocks.getServerAuthSession.mockResolvedValue({ session: null })
+		mocks.formatPricesForProduct.mockResolvedValueOnce({
+			calculatedPrice: 199,
+			resources: [{ resource: { id: 'PRIVATE_EVENT' } }],
+			upgradedProduct: { fields: { location: 'PRIVATE_LOCATION' } },
+		})
+		const result = await caller().formatted(formattedInput)
+		expect(result.calculatedPrice).toBe(199)
+		expect(JSON.stringify(result)).not.toContain('PRIVATE_')
+	})
+
 	it('falls back to the $199 default for a logged-out replay', async () => {
 		mocks.getServerAuthSession.mockResolvedValue({ session: null })
 		mocks.getEntitlementsForUser.mockResolvedValue([])

@@ -11,6 +11,7 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { formatPricesForProduct } from '@coursebuilder/commerce'
+import { toClientPricingProps, withoutContent } from '@/lib/cohort-client-shape'
 import { propsForCommerce } from '@/lib/coupon-display'
 import {
 	Coupon,
@@ -291,7 +292,7 @@ export const pricingRouter = createTRPCRouter({
 				},
 				courseBuilderAdapter,
 			)
-			return props
+			return toClientPricingProps(props)
 		}),
 	formatted: publicProcedure
 		.input(PricingFormattedInputSchema)
@@ -432,11 +433,11 @@ export const pricingRouter = createTRPCRouter({
 				ctx: paidCouponPricingView(courseBuilderAdapter),
 			})
 
-			return {
+			return withoutContent({
 				...productPrices,
 				...(paidCouponUsedUp && { paidCouponUsedUp }),
 				...(defaultCoupon && { defaultCoupon }),
-			}
+			})
 		}),
 	defaultCoupon: publicProcedure.query(async ({ ctx }) => {
 		const token = await getServerAuthSession()

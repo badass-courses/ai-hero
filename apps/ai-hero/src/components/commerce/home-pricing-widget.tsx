@@ -4,7 +4,6 @@ import * as React from 'react'
 import { BuyPathPricingBeacon } from '@/lib/buy-path/beacons'
 import Link from 'next/link'
 import { CheckCircle2Icon } from 'lucide-react'
-import pluralize from 'pluralize'
 
 import { useCoupon } from '@coursebuilder/commerce-next/coupons/use-coupon'
 import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
@@ -29,12 +28,14 @@ export type PricingData = {
 
 export const PricingWidget: React.FC<{
 	product: Product
+	purchasedHref?: string
 	quantityAvailable: number
 	commerceProps: CommerceProps
 	pricingDataLoader: Promise<PricingData>
 	pricingWidgetOptions?: Partial<PricingOptions>
 }> = ({
 	product,
+	purchasedHref,
 	commerceProps,
 	pricingDataLoader,
 	pricingWidgetOptions,
@@ -63,7 +64,7 @@ export const PricingWidget: React.FC<{
 				<Pricing.Purchased className="gap-1">
 					<Link
 						className="hover:underline"
-						href={`/${pluralize(product?.resources?.[0]?.resource?.type)}/${product?.resources?.[0]?.resource?.fields?.slug}`}
+						href={purchasedHref ?? `/products/${product.id}`}
 					>
 						<Pricing.ProductImage />
 						<Pricing.Name>{product.name}</Pricing.Name>

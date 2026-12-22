@@ -1,6 +1,6 @@
 import * as React from 'react'
 import Link from 'next/link'
-import { Event } from '@/lib/events'
+import type { EventPageProps } from './event-page-props'
 import {
 	CalendarIcon,
 	ClockIcon,
@@ -12,7 +12,7 @@ import { formatInTimeZone } from 'date-fns-tz'
 import { buildEtzLink } from '@coursebuilder/utils/build-etz-link'
 
 export const EventDetails: React.FC<{
-	event: Event
+	event: EventPageProps['event']
 }> = ({ event }) => {
 	const { startsAt, endsAt } = event.fields
 	const PT = 'America/Los_Angeles'

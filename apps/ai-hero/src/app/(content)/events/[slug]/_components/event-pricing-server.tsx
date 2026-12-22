@@ -6,6 +6,7 @@ import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-cou
 import { getEvent } from '@/lib/events-query'
 import { visibleToViewer } from '@/lib/viewer-visibility'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
+import { toClientPricingProps } from '@/lib/cohort-client-shape'
 import { getPricingData } from '@/lib/pricing-query'
 import { getServerAuthSession } from '@/server/auth'
 import { eq } from 'drizzle-orm'
@@ -163,5 +164,9 @@ export async function EventPricing({
 		product?.fields.state === 'published' ||
 		couponBypassesSoldOut
 
-	return <>{children({ ...eventProps, allowPurchase: ALLOW_PURCHASE })}</>
+	const clientProps = toClientPricingProps({
+		...eventProps,
+		allowPurchase: ALLOW_PURCHASE,
+	})
+	return <>{children(clientProps)}</>
 }

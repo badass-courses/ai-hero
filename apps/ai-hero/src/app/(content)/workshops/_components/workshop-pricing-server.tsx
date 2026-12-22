@@ -2,6 +2,7 @@ import * as React from 'react'
 import { headers } from 'next/headers'
 import { courseBuilderAdapter } from '@/db'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
+import { toClientPricingProps } from '@/lib/cohort-client-shape'
 import { getPricingData } from '@/lib/pricing-query'
 import { getProduct } from '@/lib/products-query'
 import { getCachedAllWorkshopProducts } from '@/lib/workshops-query'
@@ -40,7 +41,7 @@ export async function WorkshopPricing({
 		? await getProduct(productForPricing.id)
 		: null
 
-	let workshopProps
+	let workshopProps: WorkshopPageProps
 
 	if (product) {
 		const pricingDataLoader = getPricingData({
@@ -143,5 +144,9 @@ export async function WorkshopPricing({
 		(workshopProps?.product?.fields.state === 'published' &&
 			workshopProps?.product?.fields.visibility === 'public')
 
-	return <>{children({ ...workshopProps, allowPurchase: ALLOW_PURCHASE })}</>
+	const clientProps = toClientPricingProps({
+		...workshopProps,
+		allowPurchase: ALLOW_PURCHASE,
+	})
+	return <>{children(clientProps)}</>
 }

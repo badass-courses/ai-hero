@@ -33,6 +33,7 @@ import {
 } from '@/lib/workshops-query'
 import { compileMDX } from '@/utils/compile-mdx'
 import { Markdown as ReactMarkdown } from '@/components/markdown'
+import { toClientProduct } from '@/lib/cohort-client-shape'
 import { buildCourseSchema } from '@/lib/course-schema'
 import type { Product } from '@coursebuilder/core/schemas'
 import { metaDescription } from '@/lib/meta-description'
@@ -414,7 +415,7 @@ export default async function ModulePage(props: Props) {
 							className="absolute right-5 top-5 z-10"
 							moduleType="workshop"
 							moduleSlug={params.module}
-							product={product}
+							product={product ? toClientProduct(product) : null}
 						/>
 					</Suspense>
 				</header>

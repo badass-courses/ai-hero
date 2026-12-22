@@ -1,6 +1,4 @@
 import { skipPreviewEffect } from '@/lib/preview-effects'
-import { createAppAbility } from '@/ability'
-import { subject } from '@casl/ability'
 import { unstable_cache } from 'next/cache'
 import { cookies, headers } from 'next/headers'
 import { courseBuilderAdapter, db } from '@/db'
@@ -204,6 +202,7 @@ export type CohortPageData = {
 	totalQuantity: number
 	hasPurchasedCurrentProduct: boolean
 	hasAccessToCohort: boolean
+	readableWorkshopIds: ReadonlySet<string>
 	existingPurchase:
 		| Awaited<
 				ReturnType<typeof courseBuilderAdapter.getPurchaseDetails>
@@ -475,48 +474,31 @@ export async function loadCohortPageData(
 	const currentOrganization = headerList.get('x-organization-id')
 
 	const workshops = getWorkshopResourcesFromCohort(cohort)
-	const workshopIds = workshops.map((workshop) => workshop.id)
-	let hasAccessToCohort = false
-
-	if (ability?.can('update', 'Content')) {
-		hasAccessToCohort = true
-	} else if (user?.id && workshopIds.length > 0) {
+	const readableWorkshopIds = new Set<string>()
+	const isEditor = ability?.can('update', 'Content') ?? false
+	if (!isEditor && user?.id && workshops.length > 0) {
 		const cohortEntitlementType = await db.query.entitlementTypes.findFirst({
 			where: eq(entitlementTypes.name, 'cohort_content_access'),
 		})
 
 		if (cohortEntitlementType) {
 			const activeEntitlements = await getAllUserEntitlements(user.id)
-
-			const hasEntitlementAccess = activeEntitlements.some((entitlement) => {
-				if (entitlement.entitlementType !== cohortEntitlementType.id)
-					return false
-
-				const contentIds = Array.isArray(entitlement.metadata?.contentIds)
-					? entitlement.metadata.contentIds
-					: []
-
-				return contentIds.some((contentId) => workshopIds.includes(contentId))
-			})
-
-			const cohortAbility = createAppAbility(
-				hasEntitlementAccess
-					? [
-							{
-								action: 'read',
-								subject: 'Content',
-								conditions: { id: { $eq: cohort.id } },
-							},
-						]
-					: [],
-			)
-
-			hasAccessToCohort = cohortAbility.can(
-				'read',
-				subject('Content', { id: cohort.id }),
-			)
+			for (const entitlement of activeEntitlements) {
+				if (entitlement.entitlementType !== cohortEntitlementType.id) continue
+				const ids = entitlement.metadata?.contentIds
+				if (!Array.isArray(ids)) continue
+				for (const id of ids) {
+					if (typeof id === 'string') readableWorkshopIds.add(id)
+				}
+			}
 		}
 	}
+
+	// A shared workshop is not a ticket to the rest of its cohort.
+	const hasAccessToCohort =
+		isEditor ||
+		(workshops.length > 0 &&
+			workshops.every(({ id }) => readableWorkshopIds.has(id)))
 
 	const certificatePromise = checkCohortCertificateEligibilityFromWorkshops(
 		workshops,
@@ -683,6 +665,7 @@ export async function loadCohortPageData(
 		totalQuantity,
 		hasPurchasedCurrentProduct,
 		hasAccessToCohort,
+		readableWorkshopIds,
 		existingPurchase,
 		defaultCoupon,
 		resolvedLoaderCoupon,

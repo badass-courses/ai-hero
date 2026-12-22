@@ -10,6 +10,7 @@ import { courseBuilderAdapter, db } from '@/db'
 import { products } from '@/db/schema'
 import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-count'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
+import { toClientPricingProps } from '@/lib/cohort-client-shape'
 import { getPricingData } from '@/lib/pricing-query'
 import { getProduct } from '@/lib/products-query'
 import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
@@ -219,10 +220,8 @@ async function ProductCommerce({
 					quantityAvailable={quantityAvailable}
 				/>
 				<PricingWidget
-					product={product}
+					{...toClientPricingProps({ product, commerceProps, pricingDataLoader })}
 					quantityAvailable={quantityAvailable}
-					commerceProps={commerceProps}
-					pricingDataLoader={pricingDataLoader}
 					hasPurchasedCurrentProduct={productProps.hasPurchasedCurrentProduct}
 					workshops={[]} // No workshops for regular product pages
 					pricingWidgetOptions={{
