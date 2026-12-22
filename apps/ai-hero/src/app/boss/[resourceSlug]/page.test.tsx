@@ -102,7 +102,7 @@ vi.mock('@/utils/compile-mdx', () => ({
 	}),
 }))
 
-import BossPage from './page'
+import BossPage, { generateMetadata } from './page'
 
 const slug = 'ai-coding-crash-course'
 const starts = '2026-12-07T08:00:00Z'
@@ -126,7 +126,12 @@ const render = async (resourceSlug?: string) =>
 
 beforeEach(() => {
 	mocks.getPage.mockImplementation(async (pageSlug: string) => ({
-		fields: { title: 'Ask your boss', body: `CMS letter: ${pageSlug}` },
+		fields: {
+			title: 'Ask your boss',
+			body: `CMS letter: ${pageSlug}`,
+			state: 'published',
+			visibility: 'public',
+		},
 	}))
 	mocks.getCachedWorkshopProduct.mockResolvedValue({ id: 'other-product' })
 	mocks.getCachedDefaultCoupon.mockResolvedValue(null)
@@ -140,6 +145,57 @@ afterEach(() => {
 	vi.clearAllMocks()
 	vi.useRealTimers()
 	vi.unstubAllGlobals()
+})
+
+describe('hidden boss letters', () => {
+	const metadataTitle = async () =>
+		(
+			await generateMetadata(
+				{ params: Promise.resolve({ resourceSlug: 'other-workshop' }) },
+				Promise.resolve({}) as any,
+			)
+		).title
+	const serve = (
+		overrides: Record<string, { state?: string; visibility?: string }>,
+	) =>
+		mocks.getPage.mockImplementation(async (pageSlug: string) => ({
+			fields: {
+				title: `Title: ${pageSlug}`,
+				body: `CMS letter: ${pageSlug}`,
+				state: 'published',
+				visibility: 'public',
+				...overrides[pageSlug],
+			},
+		}))
+
+	it.each([
+		{ state: 'draft' },
+		{ state: 'archived' },
+		{ state: 'deleted' },
+		{ visibility: 'private' },
+	])('falls back to the generic letter for %j', async (hidden) => {
+		serve({ 'boss-other-workshop': hidden })
+		const html = await render('other-workshop')
+		expect(html).toContain('CMS letter: boss-letter')
+		expect(html).not.toContain('boss-other-workshop')
+		expect(await metadataTitle()).toBe('Title: boss-letter')
+	})
+
+	it('404s when the generic letter is hidden too', async () => {
+		serve({
+			'boss-other-workshop': { state: 'draft' },
+			'boss-letter': { state: 'draft' },
+		})
+		await expect(render('other-workshop')).rejects.toThrow('NEXT_HTTP_ERROR')
+		expect(await metadataTitle()).toBeUndefined()
+	})
+
+	it('still serves an unlisted letter', async () => {
+		serve({ 'boss-other-workshop': { visibility: 'unlisted' } })
+		expect(await render('other-workshop')).toContain(
+			'CMS letter: boss-other-workshop',
+		)
+	})
 })
 
 describe('Crash Course CMS boss letter', () => {
