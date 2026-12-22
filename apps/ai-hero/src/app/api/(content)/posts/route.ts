@@ -9,6 +9,7 @@ import {
 	PostError,
 	updatePost,
 } from '@/lib/posts/posts.service'
+import { sanitizeResourcePayload } from '@/lib/resource-api-sanitizer'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log } from '@/server/logger'
 import {
@@ -60,7 +61,7 @@ const getPostsHandler = async (request: NextRequest) => {
 			resultCount: Array.isArray(result) ? result.length : 1,
 		})
 
-		return NextResponse.json(result, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(result), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof PostError) {
 			await log.error('api.posts.get.error', {
@@ -135,7 +136,7 @@ const createPostHandler = async (request: NextRequest) => {
 			title: result.fields?.title,
 		})
 
-		return NextResponse.json(result, { status: 201, headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(result), { status: 201, headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof PostError) {
 			await log.error('api.posts.post.error', {
@@ -255,7 +256,7 @@ const updatePostHandler = async (request: NextRequest) => {
 			action,
 		})
 
-		return NextResponse.json(result, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(result), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof PostError) {
 			await log.error('api.posts.put.error', {
@@ -321,7 +322,7 @@ const deletePostHandler = async (request: NextRequest) => {
 			postId: id,
 		})
 
-		return NextResponse.json(result, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(result), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof PostError) {
 			await log.error('api.posts.delete.error', {

@@ -37,6 +37,7 @@ vi.mock('@/components/layout-client', () => ({
 }))
 vi.mock('@/lib/cohorts-query', () => ({
 	getCachedCohort: mocks.cohort,
+	getCachedCohortAnyState: mocks.cohort,
 	loadPublicCohortPageData: mocks.publicData,
 	loadCohortPageData: vi.fn(() => {
 		throw new Error('dynamic loadCohortPageData must not run on static page')
@@ -44,6 +45,11 @@ vi.mock('@/lib/cohorts-query', () => ({
 }))
 vi.mock('@/hooks/use-cta-gate', () => ({
 	useCtaGate: mocks.ctaGate,
+}))
+vi.mock('@/server/auth', () => ({
+	getServerAuthSession: vi.fn(async () => {
+		throw new Error('a public cohort must not read the session')
+	}),
 }))
 vi.mock('@/lib/cohort-stats', () => ({
 	getCachedCohortAlumniCount: mocks.alumniCount,
@@ -226,6 +232,8 @@ const makeCohort = (overrides: Record<string, unknown> = {}) => ({
 		image: 'https://res.cloudinary.com/example/c5.png',
 		startsAt: '2026-12-15T17:00:00Z',
 		timezone: 'America/Los_Angeles',
+		state: 'published',
+		visibility: 'public',
 		officeHoursSessions: [
 			{
 				id: 'oh-1',

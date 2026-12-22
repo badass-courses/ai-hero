@@ -14,6 +14,7 @@ import {
 	SKILL_CHANGELOG_RESOURCE_TYPE,
 	SKILL_CHANGELOG_SLUG_PREFIX,
 } from '@/lib/skill-changelog-query'
+import { sanitizeResourcePayload } from '@/lib/resource-api-sanitizer'
 import { upsertPostToTypeSense } from '@/lib/typesense-query'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import {
@@ -434,7 +435,7 @@ const createSkillChangelogHandler = async (request: NextRequest) => {
 
 		return jsonSuccess(
 			{
-				resource: parsed.data,
+				resource: sanitizeResourcePayload(parsed.data),
 				url: `/skills/${slug}`,
 				newsletterCopy: fields.newsletterCopy,
 				requestId,

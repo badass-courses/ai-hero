@@ -4,6 +4,7 @@ import { courseBuilderAdapter, db } from '@/db'
 import { products } from '@/db/schema'
 import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-count'
 import { getEvent } from '@/lib/events-query'
+import { visibleToViewer } from '@/lib/viewer-visibility'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import { getPricingData } from '@/lib/pricing-query'
 import { getServerAuthSession } from '@/server/auth'
@@ -40,7 +41,7 @@ export async function EventPricing({
 	const { session, ability } = await getServerAuthSession()
 	const user = session?.user
 
-	const event = await getEvent(eventSlug)
+	const event = await visibleToViewer(await getEvent(eventSlug))
 
 	if (!event) {
 		return null

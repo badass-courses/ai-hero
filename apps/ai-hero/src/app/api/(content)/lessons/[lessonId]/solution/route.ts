@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { sanitizeResourcePayload } from '@/lib/resource-api-sanitizer'
 import {
 	createSolutionForLesson,
 	deleteSolutionForLesson,
@@ -48,7 +49,7 @@ const getLessonSolutionHandler = async (
 			result,
 		})
 
-		return NextResponse.json(result, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(result), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof SolutionError) {
 			await log.error('api.lessons.get.error', {
@@ -127,7 +128,7 @@ const updateLessonSolutionHandler = async (
 			result,
 		})
 
-		return NextResponse.json(result, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(result), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof SolutionError) {
 			await log.error('api.lessons.solution.put.error', {
@@ -195,7 +196,7 @@ const createLessonSolutionHandler = async (
 			{ ability },
 		)
 
-		return NextResponse.json(solution, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(solution), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof SolutionError) {
 			await log.error('api.lessons.solution.post.error', {
@@ -256,7 +257,7 @@ const deleteLessonSolutionHandler = async (
 
 		const solution = await deleteSolutionForLesson(lessonId, ability, user?.id)
 
-		return NextResponse.json(solution, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(solution), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof SolutionError) {
 			await log.error('api.lessons.solution.post.error', {

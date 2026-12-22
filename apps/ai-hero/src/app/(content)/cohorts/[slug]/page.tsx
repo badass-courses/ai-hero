@@ -10,7 +10,10 @@ import { formatOpensIn } from '@/lib/cohort-opening'
 import { PROSE_MEASURE } from '@/components/mdx/prose'
 import { env } from '@/env.mjs'
 import { CohortPageProps, type Cohort } from '@/lib/cohort'
-import { toClientCohortPageProps } from '@/lib/cohort-client-shape'
+import {
+	toClientCohortPageProps,
+	toPublicWorkshopListing,
+} from '@/lib/cohort-client-shape'
 import {
 	formatAlumniCount,
 	getCachedCohortAlumniCount,
@@ -204,32 +207,7 @@ export default async function CohortPage(props: Props) {
 
 	// Keep only public listing fields on workshops so no workshop/lesson body or
 	// solution ever crosses into client components like WorkshopLessonList.
-	const displayWorkshops = workshops.map((workshop) => ({
-		id: workshop.id,
-		type: workshop.type,
-		fields: {
-			title: workshop.fields.title,
-			slug: workshop.fields.slug,
-			state: workshop.fields.state,
-			visibility: workshop.fields.visibility,
-			startsAt: workshop.fields.startsAt,
-			timezone: workshop.fields.timezone,
-		},
-		resources: (workshop.resources ?? []).map((resourceItem) => ({
-			...resourceItem,
-			resource: {
-				id: resourceItem.resource.id,
-				type: resourceItem.resource.type,
-				fields: {
-					title: resourceItem.resource.fields?.title,
-					slug: resourceItem.resource.fields?.slug,
-					state: resourceItem.resource.fields?.state,
-					visibility: resourceItem.resource.fields?.visibility,
-				},
-				resources: [],
-			},
-		})),
-	}))
+	const displayWorkshops = workshops.map(toPublicWorkshopListing)
 	const railWorkshops = displayWorkshops.map((workshop) => ({
 		title: workshop.fields.title,
 		slug: workshop.fields.slug,

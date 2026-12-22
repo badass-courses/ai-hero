@@ -3,6 +3,7 @@ import { courseBuilderAdapter, db } from '@/db'
 import { contentResource } from '@/db/schema'
 import { getPage } from '@/lib/pages-query'
 import { PageSchema, UpdatePageSchema } from '@/lib/pages'
+import { sanitizeResourcePayload } from '@/lib/resource-api-sanitizer'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { requireAttachableBodyVideos } from '@/lib/body-video-authorization'
 import { VideoAttachmentForbidden } from '@/lib/video-attachment-guard'
@@ -61,7 +62,7 @@ const getPagesHandler = async (request: NextRequest) => {
 				userId: user.id,
 				pageId: page.id,
 			})
-			return NextResponse.json(page, { headers: corsHeaders })
+			return NextResponse.json(sanitizeResourcePayload(page), { headers: corsHeaders })
 		}
 
 		const rows = await db.query.contentResource.findMany({
@@ -76,7 +77,7 @@ const getPagesHandler = async (request: NextRequest) => {
 			userId: user.id,
 			resultCount: pages.length,
 		})
-		return NextResponse.json(pages, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(pages), { headers: corsHeaders })
 	} catch (error) {
 		await log.error('api.pages.get.failed', {
 			error: error instanceof Error ? error.message : 'Unknown error',
@@ -226,7 +227,7 @@ const updatePageHandler = async (request: NextRequest) => {
 			pageId: id,
 		})
 
-		return NextResponse.json(updated, { headers: corsHeaders })
+		return NextResponse.json(sanitizeResourcePayload(updated), { headers: corsHeaders })
 	} catch (error) {
 		if (error instanceof VideoAttachmentForbidden) {
 			return NextResponse.json(

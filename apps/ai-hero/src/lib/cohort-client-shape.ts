@@ -1,4 +1,5 @@
 import type { Cohort, CohortPageProps } from '@/lib/cohort'
+import type { Workshop } from '@/lib/workshops'
 
 import type { Product } from '@coursebuilder/core/schemas'
 
@@ -123,4 +124,37 @@ export function toClientCohortPageProps(
 		...props,
 		cohort: toClientCohort(props.cohort),
 	})
+}
+
+/**
+ * Listing fields only, so no workshop or lesson body, solution or video
+ * reaches someone who hasn't bought the cohort.
+ */
+export function toPublicWorkshopListing(workshop: Workshop) {
+	return {
+		id: workshop.id,
+		type: workshop.type,
+		fields: {
+			title: workshop.fields.title,
+			slug: workshop.fields.slug,
+			state: workshop.fields.state,
+			visibility: workshop.fields.visibility,
+			startsAt: workshop.fields.startsAt,
+			timezone: workshop.fields.timezone,
+		},
+		resources: (workshop.resources ?? []).map((resourceItem) => ({
+			...resourceItem,
+			resource: {
+				id: resourceItem.resource.id,
+				type: resourceItem.resource.type,
+				fields: {
+					title: resourceItem.resource.fields?.title,
+					slug: resourceItem.resource.fields?.slug,
+					state: resourceItem.resource.fields?.state,
+					visibility: resourceItem.resource.fields?.visibility,
+				},
+				resources: [],
+			},
+		})),
+	}
 }

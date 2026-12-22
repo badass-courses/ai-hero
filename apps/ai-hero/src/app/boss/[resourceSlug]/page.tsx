@@ -12,6 +12,7 @@ import { C5_COHORT_SLUG } from '@/lib/c5-pricing/products'
 import { getCachedCohort } from '@/lib/cohorts-query'
 import { readCrashCoursePricing } from '@/lib/crash-course-pricing'
 import { getPage } from '@/lib/pages-query'
+import { isPubliclyViewable } from '@/lib/public-content-visibility'
 import { getCachedWorkshopProduct } from '@/lib/workshops-query'
 import { compileMDX } from '@/utils/compile-mdx'
 import { formatDiscount } from '@/utils/discount-formatter'
@@ -34,8 +35,11 @@ const GENERIC_SLUG = 'boss-letter'
 
 async function getPageWithFallback(resourceSlug: string) {
 	const productPage = await getPage(`boss-${resourceSlug}`)
-	if (productPage?.fields?.body) return productPage
-	return getPage(GENERIC_SLUG)
+	if (productPage?.fields?.body && isPubliclyViewable(productPage)) {
+		return productPage
+	}
+	const genericPage = await getPage(GENERIC_SLUG)
+	return isPubliclyViewable(genericPage) ? genericPage : null
 }
 
 // The letter's discount facts come from whatever product the slug names — a

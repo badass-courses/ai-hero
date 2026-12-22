@@ -21,12 +21,19 @@ import { PricingInline } from '@/components/pricing/pricing-inline'
 import { env } from '@/env.mjs'
 import type { CampaignLanding } from '@/lib/campaign-landings'
 import { CohortPageProps, type Cohort } from '@/lib/cohort'
-import { toClientCohortPageProps } from '@/lib/cohort-client-shape'
+import {
+	toClientCohortPageProps,
+	toPublicWorkshopListing,
+} from '@/lib/cohort-client-shape'
 import {
 	formatAlumniCount,
 	getCachedCohortAlumniCount,
 } from '@/lib/cohort-stats'
-import { getCachedCohort, loadCohortPageData } from '@/lib/cohorts-query'
+import {
+	getCachedCohortAnyState,
+	loadCohortPageData,
+} from '@/lib/cohorts-query'
+import { visibleToViewer } from '@/lib/viewer-visibility'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
 import { resolveCohortViewCouponGate } from '@/lib/pricing-decisions'
 import { getActiveProductSlugMap } from '@/lib/product-slug-map'
@@ -93,7 +100,9 @@ export async function generateDynamicCohortMetadata(
 	parent: ResolvingMetadata,
 ): Promise<Metadata> {
 	const params = await props.params
-	const cohort = await getCachedCohort(params.slug)
+	const cohort = await visibleToViewer(
+		await getCachedCohortAnyState(params.slug),
+	)
 
 	if (!cohort) {
 		return parent as Metadata
@@ -149,7 +158,9 @@ export async function CohortPageView(props: CohortPageViewProps) {
 	const { allowPurchase } = searchParams
 	const params = await props.params
 
-	const cohort = await getCachedCohort(params.slug)
+	const cohort = await visibleToViewer(
+		await getCachedCohortAnyState(params.slug),
+	)
 
 	if (!cohort) {
 		notFound()
@@ -299,23 +310,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 
 	const displayWorkshops = hasCohortAccess
 		? workshops
-		: workshops.map((workshop) => ({
-				...workshop,
-				resources: (workshop.resources ?? []).map((resourceItem) => ({
-					...resourceItem,
-					resource: {
-						id: resourceItem.resource.id,
-						type: resourceItem.resource.type,
-						fields: {
-							title: resourceItem.resource.fields?.title,
-							slug: resourceItem.resource.fields?.slug,
-							state: resourceItem.resource.fields?.state,
-							visibility: resourceItem.resource.fields?.visibility,
-						},
-						resources: [],
-					},
-				})),
-			}))
+		: workshops.map(toPublicWorkshopListing)
 	const railWorkshops = displayWorkshops.map((workshop) => ({
 		title: workshop.fields.title,
 		slug: workshop.fields.slug,

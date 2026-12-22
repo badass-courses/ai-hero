@@ -21,7 +21,9 @@ import { getCachedDefaultCoupon } from '@/lib/default-coupon'
 import { withAnonymousPricingContext } from '@/lib/c5-pricing/anonymous-pricing-context'
 import { COMP_COOKIE, parseCompCookie } from '@/lib/coupon-batches/browser-claim'
 import { PRODUCT as COMP_PRODUCT } from '@/lib/coupon-batches/namespace'
+import { isPubliclyViewable } from '@/lib/public-content-visibility'
 import { getPurchaseCount } from '@/lib/purchase-count'
+import { visibleToViewer } from '@/lib/viewer-visibility'
 import { and, asc, eq, gt, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
@@ -109,11 +111,21 @@ export async function getCohort(cohortIdOrSlug: string) {
 	return parsedCohort.data
 }
 
-export const getCachedCohort = unstable_cache(
+/**
+ * The cached cohort in any state, drafts and deleted ones included. Check the
+ * viewer (`visibleToViewer`) before rendering it.
+ */
+export const getCachedCohortAnyState = unstable_cache(
 	async (cohortIdOrSlug: string) => getCohort(cohortIdOrSlug),
 	['cohort'],
 	{ revalidate: 3600, tags: ['cohort'] },
 )
+
+/** The cached cohort, or null when the public may not see it. */
+export async function getCachedCohort(cohortIdOrSlug: string) {
+	const cohort = await getCachedCohortAnyState(cohortIdOrSlug)
+	return isPubliclyViewable(cohort) ? cohort : null
+}
 
 export async function getOpenCohort() {
 	const now = new Date()
@@ -448,7 +460,7 @@ export async function loadCohortPageData(
 	searchParams: Record<string, string | string[] | undefined>,
 ): Promise<CohortPageData> {
 	const [cohort, authResult] = await Promise.all([
-		getCachedCohort(cohortSlug),
+		getCachedCohortAnyState(cohortSlug).then(visibleToViewer),
 		getServerAuthSession(),
 	])
 
