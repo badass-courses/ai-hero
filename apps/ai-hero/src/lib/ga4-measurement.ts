@@ -15,7 +15,11 @@ export interface GA4MeasurementPayload {
 	events: GA4Event[]
 }
 
-export type GA4SendStatus = 'sent' | 'skipped_missing_config' | 'failed'
+export type GA4SendStatus =
+	| 'sent'
+	| 'skipped_missing_config'
+	| 'skipped_missing_client_id'
+	| 'failed'
 
 export interface GA4SendReceipt {
 	status: GA4SendStatus
@@ -95,30 +99,4 @@ export async function sendGA4Event(
 			reason: error instanceof Error ? error.message : String(error),
 		})
 	}
-}
-
-/**
- * Parse a _ga cookie value into the client_id format expected by GA4 MP.
- * Cookie format: 'GA1.1.XXXX.XXXX' returns 'XXXX.XXXX'.
- * Already-normalized values like 'XXXX.XXXX' pass through unchanged.
- * Falls back to crypto.randomUUID() if the format doesn't match.
- *
- * @param gaCookieValue - raw value from the _ga cookie or a normalized client ID
- */
-export function extractGA4ClientId(gaCookieValue: string | undefined): string {
-	if (!gaCookieValue) {
-		return crypto.randomUUID()
-	}
-
-	if (/^\d+\.\d+$/.test(gaCookieValue)) {
-		return gaCookieValue
-	}
-
-	// _ga cookie: GA1.1.<random>.<timestamp>
-	const parts = gaCookieValue.split('.')
-	if (parts.length >= 4 && parts[2] && parts[3]) {
-		return `${parts[2]}.${parts[3]}`
-	}
-
-	return crypto.randomUUID()
 }

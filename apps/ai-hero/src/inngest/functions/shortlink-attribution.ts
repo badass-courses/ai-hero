@@ -1,12 +1,12 @@
 import { inngest } from '@/inngest/inngest.server'
+import { sendGA4Event, type GA4SendReceipt } from '@/lib/ga4-measurement'
 import {
-	extractGA4ClientId,
-	sendGA4Event,
-	type GA4EventParam,
-} from '@/lib/ga4-measurement'
-import { resolvePurchaseGA4ClientId } from '@/lib/ga4-purchase-fields'
+	buildGA4PurchasePayload,
+	resolvePurchaseGA4ClientId,
+} from '@/lib/ga4-purchase-fields'
 import { createShortlinkAttribution } from '@/lib/shortlinks-query'
 import { log } from '@/server/logger'
+import { decodeGA4Identity } from '@/utils/ga4-identity'
 
 import { NEW_PURCHASE_CREATED_EVENT } from '@coursebuilder/core/events/commerce'
 
@@ -57,13 +57,16 @@ export const shortlinkAttribution = inngest.createFunction(
 
 		// Purchase attribution inserts a new row on every call. Keep its checkpoint
 		// separate from reads and GA4 so retries do not introduce extra inserts.
-		const result = await step.run('record attribution', async () => {
+		// It also hands on the GA4 value from the session it already fetched.
+		const recorded = await step.run('record attribution', async () => {
+			let gaClientId: string | undefined
 			try {
 				const checkoutSession =
 					await paymentProvider.options.paymentsAdapter.getCheckoutSession(
 						checkoutSessionId,
 					)
 
+				gaClientId = checkoutSession.metadata?.gaClientId
 				const shortlinkRef = checkoutSession.metadata?.shortlinkRef
 
 				if (!shortlinkRef) {
@@ -77,6 +80,7 @@ export const shortlinkAttribution = inngest.createFunction(
 					return {
 						skipped: true,
 						reason: 'No shortlink reference in metadata',
+						gaClientId,
 					}
 				}
 
@@ -112,6 +116,7 @@ export const shortlinkAttribution = inngest.createFunction(
 					recorded: true,
 					shortlinkRef,
 					userId: user.id,
+					gaClientId,
 				}
 			} catch (error: any) {
 				await log.warn('shortlink.attribution.error', {
@@ -119,35 +124,37 @@ export const shortlinkAttribution = inngest.createFunction(
 					purchaseId: purchase.id,
 					error: error.message,
 				})
-				return { error: error.message }
+				return { error: error.message, gaClientId }
 			}
 		})
+		const { gaClientId: metadataGA4ClientId, ...result } = recorded
 
 		const ga4Result = await step.run('emit-ga4-purchase', async () => {
-			const ga4 = await sendGA4Event({
-				client_id: extractGA4ClientId(
-					resolvePurchaseGA4ClientId(purchase.fields),
-				),
-				user_id: user.id,
-				events: [
-					{
-						name: 'purchase',
-						params: {
-							transaction_id: purchase.id,
-							value: Number(purchase.totalAmount),
-							currency: 'USD',
-							items: [
-								{
-									item_id: product?.id ?? '',
-									item_name: product?.name ?? '',
-									price: Number(purchase.totalAmount),
-									quantity: 1,
-								},
-							],
-						} as unknown as GA4EventParam,
-					},
-				],
-			})
+			// Course Builder drops `ga` from a snapshot that would exceed Stripe's
+			// 500-character limit, but keeps the flat metadata key.
+			const identity =
+				decodeGA4Identity(resolvePurchaseGA4ClientId(purchase.fields)) ??
+				decodeGA4Identity(metadataGA4ClientId)
+
+			// GA4 needs the client_id its own tag generated. It counts any other id as
+			// a new user with no traffic source, so a made-up one books the revenue as
+			// unassigned. Send nothing instead; Stripe and the purchase row hold it.
+			const ga4: GA4SendReceipt = identity
+				? await sendGA4Event(
+						buildGA4PurchasePayload({
+							identity,
+							userId: user.id,
+							purchaseId: purchase.id,
+							totalAmount: Number(purchase.totalAmount),
+							product,
+						}),
+					)
+				: {
+						status: 'skipped_missing_client_id',
+						eventNames: ['purchase'],
+						eventCount: 1,
+						reason: 'No _ga cookie was captured for this purchase',
+					}
 
 			await log.info('analytics.purchase.ga4_receipt', {
 				purchaseId: purchase.id,
@@ -157,6 +164,7 @@ export const shortlinkAttribution = inngest.createFunction(
 				eventCount: ga4.eventCount,
 				httpStatus: ga4.httpStatus,
 				reason: ga4.reason,
+				hasSessionId: Boolean(identity?.sessionId),
 			})
 
 			return ga4

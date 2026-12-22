@@ -1,33 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { extractGA4ClientId, sendGA4Event } from './ga4-measurement'
-
-describe('extractGA4ClientId', () => {
-	afterEach(() => {
-		vi.restoreAllMocks()
-	})
-
-	it('extracts the normalized GA client id from a raw _ga cookie', () => {
-		expect(extractGA4ClientId('GA1.1.12345.67890')).toBe('12345.67890')
-	})
-
-	it('keeps an already-normalized GA client id', () => {
-		expect(extractGA4ClientId('12345.67890')).toBe('12345.67890')
-	})
-
-	it('falls back to a generated id when no usable client id exists', () => {
-		vi.spyOn(crypto, 'randomUUID').mockReturnValue(
-			'00000000-0000-4000-8000-000000000000',
-		)
-
-		expect(extractGA4ClientId(undefined)).toBe(
-			'00000000-0000-4000-8000-000000000000',
-		)
-		expect(extractGA4ClientId('not-a-ga-client-id')).toBe(
-			'00000000-0000-4000-8000-000000000000',
-		)
-	})
-})
+import { sendGA4Event } from './ga4-measurement'
 
 describe('sendGA4Event', () => {
 	const OLD_ENV = process.env

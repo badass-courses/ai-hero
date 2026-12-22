@@ -37,8 +37,8 @@ describe('magic-link fragment bootstrap', () => {
 		expect(head).toMatch(/<script\s+id="magic-link-fragment-bootstrap"/)
 		expect(head).toContain('dangerouslySetInnerHTML={{ __html: MAGIC_LINK_FRAGMENT_BOOTSTRAP }}')
 		expect(head.indexOf('magic-link-fragment-bootstrap')).toBeLessThan(head.indexOf('<Script'))
-		expect(layout.indexOf('</head>')).toBeLessThan(layout.indexOf('<GoogleAnalytics'))
-		expect(layout.indexOf('</head>')).toBeLessThan(layout.indexOf('id="google-ads-remarketing"'))
+		// GoogleTags holds both the Analytics and the Ads scripts.
+		expect(layout.indexOf('</head>')).toBeLessThan(layout.indexOf('<GoogleTags'))
 
 		const win = browser()
 		// Run the exact bytes emitted by the head script, then mount analytics.

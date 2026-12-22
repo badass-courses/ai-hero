@@ -7,6 +7,14 @@ export function isPreviewDeployment(env = process.env) {
 }
 
 /**
+ * The live deployment only: false on previews, local builds and CI.
+ * @param {Record<string, string | undefined>} env
+ */
+export function isProductionDeployment(env = process.env) {
+	return env.VERCEL_ENV === 'production'
+}
+
+/**
  * Only Vercel's deployment hostname may supply the preview origin.
  * @param {Record<string, string | undefined>} env
  */

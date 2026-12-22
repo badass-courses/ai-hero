@@ -5,6 +5,7 @@ import { Metadata } from 'next'
 import Script from 'next/script'
 import { FeedbackInsert } from '@/components/feedback-widget/feedback-insert'
 import { FirstTouchCapture } from '@/components/first-touch-capture'
+import { GoogleTags } from '@/components/google-tags'
 import { GuardedCouponProvider } from '@/components/guarded-coupon-provider'
 import { Providers } from '@/components/providers'
 import { ThemeProvider } from '@/components/theme-provider'
@@ -22,7 +23,6 @@ import { PromoBarSlot } from '@/components/navigation/promo-bar-slot'
 import { PlaybackPrefHydrator } from '@/hooks/playback-pref-hydrator'
 import { TRPCReactProvider } from '@/trpc/react'
 import { ourFileRouter } from '@/uploadthing/core'
-import { GoogleAnalytics } from '@next/third-parties/google'
 import { NextSSRPlugin } from '@uploadthing/react/next-ssr-plugin'
 import HolyLoader from 'holy-loader'
 import { AxiomWebVitals } from 'next-axiom'
@@ -55,12 +55,6 @@ export const metadata: Metadata = {
 		],
 	},
 }
-
-const isGoogleAnalyticsAvailable =
-	env.NODE_ENV !== 'development' && env.NEXT_PUBLIC_GOOGLE_ANALYTICS
-
-const isGoogleAdsAvailable =
-	env.NODE_ENV !== 'development' && env.NEXT_PUBLIC_GOOGLE_ADS_ID
 
 export default async function RootLayout({
 	children,
@@ -164,25 +158,7 @@ export default async function RootLayout({
 							</ThemeProvider>
 						</NuqsAdapter>
 					</TRPCReactProvider>
-					{isGoogleAnalyticsAvailable && (
-						<GoogleAnalytics gaId={env.NEXT_PUBLIC_GOOGLE_ANALYTICS!} />
-					)}
-					{isGoogleAdsAvailable && (
-						<>
-							<Script
-								src={`https://www.googletagmanager.com/gtag/js?id=${env.NEXT_PUBLIC_GOOGLE_ADS_ID}`}
-								strategy="afterInteractive"
-							/>
-							<Script id="google-ads-remarketing" strategy="afterInteractive">
-								{`
-									window.dataLayer = window.dataLayer || [];
-									function gtag(){window.dataLayer.push(arguments);}
-									gtag('js', new Date());
-									gtag('config', '${env.NEXT_PUBLIC_GOOGLE_ADS_ID}');
-								`}
-							</Script>
-						</>
-					)}
+					<GoogleTags />
 				</body>
 			</html>
 		</Providers>

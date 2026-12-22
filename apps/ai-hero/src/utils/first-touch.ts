@@ -1,5 +1,12 @@
 'use client'
 
+import {
+	encodeGA4Identity,
+	ga4SessionCookieName,
+	parseGA4ClientId,
+	parseGA4SessionId,
+} from '@/utils/ga4-identity'
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export interface FirstTouchAttribution {
@@ -11,6 +18,7 @@ export interface FirstTouchAttribution {
 	referrer?: string
 	landing_path?: string
 	landing_variant?: string
+	/** GA4 client id plus session id; see `encodeGA4Identity`. */
 	ga_client_id?: string
 	click_ids?: {
 		gclid?: string
@@ -23,12 +31,21 @@ export interface FirstTouchAttribution {
 	}
 	params?: Record<string, string>
 	captured_at: string
+	/** When this cookie expires, so a GA4 refresh doesn't extend it. */
+	expires_at?: string
 }
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
 const COOKIE_NAME = 'ft_attr'
 const COOKIE_TTL_DAYS = 90
+
+const GA4_HOLD_COOKIE = 'ga4_hold'
+/**
+ * How long a login checkout freezes the GA4 identity, in every tab. Must outlast
+ * the login handoff (10 minutes, `HANDOFF_TTL_MS` in checkout-login-handoff.ts).
+ */
+export const GA4_HOLD_MS = 15 * 60 * 1000
 const PAID_CLICK_ID_KEYS = [
 	'gclid',
 	'gbraid',
@@ -41,9 +58,7 @@ const PAID_CLICK_ID_KEYS = [
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function setCookie(name: string, value: string, days: number): void {
-	const expires = new Date()
-	expires.setDate(expires.getDate() + days)
+function setCookie(name: string, value: string, expires: Date): void {
 	document.cookie = [
 		`${name}=${encodeURIComponent(value)}`,
 		`expires=${expires.toUTCString()}`,
@@ -78,15 +93,42 @@ function extractLandingVariant(pathname: string): string | undefined {
 	return `${match[1]}/${match[2]}`
 }
 
-function extractGAClientId(): string | undefined {
-	const gaCookie = getCookieValue('_ga')
-	if (!gaCookie) return undefined
+function cookieExpiry(): Date {
+	const expires = new Date()
+	expires.setDate(expires.getDate() + COOKIE_TTL_DAYS)
+	return expires
+}
 
-	const parts = gaCookie.split('.')
-	if (parts.length >= 4) {
-		return `${parts[2]}.${parts[3]}`
+/**
+ * Login checkout is the one checkout whose Stripe idempotency key outlives a
+ * request: `checkoutLoginHandoffProviderIdempotencyKey` (checkout-login-handoff.ts),
+ * passed to Stripe by `createLoggedInCheckoutSession`. Retrying a handoff reuses
+ * the key, and Stripe refuses a reused key whose metadata changed, which is a
+ * failed checkout. ft_attr feeds that metadata, so the GA4 identity must not
+ * move while a handoff can still be retried.
+ *
+ * Only `/subscribe/verify-login` issues handoffs, so its first render starts the
+ * hold. It is a cookie because a product page open in another tab shares ft_attr.
+ */
+function isGA4IdentityHeld(): boolean {
+	if (window.location.pathname.startsWith('/subscribe/')) {
+		setCookie(GA4_HOLD_COOKIE, '1', new Date(Date.now() + GA4_HOLD_MS))
+		return true
 	}
-	return undefined
+	return getCookieValue(GA4_HOLD_COOKIE) !== null
+}
+
+function readGA4Identity(): string | undefined {
+	const clientId = parseGA4ClientId(getCookieValue('_ga'))
+	if (!clientId) return undefined
+
+	const sessionCookie = ga4SessionCookieName(
+		process.env.NEXT_PUBLIC_GOOGLE_ANALYTICS,
+	)
+	const sessionId = sessionCookie
+		? parseGA4SessionId(getCookieValue(sessionCookie))
+		: undefined
+	return encodeGA4Identity({ clientId, sessionId })
 }
 
 // ─── Core ────────────────────────────────────────────────────────────────────
@@ -94,7 +136,7 @@ function extractGAClientId(): string | undefined {
 /**
  * Capture first-touch attribution on the user's initial visit.
  * Idempotent, writes only if the ft_attr cookie doesn't already exist.
- * Reads UTM params from URL, referrer, landing path, and _ga cookie.
+ * Reads UTM params from URL, referrer, landing path, and GA4 cookies.
  * Stores as JSON in a 90-day first-party cookie.
  */
 export function captureFirstTouch(): void {
@@ -177,10 +219,42 @@ export function captureFirstTouch(): void {
 		delete attribution.landing_variant
 	}
 
-	const gaClientId = extractGAClientId()
-	if (gaClientId) attribution.ga_client_id = gaClientId
+	const gaIdentity = isGA4IdentityHeld() ? undefined : readGA4Identity()
+	if (gaIdentity) attribution.ga_client_id = gaIdentity
 
-	setCookie(COOKIE_NAME, JSON.stringify(attribution), COOKIE_TTL_DAYS)
+	const expires = cookieExpiry()
+	attribution.expires_at = expires.toISOString()
+	setCookie(COOKIE_NAME, JSON.stringify(attribution), expires)
+}
+
+/**
+ * Keep the GA4 identity in ft_attr current without touching first-touch data.
+ *
+ * GA4 joins a purchase to a session only within 24 hours of the session's
+ * start, so the first visit's session is no use to a later purchase. And on a
+ * first visit gtag sets its cookies after `captureFirstTouch` has run.
+ */
+export function refreshGA4Identity(): void {
+	if (typeof document === 'undefined') return
+	if (isGA4IdentityHeld()) return
+
+	const gaIdentity = readGA4Identity()
+	const attribution = readFirstTouch()
+	if (!gaIdentity || !attribution) return
+	if (attribution.ga_client_id === gaIdentity) return
+
+	// Cookies written before `expires_at` existed get one fresh term.
+	const recorded = new Date(attribution.expires_at ?? '')
+	const expires = Number.isNaN(recorded.getTime()) ? cookieExpiry() : recorded
+	setCookie(
+		COOKIE_NAME,
+		JSON.stringify({
+			...attribution,
+			ga_client_id: gaIdentity,
+			expires_at: expires.toISOString(),
+		}),
+		expires,
+	)
 }
 
 /**
