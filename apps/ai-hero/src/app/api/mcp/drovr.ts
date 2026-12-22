@@ -57,7 +57,11 @@ type Endpoint =
 async function read<T>(
 	path: Endpoint,
 	schema: z.ZodType<T>,
-	options: { body?: object; query?: Record<string, string> } = {},
+	options: {
+		body?: object
+		query?: Record<string, string>
+		timeoutMs?: number
+	} = {},
 ) {
 	try {
 		const { key, base } = config()
@@ -74,7 +78,7 @@ async function read<T>(
 			body: options.body ? JSON.stringify(options.body) : undefined,
 			cache: 'no-store',
 			redirect: 'error',
-			signal: AbortSignal.timeout(10000),
+			signal: AbortSignal.timeout(options.timeoutMs ?? 10000),
 		})
 		if ([401, 403, 422].includes(response.status))
 			throw new ReadError({ code: 'refused' })
@@ -287,7 +291,11 @@ export const drovr = cartridge([
 			const data = await read(
 				'/broadcast_engagement',
 				z.object({ tenantId, asOf, broadcasts: z.array(EngagementRow) }),
-				{ body: { tenantId: 'org-aihero', broadcastIds } },
+				{
+					body: { tenantId: 'org-aihero', broadcastIds },
+					// A three-broadcast batch has taken 10.5 s.
+					timeoutMs: 20000,
+				},
 			)
 			const ids = data.broadcasts.map((row) => row.broadcastId)
 			if (
