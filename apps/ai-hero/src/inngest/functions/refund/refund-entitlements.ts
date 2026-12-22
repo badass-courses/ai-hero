@@ -12,6 +12,7 @@ import {
 	softDeleteCreditEntitlements,
 	softDeleteEntitlementsForPurchase,
 } from '@/lib/entitlements'
+import { recordIncludedProductEntitlementEvents } from '@/lib/included-product-entitlement-events'
 import { markPurchaseDisputeRefunded } from '@/lib/purchase-disputes'
 import { log } from '@/server/logger'
 
@@ -325,6 +326,27 @@ export const refundEntitlements = inngest.createFunction(
 			await step.run('mark dispute refunded', () =>
 				markPurchaseDisputeRefunded(purchase.id),
 			)
+
+			// The included grants ended with the entitlements above. drovr hears
+			// it on every contact it was told about them on. drovr has no event
+			// that takes back a purchase, so the purchase itself stays recorded.
+			const endedPurchaseIds: string[] = isBulk
+				? ((result as any).affectedUsers ?? []).map(
+						(seat: { purchaseId: string }) => seat.purchaseId,
+					)
+				: [purchase.id]
+			try {
+				await step.run('record ended included grants', async () => {
+					for (const purchaseId of endedPurchaseIds)
+						await recordIncludedProductEntitlementEvents({ purchaseId })
+				})
+			} catch (error) {
+				// Retries are spent. The refund itself is done and must stay so.
+				await log.warn('refund_entitlements.grant_end_not_recorded', {
+					purchaseId: purchase.id,
+					error: error instanceof Error ? error.message : String(error),
+				})
+			}
 
 			if (isBulk) {
 				const bulkResult = result as any // Type assertion since we know it's from refundBulkPurchaseEntitlements

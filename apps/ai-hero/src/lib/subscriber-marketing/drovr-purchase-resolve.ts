@@ -7,6 +7,7 @@ import {
 	type DrovrDeliveryOutcome,
 	type DrovrShadowEvent,
 } from './drovr-shadow-emitter'
+import { parseRetryAfterMs } from './drovr-retry-after'
 import {
 	buildPurchaseRecordedEvent,
 	type PurchaseRecordedSource,
@@ -32,6 +33,50 @@ export class DrovrResolveUnavailableError extends Error {
 		super(`drovr resolve_contacts unavailable: ${reason}`)
 		this.name = 'DrovrResolveUnavailableError'
 	}
+}
+
+/** drovr asked us to slow down (429 or 503). Stop; never retry at once. */
+export class DrovrBackpressureError extends DrovrResolveUnavailableError {
+	constructor(
+		readonly httpStatus: number,
+		readonly retryAfterMs?: number,
+		call: 'resolve' | 'delivery' = 'resolve',
+	) {
+		super(`status ${httpStatus}`)
+		if (call === 'delivery')
+			this.message = `drovr purchase delivery failed: status ${httpStatus}`
+		this.name = 'DrovrBackpressureError'
+	}
+}
+
+const isBackpressure = (status: number | undefined): status is 429 | 503 =>
+	status === 429 || status === 503
+
+/** Short waits: checkout's local record is behind this. */
+export const RESOLVE_BEFORE_WRITE_WAITS_MS = [500, 1500] as const
+export const RESOLVE_BEFORE_WRITE_TIMEOUT_MS = 3000
+
+/**
+ * The lookup that must come before a local write, tried up to three times.
+ * The write can put a second contact at the address, and after that drovr
+ * answers `conflict`, so a blip here cannot be made good later. A 429 is
+ * not retried: drovr asked for fewer calls.
+ */
+export async function resolveBeforeWrite<T>(
+	lookup: () => Promise<T>,
+	sleep: (ms: number) => Promise<unknown> = (ms) =>
+		new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<T> {
+	for (const wait of RESOLVE_BEFORE_WRITE_WAITS_MS) {
+		try {
+			return await lookup()
+		} catch (error) {
+			if (error instanceof DrovrBackpressureError && error.httpStatus === 429)
+				throw error
+			await sleep(wait)
+		}
+	}
+	return lookup()
 }
 
 export const normalizeResolveEmail = (email: string) =>
@@ -82,6 +127,12 @@ export async function resolveDrovrContacts(args: {
 					signal: controller.signal,
 				},
 			)
+			if (isBackpressure(response.status)) {
+				throw new DrovrBackpressureError(
+					response.status,
+					parseRetryAfterMs(response.headers?.get?.('retry-after'), Date.now()),
+				)
+			}
 			if (response.status !== 200) {
 				throw new DrovrResolveUnavailableError(`status ${response.status}`)
 			}
@@ -125,6 +176,21 @@ function readResults(body: unknown): Array<Record<string, unknown>> {
 	)
 }
 
+/** The one reading of a purchase row, for checkout and for the sweep. */
+export const purchaseRecordedSourceOf = (row: {
+	id: string
+	productId: string
+	status: string
+	totalAmount: string | number
+	createdAt: Date | string
+}): PurchaseRecordedSource => ({
+	purchaseId: row.id,
+	productId: row.productId,
+	status: row.status,
+	totalAmount: String(row.totalAmount),
+	purchasedAt: new Date(row.createdAt).toISOString(),
+})
+
 /**
  * The purchase.recorded events for a buyer drovr already knows, under the
  * same idempotency key the ContactEvent mirror uses
@@ -135,19 +201,22 @@ function readResults(body: unknown): Array<Record<string, unknown>> {
 export function drovrPurchaseRecordedEventsFor(
 	source: PurchaseRecordedSource,
 	drovrContactId: string,
+	/** Which of the live writers' records this is: each has its own key. */
+	record: { buyerCopy?: boolean; ownerUserId?: string } = {},
 ): DrovrShadowEvent[] {
-	const normalized = buildPurchaseRecordedEvent(source, {
-		source: 'ai-hero',
-		strength: 'strong',
-	})
-	const record: ContactEventRecord = {
+	const normalized = buildPurchaseRecordedEvent(
+		source,
+		{ source: 'ai-hero', strength: 'strong' },
+		record,
+	)
+	const stored: ContactEventRecord = {
 		...normalized,
 		id: `drovr-resolved:${source.purchaseId}`,
 		contactId: drovrContactId,
 		providerIdentityId: '',
 		createdAt: source.purchasedAt,
 	}
-	return mapDrovrShadowFact({ kind: 'contact-event', event: record }).filter(
+	return mapDrovrShadowFact({ kind: 'contact-event', event: stored }).filter(
 		(event) => event.type === 'purchase.recorded',
 	)
 }
@@ -187,6 +256,13 @@ export async function deliverResolvedPurchaseEvents(args: {
 		)
 	}
 	for (const outcome of outcomes) {
+		if (outcome.status !== 'accepted' && isBackpressure(outcome.httpStatus)) {
+			throw new DrovrBackpressureError(
+				outcome.httpStatus,
+				outcome.status === 'failed' ? outcome.retryAfterMs : undefined,
+				'delivery',
+			)
+		}
 		if (outcome.status === 'accepted') accepted += 1
 		else if (outcome.status === 'rejected') {
 			rejected += 1

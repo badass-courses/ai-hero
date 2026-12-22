@@ -4,6 +4,7 @@ const f = vi.hoisted(() => ({
 	bulkRefund: vi.fn(async () => ({ success: true })),
 	softDelete: vi.fn(async () => ({ rowsAffected: 1 })),
 	markDispute: vi.fn(async () => {}),
+	recordGrants: vi.fn(async (_args: { purchaseId: string }) => ({})),
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 vi.mock('@/db', () => ({
@@ -26,6 +27,9 @@ vi.mock('@/lib/entitlements', () => ({
 	getCreditEntitlementsForSourcePurchase: async () => [],
 	softDeleteCreditEntitlements: vi.fn(),
 	softDeleteEntitlementsForPurchase: f.softDelete,
+}))
+vi.mock('@/lib/included-product-entitlement-events', () => ({
+	recordIncludedProductEntitlementEvents: f.recordGrants,
 }))
 vi.mock('@/lib/purchase-disputes', () => ({
 	markPurchaseDisputeRefunded: f.markDispute,
@@ -70,6 +74,33 @@ describe('charge-free early-access refund cleanup', () => {
 	it('uses the existing individual entitlement cleanup', async () => {
 		await run()
 		expect(f.softDelete).toHaveBeenCalledWith(valid.id)
+	})
+	it('records the ended included grants, after the entitlements are gone', async () => {
+		await run()
+		expect(f.recordGrants.mock.calls).toEqual([[{ purchaseId: valid.id }]])
+		expect(f.softDelete.mock.invocationCallOrder[0]).toBeLessThan(
+			f.recordGrants.mock.invocationCallOrder[0]!,
+		)
+	})
+	it('records them for every seat a bulk refund ended', async () => {
+		f.bulk = true
+		f.bulkRefund.mockResolvedValueOnce({
+			success: true,
+			affectedUsers: [{ purchaseId: 'parent' }, { purchaseId: 'seat' }],
+		} as never)
+		await run()
+		expect(f.recordGrants.mock.calls).toEqual([
+			[{ purchaseId: 'parent' }],
+			[{ purchaseId: 'seat' }],
+		])
+	})
+	it('a drovr failure there never fails the refund', async () => {
+		f.recordGrants.mockRejectedValueOnce(new Error('drovr down'))
+		expect(await run()).toMatchObject({ reason: 'success' })
+		expect(f.log.warn).toHaveBeenCalledWith(
+			'refund_entitlements.grant_end_not_recorded',
+			expect.anything(),
+		)
 	})
 	it('uses the existing bulk cleanup including redeemed seats and Discord', async () => {
 		f.bulk = true

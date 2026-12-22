@@ -19,6 +19,11 @@ const mocks = vi.hoisted(() => ({
 	write: vi.fn(),
 	ensureBuyerContact: vi.fn(),
 	requestBuyerProfileSync: vi.fn(),
+	contactOwners: vi.fn(),
+	settle: vi.fn(
+		async (_purchaseId: string, _email: string, answer: unknown) => answer,
+	),
+	mark: vi.fn(),
 	resolve: vi.fn(),
 	deliver: vi.fn(),
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -54,10 +59,37 @@ vi.mock('@/env.mjs', () => ({
 		DROVR_API_KEY_ORG_AIHERO: 'key',
 	},
 }))
+vi.mock('@/lib/subscriber-marketing/purchase-address-sweep-marks', () => ({
+	markAddressDeliverySafely: mocks.mark,
+	settleAddressAnswer: mocks.settle,
+}))
+vi.mock('@/lib/subscriber-marketing/drovr-owner-address-drizzle', () => ({
+	readContactOwners: mocks.contactOwners,
+}))
 vi.mock('@/lib/subscriber-marketing/drovr-purchase-resolve', () => ({
+	RESOLVE_BEFORE_WRITE_TIMEOUT_MS: 3000,
+	// The real one, without the waits.
+	resolveBeforeWrite: async (lookup: () => Promise<unknown>) => {
+		for (let tries = 0; tries < 2; tries += 1) {
+			try {
+				return await lookup()
+			} catch {}
+		}
+		return lookup()
+	},
+	purchaseRecordedSourceOf: ({ id, createdAt, ...row }: any) => ({
+		purchaseId: id,
+		productId: row.productId,
+		status: row.status,
+		totalAmount: String(row.totalAmount),
+		purchasedAt: createdAt,
+	}),
+	normalizeResolveEmail: (email: string) => email.trim().toLowerCase(),
 	resolveDrovrContacts: mocks.resolve,
 	deliverResolvedPurchaseEvents: mocks.deliver,
-	drovrPurchaseRecordedEventsFor: () => [],
+	drovrPurchaseRecordedEventsFor: (source: unknown, contactId: string) => [
+		{ source, contactId },
+	],
 	emailLogHash: () => 'hash',
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-shadow-emitter', () => ({
@@ -106,7 +138,11 @@ beforeEach(() => {
 	mocks.write.mockResolvedValue({
 		counts: { written: 1, skippedByReason: {} },
 		decisions: [],
+		written: [{ contactId: 'aih-1' }],
 	})
+	mocks.contactOwners.mockResolvedValue(new Map())
+	mocks.resolve.mockResolvedValue(new Map())
+	mocks.deliver.mockResolvedValue({ accepted: 1, rejected: 0 })
 })
 
 describe('capture purchase contact event (row 194)', () => {
@@ -186,6 +222,7 @@ describe('capture purchase contact event (row 194)', () => {
 		const noContact = {
 			counts: { written: 0, skippedByReason: { 'no-existing-contact': 1 } },
 			decisions: [],
+			written: [],
 		}
 		const runResult = async () =>
 			registered.handler({
@@ -209,6 +246,7 @@ describe('capture purchase contact event (row 194)', () => {
 					skippedByReason: { 'dangling-provider-identity': 1 },
 				},
 				decisions: [],
+				written: [],
 			})
 			mocks.resolve.mockResolvedValue(
 				new Map([
@@ -268,15 +306,147 @@ describe('capture purchase contact event (row 194)', () => {
 			await expect(runResult()).rejects.toThrow('unavailable')
 			expect(mocks.deliver).not.toHaveBeenCalled()
 		})
+	})
 
-		it('does not ask drovr when the purchase was written to a contact', async () => {
-			mocks.write.mockResolvedValue({
-				counts: { written: 1, skippedByReason: {} },
-				decisions: [],
+	describe('drovr has its own contact at the buyer address', () => {
+		const runResult = () =>
+			registered.handler({
+				event: {
+					name: 'commerce/new-purchase-created',
+					data: { purchaseId: 'purch_1' },
+				},
+				step,
 			})
+		const resolvesTo = (answer: Record<string, unknown>) =>
+			mocks.resolve.mockResolvedValue(new Map([['buyer@example.com', answer]]))
+
+		beforeEach(() => {
+			mocks.findPurchase.mockResolvedValue(purchaseRow(null))
+		})
+
+		it('tells that contact too, though the purchase is on a new ai-hero contact', async () => {
+			resolvesTo({ status: 'resolved', contactId: 'contact-minted' })
 
 			expect(await runResult()).toMatchObject({ status: 'written' })
-			expect(mocks.resolve).not.toHaveBeenCalled()
+			expect(mocks.deliver).toHaveBeenCalledTimes(1)
+			expect(mocks.deliver.mock.calls[0]?.[0].events).toEqual([
+				expect.objectContaining({ contactId: 'contact-minted' }),
+			])
+			expect(mocks.mark).toHaveBeenCalledWith(
+				'ai-hero:purchase:purch_1',
+				'contact-minted',
+			)
+		})
+
+		it('asks drovr before the write creates a second contact there', async () => {
+			resolvesTo({ status: 'resolved', contactId: 'contact-minted' })
+
+			await runResult()
+
+			expect(mocks.resolve).toHaveBeenCalledTimes(1)
+			// Left for the included grant before the second contact exists.
+			expect(mocks.settle).toHaveBeenCalledWith(
+				'purch_1',
+				'buyer@example.com',
+				{ status: 'resolved', contactId: 'contact-minted' },
+			)
+			expect(mocks.settle.mock.invocationCallOrder[0]).toBeLessThan(
+				mocks.ensureBuyerContact.mock.invocationCallOrder[0]!,
+			)
+			expect(mocks.resolve.mock.invocationCallOrder[0]).toBeLessThan(
+				mocks.ensureBuyerContact.mock.invocationCallOrder[0]!,
+			)
+		})
+
+		it('tries a drovr blip again before the write, so the write cannot make it a conflict', async () => {
+			// drovr as it is: our write puts a second contact at the address.
+			let conflict = false
+			mocks.ensureBuyerContact.mockImplementationOnce(async () => {
+				conflict = true
+			})
+			let blips = 2
+			mocks.resolve.mockImplementation(async () => {
+				if (blips-- > 0) throw new Error('drovr down')
+				return new Map([
+					[
+						'buyer@example.com',
+						conflict
+							? { status: 'conflict' }
+							: { status: 'resolved', contactId: 'contact-minted' },
+					],
+				])
+			})
+			expect(await runResult()).toMatchObject({ status: 'written' })
+			expect(mocks.deliver.mock.calls[0]?.[0].events).toEqual([
+				expect.objectContaining({ contactId: 'contact-minted' }),
+			])
+		})
+
+		it('down until after the write, then conflict: recorded here, posted nowhere, and said', async () => {
+			let written = false
+			mocks.ensureBuyerContact.mockImplementationOnce(async () => {
+				written = true
+			})
+			mocks.resolve.mockImplementation(async () => {
+				if (!written) throw new Error('drovr down')
+				return new Map([['buyer@example.com', { status: 'conflict' }]])
+			})
+			expect(await runResult()).toMatchObject({ status: 'written' })
+			expect(mocks.deliver).not.toHaveBeenCalled()
+			expect(mocks.log.warn).toHaveBeenCalledWith(
+				'contact_event.purchase_recorded.drovr_conflict',
+				expect.anything(),
+			)
+		})
+
+		it('reuses the contact the grant found when the grant ran first', async () => {
+			resolvesTo({ status: 'conflict' })
+			mocks.settle.mockResolvedValueOnce({
+				status: 'resolved',
+				contactId: 'contact-minted',
+			})
+			await runResult()
+			expect(mocks.deliver.mock.calls[0]?.[0].events).toEqual([
+				expect.objectContaining({ contactId: 'contact-minted' }),
+			])
+		})
+
+		it('sends nothing twice when that contact is the one written', async () => {
+			resolvesTo({ status: 'resolved', contactId: 'aih-1' })
+
+			expect(await runResult()).toMatchObject({ status: 'written' })
+			expect(mocks.deliver).not.toHaveBeenCalled()
+		})
+
+		it('never takes a contact linked to another user', async () => {
+			resolvesTo({ status: 'resolved', contactId: 'aih-9' })
+			mocks.contactOwners.mockResolvedValue(new Map([['aih-9', 'user-9']]))
+
+			expect(await runResult()).toMatchObject({ status: 'written' })
+			expect(mocks.deliver).not.toHaveBeenCalled()
+			expect(mocks.log.warn).toHaveBeenCalledWith(
+				'contact_event.purchase_recorded.drovr_other_owner',
+				{ purchaseId: 'purch_1', emailHash: 'hash' },
+			)
+		})
+
+		it('keeps the local record and does not fail when drovr is down', async () => {
+			mocks.resolve.mockRejectedValue(new Error('unavailable'))
+
+			expect(await runResult()).toMatchObject({ status: 'written' })
+			expect(mocks.write).toHaveBeenCalledTimes(1)
+			expect(mocks.log.warn).toHaveBeenCalledWith(
+				'contact_event.purchase_recorded.drovr_deferred',
+				{ purchaseId: 'purch_1', emailHash: 'hash' },
+			)
+		})
+
+		it('logs nothing for the usual buyer drovr does not know', async () => {
+			resolvesTo({ status: 'missing' })
+
+			expect(await runResult()).toMatchObject({ status: 'written' })
+			expect(mocks.log.info).toHaveBeenCalledTimes(1)
+			expect(mocks.log.warn).not.toHaveBeenCalled()
 		})
 	})
 })
