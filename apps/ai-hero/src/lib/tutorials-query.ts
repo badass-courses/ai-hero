@@ -9,11 +9,10 @@ import { ModuleSchema, type Module } from '@/lib/module'
 import { ResourceEdgeMetadataSchema } from '@/lib/resource-edge-metadata'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
-import { and, asc, desc, eq, inArray, like, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm'
 import z from 'zod'
 
 import { ContentResource } from '@coursebuilder/core/schemas'
-import { last } from '@coursebuilder/nodash'
 
 function formatZodError(error: z.ZodError): string {
 	return (
@@ -152,8 +151,12 @@ export const addResourceToTutorial = async ({
 	resource: ContentResource
 	tutorialId: string
 }) => {
+	await requireContentUpdate([tutorialId, resource.id])
 	const tutorial = await db.query.contentResource.findFirst({
-		where: like(contentResource.id, `%${last(tutorialId.split('-'))}%`),
+		where: and(
+			eq(contentResource.id, tutorialId),
+			eq(contentResource.type, 'tutorial'),
+		),
 		with: {
 			resources: true,
 		},
@@ -162,7 +165,6 @@ export const addResourceToTutorial = async ({
 	if (!tutorial) {
 		throw new Error(`Tutorial with id ${tutorialId} not found`)
 	}
-	await requireContentUpdate([tutorial.id])
 	await db.insert(contentResourceResource).values({
 		resourceOfId: tutorial.id,
 		resourceId: resource.id,
