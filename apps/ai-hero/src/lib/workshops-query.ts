@@ -18,6 +18,7 @@ import {
 } from '@/lib/retired-products'
 import {
 	MinimalWorkshopSchema,
+	toWorkshopIndexItem,
 	WorkshopSchema,
 	type CreateWorkshopWithLessonsInput,
 	type Workshop,
@@ -544,7 +545,7 @@ export async function getAllWorkshops() {
  */
 export const getCachedPublicWorkshops = unstable_cache(
 	async () => getPublicWorkshops(),
-	['public-workshops-v1'],
+	['public-workshops-v2'],
 	{ revalidate: 3600, tags: ['workshop', 'workshops'] },
 )
 
@@ -557,25 +558,11 @@ export async function getPublicWorkshops() {
 				'public',
 			),
 		),
-		with: {
-			resources: {
-				with: {
-					resource: {
-						with: {
-							resources: {
-								with: { resource: true },
-								orderBy: asc(contentResourceResource.position),
-							},
-						},
-					},
-				},
-				orderBy: asc(contentResourceResource.position),
-			},
-		},
+		columns: { id: true, type: true, fields: true },
 		orderBy: desc(contentResource.createdAt),
 	})
 
-	const parsedWorkshops = z.array(WorkshopSchema).safeParse(workshops)
+	const parsedWorkshops = z.array(MinimalWorkshopSchema).safeParse(workshops)
 	if (!parsedWorkshops.success) {
 		void log.error('workshop.parse.error', {
 			scope: 'public',
@@ -584,7 +571,7 @@ export async function getPublicWorkshops() {
 		return []
 	}
 
-	return parsedWorkshops.data
+	return parsedWorkshops.data.map(toWorkshopIndexItem)
 }
 
 export const addResourceToWorkshop = async ({

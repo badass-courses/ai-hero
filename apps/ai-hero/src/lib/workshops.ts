@@ -73,6 +73,30 @@ export const MinimalWorkshopSchema = z.object({
 
 export type MinimalWorkshop = z.infer<typeof MinimalWorkshopSchema>
 
+/** Public card props, including the status shown while editor data loads. */
+export function toWorkshopIndexItem({
+	id,
+	fields,
+}: {
+	id: string
+	fields: Record<string, unknown> | null
+}) {
+	const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
+
+	return {
+		id,
+		fields: {
+			slug: text(fields?.slug),
+			title: text(fields?.title),
+			description: text(fields?.description),
+			visibility: text(fields?.visibility),
+			state: text(fields?.state),
+		},
+	}
+}
+
+export type WorkshopIndexItem = ReturnType<typeof toWorkshopIndexItem>
+
 /**
  * Input type for workshop creation with lessons
  */

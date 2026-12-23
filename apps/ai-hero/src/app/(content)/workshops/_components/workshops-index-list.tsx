@@ -3,11 +3,11 @@
 import Link from 'next/link'
 import { createAppAbility } from '@/ability'
 import { Contributor } from '@/components/contributor'
+import type { WorkshopIndexItem } from '@/lib/workshops'
 import { api } from '@/trpc/react'
 import { FilePlus2 } from 'lucide-react'
 import { useSession } from 'next-auth/react'
 
-import type { ContentResource } from '@coursebuilder/core/schemas'
 import {
 	Button,
 	Card,
@@ -20,7 +20,7 @@ import {
 export function WorkshopsIndexList({
 	initialWorkshops,
 }: {
-	initialWorkshops: ContentResource[]
+	initialWorkshops: WorkshopIndexItem[]
 }) {
 	const { status: sessionStatus } = useSession()
 	const abilityQuery = api.ability.getCurrentAbilityRules.useQuery(undefined, {
@@ -36,7 +36,7 @@ export function WorkshopsIndexList({
 		{ enabled: canCreate, staleTime: 60_000 },
 	)
 	const workshops = canCreate
-		? ((editorQuery.data ?? initialWorkshops) as ContentResource[])
+		? (editorQuery.data ?? initialWorkshops)
 		: initialWorkshops
 
 	return (
