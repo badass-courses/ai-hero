@@ -261,7 +261,7 @@ export default async function ModulePage(props: Props) {
 										<WorkshopInlineBuyButton
 											resource={workshop}
 											pricingDataLoader={workshopProps.pricingDataLoader}
-											pricingProps={workshopProps as any}
+											pricingProps={workshopProps}
 											centered={false}
 											resourceType="workshop"
 											pricingOptions={{

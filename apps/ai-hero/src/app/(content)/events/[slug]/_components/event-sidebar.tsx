@@ -19,11 +19,13 @@ export const EventSidebar = ({
 	event,
 	isSoldOut,
 	hasPurchased,
+	allowPurchase,
 }: {
 	children: React.ReactNode
 	event: EventPageProps['event']
 	isSoldOut?: boolean
-	hasPurchased?: boolean
+	hasPurchased: boolean
+	allowPurchase: boolean
 }) => {
 	const [sidebarRef, { height }] = useMeasure<HTMLDivElement>()
 	const [windowHeight, setWindowHeight] = useState(0)
@@ -86,14 +88,16 @@ export const EventSidebar = ({
 				</div>
 			</div>
 
-			<EventSidebarMobile
-				className={cn({
-					'pointer-events-none opacity-0': isInView,
-				})}
-				event={event}
-				isSoldOut={isSoldOut}
-				hasPurchased={hasPurchased}
-			/>
+			{(allowPurchase || hasPurchased) && (
+				<EventSidebarMobile
+					className={cn({
+						'pointer-events-none opacity-0': isInView,
+					})}
+					event={event}
+					isSoldOut={isSoldOut}
+					hasPurchased={hasPurchased}
+				/>
+			)}
 		</>
 	)
 }

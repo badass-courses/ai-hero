@@ -3,15 +3,12 @@ import { BuyPathPricingBeacon } from '@/lib/buy-path/beacons'
 import { GatedBuyButton } from '@/components/commerce/gated-buy-button'
 import { DiscountCountdown } from '@/components/mdx/mdx-components'
 import { DiscountDeadline } from '@/components/pricing/discount-deadline'
-import { HasPurchased } from '@/components/pricing/has-purchased'
+import { createHasPurchased, type ViewerPurchase } from '@/components/pricing/has-purchased'
 import { PricingInline } from '@/components/pricing/pricing-inline'
-import { db } from '@/db'
 import { resolveCouponIdForPricing } from '@/lib/pricing-decisions'
 import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
-import { products } from '@/db/schema'
 import { compileMDX } from '@/utils/compile-mdx'
-import { eq } from 'drizzle-orm'
 
 import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
 
@@ -36,16 +33,17 @@ import { type EventPageProps } from './event-page-props'
 export async function EventBodyWithPricing({
 	rawBody,
 	pricingProps,
+	viewerPurchases,
 }: {
 	rawBody: string
-	pricingProps: EventPageProps
+	pricingProps: Omit<EventPageProps, 'purchases'>
+	viewerPurchases: readonly ViewerPurchase[] | undefined
 }) {
 	const {
 		event,
 		product,
 		hasPurchasedCurrentProduct,
 		pricingDataLoader,
-		purchases,
 		allowPurchase,
 		couponFromCode,
 		userId,
@@ -53,18 +51,6 @@ export async function EventBodyWithPricing({
 		defaultCoupon,
 		saleData,
 	} = pricingProps
-
-	// Get product slug to ID map for HasPurchased component
-	const allProducts = await db.query.products.findMany({
-		where: eq(products.status, 1),
-	})
-	const productMap = new Map<string, string>(
-		allProducts
-			.filter((p): p is typeof p & { fields: { slug: string } } =>
-				Boolean(p.fields?.slug),
-			)
-			.map((p) => [p.fields.slug, p.id]),
-	)
 
 	// Compute discount values from defaultCoupon if saleData is not available
 	const discountScope = saleData
@@ -246,24 +232,7 @@ export async function EventBodyWithPricing({
 			 * </HasPurchased>
 			 * ```
 			 */
-			HasPurchased: ({
-				productSlug,
-				productId,
-				children,
-			}: {
-				productSlug?: string
-				productId?: string
-				children: React.ReactNode
-			}) => (
-				<HasPurchased
-					productSlug={productSlug}
-					productId={productId}
-					purchases={purchases || []}
-					productMap={productMap}
-				>
-					{children}
-				</HasPurchased>
-			),
+			HasPurchased: await createHasPurchased(viewerPurchases),
 		},
 		{
 			scope: discountScope,

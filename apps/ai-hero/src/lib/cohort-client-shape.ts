@@ -81,19 +81,30 @@ export function toClientProduct(product: Product): ClientProduct {
  * Defense for commerce envelopes too: upgrades and purchases can embed products,
  * and pricing arrives in a promise that React serializes after it resolves.
  * Preserve dates and promises rather than JSON-roundtripping commerce facts.
- * The compatibility type retains the existing widget API, not full server data.
  */
-export function withoutContent<T>(value: T): T {
+export type WithoutPurchases<T> = T extends Date
+	? T
+	: T extends Promise<infer U>
+		? Promise<WithoutPurchases<U>>
+		: T extends readonly unknown[]
+			? { [K in keyof T]: WithoutPurchases<T[K]> }
+			: T extends object
+				? { [K in keyof T as Exclude<K, 'purchases'>]: WithoutPurchases<T[K]> }
+				: T
+
+export function withoutContent<T>(value: T): WithoutPurchases<T>
+export function withoutContent(value: unknown): unknown {
 	if (value === null || typeof value !== 'object' || value instanceof Date) {
 		return value
 	}
 	if (value instanceof Promise) {
-		return value.then(withoutContent) as T
+		return value.then(withoutContent)
 	}
-	if (Array.isArray(value)) return value.map(withoutContent) as T
+	if (Array.isArray(value)) return value.map(withoutContent)
 	return Object.fromEntries(
 		Object.entries(value).flatMap(([key, item]) => {
 			if (
+				key === 'purchases' ||
 				/body$/i.test(key) ||
 				key === 'solution' ||
 				key === 'attendeeInstructions' ||
@@ -111,13 +122,13 @@ export function withoutContent<T>(value: T): T {
 				],
 			]
 		}),
-	) as T
+	)
 }
 
 /** Shared boundary for client pricing, including prop spreads. */
 export function toClientPricingProps<
 	T extends { product?: Product | null; products?: Product[] },
->(props: T): T {
+>(props: T): WithoutPurchases<T> {
 	return withoutContent({
 		...props,
 		...(props.product ? { product: toClientProduct(props.product) } : {}),
@@ -130,7 +141,7 @@ export function toClientPricingProps<
 /** Shape once, then use this envelope at every cohort client boundary. */
 export function toClientCohortPageProps(
 	props: CohortPageProps,
-): CohortPageProps {
+): WithoutPurchases<CohortPageProps> {
 	return toClientPricingProps({
 		...props,
 		cohort: toClientCohort(props.cohort),

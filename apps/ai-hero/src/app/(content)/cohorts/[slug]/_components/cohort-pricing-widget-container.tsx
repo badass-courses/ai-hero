@@ -32,7 +32,7 @@ import { PricingErrorRetryOnReturn } from './cohort-pricing-retry'
 import { CohortTeamLink } from './cohort-team-link'
 
 export const CohortPricingWidgetContainer: React.FC<
-	CohortPageProps & {
+	Omit<CohortPageProps, 'purchases'> & {
 		className?: string
 		searchParams?: ParsedUrlQuery
 		enrollmentOpenDateString?: string | null

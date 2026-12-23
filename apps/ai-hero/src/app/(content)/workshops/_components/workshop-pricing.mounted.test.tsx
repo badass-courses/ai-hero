@@ -7,14 +7,14 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const testState = vi.hoisted(() => ({ search: '' }))
+const testState = vi.hoisted(() => ({ search: '', session: 'unauthenticated' }))
 vi.mock('next/image', () => ({ default: () => null }))
 vi.mock('next/navigation', () => ({
 	usePathname: () => '/workshops/ai-coding-crash-course',
 	useSearchParams: () => new URLSearchParams(testState.search),
 }))
 vi.mock('next-auth/react', () => ({
-	useSession: () => ({ status: 'unauthenticated' }),
+	useSession: () => ({ status: testState.session }),
 }))
 vi.mock('@/env.mjs', () => ({
 	env: { NEXT_PUBLIC_URL: 'http://localhost:3000' },
@@ -43,7 +43,7 @@ vi.mock('./workshop-pricing-widget-container', () => ({
 
 import { api } from '@/trpc/react'
 import { WorkshopEvergreenOfferEndedNotice } from './workshop-evergreen-offer-ended-notice'
-import { WorkshopInlineBuyButton } from './workshop-pricing'
+import { WorkshopInlineBuyButton, WorkshopPricingClient } from './workshop-pricing'
 
 const product = {
 	id: 'product-ma254',
@@ -51,8 +51,13 @@ const product = {
 	status: 1,
 	type: 'live',
 	quantityAvailable: -1,
-	fields: { state: 'published' },
+	fields: { state: 'published', visibility: 'public' },
 } as any
+const anonymous = {
+	products: [product],
+	hasPurchasedCurrentProduct: false,
+	hasPurchaseRecord: false,
+}
 const pricingDataLoader = Promise.resolve({
 	formattedPrice: null,
 	purchaseToUpgrade: null,
@@ -65,6 +70,8 @@ let root: Root
 let host: HTMLDivElement
 
 beforeEach(() => {
+	testState.session = 'unauthenticated'
+	testState.search = ''
 	;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 	process.env.NEXT_PUBLIC_URL = 'http://localhost:3000'
 	// Happy DOM's beacon starts an unobserved real window.fetch promise.
@@ -84,6 +91,43 @@ afterEach(async () => {
 	host.remove()
 	vi.unstubAllGlobals()
 	vi.restoreAllMocks()
+})
+
+it('renders the owner view in both the sidebar and the real inline button after a commerce read', async () => {
+	testState.session = 'authenticated'
+	const queryClient = new QueryClient()
+	const trpcClient = api.createClient({
+		links: [
+			() => () => observable((observer) => {
+				observer.next({ result: { data: {
+					...anonymous,
+					hasPurchasedCurrentProduct: true,
+					hasPurchaseRecord: true,
+				} } })
+				observer.complete()
+			}),
+		],
+	})
+	await act(async () => {
+		root.render(
+			<QueryClientProvider client={queryClient}>
+				<api.Provider client={trpcClient} queryClient={queryClient}>
+					<WorkshopPricingClient {...anonymous} product={product}
+						quantityAvailable={-1} availableBonuses={[]} pricingDataLoader={pricingDataLoader} />
+					<WorkshopInlineBuyButton
+						pricingProps={anonymous}
+						pricingDataLoader={pricingDataLoader}
+						resource={{ fields: { slug: 'ai-coding-crash-course' } } as any}
+						resourceType="workshop"
+					/>
+				</api.Provider>
+			</QueryClientProvider>,
+		)
+	})
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+	expect(host.querySelectorAll('a[href="/invoices"]')).toHaveLength(2)
+	expect(host.querySelector('form')).toBeNull()
+	expect(fetch).not.toHaveBeenCalled()
 })
 
 describe('workshop coupon actor lifecycle', () => {
@@ -177,7 +221,7 @@ describe('workshop coupon actor lifecycle', () => {
 								/>
 							)}
 							<WorkshopInlineBuyButton
-								pricingProps={{ products: [product] } as any}
+								pricingProps={anonymous}
 								pricingDataLoader={pricingDataLoader}
 								resource={{ fields: { slug: 'ai-coding-crash-course' } } as any}
 								resourceType="workshop"
@@ -192,7 +236,7 @@ describe('workshop coupon actor lifecycle', () => {
 
 			await act(async () => {
 				resolveCommerce({
-					products: [product],
+					...anonymous,
 					...(spentCode
 						? {
 								couponFromCode: {
@@ -280,7 +324,7 @@ describe('workshop coupon actor lifecycle', () => {
 				<QueryClientProvider client={queryClient}>
 					<api.Provider client={trpcClient} queryClient={queryClient}>
 						<WorkshopInlineBuyButton
-							pricingProps={{ products: [product] } as any}
+							pricingProps={anonymous}
 							pricingDataLoader={pricingDataLoader}
 							resource={{ fields: { slug: 'ai-coding-crash-course' } } as any}
 							resourceType="workshop"
@@ -290,7 +334,7 @@ describe('workshop coupon actor lifecycle', () => {
 			)
 		})
 		await act(async () => {
-			resolveCommerce({ products: [product], couponIdFromCoupon: couponId })
+			resolveCommerce({ ...anonymous, couponIdFromCoupon: couponId })
 			await commerceResult
 			await new Promise((resolve) => setTimeout(resolve, 20))
 		})

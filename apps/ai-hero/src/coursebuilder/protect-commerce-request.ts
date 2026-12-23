@@ -10,7 +10,7 @@ import {
 	readCouponRequestBody,
 } from '@/lib/coupon-batches/coupon-request-fields'
 import { REGIONAL_UPGRADE_PATH } from '@/lib/c5-pricing/products'
-import { getProduct } from '@/lib/products-query'
+import { getSaleProduct } from '@/lib/product-sale'
 import {
 	ALREADY_OWN_PATH,
 	duplicatePurchaseGuard,
@@ -96,9 +96,6 @@ const finalCouponType = async (
 	)(couponId)
 }
 
-const loadProductType = async (productId: string) =>
-	(await getProduct(productId))?.type
-
 /**
  * Authorization runs before any pricing: synthetic principals and buyers who
  * lost a chargeback are refused here, so the authoritative-price hook never
@@ -117,7 +114,6 @@ export const protectCommerceRequest = async (
 			userId: string,
 			productId: string,
 		) => Promise<ExistingPurchase[]>
-		productType?: (productId: string) => Promise<string | null | undefined>
 		couponType?: (couponId: string) => Promise<string | null | undefined>
 	} = {},
 ): Promise<{
@@ -186,6 +182,10 @@ export const protectCommerceRequest = async (
 		const quantity = parseCheckoutQuantity(param('quantity'))
 		if (quantity === null) return redirectTo(INVALID_QUANTITY_PATH)
 		if (productId) {
+			const product = await getSaleProduct(productId)
+			if (!product) {
+				return redirectTo('/subscribe/error?reason=product-unavailable')
+			}
 			// The coupon on the final request, not the raw one: authorization
 			// may have dropped it, and the server may have attached its own.
 			const couponId = param('couponId')
@@ -199,8 +199,7 @@ export const protectCommerceRequest = async (
 						deps.couponType,
 					),
 				})
-			// A team order skips the duplicate guard, so it needs neither the
-			// product type nor the buyer's purchases.
+			// Team orders still require a saleable product, but skip the duplicate guard.
 			const single = quantity < 2
 			const existing =
 				single && userId
@@ -210,9 +209,7 @@ export const protectCommerceRequest = async (
 						)
 					: []
 			const decision = duplicatePurchaseGuard({
-				productType: single
-					? await (deps.productType ?? loadProductType)(productId)
-					: undefined,
+				productType: product.type,
 				quantity,
 				existing,
 				regionalCouponApplied,

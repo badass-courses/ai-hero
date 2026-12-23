@@ -61,7 +61,8 @@ async function mountFixture(
 								couponIdFromCoupon: siteCouponId,
 							}
 						: { products: [product] }
-			await route.fulfill({ json: { result: { data: { json: data } } } })
+			const commerce = { ...data, hasPurchasedCurrentProduct: false, hasPurchaseRecord: false }
+			await route.fulfill({ json: { result: { data: { json: commerce } } } })
 		},
 	)
 	await page.route(

@@ -11,8 +11,12 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { formatPricesForProduct } from '@coursebuilder/commerce'
+import { TRPCError } from '@trpc/server'
+import { isProductForSale } from '@/lib/product-availability'
+import { getSaleProduct } from '@/lib/product-sale'
 import { toClientPricingProps, withoutContent } from '@/lib/cohort-client-shape'
 import { propsForCommerce } from '@/lib/coupon-display'
+import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import {
 	Coupon,
 	Product,
@@ -268,14 +272,16 @@ export const pricingRouter = createTRPCRouter({
 		.query(async ({ ctx, input }) => {
 			const token = await getServerAuthSession()
 
-			const products = await db.query.products.findMany()
-
-			const inputProduct = input.productId
-				? await db.query.products.findFirst({
-						where: (products, { eq }) =>
-							eq(products.id, input.productId as string),
+			const productId = input.productId
+			const [product] = productId
+				? await db.query.products.findMany({
+						where: (products, { eq }) => eq(products.id, productId),
 					})
-				: undefined
+				: []
+			if (productId && (!product || !isProductForSale(product))) {
+				throw new TRPCError({ code: 'NOT_FOUND' })
+			}
+			const products = product ? [product] : []
 
 			const countryCode =
 				(await headers()).get('x-vercel-ip-country') ||
@@ -285,14 +291,20 @@ export const pricingRouter = createTRPCRouter({
 				{
 					query: input,
 					userId: token?.session?.user?.id,
-					products: z
-						.array(productSchema)
-						.parse(inputProduct ? [inputProduct] : products),
+					products: z.array(productSchema).parse(products),
 					countryCode,
 				},
 				courseBuilderAdapter,
 			)
-			return toClientPricingProps(props)
+			const { purchases, ...display } = props
+			return toClientPricingProps({
+				...display,
+				hasPurchasedCurrentProduct: ownsProductForBuyBox(purchases, productId),
+				// The index heading historically hides for any purchase of this product.
+				hasPurchaseRecord: Boolean(
+					productId && purchases?.some((p) => p.productId === productId),
+				),
+			})
 		}),
 	formatted: publicProcedure
 		.input(PricingFormattedInputSchema)
@@ -310,7 +322,9 @@ export const pricingRouter = createTRPCRouter({
 
 			const verifiedUserId = token?.session?.user?.id
 
-			if (!productId) throw new Error('productId is required')
+			if (!productId || !(await getSaleProduct(productId))) {
+				throw new TRPCError({ code: 'NOT_FOUND' })
+			}
 
 			const couponAuthorization = await authorizeExclusiveCouponSelection({
 				adapter: courseBuilderAdapter,

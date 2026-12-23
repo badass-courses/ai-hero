@@ -546,7 +546,7 @@ export async function getAllWorkshops() {
  */
 export const getCachedPublicWorkshops = unstable_cache(
 	async () => getPublicWorkshops(),
-	['public-workshops-v2'],
+	['public-workshops-v3'],
 	{ revalidate: 3600, tags: ['workshop', 'workshops'] },
 )
 
@@ -554,6 +554,7 @@ export async function getPublicWorkshops() {
 	const workshops = await db.query.contentResource.findMany({
 		where: and(
 			eq(contentResource.type, 'workshop'),
+			eq(sql`JSON_EXTRACT (${contentResource.fields}, "$.state")`, 'published'),
 			eq(
 				sql`JSON_EXTRACT (${contentResource.fields}, "$.visibility")`,
 				'public',

@@ -1,7 +1,9 @@
 import { ParsedUrlQuery } from 'querystring'
 import * as React from 'react'
 import { Suspense } from 'react'
-import type { Metadata, ResolvingMetadata } from 'next'
+import type { Metadata } from 'next'
+import { notFound } from 'next/navigation'
+import { getSaleProduct } from '@/lib/product-sale'
 import { metaDescription } from '@/lib/meta-description'
 import { headers } from 'next/headers'
 import Link from 'next/link'
@@ -25,19 +27,21 @@ import { propsForCommerce } from '@/lib/coupon-display'
 import { Product, Purchase } from '@coursebuilder/core/schemas'
 import { Button } from '@coursebuilder/ui'
 
-export async function generateMetadata(
-	props: {
-		params: Promise<{ slug: string }>
-		searchParams: Promise<ParsedUrlQuery>
-	},
-	parent: ResolvingMetadata,
-): Promise<Metadata> {
-	const params = await props.params
-	const product = await getProduct(params.slug)
-
-	if (!product) {
-		return parent as Metadata
+const getVisibleProduct = React.cache(async (slug: string) => {
+	const product = await getProduct(slug)
+	if (!product) notFound()
+	const forSale = Boolean(await getSaleProduct(product.id))
+	if (!forSale) {
+		const { ability } = await getServerAuthSession()
+		if (!ability.can('update', 'Content')) notFound()
 	}
+	return { product, forSale }
+})
+
+export async function generateMetadata(props: {
+	params: Promise<{ slug: string }>
+}): Promise<Metadata> {
+	const { product } = await getVisibleProduct((await props.params).slug)
 
 	return {
 		title: product.name,
@@ -48,18 +52,12 @@ export async function generateMetadata(
 	}
 }
 
-async function ProductActionBar({
-	productLoader,
-}: {
-	productLoader: Promise<Product | null>
-}) {
+async function ProductActionBar({ product }: { product: Product }) {
 	const { ability } = await getServerAuthSession()
-
-	const product = await productLoader
 
 	return (
 		<>
-			{product && ability.can('update', 'Content') ? (
+			{ability.can('update', 'Content') ? (
 				<div className="bg-muted flex h-9 w-full items-center justify-between px-1">
 					<div />
 					<Button asChild size="sm">
@@ -75,16 +73,6 @@ async function ProductActionBar({
 	)
 }
 
-async function ProductTitle({
-	productLoader,
-}: {
-	productLoader: Promise<Product | null>
-}) {
-	const product = await productLoader
-
-	return <h1 className="text-3xl font-bold sm:text-4xl">{product?.name}</h1>
-}
-
 export default async function ProductPage(props: {
 	params: Promise<{ slug: string }>
 	//arbitrary search params or query string
@@ -92,7 +80,7 @@ export default async function ProductPage(props: {
 }) {
 	const searchParams = await props.searchParams
 	const params = await props.params
-	const productLoader = getProduct(params.slug)
+	const { product, forSale } = await getVisibleProduct(params.slug)
 
 	return (
 		<div>
@@ -101,30 +89,29 @@ export default async function ProductPage(props: {
 					<div className="bg-muted flex h-9 w-full items-center justify-between px-1" />
 				}
 			>
-				<ProductActionBar productLoader={productLoader} />
+				<ProductActionBar product={product} />
 			</Suspense>
 			<article className="max-w-(--breakpoint-lg) mx-auto flex w-full flex-col px-5 py-10 md:py-16">
-				<ProductCommerce
-					productLoader={productLoader}
-					searchParams={searchParams}
-				/>
+				{forSale ? (
+					<ProductCommerce product={product} searchParams={searchParams} />
+				) : (
+					<h1>{product.name} (preview only)</h1>
+				)}
 			</article>
 		</div>
 	)
 }
 
 async function ProductCommerce({
-	productLoader,
+	product,
 	searchParams,
 }: {
-	productLoader: Promise<Product | null>
+	product: Product
 	searchParams: ParsedUrlQuery
 }) {
-	const { session, ability } = await getServerAuthSession()
+	const { session } = await getServerAuthSession()
 	const user = session?.user
-	const product = await productLoader
-	if (!product) return null
-	const pricingDataLoader = getPricingData({ productId: product?.id })
+	const pricingDataLoader = getPricingData({ productId: product.id })
 	let productProps: any
 
 	const headersList = await headers()

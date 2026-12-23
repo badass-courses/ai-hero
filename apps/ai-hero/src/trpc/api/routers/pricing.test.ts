@@ -135,7 +135,8 @@ const mocks = vi.hoisted(() => {
 		defaultCoupon,
 		defaultMerchantCoupon,
 		findProducts: vi.fn(),
-	commerce: vi.fn(),
+		findSaleProduct: vi.fn(),
+		commerce: vi.fn(),
 		entitlement,
 		formatPricesForProduct: vi.fn(),
 		getEntitlementsForUser,
@@ -155,7 +156,7 @@ vi.mock('@/db', () => ({
 					id: 'entitlement-type-special-credit',
 				})),
 			},
-			products: { findMany: mocks.findProducts },
+			products: { findMany: mocks.findProducts, findFirst: mocks.findSaleProduct },
 		},
 	},
 }))
@@ -184,6 +185,20 @@ const caller = () =>
 		headers: new Headers(),
 	} as never)
 
+const ticket = {
+	id: 'ticket',
+	name: 'Ticket',
+	createdAt: null,
+	type: 'live',
+	status: 1,
+	fields: { slug: 'event', state: 'published', visibility: 'unlisted' },
+}
+
+beforeEach(() => {
+	mocks.findProducts.mockResolvedValue([ticket])
+	mocks.findSaleProduct.mockResolvedValue(ticket)
+})
+
 const formattedInput = {
 	productId: 'product-crash-course',
 	quantity: 1,
@@ -193,9 +208,44 @@ const formattedInput = {
 	},
 }
 
+it.each([
+	['draft', 'public'],
+	['published', 'private'],
+	['published', undefined],
+])('withholds both pricing responses for %s / %s', async (state, visibility) => {
+	mocks.getServerAuthSession.mockResolvedValue({ session: null })
+	const hidden = { ...ticket, fields: { ...ticket.fields, state, visibility } }
+	mocks.findProducts.mockResolvedValue([hidden])
+	mocks.findSaleProduct.mockResolvedValue(hidden)
+	await expect(caller().propsForCommerce({ productId: ticket.id })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+	await expect(caller().formatted({ ...formattedInput, productId: ticket.id })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+})
+
+it.each([
+	['anonymous', 'Valid', null, false],
+	['other', 'Valid', null, false],
+	['ticket', 'Refunded', null, false],
+	['ticket', 'Valid', 'bulk', false],
+	['ticket', 'Restricted', null, true],
+	['ticket', 'Valid', null, true],
+] as const)('sends only the workshop buy-box decision for %s / %s / %s', async (productId, status, bulkCouponId, owns) => {
+	const anonymous = productId === 'anonymous'
+	mocks.getServerAuthSession.mockResolvedValue({ session: anonymous ? null : { user: { id: 'viewer' } } })
+	mocks.commerce.mockResolvedValueOnce({
+		products: [],
+		purchases: anonymous ? [] : [{ id: 'PRIVATE_RECEIPT', productId, status, bulkCouponId }],
+	})
+	const result = await caller().propsForCommerce({ productId: 'ticket' })
+	const serialized = JSON.stringify(result)
+	expect(serialized).not.toMatch(/purchases|PRIVATE_RECEIPT|productMap/)
+	expect(result).toMatchObject({
+		hasPurchasedCurrentProduct: owns,
+		hasPurchaseRecord: productId === 'ticket',
+	})
+})
+
 it('projects the products and purchases returned by pricing.propsForCommerce', async () => {
 	mocks.getServerAuthSession.mockResolvedValue({ session: null })
-	mocks.findProducts.mockResolvedValue([])
 	const product = {
 		id: 'ticket',
 		fields: { slug: 'event', location: 'PRIVATE_LOCATION' },
@@ -205,7 +255,7 @@ it('projects the products and purchases returned by pricing.propsForCommerce', a
 		products: [product],
 		purchases: [{ product }],
 	})
-	const props = await caller().propsForCommerce({})
+	const props = await caller().propsForCommerce({ productId: product.id })
 	expect(props.products?.[0]).toMatchObject({ id: product.id, resources: [] })
 	expect(JSON.stringify(props)).not.toContain('PRIVATE_')
 })

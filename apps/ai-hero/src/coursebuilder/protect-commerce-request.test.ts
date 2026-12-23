@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	calls: [] as string[],
+	product: vi.fn(async (): Promise<unknown> => ({
+		type: 'cohort', status: 1, fields: { state: 'published', visibility: 'unlisted' },
+	})),
 	authoritativePrice: vi.fn(),
 	serverComputedCoupon: vi.fn(async (): Promise<unknown> => null),
 	getMerchantCoupon: vi.fn(async (): Promise<unknown> => null),
@@ -13,12 +16,12 @@ vi.mock('@/db', () => ({
 		authoritativePrice: mocks.authoritativePrice,
 		getMerchantCoupon: mocks.getMerchantCoupon,
 	},
-	db: { query: { purchases: { findMany: vi.fn(async () => []) } } },
+	db: { query: {
+		purchases: { findMany: vi.fn(async () => []) },
+		products: { findFirst: mocks.product },
+	} },
 }))
 vi.mock('@/db/schema', () => ({ purchases: {} }))
-vi.mock('@/lib/products-query', () => ({
-	getProduct: vi.fn(async () => ({ type: 'cohort' })),
-}))
 vi.mock('@/server/auth', () => ({
 	getServerAuthSession: vi.fn(async () => ({ session: null })),
 }))
@@ -65,6 +68,22 @@ beforeEach(() => {
 })
 
 describe('protectCommerceRequest', () => {
+	it.each([
+		[1, 0, 'published', 'public'],
+		[1, 1, 'deleted', 'public'],
+		[2, 1, 'published', 'private'],
+		[5, 1, 'draft', 'unlisted'],
+		[1, 1, 'published', undefined],
+	] as const)('refuses unavailable checkout (%i seats, %i, %s, %s)', async (quantity, status, state, visibility) => {
+		mocks.product.mockResolvedValueOnce({ status, fields: { state, visibility } })
+		const result = await protectCommerceRequest(checkout('ticket', quantity))
+		expect(result.request).toBeInstanceOf(Response)
+		expect((result.request as Response).status).toBe(303)
+		expect(result.request.headers.get('location')).toBe(
+			'https://app.test/subscribe/error?reason=product-unavailable',
+		)
+	})
+
 	it.each([
 		JSON.stringify({
 			email: 'c5comp_customer@example.test',
@@ -210,13 +229,15 @@ describe('protectCommerceRequest', () => {
 	})
 
 	it('does not refuse a duplicate of an unguarded product type', async () => {
+		mocks.product.mockResolvedValueOnce({
+			type: 'self-paced', status: 1, fields: { state: 'published', visibility: 'public' },
+		})
 		const { request } = await protectCommerceRequest(
 			checkout('product-ma254', 1),
 			{
 				session: async () => ({ userId: 'user-owner' }),
 				isBlocked: async () => false,
 				existingPurchases: async () => VALID,
-				productType: async () => 'self-paced',
 			},
 		)
 		expect(request).toBeInstanceOf(NextRequest)
@@ -365,17 +386,16 @@ describe('protectCommerceRequest', () => {
 		expect(location.pathname + location.search).toBe(ALREADY_OWN_PATH)
 	})
 
-	it('skips the product and purchase lookups on a team order with no regional coupon', async () => {
+	it('checks product availability but skips duplicate purchases on a team order', async () => {
 		const existingPurchases = vi.fn(async () => VALID)
-		const productType = vi.fn(async () => 'cohort')
+		mocks.product.mockClear()
 		await protectCommerceRequest(checkout(C5, 5, 'none'), {
 			session: async () => ({ userId: 'user-1' }),
 			isBlocked: async () => false,
 			existingPurchases,
-			productType,
 		})
 		expect(existingPurchases).not.toHaveBeenCalled()
-		expect(productType).not.toHaveBeenCalled()
+		expect(mocks.product).toHaveBeenCalledOnce()
 	})
 
 	it('lets a server-computed bulk coupon through on a team order', async () => {

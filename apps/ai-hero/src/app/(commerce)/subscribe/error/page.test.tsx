@@ -29,6 +29,7 @@ describe('/subscribe/error', () => {
 		['invalid-expired', 'This checkout link has expired'],
 		['invalid-quantity', 'number of seats'],
 		['checkout-unavailable', 'start checkout'],
+		['product-unavailable', 'This course isn’t available to buy'],
 	])('renders the copy for %s', async (reason, text) => {
 		const html = await render({ reason })
 		expect(html).toContain(text)

@@ -189,6 +189,7 @@ describe('inline Buy', () => {
 			<BuyButtonComponent
 				product={product}
 				quantityAvailable={0}
+				hasPurchasedCurrentProduct={false}
 				commerceProps={{} as any}
 				pricingDataLoader={Promise.resolve({}) as any}
 				resourceType="cohort"
@@ -206,6 +207,7 @@ describe('inline Buy', () => {
 			<BuyButtonComponent
 				product={product}
 				quantityAvailable={5}
+				hasPurchasedCurrentProduct={false}
 				commerceProps={{} as any}
 				pricingDataLoader={Promise.resolve({}) as any}
 				resourceType="cohort"
@@ -246,7 +248,7 @@ describe('ended evergreen offer notice', () => {
 		ended()
 		mocks.session = 'authenticated'
 		mocks.commerce = {
-			data: { purchases: [{ productId: 'p1', status: 'Valid' }] },
+			data: { hasPurchasedCurrentProduct: true },
 			isError: false,
 		}
 		await render(
@@ -256,31 +258,13 @@ describe('ended evergreen offer notice', () => {
 		expect(host.textContent).toBe('')
 		await act(async () => root?.unmount())
 		root = null
-		mocks.commerce = { data: { purchases: [] }, isError: false }
+		mocks.commerce = { data: { hasPurchasedCurrentProduct: false }, isError: false }
 		await render(
 			<WorkshopEvergreenOfferEndedNotice endpoint="/s" productId="p1" />,
 		)
 		await act(async () => {})
 		expect(host.textContent).toContain('This private offer ended Oct 1.')
 	})
-
-	it.each([
-		['refunded', { productId: 'p1', status: 'Refunded' }],
-		['bulk-only', { productId: 'p1', status: 'Valid', bulkCouponId: 'c' }],
-		['another product', { productId: 'p2', status: 'Valid' }],
-	])(
-		'call site: a %s purchase is not ownership, notice shows',
-		async (_n, purchase) => {
-			ended()
-			mocks.session = 'authenticated'
-			mocks.commerce = { data: { purchases: [purchase] }, isError: false }
-			await render(
-				<WorkshopEvergreenOfferEndedNotice endpoint="/s" productId="p1" />,
-			)
-			await act(async () => {})
-			expect(host.textContent).toContain('This private offer ended Oct 1.')
-		},
-	)
 
 	it('call site: hidden while ownership is still loading', async () => {
 		ended()

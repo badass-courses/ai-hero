@@ -13,7 +13,6 @@ import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import type { Cohort } from '@/lib/cohort'
 import type { Event } from '@/lib/events'
-import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import type { MinimalWorkshop, Workshop } from '@/lib/workshops'
 import { api } from '@/trpc/react'
 import { formatInTimeZone } from 'date-fns-tz'
@@ -25,7 +24,8 @@ import { useCoupon } from '@coursebuilder/commerce-next/coupons/use-coupon'
 import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
 import { PriceCheckProvider } from '@coursebuilder/commerce-next/pricing/pricing-check-context'
 import { usePricing } from '@coursebuilder/commerce-next/pricing/pricing-context'
-import type { PropsForCommerce } from '@/lib/coupon-display'
+import { isProductForSale } from '@/lib/product-availability'
+import type { WorkshopOwnership } from './workshop-page-props'
 import { Product, Purchase } from '@coursebuilder/core/schemas'
 import type {
 	CommerceProps,
@@ -50,7 +50,7 @@ export type PricingComponentProps = {
 	quantityAvailable: number
 	commerceProps: CommerceProps
 	pricingDataLoader: Promise<PricingData>
-	hasPurchasedCurrentProduct?: boolean
+	hasPurchasedCurrentProduct: boolean
 	pricingWidgetOptions?: Partial<PricingOptions>
 	centered?: boolean
 	resourceType: string
@@ -196,7 +196,7 @@ export const withEventPricing = (
 		className,
 		regionalPricingNoteTargetId,
 	}: {
-		pricingProps: PropsForCommerce
+		pricingProps: Omit<CommerceProps, 'purchases'> & WorkshopOwnership
 		resource: Cohort | MinimalWorkshop
 		pricingOptions?: Partial<PricingOptions>
 		pricingDataLoader: Promise<PricingData>
@@ -218,14 +218,11 @@ export const withEventPricing = (
 			couponIdFromCoupon: pricingProps.couponIdFromCoupon ?? coupon?.id,
 		}
 
-		const purchasedProductIds =
-			commerceProps?.purchases?.map((purchase) => purchase.productId) || []
+		const product = pricingProps.products?.[0]
 
-		const product = pricingProps.products[0]
-
-		if (!product || product.status !== 1) return null
-
-		if (product.fields?.state !== 'published') return null
+		if (!product || !isProductForSale(product)) return null
+		if (typeof pricingProps.hasPurchasedCurrentProduct !== 'boolean' ||
+			typeof pricingProps.hasPurchaseRecord !== 'boolean') return null
 
 		const resourcePath = getResourcePath(resourceType, resource?.fields?.slug, 'view')
 		const cancelUrl = checkoutCancelUrl(
@@ -268,10 +265,8 @@ export const withEventPricing = (
 		// Check if cohort has actually started (different from enrollment status)
 		const hasStarted = startsAt ? new Date(startsAt) <= nowInPT : false
 
-		const hasPurchasedCurrentProduct = ownsProductForBuyBox(
-			commerceProps?.purchases,
-			product.id,
-		)
+		const hasPurchasedCurrentProduct = pricingProps.hasPurchasedCurrentProduct
+		const purchasedProductIds = pricingProps.hasPurchaseRecord ? [product.id] : []
 
 		return (
 			<PriceCheckProvider purchasedProductIds={purchasedProductIds}>
@@ -298,7 +293,7 @@ export const withEventPricing = (
 	}
 }
 
-const PurchasedTicketInfo = ({
+export const PurchasedTicketInfo = ({
 	centered,
 	resourceType,
 }: {
@@ -316,7 +311,7 @@ const PurchasedTicketInfo = ({
 				<BadgeCheck className="text-primary size-4 flex-shrink-0 sm:size-5" />
 				<p className="text-primary">
 					{resourceType.charAt(0).toUpperCase() + resourceType.slice(1)}{' '}
-					purchased. We sent the details of the cohort to your email.{' '}
+					purchased.{' '}
 					<Link
 						target="_blank"
 						href="/invoices"

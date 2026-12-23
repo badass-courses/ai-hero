@@ -10,7 +10,8 @@ import { getServerAuthSession } from '@/server/auth'
 import { getAbilityForResource } from '@/utils/get-current-ability-rules'
 
 import { propsForCommerce } from '@/lib/coupon-display'
-import { productSchema, type Purchase } from '@coursebuilder/core/schemas'
+import { isProductForSale } from '@/lib/product-availability'
+import { type Purchase } from '@coursebuilder/core/schemas'
 
 import { type WorkshopPageProps } from './workshop-page-props'
 
@@ -43,7 +44,7 @@ export async function WorkshopPricing({
 
 	let workshopProps: WorkshopPageProps
 
-	if (product) {
+	if (product && isProductForSale(product)) {
 		const pricingDataLoader = getPricingData({
 			productId: product.id,
 		})
@@ -77,6 +78,11 @@ export async function WorkshopPricing({
 			pricingDataLoader: Promise.resolve(pricingData),
 			quantityAvailable: calculatedQuantityAvailable,
 			...commerceProps,
+			products: [product],
+			hasPurchasedCurrentProduct: false,
+			hasPurchaseRecord: Boolean(commerceProps.purchases?.some(
+				(purchase) => purchase.productId === product.id,
+			)),
 		}
 
 		if (!user) {
@@ -115,8 +121,7 @@ export async function WorkshopPricing({
 						)
 					: null
 
-				const purchasedProductIds =
-					commerceProps?.purchases?.map((purchase) => purchase.productId) || []
+				const purchasedProductIds = baseProps.hasPurchaseRecord ? [product.id] : []
 
 				workshopProps = {
 					...baseProps,
@@ -129,6 +134,8 @@ export async function WorkshopPricing({
 		}
 	} else {
 		workshopProps = {
+			hasPurchasedCurrentProduct: false,
+			hasPurchaseRecord: false,
 			availableBonuses: [],
 			quantityAvailable: -1,
 			pricingDataLoader: Promise.resolve({
@@ -140,9 +147,9 @@ export async function WorkshopPricing({
 	}
 
 	const ALLOW_PURCHASE =
-		searchParams?.allowPurchase === 'true' ||
-		(workshopProps?.product?.fields.state === 'published' &&
-			workshopProps?.product?.fields.visibility === 'public')
+		Boolean(workshopProps.product) &&
+		(searchParams?.allowPurchase === 'true' ||
+			workshopProps.product?.fields.visibility === 'public')
 
 	const clientProps = toClientPricingProps({
 		...workshopProps,

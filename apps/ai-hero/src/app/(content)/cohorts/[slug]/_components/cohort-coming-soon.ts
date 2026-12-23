@@ -116,8 +116,9 @@ export function cohortCallsToAction({
 		hasCohortAccess,
 	})
 	const canEnroll =
-		allowPurchase === 'true' ||
-		(productState === 'published' && (phase === 'open' || bypassSoldOut))
+		hasActiveProduct &&
+		productState === 'published' &&
+		(allowPurchase === 'true' || phase === 'open' || bypassSoldOut)
 	const isWaitlistOnly = !hasCohortAccess && (isComingSoon || !canEnroll)
 	const mobileCta: CohortMobileCta = hasCohortAccess
 		? 'owned'

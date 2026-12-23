@@ -44,6 +44,10 @@ const COPY = {
 		title: "That number of seats doesn't work",
 		body: 'Go back to the course page and choose your seats again.',
 	},
+	'product-unavailable': {
+		title: 'This course isn’t available to buy',
+		body: 'If you already bought it or need help finding the right course, contact our team.',
+	},
 	[CHECKOUT_UNAVAILABLE]: {
 		title: "We couldn't start checkout",
 		body: 'The problem is on our side. Try again in a few minutes, or contact the team.',

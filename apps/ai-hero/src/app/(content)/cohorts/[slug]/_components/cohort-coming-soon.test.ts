@@ -164,6 +164,15 @@ describe('cohortCallsToAction', () => {
 		expect(cta.mobileCta).toBe('waitlist')
 	})
 
+	it('does not let enrollment overrides publish a draft', () => {
+		const cta = cohortCallsToAction({
+			...base, productState: 'draft', phase: 'open',
+			allowPurchase: 'true', bypassSoldOut: true,
+		})
+		expect(cta.canEnroll).toBe(false)
+		expect(cta.mobileCta).not.toBe('enroll')
+	})
+
 	it('lets the allowPurchase override enroll outside the window', () => {
 		const cta = cohortCallsToAction({
 			...base,

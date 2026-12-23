@@ -20,6 +20,7 @@ import {
 import { excludeC5CompsFromCapacity } from './coupon-batches/capacity'
 import { PRODUCT as C5_COMP_PRODUCT } from './coupon-batches/namespace'
 import { paidCouponPricingView } from './paid-coupon-pricing-view'
+import { isProductForSale } from './product-availability'
 import { getProducts } from './products-query'
 import { getSeatsTaken, seatsLeft } from './seats-taken-query'
 
@@ -67,11 +68,16 @@ export async function getPricingData(
 	}
 }
 
+const featuredProduct = (products: Awaited<ReturnType<typeof getProducts>>) =>
+	products.find(
+		(product) =>
+			isProductForSale(product) && product.fields.visibility === 'public',
+	)
+
 const publicPricingPropsCache = (key: string) =>
 	unstable_cache(
 		async () => {
-			const products = await getProducts()
-			const product = products[0]
+			const product = featuredProduct(await getProducts())
 			if (!product) return null
 
 			const [pricingData, commerceProps] = await Promise.all([
@@ -80,7 +86,7 @@ const publicPricingPropsCache = (key: string) =>
 					{
 						query: {},
 						userId: undefined,
-						products: products as any,
+						products: [product],
 						countryCode: process.env.DEFAULT_COUNTRY || 'US',
 					},
 					courseBuilderAdapter,
@@ -99,10 +105,10 @@ const publicPricingPropsCache = (key: string) =>
 	)
 
 const getCachedPublicPricingProps = publicPricingPropsCache(
-	'public-pricing-props-v1',
+	'public-pricing-props-v2',
 )
 const getCachedPublicPricingPropsWithCompCapacity = publicPricingPropsCache(
-	'public-pricing-props-c5-comp-capacity-v1',
+	'public-pricing-props-c5-comp-capacity-v2',
 )
 
 /** Anonymous-safe pricing state for prerendered pages. */
@@ -110,7 +116,13 @@ export async function getPublicPricingProps() {
 	const props = await (excludeC5CompsFromCapacity(C5_COMP_PRODUCT)
 		? getCachedPublicPricingPropsWithCompCapacity()
 		: getCachedPublicPricingProps())
-	if (!props) return null
+	if (
+		!props ||
+		!isProductForSale(props.product) ||
+		props.product.fields.visibility !== 'public'
+	) {
+		return null
+	}
 
 	// The purchased card needs a link, not the resource graph. Shape after the
 	// cache read so previously cached products are safe too.
@@ -119,9 +131,11 @@ export async function getPublicPricingProps() {
 		resource?.type && resource.fields?.slug
 			? `/${pluralize(resource.type)}/${resource.fields.slug}`
 			: `/products/${props.product.fields.slug || props.product.id}`
+	const product = toClientProduct(props.product)
 	return withoutContent({
 		...props,
-		product: toClientProduct(props.product),
+		product,
+		commerceProps: { ...props.commerceProps, products: [product] },
 		purchasedHref,
 	})
 }
@@ -133,11 +147,8 @@ export async function getPricingProps({
 }) {
 	const token = await getServerAuthSession()
 	const user = token?.session?.user
-	const products = await getProducts()
-	const product = products[0]
-	const allowPurchase =
-		searchParams?.allowPurchase === 'true' ||
-		product?.fields.visibility === 'public'
+	const product = featuredProduct(await getProducts())
+	const allowPurchase = Boolean(product)
 	let pricingProps
 	if (product) {
 		const pricingDataLoader = getPricingData({
@@ -152,7 +163,7 @@ export async function getPricingProps({
 				query: {
 					...searchParams,
 				},
-				products: products as any,
+				products: [product],
 				userId: user?.id,
 				countryCode,
 			},

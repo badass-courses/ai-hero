@@ -2,10 +2,6 @@
 
 import { useSession } from 'next-auth/react'
 import { EvergreenOfferEndedNotice } from '@/components/evergreen-offer-ended-notice'
-import {
-	ownsProductForBuyBox,
-	type BuyBoxPurchase,
-} from '@/lib/owns-product-for-buy-box'
 
 import { useWorkshopCommerce } from './workshop-pricing'
 
@@ -37,10 +33,7 @@ export function WorkshopEvergreenOfferEndedNotice({
 	return (
 		<EvergreenOfferEndedNotice
 			endpoint={endpoint}
-			viewerOwnsProduct={ownsProductForBuyBox(
-				(data as { purchases?: BuyBoxPurchase[] } | undefined)?.purchases,
-				productId,
-			)}
+			viewerOwnsProduct={Boolean(data?.hasPurchasedCurrentProduct)}
 		/>
 	)
 }

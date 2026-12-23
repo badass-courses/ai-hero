@@ -6,6 +6,7 @@ import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-cou
 import { getEvent } from '@/lib/events-query'
 import { visibleToViewer } from '@/lib/viewer-visibility'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
+import { isProductForSale } from '@/lib/product-availability'
 import { toClientPricingProps } from '@/lib/cohort-client-shape'
 import { resolvePricingLoaderCoupon } from '@/lib/pricing-decisions'
 import { getPricingData } from '@/lib/pricing-query'
@@ -38,7 +39,7 @@ export async function EventPricing({
 }: {
 	searchParams: { [key: string]: string | string[] | undefined }
 	eventSlug: string
-	children: (props: EventPageProps) => React.ReactNode
+	children: (props: Omit<EventPageProps, 'purchases'>) => React.ReactNode
 }) {
 	const { session, ability } = await getServerAuthSession()
 	const user = session?.user
@@ -164,13 +165,7 @@ export async function EventPricing({
 		}
 	}
 
-	const couponBypassesSoldOut =
-		eventProps.couponFromCode?.fields?.bypassSoldOut === true
-
-	const ALLOW_PURCHASE =
-		searchParams?.allowPurchase === 'true' ||
-		product?.fields.state === 'published' ||
-		couponBypassesSoldOut
+	const ALLOW_PURCHASE = Boolean(product && isProductForSale(product))
 
 	const clientProps = toClientPricingProps({
 		...eventProps,

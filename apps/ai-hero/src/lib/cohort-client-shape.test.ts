@@ -136,6 +136,9 @@ describe('cohort page client boundaries', () => {
 		// Both the inline Pricing.Root spread and the rail spread use this envelope.
 		expectNoContent(client)
 		expectNoContent(await client.pricingDataLoader)
+		expect(client).not.toHaveProperty('purchases')
+		// @ts-expect-error Client code must use ownership flags, not receipts.
+		expect(client.purchases).toBeUndefined()
 		expect(client.cohort.resources).toEqual([])
 		expect(client.product?.resources).toEqual([])
 		expect(client.products?.[0]?.resources).toEqual([])

@@ -143,7 +143,12 @@ it.each([
 	{
 		form: 'workshop pricing waitlist',
 		view: (
-			<WorkshopPricingWidgetContainer {...commerceProps} product={product} />
+			<WorkshopPricingWidgetContainer
+				{...commerceProps}
+				product={product}
+				hasPurchasedCurrentProduct={false}
+				hasPurchaseRecord={false}
+			/>
 		),
 		copy: waitlistCopy,
 	},

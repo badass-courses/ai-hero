@@ -57,7 +57,7 @@ const product = {
 	id: 'product',
 	status: 1,
 	quantityAvailable: 10,
-	fields: { state: 'published' },
+	fields: { state: 'published', visibility: 'public' },
 }
 const override = 'https://canonical.example.test/caller-override'
 const path = '/workshops/test-workshop'
@@ -71,11 +71,17 @@ it.each([
 		const inlineProps = {
 			resourceType: 'workshop',
 			resource: { fields: { slug: 'test-workshop' } },
-			pricingProps: { products: [product] },
+			pricingProps: {
+				products: [product],
+				hasPurchasedCurrentProduct: false,
+				hasPurchaseRecord: false,
+			},
 			pricingOptions: { cancelUrl: override },
 		} as unknown as React.ComponentProps<typeof Inline>
 		const sidebarProps = {
 			product,
+			hasPurchasedCurrentProduct: false,
+			hasPurchaseRecord: false,
 			quantityAvailable: 10,
 			pathname: path,
 			searchParams: { allowPurchase: 'true' },

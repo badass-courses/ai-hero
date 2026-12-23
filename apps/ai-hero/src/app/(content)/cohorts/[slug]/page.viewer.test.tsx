@@ -96,7 +96,7 @@ vi.mock('@/lib/cohort-stats', () => ({
 	formatAlumniCount: () => '',
 }))
 vi.mock('@/lib/product-slug-map', () => ({
-	getActiveProductSlugMap: async () => ({}),
+	getActiveProductSlugMap: async () => new Map([['ticket', 'product-test']]),
 }))
 vi.mock('@/lib/subscriber-gate', () => ({
 	getSubscriberForGating: async () => null,
@@ -122,9 +122,6 @@ vi.mock('@/components/pricing/discount-deadline', () => ({
 	DiscountDeadline: ({ expires }: { expires: string | Date | null }) => (
 		<span data-deadline={String(expires)} />
 	),
-}))
-vi.mock('@/components/pricing/has-purchased', () => ({
-	HasPurchased: () => null,
 }))
 vi.mock('@/components/pricing/pricing-inline', () => ({
 	PricingInline: () => null,
@@ -240,7 +237,8 @@ beforeEach(() => {
 		product: {
 			id: 'product-test',
 			name: 'Software Factories',
-			fields: { state: 'published' },
+			status: 1,
+			fields: { state: 'published', visibility: 'public' },
 		},
 	}
 	mocks.cohort.mockImplementation(async () => cohort)
@@ -256,6 +254,27 @@ afterEach(() => {
 
 const signInWith = (ability: AnyMongoAbility) =>
 	mocks.auth.mockResolvedValue({ session: null, ability })
+
+it.each([
+	['anonymous', false],
+	['other', false],
+	['product-test', true],
+] as const)('serializes only earned cohort MDX for %s', async (viewer, owns) => {
+	const anonymous = viewer === 'anonymous'
+	data.session = anonymous ? null : { user: { id: 'learner' } }
+	data.hasAccessToCohort = data.hasPurchasedCurrentProduct = owns
+	data.commerceProps.purchases = anonymous ? [] : [
+		{ id: 'PRIVATE_RECEIPT', productId: viewer, status: 'Valid', totalAmount: 10 },
+	]
+	await render()
+	const [, components] = mocks.compile.mock.calls[0]!
+	const output = components.HasPurchased({
+		productSlug: 'ticket', children: <span>COHORT_OWNER_ONLY</span>,
+	})
+	const payload = JSON.stringify({ output })
+	expect(payload.includes('COHORT_OWNER_ONLY')).toBe(owns)
+	expect(payload).not.toMatch(/purchases|productMap|PRIVATE_RECEIPT/)
+})
 
 describe('hidden cohorts', () => {
 	const hidden = [

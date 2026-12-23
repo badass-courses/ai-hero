@@ -32,7 +32,7 @@ export function WorkshopsIndexPricing({
 		forceAllowPurchase,
 	} = readCommerceUrlParams(searchParams)
 	const { status: sessionStatus } = useSession()
-	const { data: personalizedCommerceProps } =
+	const { data: personalizedCommerceProps, isError } =
 		api.pricing.propsForCommerce.useQuery(
 			{ ...commerceUrlParams, productId: product.id },
 			{
@@ -45,6 +45,13 @@ export function WorkshopsIndexPricing({
 	const commerceProps = personalizedCommerceProps ?? initialCommerceProps
 
 	if (!initialAllowPurchase && !forceAllowPurchase) return null
+	if (sessionStatus === 'loading' || isError) return null
+	if (sessionStatus === 'authenticated' && !personalizedCommerceProps) return null
+	if (
+		personalizedCommerceProps &&
+		(typeof personalizedCommerceProps.hasPurchaseRecord !== 'boolean' ||
+			typeof personalizedCommerceProps.hasPurchasedCurrentProduct !== 'boolean')
+	) return null
 
 	return (
 		<WorkshopsIndexPricingView
@@ -52,6 +59,8 @@ export function WorkshopsIndexPricing({
 			pricingData={pricingData}
 			purchasedHref={purchasedHref}
 			commerceProps={commerceProps}
+			hasPurchased={personalizedCommerceProps?.hasPurchaseRecord ?? false}
+			ownsProduct={personalizedCommerceProps?.hasPurchasedCurrentProduct ?? false}
 		/>
 	)
 }
@@ -71,6 +80,8 @@ export function WorkshopsIndexPricingFallback({
 			pricingData={pricingData}
 			purchasedHref={purchasedHref}
 			commerceProps={initialCommerceProps}
+			hasPurchased={false}
+			ownsProduct={false}
 		/>
 	)
 }
@@ -80,18 +91,16 @@ function WorkshopsIndexPricingView({
 	product,
 	pricingData,
 	commerceProps,
+	hasPurchased,
+	ownsProduct,
 }: {
+	hasPurchased: boolean
+	ownsProduct: boolean
 	purchasedHref?: string
 	product: ClientProduct
 	pricingData: PricingData
 	commerceProps: CommerceProps
 }) {
-	const hasPurchased = Boolean(
-		commerceProps.purchases?.some(
-			(purchase) => purchase.productId === product.id,
-		),
-	)
-
 	return (
 		<section id="buy" className="mt-16">
 			{!hasPurchased && (
@@ -101,13 +110,19 @@ function WorkshopsIndexPricingView({
 			)}
 			<div className="flex items-center justify-center border-y">
 				<div className="bg-background flex w-full max-w-md flex-col border-x p-8">
-					<PricingWidget
-						purchasedHref={purchasedHref}
-						quantityAvailable={pricingData.quantityAvailable}
-						pricingDataLoader={Promise.resolve(pricingData)}
-						commerceProps={commerceProps}
-						product={product}
-					/>
+					{ownsProduct ? (
+						<a href={purchasedHref ?? `/products/${product.fields.slug || product.id}`}>
+							{product.name} · Purchased
+						</a>
+					) : (
+						<PricingWidget
+							purchasedHref={purchasedHref}
+							quantityAvailable={pricingData.quantityAvailable}
+							pricingDataLoader={Promise.resolve(pricingData)}
+							commerceProps={commerceProps}
+							product={product}
+						/>
+					)}
 				</div>
 			</div>
 		</section>

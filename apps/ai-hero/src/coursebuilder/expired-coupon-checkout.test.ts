@@ -240,6 +240,7 @@ vi.mock('@/db', () => ({
 	db: {
 		query: {
 			purchases: { findMany: vi.fn(async () => []) },
+			products: { findFirst: () => fakeDbAdapter.getProduct('prod-cohort-1') },
 		},
 	},
 }))

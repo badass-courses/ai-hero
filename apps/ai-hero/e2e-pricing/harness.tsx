@@ -45,6 +45,8 @@ function Fixture() {
 					/>
 					<section data-testid="sidebar-cta">
 						<WorkshopPricingClient
+							hasPurchasedCurrentProduct={false}
+							hasPurchaseRecord={false}
 							product={product}
 							quantityAvailable={-1}
 							availableBonuses={[]}
@@ -54,7 +56,11 @@ function Fixture() {
 					</section>
 					<section data-testid="inline-cta">
 						<WorkshopInlineBuyButton
-							pricingProps={{ products: [product] } as never}
+							pricingProps={{
+								products: [product],
+								hasPurchasedCurrentProduct: false,
+								hasPurchaseRecord: false,
+							}}
 							pricingDataLoader={pricingDataLoader}
 							resource={{ fields: { slug: 'crash-course' } } as never}
 							resourceType="workshop"
