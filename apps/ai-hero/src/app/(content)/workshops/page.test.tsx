@@ -93,7 +93,7 @@ it('keeps unlisted published cohort cards, but not drafts or cached trees', asyn
 		id: 'draft',
 		fields: { ...cohort.fields, state: 'draft' },
 	}
-	mocks.cachedWorkshops.mockResolvedValueOnce([fullWorkshop])
+	mocks.cachedWorkshops.mockResolvedValueOnce([fullWorkshop, draft])
 	mocks.findProducts.mockResolvedValueOnce([
 		{
 			resource: {
@@ -146,7 +146,8 @@ it('strips lessons from cached cohort pricing before passing it to the widget', 
 	const product = {
 		id: 'ticket',
 		type: 'cohort',
-		fields: { slug: 'ticket', visibility: 'public' },
+		status: 1,
+		fields: { slug: 'ticket', state: 'published', visibility: 'public' },
 		resources: [
 			{
 				resource: {
@@ -162,7 +163,12 @@ it('strips lessons from cached cohort pricing before passing it to the widget', 
 	mocks.cachedPricing.mockResolvedValueOnce({
 		product,
 		allowPurchase: true,
-		commerceProps: { products: [product] },
+		commerceProps: {
+			products: [product, {
+				id: 'catalog', type: 'cohort-archive', status: 1,
+				fields: { slug: 'ai-hero-catalog-access', state: 'draft', visibility: 'unlisted' },
+			}],
+		},
 		pricingData: { formattedPrice: { ...product, calculatedPrice: 89 } },
 	})
 
@@ -176,5 +182,6 @@ it('strips lessons from cached cohort pricing before passing it to the widget', 
 		initialCommerceProps: { products: [{ resources: [] }] },
 		pricingData: { formattedPrice: { calculatedPrice: 89, resources: [] } },
 	})
+	expect(JSON.stringify(props)).not.toContain('ai-hero-catalog-access')
 	expect(JSON.stringify(props)).not.toMatch(/body|courseSync|Lesson text/)
 })

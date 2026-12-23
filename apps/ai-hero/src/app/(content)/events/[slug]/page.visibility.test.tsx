@@ -295,6 +295,9 @@ describe('event client payloads', () => {
 			{ id: 'purchase', productId: product.id, status: 'Valid' },
 		])
 		const html = renderToStaticMarkup(await EventPage(props()))
+		for (const capture of [mocks.inline, mocks.widget]) {
+			expect(capture.mock.calls[0]?.[0]).not.toHaveProperty('purchases')
+		}
 		expect(html).toContain(`href="${fields.location}"`)
 		expect(mocks.instructions.mock.calls[0]?.[0]).toEqual({
 			attendeeInstructions: fields.attendeeInstructions,

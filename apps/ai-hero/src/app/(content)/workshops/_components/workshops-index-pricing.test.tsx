@@ -114,7 +114,7 @@ describe('WorkshopsIndexPricing', () => {
 		mocks.personalized = {
 			products: [product],
 			userId: 'user-1',
-			purchases: [{ productId: product.id }],
+			hasPurchaseRecord: true,
 		}
 
 		const markup = renderToStaticMarkup(

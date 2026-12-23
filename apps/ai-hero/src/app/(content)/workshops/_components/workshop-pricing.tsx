@@ -2,7 +2,6 @@
 
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import { api } from '@/trpc/react'
 
 import { PriceCheckProvider } from '@coursebuilder/commerce-next/pricing/pricing-check-context'
@@ -67,6 +66,14 @@ export function WorkshopPricingClient(props: WorkshopPricingProps) {
 		<WorkshopPricingView
 			{...props}
 			{...(data ?? {})}
+			hasPurchasedCurrentProduct={
+				props.hasPurchasedCurrentProduct || data?.hasPurchasedCurrentProduct
+			}
+			purchasedProductIds={
+				data?.hasPurchaseRecord && props.product
+					? [props.product.id]
+					: props.purchasedProductIds
+			}
 			searchParams={commerceUrlParams}
 		/>
 	)
@@ -127,23 +134,14 @@ function WorkshopPricingView({
 			}))) ||
 		[]
 
-	const resolvedPurchasedProductIds =
-		commerceProps.purchases?.map((purchase) => purchase.productId) ??
-		purchasedProductIds
-	const resolvedHasPurchased =
-		hasPurchasedCurrentProduct ||
-		Boolean(
-			product && ownsProductForBuyBox(commerceProps.purchases, product.id),
-		)
-
 	return product ? (
-		<PriceCheckProvider purchasedProductIds={resolvedPurchasedProductIds}>
+		<PriceCheckProvider purchasedProductIds={purchasedProductIds}>
 			<WorkshopPricingWidgetContainer
 				className={className}
 				product={product}
 				quantityAvailable={quantityAvailable}
 				pricingDataLoader={pricingDataLoader}
-				hasPurchasedCurrentProduct={resolvedHasPurchased}
+				hasPurchasedCurrentProduct={hasPurchasedCurrentProduct}
 				searchParams={searchParams}
 				workshops={workshops}
 				pathname={pathname}

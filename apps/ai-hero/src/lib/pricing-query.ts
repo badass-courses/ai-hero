@@ -20,6 +20,7 @@ import {
 import { excludeC5CompsFromCapacity } from './coupon-batches/capacity'
 import { PRODUCT as C5_COMP_PRODUCT } from './coupon-batches/namespace'
 import { paidCouponPricingView } from './paid-coupon-pricing-view'
+import { isProductForSale } from './product-sale'
 import { getProducts } from './products-query'
 import { getSeatsTaken, seatsLeft } from './seats-taken-query'
 
@@ -70,9 +71,10 @@ export async function getPricingData(
 const publicPricingPropsCache = (key: string) =>
 	unstable_cache(
 		async () => {
-			const products = await getProducts()
-			const product = products[0]
-			if (!product) return null
+			const [product] = await getProducts()
+			if (!product || !isProductForSale(product) || product.fields.visibility !== 'public') {
+				return null
+			}
 
 			const [pricingData, commerceProps] = await Promise.all([
 				getPricingData({ productId: product.id }),
@@ -80,7 +82,7 @@ const publicPricingPropsCache = (key: string) =>
 					{
 						query: {},
 						userId: undefined,
-						products: products as any,
+						products: [product],
 						countryCode: process.env.DEFAULT_COUNTRY || 'US',
 					},
 					courseBuilderAdapter,
@@ -110,7 +112,13 @@ export async function getPublicPricingProps() {
 	const props = await (excludeC5CompsFromCapacity(C5_COMP_PRODUCT)
 		? getCachedPublicPricingPropsWithCompCapacity()
 		: getCachedPublicPricingProps())
-	if (!props) return null
+	if (
+		!props ||
+		!isProductForSale(props.product) ||
+		props.product.fields.visibility !== 'public'
+	) {
+		return null
+	}
 
 	// The purchased card needs a link, not the resource graph. Shape after the
 	// cache read so previously cached products are safe too.
@@ -119,9 +127,11 @@ export async function getPublicPricingProps() {
 		resource?.type && resource.fields?.slug
 			? `/${pluralize(resource.type)}/${resource.fields.slug}`
 			: `/products/${props.product.fields.slug || props.product.id}`
+	const product = toClientProduct(props.product)
 	return withoutContent({
 		...props,
-		product: toClientProduct(props.product),
+		product,
+		commerceProps: { ...props.commerceProps, products: [product] },
 		purchasedHref,
 	})
 }

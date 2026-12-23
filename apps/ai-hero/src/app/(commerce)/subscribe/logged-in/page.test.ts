@@ -133,6 +133,9 @@ const mocks = vi.hoisted(() => {
 		getEntitlementsForUser,
 		getServerAuthSession,
 		findMembership: vi.fn(),
+		product: vi.fn(async (): Promise<unknown> => ({
+			status: 1, fields: { state: 'published', visibility: 'unlisted' },
+		})),
 		headers: vi.fn(async () => new Headers()),
 		inactivePppMerchantCoupon,
 		merchantCoupon,
@@ -164,7 +167,10 @@ vi.mock('@/coursebuilder/stripe-provider', () => ({
 	},
 }))
 vi.mock('@/db', () => ({
-	db: { query: { organizationMemberships: { findFirst: mocks.findMembership } } },
+	db: { query: {
+		organizationMemberships: { findFirst: mocks.findMembership },
+		products: { findFirst: mocks.product },
+	} },
 	courseBuilderAdapter: {
 		getMerchantCoupon: vi.fn(
 			async (id: string) =>
@@ -265,6 +271,16 @@ describe('logged-in checkout coupon authorization', () => {
 		mocks.findMembership.mockReset()
 		mocks.getEntitlementsForUser.mockResolvedValue([])
 		mocks.resolveServerComputedCheckoutCoupon.mockResolvedValue(null)
+	})
+
+	it('refuses a now-hidden product before claiming the handoff or opening checkout', async () => {
+		mocks.product.mockResolvedValueOnce({
+			status: 1, fields: { state: 'draft', visibility: 'unlisted' },
+		})
+		await LoginPage({ searchParams: Promise.resolve(searchParams) })
+		expect(mocks.redirect).toHaveBeenCalledWith('/subscribe/error?reason=product-unavailable')
+		expect(mocks.claim).not.toHaveBeenCalled()
+		expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
 	})
 
 	it.each([undefined, 'owner', 'billing_admin'])(

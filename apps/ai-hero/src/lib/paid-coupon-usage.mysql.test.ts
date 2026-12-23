@@ -199,7 +199,6 @@ describe.skipIf(!uri)(
 		const adapter = () => runtime.courseBuilderAdapter
 		const deps = {
 			session: async () => ({}),
-			productType: async () => 'self-paced',
 		}
 
 		beforeAll(async () => {
@@ -214,7 +213,7 @@ describe.skipIf(!uri)(
 				name: 'Synthetic Crash Course',
 				status: 1,
 				type: 'self-paced',
-				fields: { slug: 'synthetic-crash-course' },
+				fields: { slug: 'synthetic-crash-course', state: 'published', visibility: 'public' },
 			})
 			await runtime.db
 				.insert(prices)
@@ -345,6 +344,12 @@ describe.skipIf(!uri)(
 		)
 
 		it('keeps the owner guard and ignores legacy coupon selectors on authoritative products', async () => {
+			const fields = {
+				slug: 'synthetic-paid-c5', state: 'published', visibility: 'public',
+			}
+			await runtime.db.insert(products).values({
+				id: C5_PRODUCT_ID, name: 'Synthetic C5', status: 1, type: 'cohort', fields,
+			}).onDuplicateKeyUpdate({ set: { status: 1, type: 'cohort', fields } })
 			const id = key('authoritative')
 			await createCoupon(id, { restrictedToProductId: null, usedCount: 1 })
 			expect(AUTHORITATIVE_PRODUCT_IDS.has(productId)).toBe(false)
@@ -368,9 +373,8 @@ describe.skipIf(!uri)(
 					).toBe(false)
 				}
 			}
-			const result = await protectCommerceRequest(checkout(id), {
+			const result = await protectCommerceRequest(checkout(id, C5_PRODUCT_ID), {
 				session: async () => ({ userId: 'test-owner' }),
-				productType: async () => 'cohort',
 				existingPurchases: async () => [{ status: 'Valid', bulk: false }],
 			})
 			expect((result.request as Response).headers.get('location')).toBe(

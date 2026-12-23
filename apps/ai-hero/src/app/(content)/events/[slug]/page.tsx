@@ -258,6 +258,8 @@ export default async function EventPage(props: {
 		product?.fields.state === 'published' ||
 		couponBypassesSoldOut
 
+	// The server MDX gate alone gets the viewer's purchases.
+	const viewerPurchases = eventProps.purchases
 	// Both the MDX pricing components and the sidebar serialize these props.
 	eventProps = toClientPricingProps({
 		...eventProps,
@@ -368,6 +370,7 @@ export default async function EventPage(props: {
 							{product ? (
 								<EventBodyWithPricing
 									rawBody={event.fields.body || ''}
+									viewerPurchases={viewerPurchases}
 									pricingProps={eventProps}
 								/>
 							) : (

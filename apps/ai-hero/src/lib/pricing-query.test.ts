@@ -58,7 +58,8 @@ vi.mock('./products-query', () => ({
 it('keeps the purchased link without sending workshop index product graphs', async () => {
 	const product = {
 		id: 'ticket',
-		fields: { slug: 'ticket', visibility: 'public' },
+		status: 1,
+		fields: { slug: 'ticket', visibility: 'public', state: 'published' },
 		quantityAvailable: -1,
 		resources: [
 			{
@@ -70,7 +71,10 @@ it('keeps the purchased link without sending workshop index product graphs', asy
 		],
 	}
 	mocks.getProduct.mockResolvedValue(product)
-	mocks.getProducts.mockResolvedValue([product])
+	mocks.getProducts.mockResolvedValue([
+		product,
+		{ ...product, id: 'draft', fields: { slug: 'catalog', state: 'draft' } },
+	])
 	mocks.commerce.mockResolvedValue({ products: [product] })
 	mocks.formatPricesForProduct.mockResolvedValue({
 		...product,
@@ -78,6 +82,10 @@ it('keeps the purchased link without sending workshop index product graphs', asy
 	})
 
 	const props = await getPublicPricingProps()
+	expect(mocks.commerce).toHaveBeenCalledWith(
+		expect.objectContaining({ products: [product] }),
+		expect.anything(),
+	)
 	expect(props?.purchasedHref).toBe('/events/live')
 	expect(props?.pricingData.formattedPrice?.calculatedPrice).toBe(89)
 	expect(JSON.stringify(props)).not.toContain('PRIVATE_JOIN')

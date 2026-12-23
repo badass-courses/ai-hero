@@ -52,17 +52,15 @@ export default async function Workshops() {
 	])
 	const cohortWorkshops = products.flatMap((product) =>
 		product.resource.resources
-			// Cohort workshops can be unlisted, but drafts are not for the index.
-			.filter(
-				({ resource }) =>
-					resource.type === 'workshop' &&
-					resource.fields?.state === 'published',
-			)
+			// Cohort workshops can be unlisted.
+			.filter(({ resource }) => resource.type === 'workshop')
 			.map((resource) => resource.resource),
 	)
 	// Project both sources after the cache read, even if it returns a full tree.
 	const workshops = uniqBy(
-		[...publicWorkshops, ...cohortWorkshops],
+		[...publicWorkshops, ...cohortWorkshops].filter(
+			(workshop) => workshop.fields?.state === 'published',
+		),
 		(item) => item.id,
 	).map(toWorkshopIndexItem)
 

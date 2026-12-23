@@ -52,6 +52,7 @@ export function WorkshopsIndexPricing({
 			pricingData={pricingData}
 			purchasedHref={purchasedHref}
 			commerceProps={commerceProps}
+			hasPurchased={personalizedCommerceProps?.hasPurchaseRecord}
 		/>
 	)
 }
@@ -80,18 +81,14 @@ function WorkshopsIndexPricingView({
 	product,
 	pricingData,
 	commerceProps,
+	hasPurchased = false,
 }: {
+	hasPurchased?: boolean
 	purchasedHref?: string
 	product: ClientProduct
 	pricingData: PricingData
 	commerceProps: CommerceProps
 }) {
-	const hasPurchased = Boolean(
-		commerceProps.purchases?.some(
-			(purchase) => purchase.productId === product.id,
-		),
-	)
-
 	return (
 		<section id="buy" className="mt-16">
 			{!hasPurchased && (

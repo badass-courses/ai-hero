@@ -13,7 +13,6 @@ import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import type { Cohort } from '@/lib/cohort'
 import type { Event } from '@/lib/events'
-import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import type { MinimalWorkshop, Workshop } from '@/lib/workshops'
 import { api } from '@/trpc/react'
 import { formatInTimeZone } from 'date-fns-tz'
@@ -196,7 +195,10 @@ export const withEventPricing = (
 		className,
 		regionalPricingNoteTargetId,
 	}: {
-		pricingProps: PropsForCommerce
+		pricingProps: PropsForCommerce & {
+			hasPurchasedCurrentProduct?: boolean
+			hasPurchaseRecord?: boolean
+		}
 		resource: Cohort | MinimalWorkshop
 		pricingOptions?: Partial<PricingOptions>
 		pricingDataLoader: Promise<PricingData>
@@ -217,9 +219,6 @@ export const withEventPricing = (
 			couponFromCode: pricingProps.couponFromCode ?? coupon,
 			couponIdFromCoupon: pricingProps.couponIdFromCoupon ?? coupon?.id,
 		}
-
-		const purchasedProductIds =
-			commerceProps?.purchases?.map((purchase) => purchase.productId) || []
 
 		const product = pricingProps.products[0]
 
@@ -268,10 +267,8 @@ export const withEventPricing = (
 		// Check if cohort has actually started (different from enrollment status)
 		const hasStarted = startsAt ? new Date(startsAt) <= nowInPT : false
 
-		const hasPurchasedCurrentProduct = ownsProductForBuyBox(
-			commerceProps?.purchases,
-			product.id,
-		)
+		const hasPurchasedCurrentProduct = pricingProps.hasPurchasedCurrentProduct
+		const purchasedProductIds = pricingProps.hasPurchaseRecord ? [product.id] : []
 
 		return (
 			<PriceCheckProvider purchasedProductIds={purchasedProductIds}>

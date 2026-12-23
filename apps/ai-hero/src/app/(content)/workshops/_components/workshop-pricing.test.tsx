@@ -48,14 +48,14 @@ vi.mock('./inline-mdx-pricing', () => ({
 }))
 
 vi.mock('./workshop-pricing-widget-container', () => ({
-	WorkshopPricingWidgetContainer: ({ searchParams, userId }: any) => (
+	WorkshopPricingWidgetContainer: ({ searchParams, userId, hasPurchasedCurrentProduct }: any) => (
 		<div
 			data-code={searchParams.code ?? 'none'}
 			data-coupon={searchParams.coupon ?? 'none'}
 			data-allow-purchase={searchParams.allowPurchase ?? 'none'}
 			data-user={userId ?? 'anonymous'}
 		>
-			pricing
+			{hasPurchasedCurrentProduct ? 'WORKSHOP_OWNER' : 'pricing'}
 		</div>
 	),
 }))
@@ -100,6 +100,15 @@ describe('WorkshopPricingClient', () => {
 		expect(markup).toContain('data-user="anonymous"')
 		expect(markup).toContain('data-code="none"')
 		expect(mocks.queryOptions).toMatchObject({ enabled: false })
+	})
+
+	it.each(['anonymous', 'non-owner', 'owner'])('uses the server ownership flag for %s', (viewer) => {
+		if (viewer !== 'anonymous') {
+			mocks.sessionStatus = 'authenticated'
+			mocks.personalized = { hasPurchasedCurrentProduct: viewer === 'owner' }
+		}
+		const markup = renderToStaticMarkup(<WorkshopPricingClient {...pricingProps} />)
+		expect(markup.includes('WORKSHOP_OWNER')).toBe(viewer === 'owner')
 	})
 
 	it('passes URL commerce params and hydrates their result anonymously', () => {

@@ -115,8 +115,9 @@ export async function WorkshopPricing({
 						)
 					: null
 
-				const purchasedProductIds =
-					commerceProps?.purchases?.map((purchase) => purchase.productId) || []
+				const purchasedProductIds = commerceProps.purchases?.some(
+					(purchase) => purchase.productId === product.id,
+				) ? [product.id] : []
 
 				workshopProps = {
 					...baseProps,

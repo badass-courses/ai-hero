@@ -193,6 +193,30 @@ const formattedInput = {
 	},
 }
 
+it.each([
+	['anonymous', 'Valid', null, false],
+	['other', 'Valid', null, false],
+	['ticket', 'Refunded', null, false],
+	['ticket', 'Valid', 'bulk', false],
+	['ticket', 'Restricted', null, true],
+	['ticket', 'Valid', null, true],
+] as const)('sends only the workshop buy-box decision for %s / %s / %s', async (productId, status, bulkCouponId, owns) => {
+	const anonymous = productId === 'anonymous'
+	mocks.getServerAuthSession.mockResolvedValue({ session: anonymous ? null : { user: { id: 'viewer' } } })
+	mocks.findProducts.mockResolvedValue([])
+	mocks.commerce.mockResolvedValueOnce({
+		products: [],
+		purchases: anonymous ? [] : [{ id: 'PRIVATE_RECEIPT', productId, status, bulkCouponId }],
+	})
+	const result = await caller().propsForCommerce({ productId: 'ticket' })
+	const serialized = JSON.stringify(result)
+	expect(serialized).not.toMatch(/purchases|PRIVATE_RECEIPT|productMap/)
+	expect(result).toMatchObject({
+		hasPurchasedCurrentProduct: owns,
+		hasPurchaseRecord: productId === 'ticket',
+	})
+})
+
 it('projects the products and purchases returned by pricing.propsForCommerce', async () => {
 	mocks.getServerAuthSession.mockResolvedValue({ session: null })
 	mocks.findProducts.mockResolvedValue([])
@@ -205,7 +229,7 @@ it('projects the products and purchases returned by pricing.propsForCommerce', a
 		products: [product],
 		purchases: [{ product }],
 	})
-	const props = await caller().propsForCommerce({})
+	const props = await caller().propsForCommerce({ productId: product.id })
 	expect(props.products?.[0]).toMatchObject({ id: product.id, resources: [] })
 	expect(JSON.stringify(props)).not.toContain('PRIVATE_')
 })

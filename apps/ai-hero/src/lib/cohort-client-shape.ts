@@ -94,6 +94,7 @@ export function withoutContent<T>(value: T): T {
 	return Object.fromEntries(
 		Object.entries(value).flatMap(([key, item]) => {
 			if (
+				key === 'purchases' ||
 				/body$/i.test(key) ||
 				key === 'solution' ||
 				key === 'attendeeInstructions' ||

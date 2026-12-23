@@ -1,41 +1,31 @@
-'use client'
+import 'server-only'
+
+import { getActiveProductSlugMap } from '@/lib/product-slug-map'
 
 import type { Purchase } from '@coursebuilder/core/schemas'
 
-/**
- * Conditionally render content based on user's product ownership
- * Receives already-fetched purchase data from server
- */
-export function HasPurchased({
-	productSlug,
-	productId,
-	children,
-	purchases,
-	productMap,
-}: {
-	productSlug?: string
-	productId?: string
-	children: React.ReactNode
-	purchases: Purchase[]
-	productMap: Map<string, string>
-}) {
-	let targetProductId = productId
+export type ViewerPurchase = Pick<Purchase, 'productId' | 'status' | 'totalAmount'>
 
-	// If productSlug provided, look up the product ID
-	if (productSlug && !targetProductId) {
-		targetProductId = productMap.get(productSlug)
+// Bind this request's server-side commerce read, never MDX-supplied purchase
+// facts. Unlike buy-box ownership, this offer requires a paid, non-PPP sale.
+export async function createHasPurchased(purchases: readonly ViewerPurchase[] = []) {
+	const paid = new Set(
+		purchases
+			.filter((purchase) => purchase.status === 'Valid' && purchase.totalAmount > 0)
+			.map((purchase) => purchase.productId),
+	)
+	const bySlug = paid.size ? await getActiveProductSlugMap() : null
+
+	return function HasPurchased({
+		productId,
+		productSlug,
+		children,
+	}: {
+		productId?: string
+		productSlug?: string
+		children: React.ReactNode
+	}) {
+		const id = productId || (productSlug && bySlug?.get(productSlug))
+		return id && paid.has(id) ? <>{children}</> : null
 	}
-
-	// Check if user has a valid paid purchase for the specified product
-	// Note: Excludes 'Restricted' (PPP) purchases since they already got a discount
-	const hasPurchased = targetProductId
-		? purchases.some(
-				(purchase) =>
-					purchase.productId === targetProductId &&
-					purchase.status === 'Valid' &&
-					purchase.totalAmount > 0,
-			)
-		: false
-
-	return hasPurchased ? <>{children}</> : null
 }

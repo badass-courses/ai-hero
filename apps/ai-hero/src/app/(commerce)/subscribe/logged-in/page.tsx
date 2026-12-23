@@ -15,6 +15,7 @@ import { KIT_ATTRIBUTION_COOKIE } from '@/lib/kit-attribution-cookie'
 import { paidCouponPricingView } from '@/lib/paid-coupon-pricing-view'
 import { createLoggedInCheckoutSession } from '@/lib/logged-in-checkout-provider'
 import { resolveLoggedInCheckoutPricing } from '@/lib/logged-in-checkout-pricing'
+import { getSaleProduct } from '@/lib/product-sale'
 import { getSubscriptionStatus } from '@/lib/subscriptions'
 import { getServerAuthSession } from '@/server/auth'
 
@@ -62,6 +63,10 @@ export default async function LoginPage({
 
 	if (hasActiveSubscription) {
 		return redirect(`/subscribe/already-subscribed`)
+	}
+
+	if (!(await getSaleProduct(checkoutParams.productId))) {
+		return redirect('/subscribe/error?reason=product-unavailable')
 	}
 
 	// Rebuild attribution after auth. The login callback can be a second

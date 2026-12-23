@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { formatPricesForProduct } from '@coursebuilder/commerce'
 import { toClientPricingProps, withoutContent } from '@/lib/cohort-client-shape'
 import { propsForCommerce } from '@/lib/coupon-display'
+import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import {
 	Coupon,
 	Product,
@@ -268,14 +269,12 @@ export const pricingRouter = createTRPCRouter({
 		.query(async ({ ctx, input }) => {
 			const token = await getServerAuthSession()
 
-			const products = await db.query.products.findMany()
-
-			const inputProduct = input.productId
-				? await db.query.products.findFirst({
-						where: (products, { eq }) =>
-							eq(products.id, input.productId as string),
+			const productId = input.productId
+			const products = productId
+				? await db.query.products.findMany({
+						where: (products, { eq }) => eq(products.id, productId),
 					})
-				: undefined
+				: []
 
 			const countryCode =
 				(await headers()).get('x-vercel-ip-country') ||
@@ -285,14 +284,20 @@ export const pricingRouter = createTRPCRouter({
 				{
 					query: input,
 					userId: token?.session?.user?.id,
-					products: z
-						.array(productSchema)
-						.parse(inputProduct ? [inputProduct] : products),
+					products: z.array(productSchema).parse(products),
 					countryCode,
 				},
 				courseBuilderAdapter,
 			)
-			return toClientPricingProps(props)
+			const { purchases, ...display } = props
+			return toClientPricingProps({
+				...display,
+				hasPurchasedCurrentProduct: ownsProductForBuyBox(purchases, productId),
+				// The index heading historically hides for any purchase of this product.
+				hasPurchaseRecord: Boolean(
+					productId && purchases?.some((p) => p.productId === productId),
+				),
+			})
 		}),
 	formatted: publicProcedure
 		.input(PricingFormattedInputSchema)

@@ -16,7 +16,7 @@ import { signedGiftFact, giftEnrollmentAccess } from '@/lib/c5-pricing/gift-serv
 import { GiftShareAttribution } from '@/components/gift-share-attribution'
 import { C5_PRODUCT_ID } from '@/lib/c5-pricing/products'
 import { PROSE_MEASURE } from '@/components/mdx/prose'
-import { HasPurchased } from '@/components/pricing/has-purchased'
+import { createHasPurchased } from '@/components/pricing/has-purchased'
 import { PricingInline } from '@/components/pricing/pricing-inline'
 import { env } from '@/env.mjs'
 import type { CampaignLanding } from '@/lib/campaign-landings'
@@ -36,7 +36,6 @@ import {
 import { visibleToViewer } from '@/lib/viewer-visibility'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
 import { resolveCohortViewCouponGate } from '@/lib/pricing-decisions'
-import { getActiveProductSlugMap } from '@/lib/product-slug-map'
 import { startEarly } from '@/lib/start-early'
 import { getSubscriberForGating } from '@/lib/subscriber-gate'
 import {
@@ -167,7 +166,6 @@ export async function CohortPageView(props: CohortPageViewProps) {
 	}
 
 	const gatingSubscriberRead = startEarly(() => getSubscriberForGating())
-	const productMapRead = startEarly(() => getActiveProductSlugMap())
 	const alumniCountRead = getCachedCohortAlumniCount().catch(() => 0)
 
 	const pageData = await loadCohortPageData(params.slug, searchParams)
@@ -300,10 +298,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 		defaultCouponExpiresIso,
 	})
 
-	const [alumniCount, productMap] = await Promise.all([
-		alumniCountRead,
-		productMapRead,
-	])
+	const alumniCount = await alumniCountRead
 	const lessonCount = 0
 	const alumniLabel = formatAlumniCount(alumniCount)
 
@@ -483,24 +478,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 					expiresIso={defaultCouponExpiresIso}
 				/>
 			),
-			HasPurchased: ({
-				productSlug,
-				productId,
-				children,
-			}: {
-				productSlug?: string
-				productId?: string
-				children: React.ReactNode
-			}) => (
-				<HasPurchased
-					productSlug={productSlug}
-					productId={productId}
-					purchases={clientCohortProps.purchases || []}
-					productMap={productMap}
-				>
-					{children}
-				</HasPurchased>
-			),
+			HasPurchased: await createHasPurchased(commerceProps.purchases),
 		},
 		{
 			scope: {
