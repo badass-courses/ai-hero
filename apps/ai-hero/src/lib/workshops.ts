@@ -73,6 +73,17 @@ export const MinimalWorkshopSchema = z.object({
 
 export type MinimalWorkshop = z.infer<typeof MinimalWorkshopSchema>
 
+// Validate only what the index consumes. Optional fields in stored rows can
+// be null, and unrelated workshop detail fields must not hide a valid card.
+export const WorkshopIndexRowSchema = MinimalWorkshopSchema.extend({
+	fields: WorkshopFieldsSchema.pick({
+		title: true,
+		slug: true,
+		visibility: true,
+		state: true,
+	}).extend({ description: WorkshopFieldsSchema.shape.description.nullable() }),
+})
+
 /** Public card props, including the status shown while editor data loads. */
 export function toWorkshopIndexItem({
 	id,
@@ -81,7 +92,8 @@ export function toWorkshopIndexItem({
 	id: string
 	fields: Record<string, unknown> | null
 }) {
-	const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
+	const text = (value: unknown) =>
+		typeof value === 'string' ? value : undefined
 
 	return {
 		id,

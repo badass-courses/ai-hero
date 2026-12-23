@@ -19,6 +19,7 @@ import {
 import {
 	MinimalWorkshopSchema,
 	toWorkshopIndexItem,
+	WorkshopIndexRowSchema,
 	WorkshopSchema,
 	type CreateWorkshopWithLessonsInput,
 	type Workshop,
@@ -562,16 +563,17 @@ export async function getPublicWorkshops() {
 		orderBy: desc(contentResource.createdAt),
 	})
 
-	const parsedWorkshops = z.array(MinimalWorkshopSchema).safeParse(workshops)
-	if (!parsedWorkshops.success) {
+	return workshops.flatMap((row) => {
+		const parsed = WorkshopIndexRowSchema.safeParse(row)
+		if (parsed.success) return [toWorkshopIndexItem(parsed.data)]
+
 		void log.error('workshop.parse.error', {
 			scope: 'public',
-			error: parsedWorkshops.error.message,
+			workshopId: row.id,
+			error: parsed.error.message,
 		})
 		return []
-	}
-
-	return parsedWorkshops.data.map(toWorkshopIndexItem)
+	})
 }
 
 export const addResourceToWorkshop = async ({

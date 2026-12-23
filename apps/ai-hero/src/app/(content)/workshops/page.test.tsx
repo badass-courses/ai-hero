@@ -9,7 +9,9 @@ const mocks = vi.hoisted(() => ({
 	findWorkshops: vi.fn(),
 	findProducts: vi.fn(),
 	cachedWorkshops: vi.fn(),
+	cachedPricing: vi.fn(async (): Promise<unknown> => null),
 	list: vi.fn((_props: unknown) => null),
+	pricing: vi.fn((_props: unknown) => null),
 }))
 vi.mock('@/db', () => ({
 	db: {
@@ -19,7 +21,10 @@ vi.mock('@/db', () => ({
 		},
 	},
 }))
-vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }))
+vi.mock('next/cache', () => ({
+	unstable_cache: (fn: unknown, [key]: string[]) =>
+		key?.startsWith('public-pricing-props-') ? mocks.cachedPricing : fn,
+}))
 vi.mock('@/lib/workshops-query', async (original) => ({
 	...(await original<typeof import('@/lib/workshops-query')>()),
 	getCachedPublicWorkshops: mocks.cachedWorkshops,
@@ -27,15 +32,18 @@ vi.mock('@/lib/workshops-query', async (original) => ({
 vi.mock('@/lib/content-navigation-query', () => ({}))
 vi.mock('@/lib/content-edit-guard', () => ({}))
 vi.mock('@/lib/typesense-query', () => ({}))
+vi.mock('@/lib/products-query', () => ({}))
+vi.mock('@/lib/seats-taken-query', () => ({}))
+vi.mock('@/lib/coupon-display', () => ({}))
 vi.mock('@/server/auth', () => ({}))
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn() } }))
-vi.mock('@/lib/pricing-query', () => ({
-	getPublicPricingProps: async () => null,
-}))
 vi.mock('@/components/layout-client', () => ({
 	default: ({ children }: { children: ReactNode }) => children,
 }))
-vi.mock('./_components/workshops-index-pricing', () => ({}))
+vi.mock('./_components/workshops-index-pricing', () => ({
+	WorkshopsIndexPricing: mocks.pricing,
+	WorkshopsIndexPricingFallback: () => null,
+}))
 vi.mock('./_components/workshops-index-list', () => ({
 	WorkshopsIndexList: mocks.list,
 }))
@@ -50,6 +58,15 @@ const card = {
 		state: 'published',
 	},
 }
+const row = {
+	id: card.id,
+	type: 'workshop',
+	fields: {
+		...card.fields,
+		body: 'Sales copy',
+		courseSync: { sourceId: 'course' },
+	},
+}
 const lesson = {
 	type: 'lesson',
 	fields: {
@@ -59,28 +76,30 @@ const lesson = {
 	},
 }
 const fullWorkshop = {
-	id: card.id,
-	type: 'workshop',
-	fields: {
-		...card.fields,
-		body: 'Sales copy',
-		courseSync: { sourceId: 'course' },
-	},
+	...row,
 	resources: [
 		{ resource: { type: 'section', resources: [{ resource: lesson }] } },
 	],
 }
 
-it('hands only card fields to the client, even for a cached tree and cohort rows', async () => {
+it('keeps unlisted published cohort cards, but not drafts or cached trees', async () => {
+	const cohort = {
+		...fullWorkshop,
+		id: 'cohort',
+		fields: { ...row.fields, visibility: 'unlisted' },
+	}
+	const draft = {
+		...cohort,
+		id: 'draft',
+		fields: { ...cohort.fields, state: 'draft' },
+	}
 	mocks.cachedWorkshops.mockResolvedValueOnce([fullWorkshop])
 	mocks.findProducts.mockResolvedValueOnce([
 		{
 			resource: {
-				resources: [
-					{ resource: { ...fullWorkshop, fields: { title: 'Duplicate' } } },
-					{ resource: lesson },
-					{ resource: { ...fullWorkshop, id: 'cohort' } },
-				],
+				resources: [fullWorkshop, lesson, draft, cohort].map((resource) => ({
+					resource,
+				})),
 			},
 		},
 	])
@@ -90,14 +109,72 @@ it('hands only card fields to the client, even for a cached tree and cohort rows
 	expect(mocks.list).toHaveBeenCalledOnce()
 	const [props] = mocks.list.mock.calls[0]!
 	expect(props).toStrictEqual({
-		initialWorkshops: [card, { ...card, id: 'cohort' }],
+		initialWorkshops: [
+			card,
+			{ id: 'cohort', fields: { ...card.fields, visibility: 'unlisted' } },
+		],
 	})
 	expect(JSON.stringify(props)).not.toMatch(/body|courseSync|Lesson text/)
 })
 
-it('queries public cards without loading sections or lessons', async () => {
-	mocks.findWorkshops.mockResolvedValueOnce([fullWorkshop])
+it('queries only card rows and keeps valid cards alongside null or malformed fields', async () => {
+	mocks.findWorkshops.mockResolvedValueOnce([
+		row,
+		{ ...row, id: 'bad', fields: null },
+		{
+			...row,
+			id: 'nullable',
+			fields: {
+				...row.fields,
+				description: null,
+				body: null,
+				coverImage: null,
+			},
+		},
+	])
 	const workshops = await getPublicWorkshops()
-	expect(mocks.findWorkshops.mock.calls[0]![0]).not.toHaveProperty('with')
-	expect(workshops).toStrictEqual([card])
+	const [query] = mocks.findWorkshops.mock.calls[0]!
+	expect(query).not.toHaveProperty('with')
+	expect(query.columns).toStrictEqual({ id: true, type: true, fields: true })
+	expect(workshops).toStrictEqual([
+		card,
+		{ id: 'nullable', fields: { ...card.fields, description: undefined } },
+	])
+})
+
+it('strips lessons from cached cohort pricing before passing it to the widget', async () => {
+	const product = {
+		id: 'ticket',
+		type: 'cohort',
+		fields: { slug: 'ticket', visibility: 'public' },
+		resources: [
+			{
+				resource: {
+					type: 'cohort',
+					fields: { slug: 'live' },
+					resources: [{ resource: fullWorkshop }],
+				},
+			},
+		],
+	}
+	mocks.cachedWorkshops.mockResolvedValueOnce([])
+	mocks.findProducts.mockResolvedValueOnce([])
+	mocks.cachedPricing.mockResolvedValueOnce({
+		product,
+		allowPurchase: true,
+		commerceProps: { products: [product] },
+		pricingData: { formattedPrice: { ...product, calculatedPrice: 89 } },
+	})
+
+	renderToStaticMarkup(await Workshops())
+
+	expect(mocks.pricing).toHaveBeenCalledOnce()
+	const [props] = mocks.pricing.mock.calls[0]!
+	expect(props).toMatchObject({
+		purchasedHref: '/cohorts/live',
+		product: { id: 'ticket', resources: [] },
+		initialCommerceProps: { products: [{ resources: [] }] },
+		pricingData: { formattedPrice: { calculatedPrice: 89, resources: [] } },
+	})
+	expect(JSON.stringify(props)).not.toMatch(/body|courseSync|Lesson text/)
 })

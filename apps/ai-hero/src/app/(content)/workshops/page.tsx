@@ -52,7 +52,12 @@ export default async function Workshops() {
 	])
 	const cohortWorkshops = products.flatMap((product) =>
 		product.resource.resources
-			.filter((resource) => resource.resource.type === 'workshop')
+			// Cohort workshops can be unlisted, but drafts are not for the index.
+			.filter(
+				({ resource }) =>
+					resource.type === 'workshop' &&
+					resource.fields?.state === 'published',
+			)
 			.map((resource) => resource.resource),
 	)
 	// Project both sources after the cache read, even if it returns a full tree.
