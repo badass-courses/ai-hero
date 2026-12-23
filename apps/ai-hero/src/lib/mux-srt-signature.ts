@@ -1,4 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { env } from '@/env.mjs'
+
+const signingSecret = () => env.NEXTAUTH_SECRET
 
 const TTL_SECONDS = 24 * 60 * 60
 const SKEW_SECONDS = 5 * 60
@@ -12,14 +15,13 @@ const mac = (secret: string, videoResourceId: string, exp: number) =>
 		.digest('hex')
 
 export function signedMuxSrtUrl({
-	secret,
 	siteRootUrl,
 	videoResourceId,
 }: {
-	secret: string | undefined
 	siteRootUrl: string
 	videoResourceId: string
 }) {
+	const secret = signingSecret()
 	if (!secret || !videoResourceId) throw new Error('Cannot sign Mux SRT URL')
 	const url = new URL('/api/coursebuilder/srt/internal', siteRootUrl)
 	const exp = nowSeconds() + TTL_SECONDS
@@ -30,7 +32,8 @@ export function signedMuxSrtUrl({
 	return url.toString()
 }
 
-export function verifyMuxSrtUrl(secret: string | undefined, url: URL) {
+export function verifyMuxSrtUrl(url: URL) {
+	const secret = signingSecret()
 	const single = (name: string) => {
 		const values = url.searchParams.getAll(name)
 		return values.length === 1 ? values[0] : undefined

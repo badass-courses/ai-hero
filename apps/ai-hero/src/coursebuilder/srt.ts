@@ -1,5 +1,4 @@
 import { db } from '@/db'
-import { env } from '@/env.mjs'
 import { verifyMuxSrtUrl } from '@/lib/mux-srt-signature'
 import { getServerAuthSession } from '@/server/auth'
 import { subject } from '@casl/ability'
@@ -16,7 +15,7 @@ export async function serveSrt(url: URL) {
 	const path = url.pathname.replace(/\/$/, '')
 	const internal = path === '/api/coursebuilder/srt/internal'
 	if (!internal && path !== '/api/coursebuilder/srt') return notFound()
-	if (internal && !verifyMuxSrtUrl(env.NEXTAUTH_SECRET, url)) return notFound()
+	if (internal && !verifyMuxSrtUrl(url)) return notFound()
 
 	// No learner client uses this endpoint. Require permission to edit this
 	// particular video, not just the ability to create content.

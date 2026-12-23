@@ -1,13 +1,18 @@
 import { createHmac } from 'node:crypto'
 import { getAbility } from '@/ability'
-import { signedTranscriptionCallbackUrl } from '@/lib/transcription-callback-signature'
+import { signedMuxSrtUrl } from '@/lib/mux-srt-signature'
+import {
+	signedTranscriptionCallbackUrl,
+	verifyTranscriptionCallback,
+} from '@/lib/transcription-callback-signature'
 import { NextRequest } from 'next/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import { GET } from './route'
+import { DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT } from './route'
 
 const mocks = vi.hoisted(() => ({
 	core: vi.fn(),
+	log: vi.fn(),
 	auth: vi.fn(),
 	find: vi.fn(),
 }))
@@ -18,7 +23,7 @@ vi.mock('@/db', () => ({
 vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.auth }))
 vi.mock('@/coursebuilder/course-builder-config', () => ({
 	GET: mocks.core,
-	POST: vi.fn(),
+	POST: mocks.core,
 }))
 vi.mock('@/coursebuilder/protect-commerce-request', () => ({
 	protectCommerceRequest: async (request: NextRequest) => ({ request }),
@@ -31,14 +36,16 @@ vi.mock('@/inngest/inngest.server', () => ({ inngest: {} }))
 vi.mock('@/lib/c5-pricing/server-checkout', () => ({
 	expireC5SiblingSessions: vi.fn(),
 }))
-vi.mock('@/server/with-skill', () => ({
-	withSkill: (handler: unknown) => handler,
-}))
 vi.mock('@/lib/buy-path/server', () => ({ emitBuyPath: vi.fn() }))
 vi.mock('@/lib/buy-path/legacy-logger', () => ({
 	installBuyPathLegacyAliases: vi.fn(),
 }))
-vi.mock('@/server/logger', () => ({ log: {} }))
+vi.mock('@/server/logger', () => ({
+	createRequestContext: () => ({ requestId: 'test' }),
+	withLogContext: (_context: unknown, run: () => unknown) => run(),
+	serializeError: String,
+	log: { info: mocks.log, error: mocks.log, warn: mocks.log },
+}))
 
 const base = 'https://example.test/api/coursebuilder/srt'
 const video = {
@@ -71,6 +78,51 @@ beforeEach(() => {
 	mocks.auth.mockResolvedValue({ session: null, ability: getAbility() })
 	mocks.find.mockResolvedValue(video)
 	mocks.core.mockImplementation(() => new Response('unguarded'))
+})
+
+it('reserves every non-GET method and normalized SRT alias before Course Builder', async () => {
+	for (const [method, handler] of Object.entries({
+		POST,
+		HEAD,
+		OPTIONS,
+		PUT,
+		PATCH,
+		DELETE,
+	})) {
+		for (const url of [publicUrl, signed()]) {
+			expect((await handler(new NextRequest(url, { method }))).status).toBe(404)
+		}
+	}
+	for (const path of [
+		'//srt',
+		'/%73rt',
+		'/%73rt/internal',
+		'/srt%2Finternal',
+		'/%zz',
+	]) {
+		const url = `https://example.test/api/coursebuilder${path}?videoResourceId=video-1`
+		expect((await get(url)).status).toBe(404)
+		expect((await POST(new NextRequest(url, { method: 'POST' }))).status).toBe(
+			404,
+		)
+	}
+	expect(mocks.core).not.toHaveBeenCalled()
+})
+
+it('serves the upload signer URL, redacts the signature and keeps Deepgram separate', async () => {
+	const url = new URL(
+		signedMuxSrtUrl({ siteRootUrl: base, videoResourceId: video.id }),
+	)
+	const signature = url.searchParams.get('signature')!
+	const response = await get(url)
+	expect(response.status).toBe(200)
+	expect(await response.text()).toBe(video.fields.srt)
+	const telemetry = JSON.stringify(mocks.log.mock.calls)
+	expect(telemetry).toContain('REDACTED')
+	expect(telemetry).not.toContain(signature)
+	url.pathname = '/api/coursebuilder/webhook/deepgram'
+	url.searchParams.set('sig', signature)
+	expect(verifyTranscriptionCallback('test-only', url)).toBe(false)
 })
 
 it('requires a signature even for editors, before any resource lookup', async () => {
@@ -117,8 +169,11 @@ it('hides public captions from signed-out viewers, learners and unrelated contri
 	expect(mocks.core).not.toHaveBeenCalled()
 })
 
-it('allows a session that can edit this video', async () => {
-	signIn('author', 'contributor')
+it.each([
+	['author', 'contributor'],
+	['staff', 'admin'],
+])('allows a session that can edit this video (%s)', async (id, role) => {
+	signIn(id, role)
 	const response = await get(publicUrl)
 	expect(response.status).toBe(200)
 	expect(await response.text()).toBe(video.fields.srt)
