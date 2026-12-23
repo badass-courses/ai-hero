@@ -165,9 +165,24 @@ async function dispatchCashBalanceReconciliation(request: Request) {
 const withTrustedCountry = <T>(request: NextRequest, run: () => T) =>
 	withTrustedPricingCountry(trustedCountryFromHeaders(request.headers), run)
 
+// Reserve the whole action, including arbitrary provider suffixes. Only the
+// canonical GET paths can serve captions; never delegate aliases to the package.
+function isSrtPath(path: string) {
+	try {
+		const normalized = decodeURIComponent(path).replace(/\/{2,}/g, '/')
+		return /^\/api\/coursebuilder\/srt(?:\/|$)/.test(normalized)
+	} catch {
+		return true // malformed path: fail closed
+	}
+}
+
 const courseBuilderGETWithCouponAuthorization = async (
 	request: NextRequest,
 ) => {
+	if (isSrtPath(request.nextUrl.pathname)) {
+		const { serveSrt } = await import('@/coursebuilder/srt')
+		return serveSrt(request.nextUrl)
+	}
 	const { request: protectedRequest } = await protectCommerceRequest(request)
 	if (protectedRequest instanceof Response) return protectedRequest
 	return withTrustedCountry(request, () =>
@@ -182,6 +197,7 @@ const courseBuilderPOSTWithCashBalanceReconciliation = async (
 	request: NextRequest,
 	context?: CourseBuilderRouteContext,
 ) => {
+	if (isSrtPath(request.nextUrl.pathname)) return new Response(null, { status: 404 })
 	// sec-059: an unsigned transcript callback could overwrite any video's transcript.
 	if (
 		isTranscriptionCallback(request.nextUrl) &&
@@ -332,3 +348,22 @@ const GETHandler = withSkill(courseBuilderGETWithCouponAuthorization)
 const POSTHandler = withSkill(courseBuilderPOSTWithCashBalanceReconciliation)
 export const GET = guardPreviewCommerce(GETHandler)
 export const POST = guardPreviewCommerce(POSTHandler)
+
+// Preserve Next's implicit HEAD, OPTIONS and 405 behavior for other actions.
+export function HEAD(request: NextRequest) {
+	if (isSrtPath(request.nextUrl.pathname)) return new Response(null, { status: 404 })
+	return GET(request)
+}
+
+export function OPTIONS(request: NextRequest) {
+	if (isSrtPath(request.nextUrl.pathname)) return new Response(null, { status: 404 })
+	return new Response(null, { status: 204, headers: { Allow: 'GET, HEAD, OPTIONS, POST' } })
+}
+
+function unsupported(request: NextRequest) {
+	return new Response(null, { status: isSrtPath(request.nextUrl.pathname) ? 404 : 405 })
+}
+
+export const PUT = unsupported
+export const PATCH = unsupported
+export const DELETE = unsupported

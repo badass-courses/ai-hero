@@ -1,4 +1,5 @@
 import { skipPreviewEffect } from '@/lib/preview-effects'
+import { withSignedMuxSrt } from '@/inngest/functions/add-srt-to-mux-asset'
 import { aiCodingDictionaryIndex } from '@/inngest/functions/ai-coding-dictionary-index'
 import { archivePurchaseReconciliation } from '@/inngest/functions/archive-purchase-reconciliation'
 import { c5PurchaseDecision } from '@/inngest/functions/c5-purchase-decision'
@@ -140,8 +141,10 @@ const isVercelNonProduction =
 	process.env.VERCEL_ENV !== undefined &&
 	process.env.VERCEL_ENV !== 'production'
 
+const coreFunctions = courseBuilderCoreFunctions.map(withSignedMuxSrt)
+
 const allFunctions = [
-	...courseBuilderCoreFunctions.map(({ config, trigger, handler }) =>
+	...coreFunctions.map(({ config, trigger, handler }) =>
 		inngest.createFunction(
 			config,
 			trigger,
