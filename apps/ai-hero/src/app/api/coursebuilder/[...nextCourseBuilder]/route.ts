@@ -168,6 +168,11 @@ const withTrustedCountry = <T>(request: NextRequest, run: () => T) =>
 const courseBuilderGETWithCouponAuthorization = async (
 	request: NextRequest,
 ) => {
+	// Course Builder accepts an arbitrary provider segment after the SRT action.
+	if (/^\/api\/coursebuilder\/srt(?:\/|$)/.test(request.nextUrl.pathname)) {
+		const { serveSrt } = await import('@/coursebuilder/srt')
+		return serveSrt(request.nextUrl)
+	}
 	const { request: protectedRequest } = await protectCommerceRequest(request)
 	if (protectedRequest instanceof Response) return protectedRequest
 	return withTrustedCountry(request, () =>
