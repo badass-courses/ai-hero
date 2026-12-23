@@ -43,6 +43,7 @@ describe('workshop SEO pricing slot', () => {
 	it('passes the exact same resolved product and stock to metadata and the buy widget without a second fetch', async () => {
 		const product = {
 			id: 'synthetic',
+			status: 1,
 			type: 'self-paced',
 			fields: { state: 'published', visibility: 'public' },
 			price: { unitAmount: 247, fields: {} },

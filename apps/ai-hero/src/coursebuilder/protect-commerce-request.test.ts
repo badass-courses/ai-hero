@@ -78,7 +78,10 @@ describe('protectCommerceRequest', () => {
 		mocks.product.mockResolvedValueOnce({ status, fields: { state, visibility } })
 		const result = await protectCommerceRequest(checkout('ticket', quantity))
 		expect(result.request).toBeInstanceOf(Response)
-		expect((result.request as Response).status).toBe(404)
+		expect((result.request as Response).status).toBe(303)
+		expect(result.request.headers.get('location')).toBe(
+			'https://app.test/subscribe/error?reason=product-unavailable',
+		)
 	})
 
 	it.each([

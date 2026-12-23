@@ -195,13 +195,13 @@ const decisionWith = (kind: string, reasons: string[] = []) => ({
 async function eventEnroll(couponIdFromCoupon?: string) {
 	await EventBodyWithPricing({
 		rawBody: '<Enroll />',
+		viewerPurchases: [],
 		pricingProps: {
 			event: { id: 'event-1', fields: { slug: 'event' } },
 			couponIdFromCoupon,
 			product,
 			hasPurchasedCurrentProduct: false,
 			pricingDataLoader: loader,
-			purchases: [],
 			allowPurchase: true,
 			userId: 'user-1',
 			country: 'US',
@@ -250,6 +250,7 @@ const SURFACES: readonly [
 		'inline MDX pricing',
 		() => (
 			<BuyButtonComponent
+				hasPurchasedCurrentProduct={false}
 				product={product}
 				quantityAvailable={-1}
 				commerceProps={{} as any}

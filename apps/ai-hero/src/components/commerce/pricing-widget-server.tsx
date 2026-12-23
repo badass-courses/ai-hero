@@ -13,6 +13,7 @@ import { getCohort } from '@/lib/cohorts-query'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
 import { toClientCohort, toClientPricingProps } from '@/lib/cohort-client-shape'
 import { getPricingData } from '@/lib/pricing-query'
+import { isProductForSale } from '@/lib/product-availability'
 import { getProduct } from '@/lib/products-query'
 import { getSubscriberForGating } from '@/lib/subscriber-gate'
 import { getWorkshop } from '@/lib/workshops-query'
@@ -37,7 +38,7 @@ export async function PricingWidgetServer({
 	const user = session?.user
 
 	const product = await getProduct(productId)
-	if (!product) return null
+	if (!product || !isProductForSale(product)) return null
 	const slug = product.resources?.[0]?.resource?.fields?.slug
 	const cohort = product.type === 'cohort' ? await getCohort(slug) : null
 	const resource = product.type === 'self-paced' ? await getWorkshop(slug) : cohort

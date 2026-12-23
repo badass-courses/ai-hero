@@ -300,8 +300,8 @@ export const WorkshopPricingWidgetContainer: React.FC<
 		return null
 	}
 
-	// Don't show if product is not published (unless bypass is set)
-	if (product.fields.state !== 'published' && !allowPurchase) {
+	// Enrollment overrides never publish a product.
+	if (product.fields.state !== 'published') {
 		return null
 	}
 

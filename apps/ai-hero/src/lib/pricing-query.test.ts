@@ -72,8 +72,9 @@ it('keeps the purchased link without sending workshop index product graphs', asy
 	}
 	mocks.getProduct.mockResolvedValue(product)
 	mocks.getProducts.mockResolvedValue([
+		{ ...product, id: 'draft', fields: { ...product.fields, state: 'draft' } },
+		{ ...product, id: 'link', fields: { ...product.fields, visibility: 'unlisted' } },
 		product,
-		{ ...product, id: 'draft', fields: { slug: 'catalog', state: 'draft' } },
 	])
 	mocks.commerce.mockResolvedValue({ products: [product] })
 	mocks.formatPricesForProduct.mockResolvedValue({

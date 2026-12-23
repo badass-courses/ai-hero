@@ -10,7 +10,8 @@ import {
 	readCommerceUrlParams,
 	type CommerceUrlParams,
 } from './commerce-url-params'
-import { InlineBuyButton } from './inline-mdx-pricing'
+import { isProductForSale } from '@/lib/product-availability'
+import { InlineBuyButton, PurchasedTicketInfo } from './inline-mdx-pricing'
 import { useWorkshopNavigation } from './workshop-navigation-provider'
 import type { WorkshopPageProps } from './workshop-page-props'
 import { WorkshopPricingWidgetContainer } from './workshop-pricing-widget-container'
@@ -41,6 +42,8 @@ export function useWorkshopCommerce(productId?: string) {
 	)
 	return {
 		commerceUrlParams,
+		waitingForViewer:
+			sessionStatus === 'loading' || (sessionStatus === 'authenticated' && !data),
 		hasCommerceParams,
 		checkingCoupon: Boolean(commerceUrlParams.code || commerceUrlParams.coupon),
 		data,
@@ -49,7 +52,7 @@ export function useWorkshopCommerce(productId?: string) {
 }
 
 export function WorkshopPricingClient(props: WorkshopPricingProps) {
-	const { commerceUrlParams, checkingCoupon, data, isError } =
+	const { commerceUrlParams, checkingCoupon, data, isError, waitingForViewer } =
 		useWorkshopCommerce(props.product?.id)
 	// This static shell renders before the uncached coupon read. Do not offer a
 	// full-price checkout while a URL coupon is still being verified.
@@ -62,12 +65,14 @@ export function WorkshopPricingClient(props: WorkshopPricingProps) {
 			</p>
 		)
 	}
+	if (waitingForViewer || isError) return null
 	return (
 		<WorkshopPricingView
 			{...props}
 			{...(data ?? {})}
 			hasPurchasedCurrentProduct={
-				props.hasPurchasedCurrentProduct || data?.hasPurchasedCurrentProduct
+				props.hasPurchasedCurrentProduct ||
+				(data ?? props).hasPurchasedCurrentProduct
 			}
 			purchasedProductIds={
 				data?.hasPurchaseRecord && props.product
@@ -84,7 +89,7 @@ export function WorkshopPricingClient(props: WorkshopPricingProps) {
 export function WorkshopInlineBuyButton(
 	props: React.ComponentProps<typeof InlineBuyButton>,
 ) {
-	const { checkingCoupon, data, isError } = useWorkshopCommerce(
+	const { checkingCoupon, data, isError, waitingForViewer } = useWorkshopCommerce(
 		props.pricingProps?.products?.[0]?.id,
 	)
 	if (checkingCoupon && !data) {
@@ -96,10 +101,17 @@ export function WorkshopInlineBuyButton(
 			</p>
 		)
 	}
+	if (waitingForViewer || isError) return null
 	return (
 		<InlineBuyButton
 			{...props}
-			pricingProps={{ ...props.pricingProps, ...(data ?? {}) }}
+			pricingProps={{
+				...props.pricingProps,
+				...data,
+				hasPurchasedCurrentProduct:
+					props.pricingProps.hasPurchasedCurrentProduct ||
+					(data ?? props.pricingProps).hasPurchasedCurrentProduct,
+			}}
 		/>
 	)
 }
@@ -117,6 +129,7 @@ function WorkshopPricingView({
 	pricingDataLoader,
 	purchasedProductIds,
 	hasPurchasedCurrentProduct,
+	hasPurchaseRecord,
 	searchParams,
 	className,
 	teamOptionsHref,
@@ -134,7 +147,16 @@ function WorkshopPricingView({
 			}))) ||
 		[]
 
-	return product ? (
+	if (!product || !isProductForSale(product)) return null
+	if (
+		typeof hasPurchasedCurrentProduct !== 'boolean' ||
+		typeof hasPurchaseRecord !== 'boolean'
+	) return null
+	if (hasPurchasedCurrentProduct && !teamMode) {
+		return <PurchasedTicketInfo centered resourceType="workshop" />
+	}
+
+	return (
 		<PriceCheckProvider purchasedProductIds={purchasedProductIds}>
 			<WorkshopPricingWidgetContainer
 				className={className}
@@ -142,6 +164,7 @@ function WorkshopPricingView({
 				quantityAvailable={quantityAvailable}
 				pricingDataLoader={pricingDataLoader}
 				hasPurchasedCurrentProduct={hasPurchasedCurrentProduct}
+				hasPurchaseRecord={hasPurchaseRecord}
 				searchParams={searchParams}
 				workshops={workshops}
 				pathname={pathname}
@@ -153,5 +176,5 @@ function WorkshopPricingView({
 				{...commerceProps}
 			/>
 		</PriceCheckProvider>
-	) : null
+	)
 }

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { unstable_cache } from 'next/cache'
 import { courseBuilderAdapter } from '@/db'
 import { toClientPricingProps } from '@/lib/cohort-client-shape'
+import { isProductForSale } from '@/lib/product-availability'
 import { getPricingData } from '@/lib/pricing-query'
 import { getProduct } from '@/lib/products-query'
 import { getCachedAllWorkshopProducts } from '@/lib/workshops-query'
@@ -122,7 +123,9 @@ async function renderPublicPricing(
 	cachedProps: Awaited<ReturnType<typeof publicPricingProps>> | null,
 	children: (props: WorkshopPageProps) => ReactNode,
 ) {
-	let publicProps = cachedProps
+	let publicProps = cachedProps && isProductForSale(cachedProps.product)
+		? cachedProps
+		: null
 
 	// The cached entry can outlive the coupon by up to its revalidate window.
 	// If the sale ended in the meantime, drop the coupon and reprice without it
@@ -141,10 +144,15 @@ async function renderPublicPricing(
 	const props: WorkshopPageProps = publicProps
 		? {
 				...publicProps,
+				products: [publicProps.product],
+				hasPurchasedCurrentProduct: false,
+				hasPurchaseRecord: false,
 				pricingDataLoader: Promise.resolve(publicProps.pricingData),
 			}
 		: {
 				availableBonuses: [],
+				hasPurchasedCurrentProduct: false,
+				hasPurchaseRecord: false,
 				quantityAvailable: -1,
 				pricingDataLoader: Promise.resolve({
 					formattedPrice: null,

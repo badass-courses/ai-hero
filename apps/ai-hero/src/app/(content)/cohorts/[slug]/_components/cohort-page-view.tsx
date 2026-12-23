@@ -16,6 +16,7 @@ import { signedGiftFact, giftEnrollmentAccess } from '@/lib/c5-pricing/gift-serv
 import { GiftShareAttribution } from '@/components/gift-share-attribution'
 import { C5_PRODUCT_ID } from '@/lib/c5-pricing/products'
 import { PROSE_MEASURE } from '@/components/mdx/prose'
+import { isProductForSale } from '@/lib/product-availability'
 import { createHasPurchased } from '@/components/pricing/has-purchased'
 import { PricingInline } from '@/components/pricing/pricing-inline'
 import { env } from '@/env.mjs'
@@ -251,10 +252,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 
 	const PT = fields.timezone || 'America/Los_Angeles'
 
-	const ALLOW_PURCHASE =
-		giftEnrollmentOpen ||
-		allowPurchase === 'true' ||
-		cohortProps?.product?.fields.state === 'published'
+	const ALLOW_PURCHASE = Boolean(product && isProductForSale(product))
 
 	const openEnrollment = cohortProps?.product?.fields?.openEnrollment
 	const closeEnrollment = cohortProps?.product?.fields?.closeEnrollment
@@ -272,10 +270,13 @@ export async function CohortPageView(props: CohortPageViewProps) {
 		cohortCallsToAction({
 			phase: enrollmentPhase,
 			productState: cohortProps?.product?.fields?.state,
-			allowPurchase: giftEnrollmentOpen ? 'true' : allowPurchase,
+			allowPurchase: ALLOW_PURCHASE
+				? giftEnrollmentOpen ? 'true' : allowPurchase
+				: undefined,
 			hasCohortAccess,
 			isOnWaitlist,
-			hasActiveProduct: cohortProps.product?.status === 1,
+			hasActiveProduct: cohortProps.product?.status === 1 &&
+				(cohortProps.product.fields.state !== 'published' || ALLOW_PURCHASE),
 			bypassSoldOut:
 				privateCompAvailable ||
 				cohortProps.couponFromCode?.fields?.bypassSoldOut === true,
@@ -693,7 +694,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 									</div>
 								) : null}
 							</div>
-						) : privateCompAvailable && product ? (
+						) : privateCompAvailable && product && ALLOW_PURCHASE ? (
 							<PrivateCompOffer
 								productId={product.id}
 								path={`/cohorts/${encodeURIComponent(params.slug)}`}

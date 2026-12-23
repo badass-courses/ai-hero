@@ -45,7 +45,7 @@ import {
 	WorkshopsIndexPricingFallback,
 } from './workshops-index-pricing'
 
-const product = { id: 'product-1' } as any
+const product = { id: 'product-1', fields: { slug: 'course' } } as any
 const pricingData = {
 	formattedPrice: null,
 	purchaseToUpgrade: null,
@@ -89,6 +89,8 @@ describe('WorkshopsIndexPricing', () => {
 		mocks.personalized = {
 			products: [product],
 			userId: 'coupon-visitor',
+			hasPurchasedCurrentProduct: false,
+			hasPurchaseRecord: false,
 		}
 
 		const markup = renderToStaticMarkup(
@@ -115,6 +117,7 @@ describe('WorkshopsIndexPricing', () => {
 			products: [product],
 			userId: 'user-1',
 			hasPurchaseRecord: true,
+			hasPurchasedCurrentProduct: true,
 		}
 
 		const markup = renderToStaticMarkup(
@@ -125,7 +128,8 @@ describe('WorkshopsIndexPricing', () => {
 			/>,
 		)
 
-		expect(markup).toContain('data-user="user-1"')
+		expect(markup).toContain('Purchased')
+		expect(markup).not.toContain('pricing')
 		expect(markup).not.toContain('Get Access Today')
 		expect(mocks.queryOptions).toMatchObject({ enabled: true })
 	})

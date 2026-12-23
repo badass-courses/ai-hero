@@ -184,13 +184,7 @@ export const protectCommerceRequest = async (
 		if (productId) {
 			const product = await getSaleProduct(productId)
 			if (!product) {
-				return {
-					request: new Response(null, {
-						status: 404,
-						headers: { 'Cache-Control': 'no-store' },
-					}),
-					userId,
-				}
+				return redirectTo('/subscribe/error?reason=product-unavailable')
 			}
 			// The coupon on the final request, not the raw one: authorization
 			// may have dropped it, and the server may have attached its own.

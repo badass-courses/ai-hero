@@ -237,7 +237,8 @@ beforeEach(() => {
 		product: {
 			id: 'product-test',
 			name: 'Software Factories',
-			fields: { state: 'published' },
+			status: 1,
+			fields: { state: 'published', visibility: 'public' },
 		},
 	}
 	mocks.cohort.mockImplementation(async () => cohort)

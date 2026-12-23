@@ -32,7 +32,7 @@ type EnrollmentState =
  * Props for EventPricingWidgetContainer, extending EventPageProps with
  * customization hooks for rendering overrides.
  */
-export type EventPricingWidgetContainerProps = EventPageProps & {
+export type EventPricingWidgetContainerProps = Omit<EventPageProps, 'purchases'> & {
 	className?: string
 	searchParams?: ParsedUrlQuery
 	/** Custom features to prepend to the default feature list */

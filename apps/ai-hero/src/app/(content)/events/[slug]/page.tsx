@@ -17,6 +17,7 @@ import type { Event } from '@/lib/events'
 import { getEvent } from '@/lib/events-query'
 import { visibleToViewer } from '@/lib/viewer-visibility'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
+import { isProductForSale } from '@/lib/product-availability'
 import { toClientPricingProps } from '@/lib/cohort-client-shape'
 import { resolvePricingLoaderCoupon } from '@/lib/pricing-decisions'
 import { getPricingData } from '@/lib/pricing-query'
@@ -250,18 +251,13 @@ export default async function EventPage(props: {
 
 	const eventImage = event?.fields?.image
 
-	const couponBypassesSoldOut =
-		eventProps.couponFromCode?.fields?.bypassSoldOut === true
-
-	const ALLOW_PURCHASE =
-		allowPurchase === 'true' ||
-		product?.fields.state === 'published' ||
-		couponBypassesSoldOut
+	// Coupon and URL overrides can reopen enrollment, not publish a product.
+	const ALLOW_PURCHASE = Boolean(product && isProductForSale(product))
 
 	// The server MDX gate alone gets the viewer's purchases.
 	const viewerPurchases = eventProps.purchases
 	// Both the MDX pricing components and the sidebar serialize these props.
-	eventProps = toClientPricingProps({
+	const clientProps = toClientPricingProps({
 		...eventProps,
 		allowPurchase: ALLOW_PURCHASE,
 	})
@@ -371,7 +367,7 @@ export default async function EventPage(props: {
 								<EventBodyWithPricing
 									rawBody={event.fields.body || ''}
 									viewerPurchases={viewerPurchases}
-									pricingProps={eventProps}
+									pricingProps={clientProps}
 								/>
 							) : (
 								mdxContent
@@ -381,7 +377,8 @@ export default async function EventPage(props: {
 					<EventSidebar
 						event={eventDisplay}
 						isSoldOut={eventProps.isSoldOut}
-						hasPurchased={eventProps.hasPurchasedCurrentProduct}
+						hasPurchased={clientProps.hasPurchasedCurrentProduct ?? false}
+						allowPurchase={ALLOW_PURCHASE}
 					>
 						{eventImage && (
 							<CldImage
@@ -394,7 +391,7 @@ export default async function EventPage(props: {
 						)}
 						{ALLOW_PURCHASE && (
 							<EventPricingWidgetContainer
-								{...eventProps}
+								{...clientProps}
 								hideFeatures
 								searchParams={{ allowPurchase }}
 							/>

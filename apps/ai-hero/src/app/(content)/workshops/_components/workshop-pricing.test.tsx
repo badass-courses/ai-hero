@@ -42,6 +42,7 @@ vi.mock('@coursebuilder/commerce-next/pricing/pricing-check-context', () => ({
 }))
 
 vi.mock('./inline-mdx-pricing', () => ({
+	PurchasedTicketInfo: () => <div>WORKSHOP_OWNER</div>,
 	InlineBuyButton: ({ pricingProps }: any) => (
 		<div data-inline-coupon={pricingProps.couponIdFromCoupon ?? 'none'} />
 	),
@@ -66,8 +67,13 @@ import {
 	WorkshopPricingFallback,
 } from './workshop-pricing'
 
-const product = { id: 'product-1' } as any
+const product = {
+	id: 'product-1', status: 1,
+	fields: { state: 'published', visibility: 'public' },
+} as any
 const pricingProps = {
+	hasPurchasedCurrentProduct: false,
+	hasPurchaseRecord: false,
 	availableBonuses: [],
 	product,
 	products: [product],
@@ -105,10 +111,22 @@ describe('WorkshopPricingClient', () => {
 	it.each(['anonymous', 'non-owner', 'owner'])('uses the server ownership flag for %s', (viewer) => {
 		if (viewer !== 'anonymous') {
 			mocks.sessionStatus = 'authenticated'
-			mocks.personalized = { hasPurchasedCurrentProduct: viewer === 'owner' }
+			mocks.personalized = {
+				hasPurchasedCurrentProduct: viewer === 'owner',
+				hasPurchaseRecord: viewer === 'owner',
+			}
 		}
 		const markup = renderToStaticMarkup(<WorkshopPricingClient {...pricingProps} />)
 		expect(markup.includes('WORKSHOP_OWNER')).toBe(viewer === 'owner')
+	})
+
+	it('does not show Buy while ownership is unknown or the product is hidden', () => {
+		mocks.sessionStatus = 'authenticated'
+		expect(renderToStaticMarkup(<WorkshopPricingClient {...pricingProps} />)).toBe('')
+		mocks.sessionStatus = 'unauthenticated'
+		mocks.search = 'allowPurchase=true'
+		const draft = { ...product, fields: { ...product.fields, state: 'draft' } }
+		expect(renderToStaticMarkup(<WorkshopPricingClient {...pricingProps} product={draft} />)).toBe('')
 	})
 
 	it('passes URL commerce params and hydrates their result anonymously', () => {
@@ -116,6 +134,8 @@ describe('WorkshopPricingClient', () => {
 		mocks.personalized = {
 			products: [product],
 			userId: 'coupon-visitor',
+			hasPurchasedCurrentProduct: false,
+			hasPurchaseRecord: false,
 			couponIdFromCoupon: 'launch',
 		}
 
@@ -153,6 +173,8 @@ describe('WorkshopPricingClient', () => {
 			mocks.personalized = {
 				products: [product],
 				couponIdFromCoupon: 'coupon-valid',
+				hasPurchasedCurrentProduct: false,
+				hasPurchaseRecord: false,
 			}
 			const ready = renderToStaticMarkup(
 				<WorkshopPricingClient {...pricingProps} />,

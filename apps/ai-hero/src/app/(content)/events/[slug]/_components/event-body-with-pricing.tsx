@@ -36,8 +36,8 @@ export async function EventBodyWithPricing({
 	viewerPurchases,
 }: {
 	rawBody: string
-	pricingProps: EventPageProps
-	viewerPurchases?: readonly ViewerPurchase[]
+	pricingProps: Omit<EventPageProps, 'purchases'>
+	viewerPurchases: readonly ViewerPurchase[] | undefined
 }) {
 	const {
 		event,

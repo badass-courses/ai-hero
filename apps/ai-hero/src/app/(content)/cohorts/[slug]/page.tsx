@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { isProductForSale } from '@/lib/product-availability'
 import type { Metadata, ResolvingMetadata } from 'next'
 import { notFound } from 'next/navigation'
 import { CldImage } from '@/components/cld-image'
@@ -166,9 +167,10 @@ export default async function CohortPage(props: Props) {
 	const { fields } = cohort
 	const PT = fields.timezone || 'America/Los_Angeles'
 
-	const ALLOW_PURCHASE = cohortProps?.product?.fields.state === 'published'
+	const ALLOW_PURCHASE = Boolean(product && isProductForSale(product))
 	const productState = cohortProps?.product?.fields?.state
-	const hasActiveProduct = cohortProps.product?.status === 1
+	const hasActiveProduct = cohortProps.product?.status === 1 &&
+		(productState !== 'published' || ALLOW_PURCHASE)
 
 	const openEnrollment = cohortProps?.product?.fields?.openEnrollment as
 		| string

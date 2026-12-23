@@ -30,17 +30,18 @@ import { Button } from '@coursebuilder/ui'
 const getVisibleProduct = React.cache(async (slug: string) => {
 	const product = await getProduct(slug)
 	if (!product) notFound()
-	if (!(await getSaleProduct(product.id))) {
+	const forSale = Boolean(await getSaleProduct(product.id))
+	if (!forSale) {
 		const { ability } = await getServerAuthSession()
 		if (!ability.can('update', 'Content')) notFound()
 	}
-	return product
+	return { product, forSale }
 })
 
 export async function generateMetadata(props: {
 	params: Promise<{ slug: string }>
 }): Promise<Metadata> {
-	const product = await getVisibleProduct((await props.params).slug)
+	const { product } = await getVisibleProduct((await props.params).slug)
 
 	return {
 		title: product.name,
@@ -79,7 +80,7 @@ export default async function ProductPage(props: {
 }) {
 	const searchParams = await props.searchParams
 	const params = await props.params
-	const product = await getVisibleProduct(params.slug)
+	const { product, forSale } = await getVisibleProduct(params.slug)
 
 	return (
 		<div>
@@ -91,7 +92,11 @@ export default async function ProductPage(props: {
 				<ProductActionBar product={product} />
 			</Suspense>
 			<article className="max-w-(--breakpoint-lg) mx-auto flex w-full flex-col px-5 py-10 md:py-16">
-				<ProductCommerce product={product} searchParams={searchParams} />
+				{forSale ? (
+					<ProductCommerce product={product} searchParams={searchParams} />
+				) : (
+					<h1>{product.name} (preview only)</h1>
+				)}
 			</article>
 		</div>
 	)

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	product: vi.fn(),
 	pricing: vi.fn(),
 	inline: vi.fn(),
+	bodyProps: vi.fn(),
 	widget: vi.fn(),
 	sidebar: vi.fn(),
 	structured: vi.fn(),
@@ -53,8 +54,22 @@ vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }))
 vi.mock('@/lib/products-query', () => ({ getProducts: vi.fn() }))
 vi.mock('@/lib/seats-taken-query', () => ({ getSeatsTaken: vi.fn() }))
 vi.mock('@/lib/structured-data', () => ({ StructuredDataScript: mocks.structured }))
+vi.mock('@/lib/product-slug-map', () => ({
+	getActiveProductSlugMap: async () => new Map([['ticket', 'ticket']]),
+}))
+vi.mock('@/lib/buy-path/beacons', () => ({}))
+vi.mock('@/components/commerce/gated-buy-button', () => ({}))
+vi.mock('@/components/mdx/mdx-components', () => ({}))
+vi.mock('@/components/pricing/discount-deadline', () => ({}))
+vi.mock('@/components/pricing/pricing-inline', () => ({}))
+vi.mock('@coursebuilder/commerce-next/pricing/pricing', () => ({}))
 vi.mock('@/utils/compile-mdx', () => ({
-	compileMDX: async (source: string) => ({ content: source }),
+	compileMDX: async (source: string, components?: {
+		HasPurchased?: React.ComponentType<{ productId: string; children: ReactNode }>
+	}) => {
+		const Gate = components?.HasPurchased
+		return { content: Gate ? <Gate productId="ticket">EVENT_OWNER_ONLY</Gate> : source }
+	},
 }))
 vi.mock('@/components/cld-image', () => ({ CldImage: () => null }))
 vi.mock('@/components/contributor', () => ({ Contributor: () => null }))
@@ -66,15 +81,10 @@ vi.mock('./_components/event-attendee-instructions', () => ({
 }))
 vi.mock('./_components/event-body-with-pricing', () => ({
 	// The server compiles the sales body and spreads only pricingProps into Pricing.Root.
-	EventBodyWithPricing: ({
-		rawBody,
-		pricingProps,
-	}: {
-		rawBody: string
-		pricingProps: unknown
-	}) => {
-		mocks.inline(pricingProps)
-		return rawBody
+	EventBodyWithPricing: (props: React.ComponentProps<typeof import('./_components/event-body-with-pricing').EventBodyWithPricing>) => {
+		mocks.bodyProps(props)
+		mocks.inline(props.pricingProps)
+		return props.rawBody
 	},
 }))
 vi.mock('./_components/event-pricing-widget-container', () => ({
@@ -140,12 +150,14 @@ describe('event client payloads', () => {
 	}
 	const product = {
 		id: 'ticket',
+		status: 1,
 		name: 'Ticket',
 		type: 'live',
 		createdAt: null,
 		fields: {
 			slug: 'ticket',
 			state: 'published',
+			visibility: 'public',
 			body: 'PRIVATE_PRODUCT_BODY',
 		},
 		resources: [
@@ -226,6 +238,24 @@ describe('event client payloads', () => {
 		expect(serialized).not.toContain('PRIVATE_')
 	})
 
+	it('does not let a late-buyer code or URL override publish a draft', async () => {
+		mocks.event.mockResolvedValue({
+			...event(fields),
+			resourceProducts: [{ product: { ...product, fields: { ...product.fields, state: 'draft' } } }],
+		})
+		mocks.coupon.mockResolvedValue({
+			id: 'early', fields: { bypassSoldOut: true }, restrictedToProductId: product.id,
+		})
+		const searchParams = { code: 'early', allowPurchase: 'true' }
+		renderToStaticMarkup(await EventPage({ ...props(), searchParams: Promise.resolve(searchParams) }))
+		const children = vi.fn()
+		await EventPricing({ eventSlug: 'hidden-event', searchParams, children })
+		for (const boundary of [mocks.inline, mocks.sidebar, children]) {
+			expect(boundary.mock.calls[0]?.[0].allowPurchase).toBe(false)
+		}
+		expect(mocks.widget).not.toHaveBeenCalled()
+	})
+
 	it('applies a late-buyer code instead of the default sale without forwarding the raw query', async () => {
 		const coupon = {
 			id: 'late-coupon',
@@ -292,10 +322,18 @@ describe('event client payloads', () => {
 			ability: createMongoAbility([]),
 		})
 		mocks.purchases.mockResolvedValue([
-			{ id: 'purchase', productId: product.id, status: 'Valid' },
+			{ id: 'purchase', productId: product.id, status: 'Valid', totalAmount: 89 },
 		])
 		const html = renderToStaticMarkup(await EventPage(props()))
+		// Resolve the real async server child with the props EventPage supplied.
+		const { EventBodyWithPricing } = await vi.importActual<
+			typeof import('./_components/event-body-with-pricing')
+		>('./_components/event-body-with-pricing')
+		const body = await EventBodyWithPricing(mocks.bodyProps.mock.calls[0]![0])
+		expect(renderToStaticMarkup(body)).toContain('EVENT_OWNER_ONLY')
+		expect(mocks.sidebar.mock.calls[0]?.[0].hasPurchased).toBe(true)
 		for (const capture of [mocks.inline, mocks.widget]) {
+			expect(capture.mock.calls[0]?.[0].hasPurchasedCurrentProduct).toBe(true)
 			expect(capture.mock.calls[0]?.[0]).not.toHaveProperty('purchases')
 		}
 		expect(html).toContain(`href="${fields.location}"`)

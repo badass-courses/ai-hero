@@ -189,6 +189,7 @@ describe('inline Buy', () => {
 			<BuyButtonComponent
 				product={product}
 				quantityAvailable={0}
+				hasPurchasedCurrentProduct={false}
 				commerceProps={{} as any}
 				pricingDataLoader={Promise.resolve({}) as any}
 				resourceType="cohort"
@@ -206,6 +207,7 @@ describe('inline Buy', () => {
 			<BuyButtonComponent
 				product={product}
 				quantityAvailable={5}
+				hasPurchasedCurrentProduct={false}
 				commerceProps={{} as any}
 				pricingDataLoader={Promise.resolve({}) as any}
 				resourceType="cohort"

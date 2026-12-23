@@ -11,6 +11,9 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { formatPricesForProduct } from '@coursebuilder/commerce'
+import { TRPCError } from '@trpc/server'
+import { isProductForSale } from '@/lib/product-availability'
+import { getSaleProduct } from '@/lib/product-sale'
 import { toClientPricingProps, withoutContent } from '@/lib/cohort-client-shape'
 import { propsForCommerce } from '@/lib/coupon-display'
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
@@ -270,11 +273,15 @@ export const pricingRouter = createTRPCRouter({
 			const token = await getServerAuthSession()
 
 			const productId = input.productId
-			const products = productId
+			const [product] = productId
 				? await db.query.products.findMany({
 						where: (products, { eq }) => eq(products.id, productId),
 					})
 				: []
+			if (productId && (!product || !isProductForSale(product))) {
+				throw new TRPCError({ code: 'NOT_FOUND' })
+			}
+			const products = product ? [product] : []
 
 			const countryCode =
 				(await headers()).get('x-vercel-ip-country') ||
@@ -315,7 +322,9 @@ export const pricingRouter = createTRPCRouter({
 
 			const verifiedUserId = token?.session?.user?.id
 
-			if (!productId) throw new Error('productId is required')
+			if (!productId || !(await getSaleProduct(productId))) {
+				throw new TRPCError({ code: 'NOT_FOUND' })
+			}
 
 			const couponAuthorization = await authorizeExclusiveCouponSelection({
 				adapter: courseBuilderAdapter,

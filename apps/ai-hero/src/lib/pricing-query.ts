@@ -20,7 +20,7 @@ import {
 import { excludeC5CompsFromCapacity } from './coupon-batches/capacity'
 import { PRODUCT as C5_COMP_PRODUCT } from './coupon-batches/namespace'
 import { paidCouponPricingView } from './paid-coupon-pricing-view'
-import { isProductForSale } from './product-sale'
+import { isProductForSale } from './product-availability'
 import { getProducts } from './products-query'
 import { getSeatsTaken, seatsLeft } from './seats-taken-query'
 
@@ -68,13 +68,17 @@ export async function getPricingData(
 	}
 }
 
+const featuredProduct = (products: Awaited<ReturnType<typeof getProducts>>) =>
+	products.find(
+		(product) =>
+			isProductForSale(product) && product.fields.visibility === 'public',
+	)
+
 const publicPricingPropsCache = (key: string) =>
 	unstable_cache(
 		async () => {
-			const [product] = await getProducts()
-			if (!product || !isProductForSale(product) || product.fields.visibility !== 'public') {
-				return null
-			}
+			const product = featuredProduct(await getProducts())
+			if (!product) return null
 
 			const [pricingData, commerceProps] = await Promise.all([
 				getPricingData({ productId: product.id }),
@@ -101,10 +105,10 @@ const publicPricingPropsCache = (key: string) =>
 	)
 
 const getCachedPublicPricingProps = publicPricingPropsCache(
-	'public-pricing-props-v1',
+	'public-pricing-props-v2',
 )
 const getCachedPublicPricingPropsWithCompCapacity = publicPricingPropsCache(
-	'public-pricing-props-c5-comp-capacity-v1',
+	'public-pricing-props-c5-comp-capacity-v2',
 )
 
 /** Anonymous-safe pricing state for prerendered pages. */
@@ -143,11 +147,8 @@ export async function getPricingProps({
 }) {
 	const token = await getServerAuthSession()
 	const user = token?.session?.user
-	const products = await getProducts()
-	const product = products[0]
-	const allowPurchase =
-		searchParams?.allowPurchase === 'true' ||
-		product?.fields.visibility === 'public'
+	const product = featuredProduct(await getProducts())
+	const allowPurchase = Boolean(product)
 	let pricingProps
 	if (product) {
 		const pricingDataLoader = getPricingData({
@@ -162,7 +163,7 @@ export async function getPricingProps({
 				query: {
 					...searchParams,
 				},
-				products: products as any,
+				products: [product],
 				userId: user?.id,
 				countryCode,
 			},
