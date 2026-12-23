@@ -11,10 +11,10 @@ import { db } from '@/db'
 import { contentResourceProduct, contentResourceResource } from '@/db/schema'
 import { env } from '@/env.mjs'
 import { getPublicPricingProps } from '@/lib/pricing-query'
+import { toWorkshopIndexItem } from '@/lib/workshops'
 import { getCachedPublicWorkshops } from '@/lib/workshops-query'
 import { asc } from 'drizzle-orm'
 
-import type { ContentResource } from '@coursebuilder/core/schemas'
 import { uniqBy } from '@coursebuilder/nodash'
 
 export const revalidate = 3600
@@ -52,13 +52,19 @@ export default async function Workshops() {
 	])
 	const cohortWorkshops = products.flatMap((product) =>
 		product.resource.resources
-			.filter((resource) => resource.resource.type === 'workshop')
+			// Cohort workshops can be unlisted, but drafts are not for the index.
+			.filter(
+				({ resource }) =>
+					resource.type === 'workshop' &&
+					resource.fields?.state === 'published',
+			)
 			.map((resource) => resource.resource),
 	)
+	// Project both sources after the cache read, even if it returns a full tree.
 	const workshops = uniqBy(
 		[...publicWorkshops, ...cohortWorkshops],
 		(item) => item.id,
-	) as ContentResource[]
+	).map(toWorkshopIndexItem)
 
 	return (
 		<LayoutClient withContainer>
