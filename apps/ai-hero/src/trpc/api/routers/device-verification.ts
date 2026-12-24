@@ -8,6 +8,8 @@ import {
 	deviceOwnerAbility,
 	matchesDeviceConsent,
 } from '@/server/device-token-grant'
+import { findDeviceVerification } from '@/server/device-verification-lookup'
+import { normalizeDeviceUserCode } from '@coursebuilder/utils/device-user-code'
 import { isAfter } from 'date-fns'
 import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
@@ -29,25 +31,20 @@ export const deviceVerificationRouter = createTRPCRouter({
 				operation: 'session',
 				hasSession: !!session,
 				userId: session?.user?.id,
-				userCode: input.userCode,
 			})
 
 			if (session) {
-				const deviceVerification = await db.query.deviceVerifications.findFirst(
-					{
-						where: eq(deviceVerifications.userCode, input.userCode),
-					},
-				)
+				const userCode = normalizeDeviceUserCode(input.userCode)
+				const deviceVerification = await findDeviceVerification(userCode)
 
 				await log.debug('device.verification.check', {
 					operation: 'lookup',
-					userCode: input.userCode,
 					userId: session?.user?.id,
 					found: !!deviceVerification,
 					verified: !!deviceVerification?.verifiedAt,
 				})
 
-				if (deviceVerification) {
+				if (userCode && deviceVerification) {
 					if (deviceVerification.verifiedAt) {
 						return { status: 'already-verified' }
 					}
@@ -69,7 +66,7 @@ export const deviceVerificationRouter = createTRPCRouter({
 						!grant ||
 						!matchesDeviceConsent(
 							input.consent,
-							input.userCode,
+							userCode,
 							deviceVerification.deviceCode,
 							session.user.id,
 						) ||

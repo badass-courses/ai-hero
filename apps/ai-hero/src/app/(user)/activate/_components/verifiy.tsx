@@ -8,6 +8,8 @@ import { motion } from 'framer-motion'
 import { Button } from '@coursebuilder/ui'
 import { cn } from '@coursebuilder/ui/utils/cn'
 
+import { UNKNOWN_CODE_MESSAGE } from './messages'
+
 export default function Verify({
 	userCode,
 	consent,
@@ -71,7 +73,7 @@ export default function Verify({
 											break
 										case 'no-verification-found':
 											router.push(
-												'/activate/failure?message=No verification found.',
+												`/activate/failure?message=${UNKNOWN_CODE_MESSAGE}`,
 											)
 											break
 									}
