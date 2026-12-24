@@ -57,6 +57,18 @@ export async function requestEmailLogin(
 	return authErrorView(undefined).message
 }
 
+function OAuthLabel({ name, busy }: { name: string; busy: boolean }) {
+	// Reserve the full label's space even when it wraps on narrow screens.
+	return (
+		<span className="grid items-center">
+			<span className={`col-start-1 row-start-1 ${busy ? 'invisible' : ''}`}>
+				Sign in with existing {name} account
+			</span>
+			{busy && <span className="col-start-1 row-start-1">Opening {name}…</span>}
+		</span>
+	)
+}
+
 export type LoginTemplateProps = {
 	providers: Record<string, Provider> | null
 	previewCsrf?: { initialToken: string | undefined }
@@ -123,6 +135,51 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 			}
 		}
 	}, [message, error])
+
+	const [opening, setOpening] = React.useState<string | null>(null)
+	const pending = React.useRef<number | null>(null)
+
+	const resetOAuth = React.useCallback(() => {
+		if (pending.current === null) return
+		window.clearTimeout(pending.current)
+		pending.current = null
+		setOpening(null)
+	}, [])
+
+	React.useEffect(() => {
+		function onPageShow(event: PageTransitionEvent) {
+			if (event.persisted) resetOAuth()
+		}
+		window.addEventListener('pageshow', onPageShow)
+		return () => {
+			window.removeEventListener('pageshow', onPageShow)
+			if (pending.current !== null) window.clearTimeout(pending.current)
+			pending.current = null
+		}
+	}, [resetOAuth])
+
+	async function startOAuth(provider: Provider) {
+		if (pending.current !== null) return
+		const attempt = window.setTimeout(resetOAuth, 10_000)
+		pending.current = attempt
+		setOpening(provider.id)
+		try {
+			// Own navigation so a late response cannot redirect a newer attempt.
+			const result = await signIn(provider.id, {
+				callbackUrl,
+				redirect: false,
+			})
+			if (pending.current !== attempt) return
+			if (result?.ok && !result.error && result.url) {
+				window.location.assign(result.url)
+				return
+			}
+		} catch {
+			if (pending.current !== attempt) return
+		}
+		resetOAuth()
+		toast.error('Sign-in was interrupted. Please try again.')
+	}
 
 	const githubProvider = providers?.github
 	const discordProvider = providers?.discord
@@ -208,18 +265,19 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 							data-button=""
 							variant="outline"
 							className="h-auto min-h-10 w-full whitespace-normal py-2 text-balance"
-							onClick={() =>
-								signIn(discordProvider.id, {
-									callbackUrl,
-								})
-							}
+							disabled={opening !== null}
+							aria-busy={opening === discordProvider.id}
+							onClick={() => startOAuth(discordProvider)}
 						>
 							<Icon
 								className="mr-2 flex shrink-0 items-center justify-center"
 								name="Discord"
 								size="20"
 							/>
-							Sign in with existing {discordProvider.name} account
+							<OAuthLabel
+								name={discordProvider.name}
+								busy={opening === discordProvider.id}
+							/>
 						</Button>
 					) : null}
 					{githubProvider ? (
@@ -227,11 +285,9 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 							data-button=""
 							variant="outline"
 							className="h-auto min-h-10 w-full whitespace-normal py-2 text-balance"
-							onClick={() =>
-								signIn(githubProvider.id, {
-									callbackUrl,
-								})
-							}
+							disabled={opening !== null}
+							aria-busy={opening === githubProvider.id}
+							onClick={() => startOAuth(githubProvider)}
 						>
 							<svg
 								width={20}
@@ -249,7 +305,10 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 									d="M8,0.2c-4.4,0-8,3.6-8,8c0,3.5,2.3,6.5,5.5,7.6 C5.9,15.9,6,15.6,6,15.4c0-0.2,0-0.7,0-1.4C3.8,14.5,3.3,13,3.3,13c-0.4-0.9-0.9-1.2-0.9-1.2c-0.7-0.5,0.1-0.5,0.1-0.5 c0.8,0.1,1.2,0.8,1.2,0.8C4.4,13.4,5.6,13,6,12.8c0.1-0.5,0.3-0.9,0.5-1.1c-1.8-0.2-3.6-0.9-3.6-4c0-0.9,0.3-1.6,0.8-2.1 c-0.1-0.2-0.4-1,0.1-2.1c0,0,0.7-0.2,2.2,0.8c0.6-0.2,1.3-0.3,2-0.3c0.7,0,1.4,0.1,2,0.3c1.5-1,2.2-0.8,2.2-0.8 c0.4,1.1,0.2,1.9,0.1,2.1c0.5,0.6,0.8,1.3,0.8,2.1c0,3.1-1.9,3.7-3.7,3.9C9.7,12,10,12.5,10,13.2c0,1.1,0,1.9,0,2.2 c0,0.2,0.1,0.5,0.6,0.4c3.2-1.1,5.5-4.1,5.5-7.6C16,3.8,12.4,0.2,8,0.2z"
 								/>
 							</svg>
-							Sign in with existing {githubProvider.name} account
+							<OAuthLabel
+								name={githubProvider.name}
+								busy={opening === githubProvider.id}
+							/>
 						</Button>
 					) : null}
 				</div>
