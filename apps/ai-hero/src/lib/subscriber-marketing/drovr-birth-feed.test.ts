@@ -381,7 +381,45 @@ describe('bounded durable feed preparation', () => {
 		expect(h.store.reserveCall).toHaveBeenCalledTimes(11)
 	})
 
-	it('never requests page 11, fails loudly and persists only fully consumed pages', async () => {
+	it('checks completed journeys, replays partial coverage and resumes the unfinished one first', async () => {
+		const h = harness()
+		const busy = BIRTH_FEED_JOURNEYS[2]
+		const subjects = BIRTH_FEED_JOURNEYS.map((id) =>
+			subject('fixture', undefined, id),
+		)
+		h.answer(({ journeyId }) => {
+			const cursor = `page-${h.requests.length}`
+			return {
+				...empty(cursor),
+				nextCursor: journeyId === busy ? cursor : null,
+			}
+		})
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const feed = await h.run()
+			if (feed.kind !== 'ready') throw new Error('expected ready')
+			expect(feed).toMatchObject({ calls: 10, unfinished: [busy] })
+			const verdicts = await feed.proof.judge(subjects)
+			expect(subjects.map((item) => verdicts.get(item))).toEqual([
+				'missing',
+				'missing',
+				'unknown',
+			])
+		}
+		expect(h.read).toHaveBeenCalledTimes(10)
+		h.newRun(NOW + 3600_000)
+		h.answer(() => empty())
+		expect(await h.run()).toMatchObject({
+			kind: 'ready',
+			calls: 3,
+			unfinished: [],
+		})
+		expect(h.requests[10]).toMatchObject({
+			journeyId: busy,
+			cursor: 'page-10',
+		})
+	})
+
+	it('persists ten pages even when no journey finishes and gives every journey a turn next run', async () => {
 		const h = harness()
 		h.answer(() => {
 			const index = h.requests.length
@@ -391,7 +429,18 @@ describe('bounded durable feed preparation', () => {
 				births: [row(`c${index}`)],
 			}
 		})
-		await expect(h.run()).rejects.toThrow('page-cap-exceeded')
+		const feed = await h.run()
+		if (feed.kind !== 'ready') throw new Error('expected ready')
+		expect(feed).toMatchObject({ calls: 10, unfinished: BIRTH_FEED_JOURNEYS })
+		const subjects = BIRTH_FEED_JOURNEYS.map((id) =>
+			subject('c1', undefined, id),
+		)
+		const verdicts = await feed.proof.judge(subjects)
+		expect(subjects.map((item) => verdicts.get(item))).toEqual([
+			'unknown',
+			'unknown',
+			'unknown',
+		])
 		expect(BIRTH_FEED_MAX_CALLS).toBe(10)
 		expect(h.read).toHaveBeenCalledTimes(10)
 		expect(h.requests.every((r) => r.journeyId === JOURNEY)).toBe(true)
@@ -401,9 +450,31 @@ describe('bounded durable feed preparation', () => {
 		})
 		expect(h.memberships.get(JOURNEY)?.size).toBe(10)
 		// Retrying the same SDK run cannot perform another physical GET.
-		await expect(h.run()).rejects.toThrow('page-cap-exceeded')
+		expect(await h.run()).toMatchObject({ kind: 'ready', calls: 10 })
 		expect(h.read).toHaveBeenCalledTimes(10)
+		h.newRun(NOW + 3600_000)
+		await h.run()
+		expect(h.requests.slice(10, 13).map((r) => r.journeyId)).toEqual(
+			BIRTH_FEED_JOURNEYS,
+		)
 	})
+	it.each([null, new Date(NOW).toISOString()])(
+		'flags a day of lag with watermark %s',
+		async (asOf) => {
+			const h = harness()
+			h.answer(({ journeyId }) => {
+				const cursor = `cursor-${h.requests.length}`
+				return journeyId === JOURNEY
+					? { ...empty(cursor), asOf, nextCursor: cursor }
+					: empty()
+			})
+			expect(await h.run()).toMatchObject({ stale: [] })
+			h.newRun(NOW + 24 * 3600_000 - 1)
+			expect(await h.run()).toMatchObject({ stale: [], unfinished: [JOURNEY] })
+			h.newRun(NOW + 24 * 3600_000)
+			expect(await h.run()).toMatchObject({ stale: [JOURNEY] })
+		},
+	)
 	it('shares the cap across journeys and accepts exactly ten total pages at EOF', async () => {
 		const h = harness()
 		let index = 0
@@ -538,7 +609,7 @@ describe('bounded durable feed preparation', () => {
 		expect(h.read).toHaveBeenCalledTimes(2)
 		h.newRun(NOW + 86400_000)
 		expect(await h.run()).toMatchObject({ kind: 'ready' })
-		expect(h.read.mock.calls[3]![0]).toEqual(failed)
+		expect(h.read.mock.calls[2]![0]).toEqual(failed)
 	})
 	it('a lost SDK shed result repeats neither HTTP nor the deadline write before Retry-After', async () => {
 		const h = harness()

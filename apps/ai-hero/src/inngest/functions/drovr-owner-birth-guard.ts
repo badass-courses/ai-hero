@@ -102,6 +102,22 @@ export const drovrOwnerBirthGuard = inngest.createFunction(
 				throw error
 			}
 		}
+		const feedFields =
+			feed?.kind === 'ready'
+				? { birthFeedCalls: feed.calls, unfinishedJourneys: feed.unfinished }
+				: {}
+		if (feed?.kind === 'ready' && feed.unfinished.length) {
+			const { stale } = feed
+			await step.run('birth-feed-coverage', async () => {
+				await log.warn('drovr.owner_birth_guard.feed_partial', feedFields)
+				if (stale.length)
+					await log.error('drovr.owner_birth_guard.feed_stale', {
+						...feedFields,
+						staleJourneys: stale,
+					})
+				return true
+			})
+		}
 		const receipt =
 			feed?.kind === 'shed'
 				? {
@@ -160,8 +176,8 @@ export const drovrOwnerBirthGuard = inngest.createFunction(
 				newsletterPauseDurationMs(receipt.backpressure.retryAfter, Date.now()),
 			)
 			await step.sleep('shed-read-cooldown', `${cooldownMs}ms`)
-			return { ...receipt, cooldownMs }
+			return { ...receipt, ...feedFields, cooldownMs }
 		}
-		return feed ? { ...receipt, birthFeedCalls: feed.calls } : receipt
+		return feed ? { ...receipt, ...feedFields } : receipt
 	},
 )

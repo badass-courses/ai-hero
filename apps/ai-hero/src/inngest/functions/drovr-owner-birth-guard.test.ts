@@ -102,10 +102,16 @@ describe('feed rollout boundary', () => {
 			expect(mocks.createFeedStore).not.toHaveBeenCalled()
 		},
 	)
-	it('only a fully prepared proof enters guard evaluation', async () => {
+	it('passes a complete feed proof to guard evaluation', async () => {
 		mocks.env.AIH_DROVR_BIRTH_FEED_ENABLED = 'true'
 		const proof = { judge: vi.fn() }
-		mocks.prepareBirthFeed.mockResolvedValue({ kind: 'ready', calls: 3, proof })
+		mocks.prepareBirthFeed.mockResolvedValue({
+			kind: 'ready',
+			calls: 3,
+			proof,
+			unfinished: [],
+			stale: [],
+		})
 		mocks.runOwnerBirthGuard.mockResolvedValue({
 			status: 'checked',
 			reposted: 0,
@@ -141,7 +147,44 @@ describe('feed rollout boundary', () => {
 		expect(sleep).toHaveBeenCalledWith('shed-read-cooldown', '3000000ms')
 		expect(mocks.runOwnerBirthGuard).not.toHaveBeenCalled()
 	})
-	it('cap failure remains terminal and loud, never entering contact fallback', async () => {
+	it('warns on partial coverage, flags stale journeys and returns coverage with the scan', async () => {
+		const { log } = await import('@/server/logger')
+		mocks.env.AIH_DROVR_BIRTH_FEED_ENABLED = 'true'
+		const proof = { judge: vi.fn() }
+		const unfinished = ['first', 'second', 'third']
+		const fields = { birthFeedCalls: 10, unfinishedJourneys: unfinished }
+		mocks.prepareBirthFeed.mockResolvedValue({
+			kind: 'ready',
+			calls: 10,
+			proof,
+			unfinished,
+			stale: ['first'],
+		})
+		mocks.runOwnerBirthGuard.mockResolvedValue({
+			status: 'checked',
+			reposted: 0,
+		})
+		const result = await (
+			drovrOwnerBirthGuard as unknown as Registered
+		).handler({
+			step: { run: async (_id, op) => op() },
+		})
+		expect(result).toMatchObject({ ...fields, status: 'checked', reposted: 0 })
+		expect(log.warn).toHaveBeenCalledWith(
+			'drovr.owner_birth_guard.feed_partial',
+			fields,
+		)
+		expect(log.error).toHaveBeenCalledWith(
+			'drovr.owner_birth_guard.feed_stale',
+			{ ...fields, staleJourneys: ['first'] },
+		)
+		expect(mocks.runOwnerBirthGuard).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				ports: expect.objectContaining({ birthFeed: proof }),
+			}),
+		)
+	})
+	it('physical reservation failure remains terminal and loud, never entering contact fallback', async () => {
 		mocks.env.AIH_DROVR_BIRTH_FEED_ENABLED = 'true'
 		mocks.runOwnerBirthGuard.mockClear()
 		mocks.prepareBirthFeed.mockRejectedValue(new Error('page cap'))
