@@ -220,8 +220,15 @@ beforeEach(() => {
 
 describe('the owner-without-birth guard (row 110)', () => {
 	it.each([
-		{ busy: BIRTH_FEED_JOURNEYS[0], expected: [] },
-		{ busy: DROVR_EVERGREEN_OFFER_JOURNEY_ID, expected: ['skills'] },
+		{ busy: [BIRTH_FEED_JOURNEYS[0]], expected: [] },
+		{ busy: [DROVR_EVERGREEN_OFFER_JOURNEY_ID], expected: ['skills'] },
+		{
+			busy: [
+				DROVR_EVERGREEN_OFFER_JOURNEY_ID,
+				DROVR_SHADOW_NEWSLETTER_JOURNEY_ID,
+			],
+			expected: ['skills'],
+		},
 	])(
 		'only confirms and repairs covered owners when $busy uses the remaining pages',
 		async ({ busy, expected }) => {
@@ -232,7 +239,17 @@ describe('the owner-without-birth guard (row 110)', () => {
 				],
 			})
 			const positions = new Map<string, BirthFeedCheckpoint>()
-			let index = 0
+			if (busy.length > 1) {
+				for (const id of BIRTH_FEED_JOURNEYS)
+					positions.set(id, {
+						schemaVersion: 1,
+						since: new Date(NOW - 72 * 3600_000).toISOString(),
+						phase: id === BIRTH_FEED_JOURNEYS[0] ? 'caught-up' : 'paging',
+						resumeCursor: 'previous',
+						asOf: null,
+					})
+			}
+			const reads: string[] = []
 			const feed = await prepareBirthFeed({
 				step: h.step,
 				startedAtMs: NOW,
@@ -250,14 +267,17 @@ describe('the owner-without-birth guard (row 110)', () => {
 					deferConfirmation: async () => {},
 				},
 				read: async ({ journeyId }) => {
-					const resumeCursor = `page-${++index}`
+					reads.push(journeyId)
+					const resumeCursor = `page-${reads.length}`
 					return {
 						kind: 'page',
 						page: {
 							births: [],
 							asOf: new Date(NOW).toISOString(),
 							resumeCursor,
-							nextCursor: journeyId === busy ? resumeCursor : null,
+							nextCursor: busy.some((id) => id === journeyId)
+								? resumeCursor
+								: null,
 						},
 					}
 				},
@@ -269,6 +289,11 @@ describe('the owner-without-birth guard (row 110)', () => {
 				reposted: expected.length,
 			})
 			expect(h.posted.map((event) => event.contactId)).toEqual(expected)
+			if (busy.length > 1) {
+				expect(feed.unfinished).toEqual(busy)
+				for (const id of busy)
+					expect(reads.filter((read) => read === id).length).toBeGreaterThan(1)
+			}
 		},
 	)
 

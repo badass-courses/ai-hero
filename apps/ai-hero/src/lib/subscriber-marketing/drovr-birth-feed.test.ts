@@ -381,6 +381,44 @@ describe('bounded durable feed preparation', () => {
 		expect(h.store.reserveCall).toHaveBeenCalledTimes(11)
 	})
 
+	it('ignores legacy indexed steps when a saved paging journey moves first', async () => {
+		const h = harness()
+		const busy = BIRTH_FEED_JOURNEYS[1]
+		h.checkpoints.set(busy, {
+			schemaVersion: 1,
+			phase: 'paging',
+			since: request.since,
+			resumeCursor: 'previous',
+			asOf: null,
+		})
+		await h.step.run('birth-feed-read-0', async () => ({
+			current: null,
+			read: { kind: 'page', page: empty('other-journey') },
+		}))
+		await h.step.run('birth-feed-consume-0', async () => true)
+		h.answer(({ journeyId }) => {
+			const cursor = `page-${h.requests.length}`
+			return {
+				...empty(cursor),
+				nextCursor: journeyId === busy ? cursor : null,
+			}
+		})
+		const feed = await h.run()
+		if (feed.kind !== 'ready') throw new Error('expected ready')
+		const item = subject('fixture', undefined, busy)
+		expect((await feed.proof.judge([item])).get(item)).toBe('unknown')
+		expect(h.requests[0]).toMatchObject({ journeyId: busy, cursor: 'previous' })
+		expect(h.store.consume).toHaveBeenCalledWith(
+			expect.objectContaining({
+				journeyId: busy,
+				checkpoint: expect.objectContaining({ resumeCursor: 'page-1' }),
+			}),
+		)
+		expect(h.checkpoints.get(busy)?.behindSince).toBe(
+			new Date(NOW).toISOString(),
+		)
+	})
+
 	it('checks completed journeys, replays partial coverage and resumes the unfinished one first', async () => {
 		const h = harness()
 		const busy = BIRTH_FEED_JOURNEYS[2]
@@ -458,12 +496,16 @@ describe('bounded durable feed preparation', () => {
 			BIRTH_FEED_JOURNEYS,
 		)
 	})
-	it.each([null, new Date(NOW).toISOString()])(
-		'flags a day of lag with watermark %s',
-		async (asOf) => {
+	it.each(['advancing', 'null'])(
+		'flags a full day of unfinished paging with tenant watermark: %s',
+		async (watermark) => {
 			const h = harness()
 			h.answer(({ journeyId }) => {
 				const cursor = `cursor-${h.requests.length}`
+				const asOf =
+					watermark === 'null'
+						? null
+						: new Date(NOW + h.requests.length * 1000).toISOString()
 				return journeyId === JOURNEY
 					? { ...empty(cursor), asOf, nextCursor: cursor }
 					: empty()
@@ -473,6 +515,13 @@ describe('bounded durable feed preparation', () => {
 			expect(await h.run()).toMatchObject({ stale: [], unfinished: [JOURNEY] })
 			h.newRun(NOW + 24 * 3600_000)
 			expect(await h.run()).toMatchObject({ stale: [JOURNEY] })
+			h.newRun(NOW + 25 * 3600_000)
+			h.answer(() => ({
+				...empty(),
+				asOf: new Date(NOW + 25 * 3600_000).toISOString(),
+			}))
+			expect(await h.run()).toMatchObject({ stale: [], unfinished: [] })
+			expect(h.checkpoints.get(JOURNEY)).not.toHaveProperty('behindSince')
 		},
 	)
 	it('shares the cap across journeys and accepts exactly ten total pages at EOF', async () => {
@@ -590,6 +639,52 @@ describe('bounded durable feed preparation', () => {
 		h.newRun(NOW + 3600_000)
 		await h.run()
 		expect(h.read.mock.calls[4]![0]).toEqual(request)
+	})
+	it('starts a legacy paging clock even while another journey holds reads', async () => {
+		const h = harness()
+		h.checkpoints.set(JOURNEY, {
+			schemaVersion: 1,
+			phase: 'paging',
+			since: request.since,
+			resumeCursor: 'saved',
+			asOf: null,
+		})
+		h.checkpoints.set(BIRTH_FEED_JOURNEYS[1], {
+			schemaVersion: 1,
+			phase: 'bootstrap',
+			since: request.since,
+			resumeCursor: null,
+			asOf: null,
+			retry: {
+				status: 503,
+				notBefore: new Date(NOW + 24 * 3600_000).toISOString(),
+			},
+		})
+		expect(await h.run()).toMatchObject({ kind: 'shed', calls: 0, stale: [] })
+		expect(h.checkpoints.get(JOURNEY)).toMatchObject({
+			resumeCursor: 'saved',
+			behindSince: new Date(NOW).toISOString(),
+		})
+	})
+	it('reports stale lag on both a refused retry and the following held run', async () => {
+		const h = harness()
+		h.read.mockResolvedValue({
+			kind: 'shed',
+			backpressure: { status: 503, retryAfter: '86400' },
+		})
+		expect(await h.run()).toMatchObject({ kind: 'shed', stale: [] })
+		h.newRun(NOW + 24 * 3600_000)
+		expect(await h.run()).toMatchObject({
+			kind: 'shed',
+			calls: 1,
+			stale: [JOURNEY],
+		})
+		h.newRun(NOW + 25 * 3600_000)
+		expect(await h.run()).toMatchObject({
+			kind: 'shed',
+			calls: 0,
+			stale: [JOURNEY],
+		})
 	})
 	it('honors a 24h hold across runs and across journeys, even when wrapper sleep is capped at 50m', async () => {
 		const h = harness()

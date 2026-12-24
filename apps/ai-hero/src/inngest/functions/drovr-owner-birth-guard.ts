@@ -30,7 +30,7 @@ export const drovrOwnerBirthGuard = inngest.createFunction(
 			{ log },
 			{ DrizzleCaptureMarketingRepository },
 			{ createDrizzleOwnerBirthGuardStore, ownerBirthRepostMarker },
-			{ runOwnerBirthGuard },
+			{ runOwnerBirthGuard, logSafely },
 			{ readDrovrEmailDelivery },
 			{ readDrovrContactActor },
 			{ deliverOrThrow },
@@ -105,13 +105,21 @@ export const drovrOwnerBirthGuard = inngest.createFunction(
 		const feedFields =
 			feed?.kind === 'ready'
 				? { birthFeedCalls: feed.calls, unfinishedJourneys: feed.unfinished }
-				: {}
-		if (feed?.kind === 'ready' && feed.unfinished.length) {
+				: feed
+					? { birthFeedCalls: feed.calls }
+					: {}
+		const partial = feed?.kind === 'ready' && feed.unfinished.length > 0
+		if (feed && (partial || feed.stale.length)) {
 			const { stale } = feed
 			await step.run('birth-feed-coverage', async () => {
-				await log.warn('drovr.owner_birth_guard.feed_partial', feedFields)
+				if (partial)
+					await logSafely(
+						log.warn,
+						'drovr.owner_birth_guard.feed_partial',
+						feedFields,
+					)
 				if (stale.length)
-					await log.error('drovr.owner_birth_guard.feed_stale', {
+					await logSafely(log.error, 'drovr.owner_birth_guard.feed_stale', {
 						...feedFields,
 						staleJourneys: stale,
 					})
@@ -125,7 +133,6 @@ export const drovrOwnerBirthGuard = inngest.createFunction(
 						reposted: 0,
 						truncated: true,
 						backpressure: feed.backpressure,
-						birthFeedCalls: feed.calls,
 					}
 				: await runOwnerBirthGuard({
 						step,

@@ -217,7 +217,7 @@ const zeroCounts = (): PageCounts => ({
 	unmappable: 0,
 })
 
-async function logSafely(
+export async function logSafely(
 	write: (event: string, fields: Record<string, unknown>) => unknown,
 	event: string,
 	fields: Record<string, unknown>,

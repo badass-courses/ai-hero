@@ -48,9 +48,15 @@ vi.mock('@/lib/subscriber-marketing/owner-birth-guard-drizzle', () => ({
 	createDrizzleOwnerBirthGuardStore: () => ({}),
 	ownerBirthRepostMarker: vi.fn(),
 }))
-vi.mock('@/lib/subscriber-marketing/owner-birth-guard', () => ({
-	runOwnerBirthGuard: mocks.runOwnerBirthGuard,
-}))
+vi.mock(
+	'@/lib/subscriber-marketing/owner-birth-guard',
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import('@/lib/subscriber-marketing/owner-birth-guard')
+		>()),
+		runOwnerBirthGuard: mocks.runOwnerBirthGuard,
+	}),
+)
 vi.mock('@/lib/subscriber-marketing/drovr-email-delivery', () => ({
 	readDrovrEmailDelivery: mocks.readDelivery,
 }))
@@ -62,6 +68,9 @@ vi.mock('@/lib/subscriber-marketing/drovr-shadow-delivery', () => ({
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-shadow-emitter', () => ({
 	DROVR_AUTHORITY_TENANT_ID: 'org-aihero',
+	DROVR_SKILLS_COURSE_JOURNEY_ID: 'skills',
+	DROVR_EVERGREEN_OFFER_JOURNEY_ID: 'offer',
+	DROVR_SHADOW_NEWSLETTER_JOURNEY_ID: 'newsletter',
 	drovrApiKeyForTenant: () => 'authority-key',
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-unsubscribe-page', () => ({
@@ -84,6 +93,7 @@ type Registered = {
 
 afterEach(() => {
 	vi.restoreAllMocks()
+	vi.clearAllMocks()
 	mocks.env.AIH_DROVR_BIRTH_FEED_ENABLED = ''
 })
 
@@ -121,6 +131,9 @@ describe('feed rollout boundary', () => {
 				step: { run: async (_id, op) => op() },
 			}),
 		).toMatchObject({ birthFeedCalls: 3 })
+		const { log } = await import('@/server/logger')
+		expect(log.warn).not.toHaveBeenCalled()
+		expect(log.error).not.toHaveBeenCalled()
 		expect(mocks.runOwnerBirthGuard).toHaveBeenLastCalledWith(
 			expect.objectContaining({
 				ports: expect.objectContaining({ birthFeed: proof }),
@@ -136,6 +149,7 @@ describe('feed rollout boundary', () => {
 		mocks.prepareBirthFeed.mockResolvedValue({
 			kind: 'shed',
 			calls: 2,
+			stale: ['first'],
 			backpressure: { status: 503, retryAfter: '86400' },
 		})
 		const sleep = vi.fn(async () => {})
@@ -145,7 +159,35 @@ describe('feed rollout boundary', () => {
 			}),
 		).toMatchObject({ status: 'deferred', reposted: 0, birthFeedCalls: 2 })
 		expect(sleep).toHaveBeenCalledWith('shed-read-cooldown', '3000000ms')
+		const { log } = await import('@/server/logger')
+		expect(log.error).toHaveBeenCalledWith(
+			'drovr.owner_birth_guard.feed_stale',
+			{ birthFeedCalls: 2, staleJourneys: ['first'] },
+		)
+		expect(log.warn).not.toHaveBeenCalled()
 		expect(mocks.runOwnerBirthGuard).not.toHaveBeenCalled()
+	})
+	it('repairs despite a rejected warning and skips the stale alarm for recent lag', async () => {
+		const { log } = await import('@/server/logger')
+		vi.mocked(log.warn).mockRejectedValueOnce(new Error('logger offline'))
+		mocks.env.AIH_DROVR_BIRTH_FEED_ENABLED = 'true'
+		mocks.prepareBirthFeed.mockResolvedValue({
+			kind: 'ready',
+			calls: 10,
+			proof: {},
+			unfinished: ['first'],
+			stale: [],
+		})
+		mocks.runOwnerBirthGuard.mockResolvedValue({
+			status: 'checked',
+			reposted: 1,
+		})
+		const result = await (
+			drovrOwnerBirthGuard as unknown as Registered
+		).handler({ step: { run: async (_id, op) => op() } })
+		expect(result).toMatchObject({ reposted: 1 })
+		expect(log.warn).toHaveBeenCalledOnce()
+		expect(log.error).not.toHaveBeenCalled()
 	})
 	it('warns on partial coverage, flags stale journeys and returns coverage with the scan', async () => {
 		const { log } = await import('@/server/logger')
