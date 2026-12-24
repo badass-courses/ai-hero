@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type {
+	BirthFeedCheckpoint,
+	BirthFeedStore,
+} from '@/lib/subscriber-marketing/drovr-birth-feed'
 
 const mocks = vi.hoisted(() => ({
 	createFunction: vi.fn((config, trigger, handler) => ({
@@ -167,6 +171,55 @@ describe('feed rollout boundary', () => {
 		expect(log.warn).not.toHaveBeenCalled()
 		expect(mocks.runOwnerBirthGuard).not.toHaveBeenCalled()
 	})
+	it.each([52, 54])(
+		'bounds a shed at minute %i without shortening the next run’s hold',
+		async (elapsed) => {
+			const { prepareBirthFeed } = await vi.importActual<
+				typeof import('@/lib/subscriber-marketing/drovr-birth-feed')
+			>('@/lib/subscriber-marketing/drovr-birth-feed')
+			const start = Date.parse('2026-10-07T15:00:00Z')
+			let now = start
+			vi.spyOn(Date, 'now').mockImplementation(() => now)
+			mocks.env.AIH_DROVR_BIRTH_FEED_ENABLED = 'true'
+			const positions = new Map<string, BirthFeedCheckpoint>()
+			const store = {
+				load: async (id) => positions.get(id) ?? null,
+				reserveCall: async () => {},
+				consume: async ({ journeyId, checkpoint }) => {
+					positions.set(journeyId, checkpoint)
+				},
+			} satisfies Pick<BirthFeedStore, 'load' | 'reserveCall' | 'consume'>
+			mocks.readBirths
+				.mockImplementationOnce(async () => {
+					now += elapsed * 60_000
+					return {
+						kind: 'shed',
+						backpressure: { status: 503, retryAfter: '3600' },
+					}
+				})
+				.mockResolvedValue({ kind: 'shed', backpressure: { status: 503 } })
+			const sleep = vi.fn(async () => {})
+			const run = () => {
+				mocks.createFeedStore.mockReturnValueOnce(store)
+				mocks.prepareBirthFeed.mockImplementationOnce(prepareBirthFeed)
+				return (drovrOwnerBirthGuard as unknown as Registered).handler({
+					step: { run: async (_id, op) => op(), sleep },
+				})
+			}
+			expect(await run()).toMatchObject({ cooldownMs: (54 - elapsed) * 60_000 })
+			if (elapsed === 54) expect(sleep).not.toHaveBeenCalled()
+			else expect(sleep).toHaveBeenCalledWith('shed-read-cooldown', '120000ms')
+			now = start + 60 * 60_000
+			expect(await run()).toMatchObject({
+				status: 'deferred',
+				birthFeedCalls: 0,
+			})
+			expect(mocks.readBirths).toHaveBeenCalledOnce()
+			now = start + (60 + elapsed) * 60_000
+			expect(await run()).toMatchObject({ birthFeedCalls: 1 })
+			expect(mocks.readBirths).toHaveBeenCalledTimes(2)
+		},
+	)
 	it('repairs despite a rejected warning and skips the stale alarm for recent lag', async () => {
 		const { log } = await import('@/server/logger')
 		vi.mocked(log.warn).mockRejectedValueOnce(new Error('logger offline'))

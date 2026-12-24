@@ -8,6 +8,7 @@ import { newsletterPauseDurationMs } from './newsletter-provider-pause'
  * owner-birth-guard.ts for what it reads and when it re-posts.
  */
 export const OWNER_BIRTH_GUARD_MAX_COOLDOWN_MS = 50 * 60_000
+const FINISH_MINUTES = 55
 
 export const drovrOwnerBirthGuard = inngest.createFunction(
 	{
@@ -17,7 +18,7 @@ export const drovrOwnerBirthGuard = inngest.createFunction(
 		concurrency: [{ limit: 1 }],
 		// Drop overlapping hourly ticks, including during durable sleep.
 		singleton: { mode: 'skip' },
-		timeouts: { finish: '55m' },
+		timeouts: { finish: `${FINISH_MINUTES}m` },
 	},
 	{ cron: '40 * * * *' },
 	async ({ step, runId }) => {
@@ -175,14 +176,19 @@ export const drovrOwnerBirthGuard = inngest.createFunction(
 						},
 					})
 		if (receipt?.backpressure) {
-			// The scan has stopped, with zero reposts. Reuse the parser, but
-			// bound this caller's cooldown below the cron period. Singleton skip
-			// drops ticks during a long scan/sleep instead of queuing a burst.
+			// Reserve a minute to finish. Only shorten this sleep, never the
+			// persisted feed hold. Memoize the decision to sleep across replay.
+			const now = (await step.run('shed-read-clock', async () =>
+				Date.now(),
+			)) as number
+			const remaining = startedAtMs + (FINISH_MINUTES - 1) * 60_000 - now
 			const cooldownMs = Math.min(
+				Math.max(0, remaining),
 				OWNER_BIRTH_GUARD_MAX_COOLDOWN_MS,
-				newsletterPauseDurationMs(receipt.backpressure.retryAfter, Date.now()),
+				newsletterPauseDurationMs(receipt.backpressure.retryAfter, now),
 			)
-			await step.sleep('shed-read-cooldown', `${cooldownMs}ms`)
+			if (cooldownMs > 0)
+				await step.sleep('shed-read-cooldown', `${cooldownMs}ms`)
 			return { ...receipt, ...feedFields, cooldownMs }
 		}
 		return feed ? { ...receipt, ...feedFields } : receipt
