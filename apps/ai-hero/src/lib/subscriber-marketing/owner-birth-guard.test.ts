@@ -297,6 +297,42 @@ describe('the owner-without-birth guard (row 110)', () => {
 		},
 	)
 
+	it('groups unfinished reads across pages and replay but logs other unknowns individually', async () => {
+		const oldest = '2026-09-27T10:00:00.000Z'
+		const h = harness({
+			owners: [
+				owner('later'),
+				owner('earlier', oldest),
+				owner('one', undefined, DROVR_EVERGREEN_OFFER_JOURNEY_ID),
+				owner('two', undefined, DROVR_EVERGREEN_OFFER_JOURNEY_ID),
+			],
+		})
+		h.ports.birthFeed = {
+			unfinished: [BIRTH_FEED_JOURNEYS[0]],
+			reserveConfirmation: vi.fn(),
+			observeBorn: vi.fn(),
+			deferConfirmation: vi.fn(),
+			judge: async (subjects) =>
+				new Map(subjects.map((item) => [item, 'unknown'])),
+		}
+		for (let attempt = 0; attempt < 2; attempt++) {
+			expect(await h.run(1)).toMatchObject({ unreadable: 4, reposted: 0 })
+		}
+		const lines = logged(h.warn, 'drovr.owner_birth_guard.unreadable').map(
+			([, fields]) => fields,
+		)
+		expect(lines).toEqual([
+			expect.objectContaining({ contactId: 'one' }),
+			expect.objectContaining({ contactId: 'two' }),
+			{
+				journeyId: BIRTH_FEED_JOURNEYS[0],
+				reason: 'birth feed journey unfinished',
+				count: 2,
+				oldestOccurredAt: oldest,
+			},
+		])
+	})
+
 	it('lost confirmation step results still cannot perform physical target read 26', async () => {
 		const h = harness({
 			owners: Array.from({ length: 30 }, (_, i) => owner(`lost${i}`)),

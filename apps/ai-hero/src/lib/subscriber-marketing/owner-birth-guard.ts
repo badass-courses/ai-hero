@@ -174,7 +174,30 @@ type PageCounts = {
 	unmappable: number
 }
 
+type UnfinishedReads = {
+	journeyId: string
+	count: number
+	oldestOccurredAt: string
+}
+
+function addUnfinished(
+	grouped: Map<string, UnfinishedReads>,
+	entry: UnfinishedReads,
+) {
+	const previous = grouped.get(entry.journeyId)
+	grouped.set(entry.journeyId, {
+		journeyId: entry.journeyId,
+		count: (previous?.count ?? 0) + entry.count,
+		oldestOccurredAt:
+			previous &&
+			Date.parse(previous.oldestOccurredAt) < Date.parse(entry.oldestOccurredAt)
+				? previous.oldestOccurredAt
+				: entry.oldestOccurredAt,
+	})
+}
+
 type PageResult = PageCounts & {
+	unfinishedReads?: UnfinishedReads[]
 	candidates: Candidate[]
 	next?: OwnerCursor
 	backpressure?: DrovrReadBackpressure
@@ -383,6 +406,7 @@ async function checkSubjects(
 	deadlineMs: number,
 ): Promise<PageResult> {
 	const counts = zeroCounts()
+	const unfinishedReads = new Map<string, UnfinishedReads>()
 	counts.owners = subjects.length
 	const real = subjects.filter(
 		(subject) => !isSyntheticPrincipalId(subject.owner.contactId),
@@ -459,6 +483,14 @@ async function checkSubjects(
 				break
 			case 'unreadable':
 				counts.unreadable += 1
+				if (ports.birthFeed?.unfinished?.includes(subject.journeyId)) {
+					addUnfinished(unfinishedReads, {
+						journeyId: subject.journeyId,
+						count: 1,
+						oldestOccurredAt: row.occurredAt,
+					})
+					break
+				}
 				await logSafely(ports.log.warn, 'drovr.owner_birth_guard.unreadable', {
 					...fields,
 					reason: verdict.reason,
@@ -514,6 +546,9 @@ async function checkSubjects(
 	}
 	return {
 		...counts,
+		...(unfinishedReads.size
+			? { unfinishedReads: [...unfinishedReads.values()] }
+			: {}),
 		candidates,
 		...(next ? { next } : {}),
 		...(backpressure ? { backpressure } : {}),
@@ -563,6 +598,15 @@ export async function runOwnerBirthGuard(args: {
 	}
 	const counts = zeroCounts()
 	const candidates: Candidate[] = []
+	const unfinishedReads = new Map<string, UnfinishedReads>()
+	// Fold memoized page data, not side effects from callbacks skipped on replay.
+	function collect(page: PageResult) {
+		for (const key of Object.keys(counts) as (keyof PageCounts)[])
+			counts[key] += page[key] ?? 0
+		for (const group of page.unfinishedReads ?? [])
+			addUnfinished(unfinishedReads, group)
+		candidates.push(...page.candidates)
+	}
 	let after: OwnerCursor | undefined
 	let pages = 0
 	let truncated = false
@@ -578,9 +622,7 @@ export async function runOwnerBirthGuard(args: {
 			() => checkOwnerPage(ports, window, from, pageSize),
 		)) as PageResult
 		pages += 1
-		for (const key of Object.keys(counts) as (keyof PageCounts)[])
-			counts[key] += page[key] ?? 0
-		candidates.push(...page.candidates)
+		collect(page)
 		if (page.backpressure) {
 			backpressure = page.backpressure
 			truncated = true
@@ -603,9 +645,7 @@ export async function runOwnerBirthGuard(args: {
 			() => checkNewsletterPage(ports, window, from, pageSize),
 		)) as PageResult
 		newsletterPages += 1
-		for (const key of Object.keys(counts) as (keyof PageCounts)[])
-			counts[key] += page[key] ?? 0
-		candidates.push(...page.candidates)
+		collect(page)
 		if (page.backpressure) {
 			backpressure = page.backpressure
 			truncated = true
@@ -720,6 +760,12 @@ export async function runOwnerBirthGuard(args: {
 		...(ports.birthFeed ? { birthConfirmations } : {}),
 	}
 	await step.run('summary', async () => {
+		for (const group of unfinishedReads.values()) {
+			await logSafely(ports.log.warn, 'drovr.owner_birth_guard.unreadable', {
+				...group,
+				reason: 'birth feed journey unfinished',
+			})
+		}
 		// Each run rescans the whole window oldest-first, so what a cap or a
 		// page limit leaves is read again next hour, before it ages out, as
 		// long as fewer than cap (or maxPages x pageSize) arrive an hour.

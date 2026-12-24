@@ -359,7 +359,7 @@ describe('bounded durable feed preparation', () => {
 		await result.proof.observeBorn(JOURNEY, 'a')
 		expect((await result.proof.judge([a])).get(a)).toBe('born')
 	})
-	it('a lost SDK read result spends durable quota again: physical request 11 never starts', async () => {
+	it('a lost SDK read result spends durable quota again: no extra physical read starts', async () => {
 		const h = harness()
 		h.answer(() => ({ ...empty('opaque-next'), nextCursor: 'opaque-next' }))
 		const step = {
@@ -377,8 +377,8 @@ describe('bounded durable feed preparation', () => {
 				runId: 'lost-result-run',
 			}),
 		).rejects.toThrow('page-cap-exceeded')
-		expect(h.read).toHaveBeenCalledTimes(10)
-		expect(h.store.reserveCall).toHaveBeenCalledTimes(11)
+		expect(h.read).toHaveBeenCalledTimes(BIRTH_FEED_MAX_CALLS)
+		expect(h.store.reserveCall).toHaveBeenCalledTimes(BIRTH_FEED_MAX_CALLS + 1)
 	})
 
 	it('ignores legacy indexed steps when a saved paging journey moves first', async () => {
@@ -435,7 +435,10 @@ describe('bounded durable feed preparation', () => {
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const feed = await h.run()
 			if (feed.kind !== 'ready') throw new Error('expected ready')
-			expect(feed).toMatchObject({ calls: 10, unfinished: [busy] })
+			expect(feed).toMatchObject({
+				calls: BIRTH_FEED_MAX_CALLS,
+				unfinished: [busy],
+			})
 			const verdicts = await feed.proof.judge(subjects)
 			expect(subjects.map((item) => verdicts.get(item))).toEqual([
 				'missing',
@@ -443,7 +446,7 @@ describe('bounded durable feed preparation', () => {
 				'unknown',
 			])
 		}
-		expect(h.read).toHaveBeenCalledTimes(10)
+		expect(h.read).toHaveBeenCalledTimes(BIRTH_FEED_MAX_CALLS)
 		h.newRun(NOW + 3600_000)
 		h.answer(() => empty())
 		expect(await h.run()).toMatchObject({
@@ -451,13 +454,13 @@ describe('bounded durable feed preparation', () => {
 			calls: 3,
 			unfinished: [],
 		})
-		expect(h.requests[10]).toMatchObject({
+		expect(h.requests[BIRTH_FEED_MAX_CALLS]).toMatchObject({
 			journeyId: busy,
-			cursor: 'page-10',
+			cursor: `page-${BIRTH_FEED_MAX_CALLS}`,
 		})
 	})
 
-	it('persists ten pages even when no journey finishes and gives every journey a turn next run', async () => {
+	it('persists every allowed page even when no journey finishes and gives every journey a turn next run', async () => {
 		const h = harness()
 		h.answer(() => {
 			const index = h.requests.length
@@ -469,7 +472,10 @@ describe('bounded durable feed preparation', () => {
 		})
 		const feed = await h.run()
 		if (feed.kind !== 'ready') throw new Error('expected ready')
-		expect(feed).toMatchObject({ calls: 10, unfinished: BIRTH_FEED_JOURNEYS })
+		expect(feed).toMatchObject({
+			calls: BIRTH_FEED_MAX_CALLS,
+			unfinished: BIRTH_FEED_JOURNEYS,
+		})
 		const subjects = BIRTH_FEED_JOURNEYS.map((id) =>
 			subject('c1', undefined, id),
 		)
@@ -479,22 +485,27 @@ describe('bounded durable feed preparation', () => {
 			'unknown',
 			'unknown',
 		])
-		expect(BIRTH_FEED_MAX_CALLS).toBe(10)
-		expect(h.read).toHaveBeenCalledTimes(10)
+		expect(BIRTH_FEED_MAX_CALLS).toBe(45)
+		expect(h.read).toHaveBeenCalledTimes(BIRTH_FEED_MAX_CALLS)
 		expect(h.requests.every((r) => r.journeyId === JOURNEY)).toBe(true)
 		expect(h.checkpoints.get(JOURNEY)).toMatchObject({
-			resumeCursor: 'opaque-10',
+			resumeCursor: `opaque-${BIRTH_FEED_MAX_CALLS}`,
 			phase: 'paging',
 		})
-		expect(h.memberships.get(JOURNEY)?.size).toBe(10)
+		expect(h.memberships.get(JOURNEY)?.size).toBe(BIRTH_FEED_MAX_CALLS)
 		// Retrying the same SDK run cannot perform another physical GET.
-		expect(await h.run()).toMatchObject({ kind: 'ready', calls: 10 })
-		expect(h.read).toHaveBeenCalledTimes(10)
+		expect(await h.run()).toMatchObject({
+			kind: 'ready',
+			calls: BIRTH_FEED_MAX_CALLS,
+		})
+		expect(h.read).toHaveBeenCalledTimes(BIRTH_FEED_MAX_CALLS)
 		h.newRun(NOW + 3600_000)
 		await h.run()
-		expect(h.requests.slice(10, 13).map((r) => r.journeyId)).toEqual(
-			BIRTH_FEED_JOURNEYS,
-		)
+		expect(
+			h.requests
+				.slice(BIRTH_FEED_MAX_CALLS, BIRTH_FEED_MAX_CALLS + 3)
+				.map((r) => r.journeyId),
+		).toEqual(BIRTH_FEED_JOURNEYS)
 	})
 	it.each(['advancing', 'null'])(
 		'flags a full day of unfinished paging with tenant watermark: %s',
@@ -524,16 +535,41 @@ describe('bounded durable feed preparation', () => {
 			expect(h.checkpoints.get(JOURNEY)).not.toHaveProperty('behindSince')
 		},
 	)
-	it('shares the cap across journeys and accepts exactly ten total pages at EOF', async () => {
+	it('finishes three journeys that each span twelve pages of the shared sequence', async () => {
+		const h = harness()
+		h.answer(({ cursor }) => {
+			const page = Number(cursor ?? 0) + 1
+			return {
+				...empty(String(page)),
+				nextCursor: page < 12 ? String(page) : null,
+			}
+		})
+		expect(await h.run()).toMatchObject({
+			kind: 'ready',
+			calls: 36,
+			unfinished: [],
+		})
+		for (const id of BIRTH_FEED_JOURNEYS)
+			expect(h.checkpoints.get(id)).toMatchObject({
+				phase: 'caught-up',
+				resumeCursor: '12',
+			})
+	})
+	it('shares the cap across journeys and accepts the last allowed page at EOF', async () => {
 		const h = harness()
 		let index = 0
 		h.answer((input) => ({
 			...empty(`page-${++index}`),
 			nextCursor:
-				input.journeyId === JOURNEY && index < 8 ? `page-${index}` : null,
+				input.journeyId === JOURNEY && index < BIRTH_FEED_MAX_CALLS - 2
+					? `page-${index}`
+					: null,
 		}))
-		expect(await h.run()).toMatchObject({ kind: 'ready', calls: 10 })
-		expect(h.read).toHaveBeenCalledTimes(10)
+		expect(await h.run()).toMatchObject({
+			kind: 'ready',
+			calls: BIRTH_FEED_MAX_CALLS,
+		})
+		expect(h.read).toHaveBeenCalledTimes(BIRTH_FEED_MAX_CALLS)
 	})
 	it('uses persisted resume on the next hour, retains past membership, and memoizes replay', async () => {
 		const h = harness()

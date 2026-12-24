@@ -12,7 +12,9 @@ import {
 	type OwnerBirthSubject,
 } from './owner-birth-guard'
 
-export const BIRTH_FEED_MAX_CALLS = 10
+// Even empty journeys page through the shared sequence. At about 12 pages
+// per journey per hour, three need 36 calls before any backlog recovery.
+export const BIRTH_FEED_MAX_CALLS = 45
 export const BIRTH_FEED_GRACE_MS = 5 * 60_000
 export const BIRTH_FEED_RETRY_CAP_MS = 24 * 60 * 60_000
 export const BIRTH_FEED_RETRY_FALLBACK_MS = 120_000
@@ -210,6 +212,7 @@ export interface BirthFeedStore {
 }
 export type BirthFeedVerdict = 'born' | 'missing' | 'unknown'
 export interface BirthFeedProof {
+	readonly unfinished?: readonly string[]
 	reserveConfirmation(): Promise<void>
 	observeBorn(journeyId: string, contactId: string): Promise<void>
 	deferConfirmation(journeyId: string, ownerId: string): Promise<void>
@@ -237,7 +240,7 @@ export type BirthFeedPreparation =
 
 /** Load all positions -> wait if held -> read -> consume page or persist a
  * shed hold at the unchanged position. The next run repeats that request.
- * Shed/fatal never reach reposting. One shared physical ten-call budget. */
+ * Shed/fatal never reach reposting. All journeys share one physical call budget. */
 export async function prepareBirthFeed(args: {
 	step: FeedStep
 	store: BirthFeedStore
@@ -432,6 +435,7 @@ export async function prepareBirthFeed(args: {
 		unfinished,
 		stale: staleJourneys(),
 		proof: {
+			unfinished,
 			reserveConfirmation: () => args.store.reserveConfirmation(args.runId),
 			observeBorn: (journeyId, contactId) =>
 				args.store.observeBorn(journeyId, contactId),

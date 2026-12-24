@@ -11,7 +11,10 @@ import {
 	DEFER_BIRTH_CONFIRMATION,
 	DEFERRED_BIRTH_CONFIRMATIONS,
 } from './drovr-birth-feed-store'
-import type { BirthFeedCheckpoint } from './drovr-birth-feed'
+import {
+	BIRTH_FEED_MAX_CALLS,
+	type BirthFeedCheckpoint,
+} from './drovr-birth-feed'
 vi.mock('@/env.mjs', () => ({ env: {} }))
 const checkpoint: BirthFeedCheckpoint = {
 	schemaVersion: 1,
@@ -105,7 +108,7 @@ describe('birth feed durable boundary', () => {
 		expect(h.evalScript).toHaveBeenCalledWith(
 			RESERVE_BIRTH_FEED_CALL,
 			[expect.stringContaining('run%2F%2Bid:budget')],
-			['10', String(BIRTH_FEED_QUOTA_TTL_SECONDS)],
+			[String(BIRTH_FEED_MAX_CALLS), String(BIRTH_FEED_QUOTA_TTL_SECONDS)],
 		)
 		expect(BIRTH_FEED_QUOTA_TTL_SECONDS).toBeGreaterThanOrEqual(24 * 3600)
 		expect(RESERVE_BIRTH_FEED_CALL).toContain(
