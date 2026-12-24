@@ -15,7 +15,12 @@ import {
 	type OwnerBirthGuardPorts,
 } from './owner-birth-guard'
 import type { ContactEventRecord } from './types'
-import { prepareBirthFeed, type BirthFeedStore } from './drovr-birth-feed'
+import {
+	BIRTH_FEED_JOURNEYS,
+	prepareBirthFeed,
+	type BirthFeedCheckpoint,
+	type BirthFeedStore,
+} from './drovr-birth-feed'
 import { BIRTH_CONFIRMATION_COOLDOWN_SECONDS } from './drovr-birth-feed-store'
 
 vi.mock('@/env.mjs', () => ({ env: {} }))
@@ -214,6 +219,84 @@ beforeEach(() => {
 })
 
 describe('the owner-without-birth guard (row 110)', () => {
+	it.each([
+		{ busy: [BIRTH_FEED_JOURNEYS[0]], expected: [] },
+		{ busy: [DROVR_EVERGREEN_OFFER_JOURNEY_ID], expected: ['skills'] },
+		{
+			busy: [
+				DROVR_EVERGREEN_OFFER_JOURNEY_ID,
+				DROVR_SHADOW_NEWSLETTER_JOURNEY_ID,
+			],
+			expected: ['skills'],
+		},
+	])(
+		'only confirms and repairs covered owners when $busy uses the remaining pages',
+		async ({ busy, expected }) => {
+			const h = harness({
+				owners: [
+					owner('skills'),
+					owner('offer', undefined, DROVR_EVERGREEN_OFFER_JOURNEY_ID),
+				],
+			})
+			const positions = new Map<string, BirthFeedCheckpoint>()
+			if (busy.length > 1) {
+				for (const id of BIRTH_FEED_JOURNEYS)
+					positions.set(id, {
+						schemaVersion: 1,
+						since: new Date(NOW - 72 * 3600_000).toISOString(),
+						phase: id === BIRTH_FEED_JOURNEYS[0] ? 'caught-up' : 'paging',
+						resumeCursor: 'previous',
+						asOf: null,
+					})
+			}
+			const reads: string[] = []
+			const feed = await prepareBirthFeed({
+				step: h.step,
+				startedAtMs: NOW,
+				runId: 'partial',
+				store: {
+					load: async (id) => positions.get(id) ?? null,
+					consume: async ({ journeyId, checkpoint }) => {
+						positions.set(journeyId, checkpoint)
+					},
+					members: async () => new Set<string>(),
+					deferredConfirmations: async () => new Set<string>(),
+					reserveCall: async () => {},
+					reserveConfirmation: async () => {},
+					observeBorn: async () => {},
+					deferConfirmation: async () => {},
+				},
+				read: async ({ journeyId }) => {
+					reads.push(journeyId)
+					const resumeCursor = `page-${reads.length}`
+					return {
+						kind: 'page',
+						page: {
+							births: [],
+							asOf: new Date(NOW).toISOString(),
+							resumeCursor,
+							nextCursor: busy.some((id) => id === journeyId)
+								? resumeCursor
+								: null,
+						},
+					}
+				},
+			})
+			if (feed.kind !== 'ready') throw new Error('expected ready')
+			h.ports.birthFeed = feed.proof
+			expect(await h.run()).toMatchObject({
+				birthConfirmations: expected.length,
+				reposted: expected.length,
+			})
+			expect(h.posted.map((event) => event.contactId)).toEqual(expected)
+			if (busy.length > 1) {
+				expect(feed.unfinished).toEqual(busy)
+				for (const id of busy)
+					expect(reads.filter((read) => read === id).length).toBeGreaterThan(1)
+			}
+		},
+	)
+
 	it('lost confirmation step results still cannot perform physical target read 26', async () => {
 		const h = harness({
 			owners: Array.from({ length: 30 }, (_, i) => owner(`lost${i}`)),
@@ -494,6 +577,7 @@ describe('the owner-without-birth guard (row 110)', () => {
 				owner('lost'),
 				owner('stopped'),
 				owner('unknown'),
+				owner('omitted'),
 				owner('tagged'),
 				owner('suppressed'),
 			],
@@ -509,20 +593,22 @@ describe('the owner-without-birth guard (row 110)', () => {
 			deferConfirmation: vi.fn(async () => {}),
 			judge: async (subjects) =>
 				new Map(
-					subjects.map((item) => [
-						item,
-						item.owner.contactId === 'born'
-							? 'born'
-							: item.owner.contactId === 'unknown'
-								? 'unknown'
-								: 'missing',
-					]),
+					subjects
+						.filter((item) => item.owner.contactId !== 'omitted')
+						.map((item) => [
+							item,
+							item.owner.contactId === 'born'
+								? 'born'
+								: item.owner.contactId === 'unknown'
+									? 'unknown'
+									: 'missing',
+						]),
 				),
 		}
 		const receipt = await h.run()
 		expect(receipt).toMatchObject({
 			born: 1,
-			unreadable: 1,
+			unreadable: 2,
 			skippedStopped: 2,
 			skippedSuppressed: 1,
 			reposted: 1,

@@ -40,7 +40,9 @@ return checkpoint
 /** Membership and checkpoint advance atomically, only through a consumed page.
  * A shed hold may save bootstrap since or retry metadata at an UNCHANGED cursor.
  * Compare metadata rather than interpreting opaque cursors. Retry deadlines
- * participate in CAS so stale writers cannot silently clear an active hold. */
+ * participate in CAS so stale writers cannot silently clear an active hold.
+ * Include behindSince so a stale write cannot reset the lag clock at the
+ * same cursor. Two legacy checkpoints both omit it (nil equals nil). */
 export const CONSUME_BIRTH_FEED = `
 local raw = redis.call('GET', KEYS[1])
 local expected = cjson.decode(ARGV[1])
@@ -51,7 +53,7 @@ local function retryEqual(a,b)
 end
 local function equal(a,b)
   if a == cjson.null or b == cjson.null then return a == b end
-  return a.schemaVersion == b.schemaVersion and a.since == b.since and a.resumeCursor == b.resumeCursor and a.asOf == b.asOf and a.phase == b.phase and retryEqual(a.retry,b.retry)
+  return a.schemaVersion == b.schemaVersion and a.since == b.since and a.resumeCursor == b.resumeCursor and a.asOf == b.asOf and a.phase == b.phase and a.behindSince == b.behindSince and retryEqual(a.retry,b.retry)
 end
 local current = raw and cjson.decode(raw) or cjson.null
 if raw and redis.call('SISMEMBER', KEYS[2], ARGV[3]) == 0 then return -1 end

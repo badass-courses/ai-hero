@@ -159,6 +159,7 @@ describe('birth feed durable boundary', () => {
 						value.resumeCursor,
 						value.asOf,
 						value.phase,
+						value.behindSince,
 						value.retry?.notBefore,
 						value.retry?.status,
 					]
@@ -226,6 +227,15 @@ describe('birth feed durable boundary', () => {
 				contactIds: ['wrong-deadline'],
 			}),
 		).rejects.toThrow('checkpoint-conflict-or-cache-loss')
+		await expect(
+			store.consume({
+				journeyId: 'j',
+				previous: { ...hold, behindSince: '2026-10-07T12:00:00Z' },
+				checkpoint: consumed,
+				contactIds: [],
+			}),
+		).rejects.toThrow('checkpoint-conflict-or-cache-loss')
+		expect(CONSUME_BIRTH_FEED).toContain('a.behindSince == b.behindSince')
 		expect(await store.load('j')).toEqual(hold)
 		await store.consume({
 			journeyId: 'j',
@@ -267,6 +277,7 @@ describe('birth feed durable boundary', () => {
 		{},
 		{ ...checkpoint, phase: 'other' },
 		{ ...checkpoint, asOf: 'bad' },
+		{ ...checkpoint, behindSince: 'bad' },
 		{ ...checkpoint, resumeCursor: null },
 		{ ...checkpoint, phase: 'bootstrap' },
 		{ ...checkpoint, phase: 'bootstrap', resumeCursor: null },

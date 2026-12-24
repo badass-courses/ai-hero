@@ -70,6 +70,8 @@ export const BirthFeedCheckpointSchema = z
 		resumeCursor: opaqueCursor.nullable(),
 		asOf: instant.nullable(),
 		phase: z.enum(['bootstrap', 'paging', 'caught-up']),
+		// Journey lag is independent of the tenant-wide receipt watermark.
+		behindSince: instant.optional(),
 		// Scheduling metadata only: it neither advances a cursor nor proves absence.
 		retry: z
 			.object({
@@ -219,8 +221,19 @@ type FeedStep = {
 	run<T>(id: string, operation: () => Promise<T>): Promise<unknown>
 }
 export type BirthFeedPreparation =
-	| { kind: 'ready'; calls: number; proof: BirthFeedProof }
-	| { kind: 'shed'; calls: number; backpressure: DrovrReadBackpressure }
+	| {
+			kind: 'ready'
+			calls: number
+			unfinished: string[]
+			stale: string[]
+			proof: BirthFeedProof
+	  }
+	| {
+			kind: 'shed'
+			calls: number
+			backpressure: DrovrReadBackpressure
+			stale: string[]
+	  }
 
 /** Load all positions -> wait if held -> read -> consume page or persist a
  * shed hold at the unchanged position. The next run repeats that request.
@@ -254,6 +267,7 @@ export async function prepareBirthFeed(args: {
 	).toISOString()
 	// Inspect every journey's hold before reading ANY journey. A 24h header
 	// must survive the wrapper's <=50m sleep and suppress the next hourly tick.
+	const startedAt = new Date(args.startedAtMs).toISOString()
 	const loaded = new Map<string, BirthFeedCheckpoint | null>()
 	for (const journeyId of BIRTH_FEED_JOURNEYS) {
 		// SAFETY: validated store outputs retain their plain shape through SDK JSON.
@@ -261,24 +275,57 @@ export async function prepareBirthFeed(args: {
 			`birth-feed-load-${journeyId}`,
 			() => args.store.load(journeyId),
 		)) as BirthFeedCheckpoint | null
-		loaded.set(journeyId, checkpoint)
+		// Start legacy paging clocks even when another journey holds all reads.
+		if (checkpoint?.phase === 'paging' && !checkpoint.behindSince) {
+			const tracked = { ...checkpoint, behindSince: startedAt }
+			await args.step.run(`birth-feed-track-${journeyId}`, async () => {
+				await args.store.consume({
+					journeyId,
+					previous: checkpoint,
+					checkpoint: tracked,
+					contactIds: [],
+				})
+				return true
+			})
+			loaded.set(journeyId, tracked)
+		} else loaded.set(journeyId, checkpoint)
 	}
+	const staleJourneys = () =>
+		BIRTH_FEED_JOURNEYS.filter((id) => {
+			const behindSince = loaded.get(id)?.behindSince
+			return (
+				behindSince !== undefined &&
+				args.startedAtMs - Date.parse(behindSince) >= 24 * 60 * 60_000
+			)
+		})
 	for (const checkpoint of loaded.values()) {
 		const backpressure = held(checkpoint)
-		if (backpressure) return { kind: 'shed', calls, backpressure }
+		if (backpressure)
+			return { kind: 'shed', calls, backpressure, stale: staleJourneys() }
 	}
-	for (const journeyId of BIRTH_FEED_JOURNEYS) {
-		let checkpoint = loaded.get(journeyId) ?? null
-		for (;;) {
-			if (calls >= BIRTH_FEED_MAX_CALLS)
-				throw new BirthFeedFailure('page-cap-exceeded')
+	// Plan from memoized loads only. On cold start finish journeys in order
+	// so even a large bootstrap can produce proof. On subsequent runs rotate
+	// after each page so a perpetually busy cursor cannot monopolize the cap.
+	const cold = [...loaded.values()].every((checkpoint) => checkpoint === null)
+	const priority = (id: string) => {
+		const phase = loaded.get(id)?.phase
+		return phase === 'paging' ? 0 : phase === 'caught-up' ? 2 : 1
+	}
+	const order = [...BIRTH_FEED_JOURNEYS].sort(
+		(a, b) => priority(a) - priority(b),
+	)
+	while (caughtUp.size < order.length && calls < BIRTH_FEED_MAX_CALLS) {
+		for (const journeyId of order) {
+			if (calls >= BIRTH_FEED_MAX_CALLS) break
+			if (caughtUp.has(journeyId)) continue
+			const checkpoint = loaded.get(journeyId) ?? null
 			const index = calls++
 			const request: BirthFeedRequest =
 				checkpoint && checkpoint.resumeCursor !== null
 					? { journeyId, cursor: checkpoint.resumeCursor, limit: 1000 }
 					: { journeyId, since: checkpoint?.since ?? since, limit: 1000 }
 			const readStep = (await args.step.run(
-				`birth-feed-read-${index}`,
+				`birth-feed-read-${journeyId}-${index}`,
 				async () => {
 					// A lost SDK result must not repeat a shed GET before its hold.
 					const current = await args.store.load(journeyId)
@@ -318,6 +365,7 @@ export async function prepareBirthFeed(args: {
 										asOf: null,
 										phase: 'bootstrap',
 									} satisfies BirthFeedCheckpoint)),
+								behindSince: current?.behindSince ?? startedAt,
 								retry: {
 									notBefore: new Date(
 										at +
@@ -336,7 +384,10 @@ export async function prepareBirthFeed(args: {
 				},
 			)) as { read: BirthFeedPageRead; current: BirthFeedCheckpoint | null }
 			const { read, current } = readStep
-			if (read.kind === 'shed') return { ...read, calls }
+			if (read.kind === 'shed') {
+				loaded.set(journeyId, current)
+				return { ...read, calls, stale: staleJourneys() }
+			}
 			if (read.kind === 'fatal') throw new BirthFeedFailure(read.reason)
 			const page = read.page
 			if (
@@ -350,29 +401,36 @@ export async function prepareBirthFeed(args: {
 				resumeCursor: page.resumeCursor,
 				asOf: page.asOf,
 				phase: page.nextCursor === null ? 'caught-up' : 'paging',
+				...(page.nextCursor === null
+					? {}
+					: { behindSince: current?.behindSince ?? startedAt }),
 			}
 			// Use the metadata actually observed by this memoized read, not its
 			// earlier load snapshot (which may differ only in retry metadata).
 			const previous = current
-			await args.step.run(`birth-feed-consume-${index}`, async () => {
-				await args.store.consume({
-					journeyId,
-					previous,
-					checkpoint: next,
-					contactIds: page.births.map((birth) => birth.contactId),
-				})
-				return true
-			})
-			checkpoint = next
-			if (page.nextCursor === null) {
-				caughtUp.set(journeyId, next)
-				break
-			}
+			await args.step.run(
+				`birth-feed-consume-${journeyId}-${index}`,
+				async () => {
+					await args.store.consume({
+						journeyId,
+						previous,
+						checkpoint: next,
+						contactIds: page.births.map((birth) => birth.contactId),
+					})
+					return true
+				},
+			)
+			loaded.set(journeyId, next)
+			if (next.phase === 'caught-up') caughtUp.set(journeyId, next)
+			else if (cold) break
 		}
 	}
+	const unfinished = order.filter((id) => !caughtUp.has(id))
 	return {
 		kind: 'ready',
 		calls,
+		unfinished,
+		stale: staleJourneys(),
 		proof: {
 			reserveConfirmation: () => args.store.reserveConfirmation(args.runId),
 			observeBorn: (journeyId, contactId) =>
@@ -381,6 +439,7 @@ export async function prepareBirthFeed(args: {
 				args.store.deferConfirmation(journeyId, ownerId),
 			async judge(subjects) {
 				const result = new Map<OwnerBirthSubject, BirthFeedVerdict>()
+				for (const subject of subjects) result.set(subject, 'unknown')
 				for (const [journeyId, checkpoint] of caughtUp) {
 					const group = subjects.filter(
 						(subject) => subject.journeyId === journeyId,
