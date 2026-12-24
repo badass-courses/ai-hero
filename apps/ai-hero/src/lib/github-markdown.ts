@@ -122,6 +122,31 @@ export function parseGithubSource(
 	}
 }
 
+function rawRetryDelay(attempt: number, retryAfter?: string | null) {
+	if (retryAfter) {
+		const delay = /^\d+$/.test(retryAfter)
+			? Number(retryAfter) * 1000
+			: Date.parse(retryAfter) - Date.now()
+		if (delay >= 0) return Math.min(delay, 5000)
+	}
+	return (attempt === 1 ? 500 : 2000) + Math.floor(Math.random() * 100)
+}
+
+function waitForRawRetry(ms: number, signal?: AbortSignal) {
+	signal?.throwIfAborted()
+	return new Promise<void>((resolve, reject) => {
+		const timer = setTimeout(() => {
+			signal?.removeEventListener('abort', abort)
+			resolve()
+		}, ms)
+		function abort() {
+			clearTimeout(timer)
+			reject(signal?.reason)
+		}
+		signal?.addEventListener('abort', abort, { once: true })
+	})
+}
+
 async function fetchFromRawHost(ref: GithubMarkdownFileRef): Promise<string> {
 	const { owner, repo, path, ref: gitRef, revalidate, tags, signal } = ref
 	const next =
@@ -131,32 +156,45 @@ async function fetchFromRawHost(ref: GithubMarkdownFileRef): Promise<string> {
 					...(tags?.length ? { tags } : {}),
 				}
 			: undefined
-	const init =
-		next || signal
-			? {
-					...(next ? { next } : {}),
-					...(signal ? { signal } : {}),
-				}
-			: undefined
+	const url = `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(gitRef)}/${path
+		.split('/')
+		.map(encodeURIComponent)
+		.join('/')}`
 
-	const response = await fetch(
-		`https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(gitRef)}/${path
-			.split('/')
-			.map(encodeURIComponent)
-			.join('/')}`,
-		init,
-	)
+	for (let attempt = 1; ; attempt++) {
+		signal?.throwIfAborted()
+		let response: Response
+		try {
+			response = await fetch(url, {
+				...(next ? { next } : {}),
+				...(signal ? { signal } : {}),
+				// Next dedupes GETs within a render, including failures. Keepalive
+				// opts retries out even when revalidation strips the signal.
+				...(attempt > 1 ? { keepalive: true } : {}),
+			})
+			if (response.ok) return await response.text()
+		} catch (error) {
+			signal?.throwIfAborted()
+			if (attempt === 3) throw error
+			await waitForRawRetry(rawRetryDelay(attempt), signal)
+			continue
+		}
 
-	if (!response.ok) {
-		throw Object.assign(
-			new Error(
-				`Failed to fetch ${owner}/${repo}/${path} fallback: ${response.status}`,
-			),
-			{ status: response.status },
+		const { status } = response
+		void response.body?.cancel().catch(() => {})
+		if (attempt === 3 || (status !== 429 && (status < 500 || status >= 600))) {
+			throw Object.assign(
+				new Error(
+					`Failed to fetch ${owner}/${repo}/${path} fallback: ${status}`,
+				),
+				{ status },
+			)
+		}
+		await waitForRawRetry(
+			rawRetryDelay(attempt, response.headers.get('retry-after')),
+			signal,
 		)
 	}
-
-	return response.text()
 }
 
 export async function fetchGithubMarkdownFile(
@@ -174,12 +212,16 @@ export async function fetchGithubMarkdownFile(
 		return fetchFromRawHost(ref)
 	}
 
+	// An API response without inline content and the API fallback can both
+	// reach the same raw file. Share one retry budget across those paths.
+	let raw: Promise<string> | undefined
+	const readRaw = () => (raw ??= fetchFromRawHost(ref))
 	return readGithubSource({
 		cacheKey: `contents:${owner}/${repo}/${ref.ref}/${path}`,
 		operation,
 		authMode: githubSourceAuthMode,
 		cacheTtlMs,
-		anonymousFallback: () => fetchFromRawHost(ref),
+		anonymousFallback: readRaw,
 		request: async () => {
 			const response = await githubSourceOctokit.rest.repos.getContent({
 				owner,
@@ -200,11 +242,11 @@ export async function fetchGithubMarkdownFile(
 
 			// Large files come back as `encoding: 'none'` with empty content; the
 			// raw host serves them fine.
-			return fetchFromRawHost(ref)
+			return readRaw()
 		},
 		fallback: async (error) => {
 			if (!isGithubSourceDegradableError(error)) throw error
-			return fetchFromRawHost(ref)
+			return readRaw()
 		},
 		cacheFallback: true,
 	})

@@ -23,7 +23,7 @@ describe('getSandcastleDocs', () => {
 	]
 	const failedPage = 'docs/guide/extra.md'
 
-	function mockFetch(shouldFail = (_path: string) => false) {
+	function mockFetch(shouldFail = (_path: string) => false, status = 503) {
 		const paths: string[] = []
 		let inFlight = 0
 		let peak = 0
@@ -36,7 +36,7 @@ describe('getSandcastleDocs', () => {
 			peak = Math.max(peak, inFlight)
 			try {
 				await new Promise<void>((resolve) => setImmediate(resolve))
-				if (shouldFail(path)) return new Response(null, { status: 503 })
+				if (shouldFail(path)) return new Response(null, { status })
 				if (path === 'docs/guide/toc.json') return Response.json(toc)
 				if (path === 'docs/guide/urls.json') return Response.json({})
 				return new Response(`# ${path}\n\nPage body.`)
@@ -48,6 +48,7 @@ describe('getSandcastleDocs', () => {
 	}
 
 	afterEach(() => {
+		vi.useRealTimers()
 		vi.unstubAllGlobals()
 	})
 
@@ -75,17 +76,23 @@ describe('getSandcastleDocs', () => {
 	})
 
 	it('rejects when a listed page fails instead of returning partial docs', async () => {
-		mockFetch((path) => path === failedPage)
-
-		await expect(getSandcastleDocs()).rejects.toThrow(
+		vi.useFakeTimers()
+		const fetches = mockFetch((path) => path === failedPage)
+		const failure = expect(getSandcastleDocs()).rejects.toThrow(
 			`${failedPage} fallback: 503`,
 		)
+		await vi.runAllTimersAsync()
+		await failure
+		expect(fetches.paths.filter((path) => path === failedPage)).toHaveLength(3)
 	})
 
 	it('still loads docs when the optional URL moves file fails', async () => {
+		vi.useFakeTimers()
 		mockFetch((path) => path === 'docs/guide/urls.json')
 
-		const docs = await getSandcastleDocs()
+		const pending = getSandcastleDocs()
+		await vi.runAllTimersAsync()
+		const docs = await pending
 
 		expect(docs.start?.slug).toBe(toc.start)
 		expect(docs.redirects).toEqual({})
@@ -93,9 +100,13 @@ describe('getSandcastleDocs', () => {
 
 	it('drains a failed flight before letting the next call retry', async () => {
 		let fail = true
-		const fetches = mockFetch((path) => fail && path === 'docs/guide/start.md')
+		// A permanent failure stops the queue before a second batch starts.
+		const fetches = mockFetch(
+			(path) => fail && path === 'docs/guide/start.md',
+			404,
+		)
 		await expect(getSandcastleDocs()).rejects.toThrow(
-			'docs/guide/start.md fallback: 503',
+			'docs/guide/start.md fallback: 404',
 		)
 		expect(fetches.active()).toBe(0)
 		expect(fetches.paths).toHaveLength(3 + 8)
