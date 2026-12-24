@@ -16,9 +16,8 @@ import { redis } from '@/server/redis-client'
 import { Ratelimit } from '@upstash/ratelimit'
 
 /**
- * The auth email path has no limiter of its own (not in the provider, the
- * proxy or the route), and this action is public, so it carries one: a few
- * links per transfer and a few more per address. If the limiter is down the
+ * This public action also limits requests per transfer and per address
+ * before calling the sign-in email provider. If the limiter is down the
  * action still sends, so a recipient is not locked out by an outage.
  */
 async function withinLimit(transferId: string) {

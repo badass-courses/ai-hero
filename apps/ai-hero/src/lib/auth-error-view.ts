@@ -30,6 +30,7 @@ export const AUTH_ERROR_CODES = [
 	'CredentialsSignin',
 	'SessionRequired',
 	'EmailInactive',
+	'SignInLimited',
 	'Default',
 ] as const
 
@@ -97,6 +98,13 @@ export const AUTH_ERROR_VIEWS: Record<AuthErrorCode, AuthErrorView> = {
 		emailForm: false,
 		actions: [],
 	},
+	SignInLimited: {
+		title: 'Check your inbox',
+		message:
+			'Too many sign-in emails were requested. Check your inbox for the last one, or wait a few minutes and try again.',
+		emailForm: false,
+		actions: [],
+	},
 	EmailSignin: {
 		title: 'We could not send that login link',
 		message:
@@ -143,15 +151,16 @@ function isAuthErrorCode(code: string): code is AuthErrorCode {
 
 /**
  * Auth.js only forwards a fixed set of error types to `pages.error`; the
- * inactive-recipient failure rides on `CredentialsSignin` with a `code`
+ * email send failures ride on `CredentialsSignin` with a `code`
  * (see coursebuilder/email-provider.ts). Fold the pair back into one code.
  */
 export function resolveAuthErrorCode(
 	error: string | null | undefined,
 	code: string | null | undefined,
 ): string | null | undefined {
-	return error === 'CredentialsSignin' && code === 'EmailInactive'
-		? 'EmailInactive'
+	return error === 'CredentialsSignin' &&
+		(code === 'EmailInactive' || code === 'SignInLimited')
+		? code
 		: error
 }
 

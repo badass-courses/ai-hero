@@ -68,7 +68,7 @@ describe('auth error copy', () => {
 	})
 })
 
-describe('inactive recipient', () => {
+describe('email sign-in errors', () => {
 	it('tells the person to contact support, with no address or email form', () => {
 		const view = authErrorView('EmailInactive')
 		expect(view.message).toBe(
@@ -93,11 +93,17 @@ describe('inactive recipient', () => {
 		)
 	})
 
-	it('renders from the error page query', async () => {
+	it.each([
+		['EmailInactive', 'contact team@aihero.dev'],
+		[
+			'SignInLimited',
+			'Too many sign-in emails were requested. Check your inbox for the last one, or wait a few minutes and try again.',
+		],
+	])('renders %s from the error page query', async (code, message) => {
 		const element = await AuthErrorPage({
 			searchParams: Promise.resolve({
 				error: 'CredentialsSignin',
-				code: 'EmailInactive',
+				code,
 			}),
 		})
 		const texts: string[] = []
@@ -109,7 +115,7 @@ describe('inactive recipient', () => {
 			if (Array.isArray(node)) node.forEach(walk)
 		}
 		walk(element)
-		expect(texts.join(' ')).toContain('contact team@aihero.dev')
+		expect(texts.join(' ')).toContain(message)
 	})
 })
 

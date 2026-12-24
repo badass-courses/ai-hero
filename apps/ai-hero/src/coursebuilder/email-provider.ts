@@ -13,6 +13,8 @@ import { toFragmentLoginUrl } from '@/server/magic-link-fragment'
 import { CredentialsSignin } from 'next-auth'
 import Postmark from 'next-auth/providers/postmark'
 
+import { signInLimited } from './signin-limits'
+
 import {
 	PostmarkSendError,
 	sendVerificationRequest,
@@ -56,6 +58,11 @@ export const magicLinkIdentity = Object.assign(
 export class EmailInactiveError extends CredentialsSignin {
 	static kind = 'error'
 	code = 'EmailInactive'
+}
+
+class SignInLimitedError extends CredentialsSignin {
+	static kind = 'error'
+	code = 'SignInLimited'
 }
 
 /** Only a domain travels through Auth.js's public error URL, never an address. */
@@ -214,6 +221,14 @@ const sendLoginVerificationRequest: typeof emailProvider.sendVerificationRequest
 				domain?.toLowerCase() ?? null,
 			)
 			return
+		}
+		if (
+			await signInLimited(
+				params.request.headers,
+				await emailLogHash(params.identifier),
+			)
+		) {
+			throw new SignInLimitedError()
 		}
 		const send =
 			emailProvider.options?.sendVerificationRequest ??

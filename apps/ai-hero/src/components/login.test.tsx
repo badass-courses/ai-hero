@@ -115,6 +115,10 @@ describe('Login email flow', () => {
 			'Did you mean person@other.example.test?',
 		],
 		['EmailInactive', authErrorView('EmailInactive').message],
+		[
+			'SignInLimited',
+			'Too many sign-in emails were requested. Check your inbox for the last one, or wait a few minutes and try again.',
+		],
 		['unexpected', authErrorView(undefined).message],
 	])('renders %s inline with the email field', async (code, message) => {
 		;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
