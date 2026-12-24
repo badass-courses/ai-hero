@@ -82,7 +82,7 @@ function mockRawFetch() {
 		if (url.endsWith('/commits/main.atom')) return new Response(commitFeed)
 		if (url.endsWith('/README.md')) return new Response(readme)
 		if (url.endsWith('/dictionary/AI.md')) return new Response(aiFrontmatter)
-		return new Response('unavailable', { status: 503 })
+		return new Response('missing frontmatter', { status: 404 })
 	})
 	vi.stubGlobal('fetch', fetchMock)
 	return fetchMock
@@ -181,7 +181,7 @@ describe('AI Coding Dictionary GitHub source', () => {
 							`*${full}*`,
 						),
 					)
-				return new Response('not available', { status: 503 })
+				return new Response('missing frontmatter', { status: 404 })
 			}),
 		)
 		const dictionary = await getAiCodingDictionary()
@@ -349,7 +349,7 @@ describe('AI Coding Dictionary GitHub source', () => {
 				if (urlOf(input).endsWith('/README.md')) return new Response(readme)
 				if (urlOf(input).endsWith('/dictionary/AI.md'))
 					return new Response(aiFrontmatter)
-				return new Response('', { status: 503 })
+				return new Response('missing frontmatter', { status: 404 })
 			})
 			vi.advanceTimersByTime(MEMO_MS)
 			const pending = getAiCodingDictionary()
