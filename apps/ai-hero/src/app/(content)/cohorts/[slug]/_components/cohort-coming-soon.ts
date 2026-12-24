@@ -1,3 +1,5 @@
+import { enrollmentPhase, type EnrollmentPhase } from '@/lib/enrollment-window'
+
 /**
  * A cohort page is "coming soon" when there is a product to wait for but
  * nothing to buy yet: the product is still `draft` and nobody passed the
@@ -26,34 +28,8 @@ export function isCohortComingSoon({
 	return productState !== undefined && productState !== 'published'
 }
 
-/** Where a published cohort product sits relative to its enrollment window. */
-export type CohortEnrollmentPhase = 'before-open' | 'open' | 'closed'
-
-/**
- * The one reading of `openEnrollment` and `closeEnrollment` for the page.
- * Bounds are exclusive, as they always were: at the exact open instant the
- * window is not open yet, and at the exact close instant it has closed.
- * No open date means no restriction.
- *
- * @param now - The current instant. Time zones do not matter: dates are instants.
- * @param openEnrollment - `product.fields.openEnrollment`, an ISO string.
- * @param closeEnrollment - `product.fields.closeEnrollment`, an ISO string.
- */
-export function cohortEnrollmentPhase({
-	now,
-	openEnrollment,
-	closeEnrollment,
-}: {
-	now: Date
-	openEnrollment: string | null | undefined
-	closeEnrollment: string | null | undefined
-}): CohortEnrollmentPhase {
-	if (closeEnrollment && now.getTime() >= new Date(closeEnrollment).getTime())
-		return 'closed'
-	if (openEnrollment && now.getTime() <= new Date(openEnrollment).getTime())
-		return 'before-open'
-	return 'open'
-}
+export { enrollmentPhase as cohortEnrollmentPhase }
+export type CohortEnrollmentPhase = EnrollmentPhase
 
 /**
  * What the rail is offering, as the one answer the phone's bottom bar, the

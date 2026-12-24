@@ -89,9 +89,8 @@ export function WorkshopPricingClient(props: WorkshopPricingProps) {
 export function WorkshopInlineBuyButton(
 	props: React.ComponentProps<typeof InlineBuyButton>,
 ) {
-	const { checkingCoupon, data, isError, waitingForViewer } = useWorkshopCommerce(
-		props.pricingProps?.products?.[0]?.id,
-	)
+	const { commerceUrlParams, checkingCoupon, data, isError, waitingForViewer } =
+		useWorkshopCommerce(props.pricingProps?.products?.[0]?.id)
 	if (checkingCoupon && !data) {
 		return (
 			<p role="status" className="py-4">
@@ -105,6 +104,7 @@ export function WorkshopInlineBuyButton(
 	return (
 		<InlineBuyButton
 			{...props}
+			previewPurchase={Boolean(commerceUrlParams.allowPurchase)}
 			pricingProps={{
 				...props.pricingProps,
 				...data,

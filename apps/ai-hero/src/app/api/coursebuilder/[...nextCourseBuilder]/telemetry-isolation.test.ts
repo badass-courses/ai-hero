@@ -81,6 +81,7 @@ beforeEach(() => {
 	vi.resetAllMocks()
 	mocks.paidCouponUsedUp = undefined
 	mocks.authoritativeQuote = undefined
+	mocks.decision = 'new_purchase'
 	mocks.core.mockResolvedValue(new Response(null, { status: 200 }))
 	mocks.retrieve.mockResolvedValue(session)
 	mocks.emit.mockResolvedValue(undefined)
@@ -206,3 +207,32 @@ it('redirects checkout without a Stripe retrieval and keeps the captured decisio
 	expect(call?.[2]).not.toHaveProperty('amountCents')
 	expect(response.headers.get('set-cookie')).toContain('buy_path_session=')
 })
+
+it.each([
+	['closed', 'c5-fixture', '/subscribe/error?reason=enrollment-closed'],
+	['not-open', 'c5-fixture', '/subscribe/error?reason=enrollment-not-open'],
+	['held', 'c5-fixture', '/generic'],
+	['closed', 'product_fixture', '/generic'],
+])(
+	'sends a %s decision for %s to %s',
+	async (decision, productId, destination) => {
+		mocks.decision = decision
+		const generic = () =>
+			new Response(null, {
+				status: 303,
+				headers: { location: 'http://localhost/generic' },
+			})
+		mocks.core.mockResolvedValue(generic())
+		mocks.legacy.mockResolvedValue(generic())
+		const response = await POST(
+			new NextRequest(
+				`http://localhost/api/coursebuilder/checkout/stripe?productId=${productId}`,
+				{ method: 'POST' },
+			),
+		)
+		expect(response.status).toBe(303)
+		expect(response.headers.get('location')).toBe(
+			`http://localhost${destination}`,
+		)
+	},
+)

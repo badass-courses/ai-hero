@@ -6,8 +6,12 @@ import { PURCHASE_BLOCKED } from '@/lib/purchase-block'
 import {
 	CHECKOUT_LINK_EXPIRED,
 	CHECKOUT_UNAVAILABLE,
+	ENROLLMENT_CLOSED,
+	ENROLLMENT_NOT_OPEN,
 	INVALID_QUANTITY,
+	NOT_ENOUGH_SEATS,
 	REGIONAL_TEAM_NOT_ALLOWED,
+	SOLD_OUT,
 } from '@/lib/purchase-guardrails'
 import { Mail } from 'lucide-react'
 
@@ -47,6 +51,22 @@ const COPY = {
 	'product-unavailable': {
 		title: 'This course isn’t available to buy',
 		body: 'If you already bought it or need help finding the right course, contact our team.',
+	},
+	[ENROLLMENT_CLOSED]: {
+		title: 'Enrollment is closed',
+		body: 'You haven’t been charged. If you have a question or need help, contact our team.',
+	},
+	[ENROLLMENT_NOT_OPEN]: {
+		title: 'Enrollment isn’t open yet',
+		body: 'You haven’t been charged. If you have a question or need help, contact our team.',
+	},
+	[SOLD_OUT]: {
+		title: 'Every seat is taken',
+		body: 'You haven’t been charged. If you need a seat, contact our team.',
+	},
+	[NOT_ENOUGH_SEATS]: {
+		title: 'There aren’t that many seats left',
+		body: 'You haven’t been charged. Go back to the course page and choose fewer seats, or contact our team.',
 	},
 	[CHECKOUT_UNAVAILABLE]: {
 		title: "We couldn't start checkout",

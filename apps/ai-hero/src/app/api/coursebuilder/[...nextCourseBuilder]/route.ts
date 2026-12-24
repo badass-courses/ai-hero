@@ -23,6 +23,7 @@ import {
 	trustedCountryFromHeaders,
 	withTrustedPricingCountry,
 } from '@/lib/c5-pricing/trusted-country'
+import { authoritativeWindowRefusalPath } from '@/lib/purchase-guardrails'
 import { EARLY_ACCESS } from '@/lib/team-invoice/early-access'
 import { withSkill } from '@/server/with-skill'
 import { emitBuyPath } from '@/lib/buy-path/server'
@@ -229,6 +230,13 @@ const courseBuilderPOSTWithCashBalanceReconciliation = async (
 		preSessionId,
 		() => withTrustedCountry(request, () => post(protectedRequest, context)),
 	)
+	// The pricing hook refused the enrollment window. Course Builder would send
+	// the buyer to a generic page, so say why instead.
+	const windowRefusal = authoritativeProductId
+		? authoritativeWindowRefusalPath(decisionKind)
+		: null
+	if (windowRefusal)
+		return Response.redirect(new URL(windowRefusal, request.url), 303)
 	// Preserve reservation settlement even when the core handler failed.
 	if (response.ok || webhookRequest.headers.has('stripe-signature')) {
 		try {

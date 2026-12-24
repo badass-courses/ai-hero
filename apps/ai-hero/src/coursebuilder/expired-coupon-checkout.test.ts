@@ -26,6 +26,12 @@ const state = vi.hoisted(() => ({
 	saleCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	entitlementCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	verifiedUserId: undefined as string | undefined,
+	/** Overrides on the fixture product: type, limit and enrollment dates. */
+	product: {} as Record<string, unknown>,
+	productFields: {} as Record<string, unknown>,
+	bypassCoupon: {} as Record<string, unknown>,
+	seatsTaken: vi.fn(async () => 0),
+	logError: vi.fn(async () => undefined),
 }))
 
 const stripeFakes = vi.hoisted(() => ({
@@ -61,7 +67,22 @@ const fakeDbAdapter = vi.hoisted(() => {
 		},
 	}
 
+	const currentProduct = () => ({
+		...product,
+		...state.product,
+		fields: { ...product.fields, ...state.productFields },
+	})
+
 	const merchantCoupons: Record<string, any> = {
+		'mc-bypass': {
+			id: 'mc-bypass',
+			identifier: 'stripe_coupon_bypass',
+			merchantAccountId: 'ma-stripe-1',
+			type: 'special',
+			status: 1,
+			percentageDiscount: 0,
+			amountDiscount: 10_000,
+		},
 		'mc-sale-149': {
 			id: 'mc-sale-149',
 			identifier: 'stripe_coupon_150_off',
@@ -83,6 +104,22 @@ const fakeDbAdapter = vi.hoisted(() => {
 	}
 
 	const buildSiteCoupons = (): Record<string, any> => ({
+		'coupon-bypass': {
+			id: 'coupon-bypass',
+			code: null,
+			merchantCouponId: 'mc-bypass',
+			restrictedToProductId: 'prod-cohort-1',
+			status: 1,
+			default: false,
+			expires: null,
+			maxUses: 1,
+			usedCount: 0,
+			percentageDiscount: 0,
+			amountDiscount: 10_000,
+			fields: { bypassSoldOut: true },
+			createdAt: new Date('2026-12-01T00:00:00.000Z'),
+			...state.bypassCoupon,
+		},
 		'coupon-sale-149': {
 			id: 'coupon-sale-149',
 			code: null,
@@ -118,7 +155,8 @@ const fakeDbAdapter = vi.hoisted(() => {
 	return {
 		// Standard cohort product: authoritative hook returns null -> legacy path.
 		authoritativePrice: async () => null,
-		getProduct: async (id: string) => (id === 'prod-cohort-1' ? product : null),
+		getProduct: async (id: string) =>
+			id === 'prod-cohort-1' ? currentProduct() : null,
 		getPriceForProduct: async (productId: string, priceId?: string) => {
 			if (productId !== 'prod-cohort-1') return null
 			if (priceId && priceId !== 'price-cohort-1') return null
@@ -245,6 +283,18 @@ vi.mock('@/db', () => ({
 	},
 }))
 vi.mock('@/db/schema', () => ({ purchases: {} }))
+vi.mock('@/lib/seats-taken-query', async (importActual) => ({
+	...(await importActual<typeof import('@/lib/seats-taken-query')>()),
+	getSeatsTaken: state.seatsTaken,
+}))
+vi.mock('@/server/logger', () => ({
+	log: {
+		error: state.logError,
+		warn: vi.fn(async () => undefined),
+		info: vi.fn(async () => undefined),
+		debug: vi.fn(async () => undefined),
+	},
+}))
 vi.mock('@/lib/products-query', () => ({
 	getProduct: vi.fn(async (id: string) => fakeDbAdapter.getProduct(id)),
 }))
@@ -324,6 +374,10 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		vi.clearAllMocks()
 		vi.useFakeTimers()
 		state.verifiedUserId = undefined
+		state.product = {}
+		state.productFields = {}
+		state.bypassCoupon = {}
+		state.seatsTaken.mockResolvedValue(0)
 		state.saleCouponExpires = new Date('2026-12-21T08:00:00.000Z')
 		state.entitlementCouponExpires = new Date('2026-12-21T08:00:00.000Z')
 
@@ -516,5 +570,164 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		)
 		expect(sessionParams.metadata.pricingCandidate).toBe('base')
 		expect(sessionParams.metadata.usedCouponId).toBeUndefined()
+	})
+
+	describe('enrollment window and seats', () => {
+		const NOW = '2026-12-21T07:00:00.000Z'
+		const BEFORE = '2026-12-01T00:00:00.000Z'
+		const AFTER = '2027-01-10T00:00:00.000Z'
+		const OPEN = { openEnrollment: BEFORE, closeEnrollment: AFTER }
+		const CLOSED = { openEnrollment: BEFORE, closeEnrollment: BEFORE }
+		const BYPASS = '&couponId=mc-bypass&usedCouponId=coupon-bypass'
+
+		const buy = (query = '') =>
+			postCheckoutThroughProductionWiring(
+				new NextRequest(
+					`https://www.aihero.dev/api/coursebuilder/checkout/stripe?productId=${PRODUCT_ID}&priceId=${PRICE_ID}&quantity=1&bulk=false&cancelUrl=https%3A%2F%2Fwww.aihero.dev%2F${query}`,
+					{ method: 'POST' },
+				),
+			)
+		const expectRefused = (response: Response, reason: string) => {
+			expect(response.status).toBe(303)
+			expect(response.headers.get('location')).toBe(
+				`https://www.aihero.dev/subscribe/error?reason=${reason}`,
+			)
+			for (const call of Object.values(stripeFakes))
+				expect(call).not.toHaveBeenCalled()
+		}
+
+		beforeEach(() => {
+			vi.setSystemTime(new Date(NOW))
+		})
+
+		it.each([
+			['closed', CLOSED, 'enrollment-closed'],
+			[
+				'at the close instant',
+				{ ...OPEN, closeEnrollment: NOW },
+				'enrollment-closed',
+			],
+			['not open yet', { openEnrollment: AFTER }, 'enrollment-not-open'],
+			[
+				'at the open instant',
+				{ ...OPEN, openEnrollment: NOW },
+				'enrollment-not-open',
+			],
+		])(
+			'never reaches Stripe when enrollment is %s',
+			async (_, fields, reason) => {
+				for (const type of ['cohort', 'live', 'self-paced']) {
+					state.product = { type }
+					state.productFields = fields
+					expectRefused(await buy(), reason)
+					expectRefused(await buy('&allowPurchase=true'), reason)
+					expectRefused(await buy('&quantity=5'), reason)
+				}
+			},
+		)
+
+		it.each([
+			['sold out', 12, 1, 'sold-out'],
+			['oversold', 15, 1, 'sold-out'],
+			['asked for more seats than are left', 10, 3, 'not-enough-seats'],
+		])('never reaches Stripe when %s', async (_, taken, quantity, reason) => {
+			for (const type of ['cohort', 'live', 'self-paced']) {
+				state.product = { type, quantityAvailable: 12 }
+				state.seatsTaken.mockResolvedValue(taken)
+				expectRefused(await buy(`&quantity=${quantity}`), reason)
+				expectRefused(
+					await buy(`&quantity=${quantity}&allowPurchase=true`),
+					reason,
+				)
+			}
+		})
+
+		it.each([
+			['an open cohort', 'cohort', -1, OPEN],
+			['a cohort with one seat left', 'cohort', 1, OPEN],
+			['a self-paced product with no dates', 'self-paced', -1, {}],
+			[
+				'a product with broken dates',
+				'cohort',
+				-1,
+				{ openEnrollment: 'soon', closeEnrollment: 'x' },
+			],
+		])('sells %s', async (_, type, quantityAvailable, fields) => {
+			state.product = { type, quantityAvailable }
+			state.productFields = fields
+			await buy()
+			expect(stripeFakes.createCheckoutSession).toHaveBeenCalledOnce()
+			if (quantityAvailable === -1)
+				expect(state.seatsTaken).not.toHaveBeenCalled()
+		})
+
+		// Course Builder charges for the last quantity in the URL, so that is
+		// the one to check.
+		it('checks the same repeated quantity that Stripe is asked to charge', async () => {
+			state.product = { quantityAvailable: 12 }
+			state.seatsTaken.mockResolvedValue(9)
+			expectRefused(await buy('&quantity=2&quantity=8'), 'not-enough-seats')
+
+			await buy('&quantity=8&quantity=2')
+			expect(stripeFakes.createCheckoutSession).toHaveBeenCalledOnce()
+			expect(
+				stripeFakes.createCheckoutSession.mock.calls[0]![0].line_items,
+			).toEqual([expect.objectContaining({ quantity: 2 })])
+		})
+
+		it('sells and logs when the seat count cannot be read', async () => {
+			state.product = { quantityAvailable: 12 }
+			state.seatsTaken.mockRejectedValue(new Error('count unavailable'))
+			state.logError.mockRejectedValueOnce(new Error('log unavailable'))
+			await buy()
+			expect(stripeFakes.createCheckoutSession).toHaveBeenCalledOnce()
+			expect(state.logError).toHaveBeenCalledWith(
+				'checkout.seat_count_failed',
+				{ productId: PRODUCT_ID, error: 'count unavailable' },
+			)
+		})
+
+		it('lets a valid bypass coupon buy after close and past the limit', async () => {
+			state.productFields = CLOSED
+			await buy(BYPASS)
+			expect(stripeFakes.createCheckoutSession).toHaveBeenCalledTimes(1)
+
+			state.productFields = OPEN
+			state.product = { quantityAvailable: 12 }
+			state.seatsTaken.mockResolvedValue(12)
+			await buy(BYPASS)
+			expect(stripeFakes.createCheckoutSession).toHaveBeenCalledTimes(2)
+		})
+
+		it.each([
+			['expired', { expires: new Date(BEFORE) }, BYPASS],
+			['used up', { usedCount: 1 }, BYPASS],
+			['disabled', { status: 0 }, BYPASS],
+			[
+				'for another product',
+				{ restrictedToProductId: 'prod-other' },
+				BYPASS,
+			],
+			[
+				'without the stored flag',
+				{ fields: {} },
+				`${BYPASS}&bypassSoldOut=true`,
+			],
+			[
+				'exclusive to someone else',
+				{ fields: { bypassSoldOut: true, exclusive: true } },
+				BYPASS,
+			],
+			['made up', {}, '&usedCouponId=made-up'],
+			[
+				'made up beside a real discount',
+				{},
+				'&couponId=mc-bypass&usedCouponId=made-up',
+			],
+		])('refuses a coupon that is %s', async (_, coupon, query) => {
+			state.productFields = CLOSED
+			state.bypassCoupon = coupon
+			expectRefused(await buy(query), 'enrollment-closed')
+		})
 	})
 })

@@ -54,6 +54,36 @@ export const CHECKOUT_UNAVAILABLE = 'checkout-unavailable'
 
 export const CHECKOUT_UNAVAILABLE_PATH = `/subscribe/error?reason=${CHECKOUT_UNAVAILABLE}`
 
+/** `reason`s on /subscribe/error for a product that cannot be bought right now. */
+export const ENROLLMENT_CLOSED = 'enrollment-closed'
+export const ENROLLMENT_NOT_OPEN = 'enrollment-not-open'
+export const SOLD_OUT = 'sold-out'
+export const NOT_ENOUGH_SEATS = 'not-enough-seats'
+
+export const ENROLLMENT_CLOSED_PATH = `/subscribe/error?reason=${ENROLLMENT_CLOSED}`
+export const ENROLLMENT_NOT_OPEN_PATH = `/subscribe/error?reason=${ENROLLMENT_NOT_OPEN}`
+export const SOLD_OUT_PATH = `/subscribe/error?reason=${SOLD_OUT}`
+export const NOT_ENOUGH_SEATS_PATH = `/subscribe/error?reason=${NOT_ENOUGH_SEATS}`
+
+/**
+ * Where a buyer goes when the authoritative-price hook refused the enrollment
+ * window. Takes the hook's decision kind, or Course Builder's failure code for
+ * it. Null for anything else.
+ */
+export const authoritativeWindowRefusalPath = (
+	kindOrCode: string | null | undefined,
+) => {
+	switch (kindOrCode?.replace(/^authoritative-price-/, '')) {
+		case 'closed':
+		case 'closing':
+			return ENROLLMENT_CLOSED_PATH
+		case 'not-open':
+			return ENROLLMENT_NOT_OPEN_PATH
+		default:
+			return null
+	}
+}
+
 /**
  * Regional (PPP) pricing is a single-seat offer. The one rule behind both the
  * checkout guard and the pricing widget's regional toggle, so the UI cannot

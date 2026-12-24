@@ -5,6 +5,7 @@ import { syntheticCheckoutRefusal } from '@/coursebuilder/synthetic-checkout'
 import { courseBuilderAdapter, db } from '@/db'
 import { purchases } from '@/db/schema'
 import { AUTHORITATIVE_PRODUCT_IDS } from '@/lib/c5-pricing/decision'
+import { checkoutEnrollmentRefusal } from '@/lib/checkout-enrollment'
 import {
 	hasReservedCouponField,
 	readCouponRequestBody,
@@ -226,6 +227,16 @@ export const protectCommerceRequest = async (
 						: ALREADY_OWN_PATH,
 				)
 			}
+			// The page's buy button is only a hint. This decides.
+			const enrollmentRefusal = await checkoutEnrollmentRefusal({
+				product,
+				productId,
+				quantity,
+				verifiedUserId: userId,
+				couponId,
+				usedCouponId: param('usedCouponId'),
+			})
+			if (enrollmentRefusal) return redirectTo(enrollmentRefusal)
 		}
 	}
 	// An authoritative product is priced from the signed-in buyer's facts.

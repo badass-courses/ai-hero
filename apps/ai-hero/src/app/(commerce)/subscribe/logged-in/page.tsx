@@ -7,6 +7,7 @@ import { env } from '@/env.mjs'
 import { AUTHORITATIVE_PRODUCT_IDS } from '@/lib/c5-pricing/decision'
 import { expireC5SiblingSessions } from '@/lib/c5-pricing/server-checkout'
 import { resolveCheckoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { checkoutEnrollmentRefusal } from '@/lib/checkout-enrollment'
 import { CHECKOUT_LOGIN_BROWSER_COOKIE } from '@/lib/checkout-login-browser-session'
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { resolveCheckoutOrganization } from '@/lib/checkout-organization.server'
@@ -16,6 +17,7 @@ import { paidCouponPricingView } from '@/lib/paid-coupon-pricing-view'
 import { createLoggedInCheckoutSession } from '@/lib/logged-in-checkout-provider'
 import { resolveLoggedInCheckoutPricing } from '@/lib/logged-in-checkout-pricing'
 import { getSaleProduct } from '@/lib/product-sale'
+import { authoritativeWindowRefusalPath } from '@/lib/purchase-guardrails'
 import { getSubscriptionStatus } from '@/lib/subscriptions'
 import { getServerAuthSession } from '@/server/auth'
 
@@ -65,9 +67,21 @@ export default async function LoginPage({
 		return redirect(`/subscribe/already-subscribed`)
 	}
 
-	if (!(await getSaleProduct(checkoutParams.productId))) {
+	const product = await getSaleProduct(checkoutParams.productId)
+	if (!product) {
 		return redirect('/subscribe/error?reason=product-unavailable')
 	}
+	// This page creates its own Stripe session, so it asks again: enrollment
+	// can close, or the last seat can sell, while the buyer signs in.
+	const enrollmentRefusal = await checkoutEnrollmentRefusal({
+		product,
+		productId: checkoutParams.productId,
+		quantity: checkoutParams.quantity,
+		verifiedUserId: user.id,
+		couponId: checkoutParams.couponId,
+		usedCouponId: checkoutParams.usedCouponId,
+	})
+	if (enrollmentRefusal) return redirect(enrollmentRefusal)
 
 	// Rebuild attribution after auth. The login callback can be a second
 	// checkout-session creation point, so it must preserve the same attribution
@@ -151,7 +165,8 @@ export default async function LoginPage({
 	})
 	if (providerResult.kind === 'failure') {
 		return redirect(
-			`/subscribe/error?reason=${encodeURIComponent(providerResult.failure.code)}`,
+			authoritativeWindowRefusalPath(providerResult.failure.code) ??
+				`/subscribe/error?reason=${encodeURIComponent(providerResult.failure.code)}`,
 		)
 	}
 	if (AUTHORITATIVE_PRODUCT_IDS.has(checkoutParams.productId)) {

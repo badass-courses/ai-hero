@@ -84,10 +84,13 @@ const isActiveEntitlement = (
 	!entitlement.deletedAt &&
 	(!entitlement.expiresAt || entitlement.expiresAt > now)
 
-const couponPermitsProduct = (coupon: SiteCouponRecord, productId: string) =>
+export const couponPermitsProduct = (
+	coupon: SiteCouponRecord,
+	productId: string,
+) =>
 	!coupon.restrictedToProductId || coupon.restrictedToProductId === productId
 
-const couponIsActive = (coupon: SiteCouponRecord, now: Date) => {
+export const couponIsActive = (coupon: SiteCouponRecord, now: Date) => {
 	if (coupon.status !== 1) return false
 	if (coupon.expires && coupon.expires <= now) return false
 	if (coupon.maxUses === -1) return true

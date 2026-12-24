@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	authoritativePrice: vi.fn(),
 	serverComputedCoupon: vi.fn(async (): Promise<unknown> => null),
 	getMerchantCoupon: vi.fn(async (): Promise<unknown> => null),
+	seatsTaken: vi.fn(async () => 0),
 }))
 
 vi.mock('@/db', () => ({
@@ -22,6 +23,10 @@ vi.mock('@/db', () => ({
 	} },
 }))
 vi.mock('@/db/schema', () => ({ purchases: {} }))
+vi.mock('@/lib/seats-taken-query', async (importActual) => ({
+	...(await importActual<typeof import('@/lib/seats-taken-query')>()),
+	getSeatsTaken: mocks.seatsTaken,
+}))
 vi.mock('@/server/auth', () => ({
 	getServerAuthSession: vi.fn(async () => ({ session: null })),
 }))
@@ -42,9 +47,12 @@ import { protectCourseBuilderRequest } from '@/coursebuilder/coursebuilder-reque
 import { PURCHASE_BLOCKED_ERROR_PATH } from '@/coursebuilder/purchase-block-checkout'
 import {
 	ALREADY_OWN_PATH,
+	ENROLLMENT_CLOSED_PATH,
 	INVALID_QUANTITY_PATH,
 	REGIONAL_TEAM_NOT_ALLOWED_PATH,
+	SOLD_OUT_PATH,
 } from '@/lib/purchase-guardrails'
+import { GIFT_COOKIE, sealGiftCookie } from '@/lib/c5-pricing/gift-cookie'
 import { REGIONAL_UPGRADE_PATH } from '@/lib/c5-pricing/products'
 
 import { AUTHORITATIVE_PPP_OFFER_ID } from '@coursebuilder/commerce/authoritative-price'
@@ -462,5 +470,105 @@ describe('protectCommerceRequest', () => {
 			},
 		)
 		expect(request).toBeInstanceOf(NextRequest)
+	})
+
+	describe('enrollment', () => {
+		const PAST = '2020-01-01T00:00:00.000Z'
+		const FUTURE = '2100-01-01T00:00:00.000Z'
+		const cohort = (fields: Record<string, unknown>) => ({
+			type: 'cohort',
+			status: 1,
+			quantityAvailable: -1,
+			fields: { state: 'published', visibility: 'public', ...fields },
+		})
+		const buyer = (existing: typeof VALID = []) => ({
+			session: async () => ({ userId: 'user-1' }),
+			isBlocked: async () => false,
+			existingPurchases: async () => existing,
+		})
+		const destination = (request: NextRequest | Response) => {
+			const url = new URL((request as Response).headers.get('location')!)
+			return url.pathname + url.search
+		}
+
+		it('tells an owner they already have a closed cohort', async () => {
+			mocks.product.mockResolvedValueOnce(cohort({ closeEnrollment: PAST }))
+			const { request } = await protectCommerceRequest(
+				checkout('product-other', 1, 'none'),
+				buyer(VALID),
+			)
+			expect(destination(request)).toBe(ALREADY_OWN_PATH)
+		})
+
+		it('refuses a signed-out buyer before sign-in', async () => {
+			mocks.product.mockResolvedValueOnce(cohort({ closeEnrollment: PAST }))
+			const { request } = await protectCommerceRequest(
+				checkout('product-other', 1, 'none'),
+				{ session: async () => ({}) },
+			)
+			expect(destination(request)).toBe(ENROLLMENT_CLOSED_PATH)
+		})
+
+		// The hook reads the same product dates and verifies the gift itself. A
+		// refusal here would shut out gift early access.
+		it.each([
+			['before opening', { openEnrollment: FUTURE }],
+			['after closing', { closeEnrollment: PAST }],
+		])(
+			'leaves the dates of a hook-priced product to the hook (%s)',
+			async (_, fields) => {
+				mocks.product.mockResolvedValueOnce(cohort(fields))
+				const { request } = await protectCommerceRequest(
+					checkout(C5, 1, 'none'),
+					buyer(),
+				)
+				expect(request).toBeInstanceOf(NextRequest)
+			},
+		)
+
+		it('refuses a sold-out hook-priced product, and a gift does not get past it', async () => {
+			const gift = sealGiftCookie(
+				{
+					v: 1,
+					productId: C5,
+					codeRef: 'fixture-gift',
+					expiresAt: Date.parse(FUTURE),
+				},
+				'fixture-secret',
+			)
+			const buyWithGift = async (taken: number) => {
+				mocks.product.mockResolvedValueOnce({
+					...cohort({ openEnrollment: FUTURE }),
+					quantityAvailable: 12,
+				})
+				mocks.seatsTaken.mockResolvedValueOnce(taken)
+				const input = checkout(C5, 1, 'none')
+				input.cookies.set(GIFT_COOKIE, gift)
+				return (await protectCommerceRequest(input, buyer())).request
+			}
+			expect(destination(await buyWithGift(12))).toBe(SOLD_OUT_PATH)
+			expect(mocks.authoritativePrice).not.toHaveBeenCalled()
+			// With a seat left, the same request goes on to the hook.
+			expect(await buyWithGift(11)).toBeInstanceOf(NextRequest)
+		})
+
+		it.each([
+			'prices-formatted',
+			'redeem',
+			'claimed',
+			'webhook/stripe',
+			'transfer',
+		])('never checks %s requests', async (path) => {
+			mocks.product.mockClear()
+			const { request } = await protectCommerceRequest(
+				new NextRequest(
+					`https://app.test/api/coursebuilder/${path}?productId=product-other`,
+					{ method: 'POST' },
+				),
+				buyer(),
+			)
+			expect(request).toBeInstanceOf(NextRequest)
+			expect(mocks.product).not.toHaveBeenCalled()
+		})
 	})
 })
