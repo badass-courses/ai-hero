@@ -3,7 +3,8 @@ import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { db } from '@/db'
 import { deviceVerifications } from '@/db/schema'
 import { eq } from 'drizzle-orm'
-import { hri } from 'human-readable-ids'
+import { generateDeviceUserCode } from '@coursebuilder/utils/device-user-code'
+import { deviceCodeRetryAfter } from '@/server/device-code-limit'
 import {
 	mintDeviceCode,
 	requestedDeviceGrant,
@@ -30,10 +31,7 @@ export async function POST(request: Request) {
 		!learnerSignInOpen(await readLearnerAgentStage())
 	)
 		return oauthError('access_denied', RETIREMENT_COPY.signInClosed, 403)
-	const TEN_MINUTES_IN_MILLISECONDS = 60 * 10 * 1000
-	const expires = new Date(Date.now() + TEN_MINUTES_IN_MILLISECONDS + 10000)
 
-	const userCode = hri.random()
 	const deviceCode = mintDeviceCode(grant)
 	if (!deviceCode)
 		return oauthError(
@@ -41,6 +39,21 @@ export async function POST(request: Request) {
 			'Device authorization is unavailable.',
 			503,
 		)
+
+	const retryAfter = await deviceCodeRetryAfter(request)
+	if (retryAfter !== null) {
+		const response = oauthError(
+			'slow_down',
+			'Too many sign-in requests. Try again in a minute.',
+			429,
+		)
+		response.headers.set('Retry-After', String(retryAfter))
+		return response
+	}
+
+	const TEN_MINUTES_IN_MILLISECONDS = 60 * 10 * 1000
+	const expires = new Date(Date.now() + TEN_MINUTES_IN_MILLISECONDS + 10000)
+	const userCode = generateDeviceUserCode()
 
 	await db.insert(deviceVerifications).values({
 		userCode,

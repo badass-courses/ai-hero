@@ -156,18 +156,21 @@ Response:
 ```jsonc
 {
   "device_code": "550e8400-e29b-41d4-a716-446655440000",
-  "user_code": "lively-koala-7",
+  "user_code": "7BQA-9F3M",
   "verification_uri": "https://EXAMPLE/activate",
-  "verification_uri_complete": "https://EXAMPLE/activate?user_code=lively-koala-7",
+  "verification_uri_complete": "https://EXAMPLE/activate?user_code=7BQA-9F3M",
   "expires_in": 600,
   "interval": 5
 }
 ```
 
 The handler:
-1. Generates codes (`uuid.v4` + `human-readable-ids`).
-2. Persists them via `PersistenceService.createDeviceVerification`.
-3. Returns the payload above.
+1. Allows ten requests a minute per network. Over that it answers 429 with `Retry-After` and `slow_down`. If Redis is down, the request goes through.
+2. Mints a sealed device code and a user code (`@coursebuilder/utils/device-user-code`).
+3. Persists them via `PersistenceService.createDeviceVerification`.
+4. Returns the payload above.
+
+`/activate` accepts the user code in either case, with or without the dash. A code that matches two unexpired requests is refused as unknown.
 
 ### 5.4 `/oauth/token`
 *Method:* `POST` (form-url-encoded)
@@ -199,8 +202,8 @@ Requires header `Authorization: Bearer <access_token>`.
 
 ## 6. End-to-end happy path walk-through
 
-1. *Device* calls `/oauth/device/code` and receives `user_code = lively-koala-7`, `device_code = 550e…`.
-2. *User* on laptop/phone visits `https://EXAMPLE/activate` (UI outside the scope of this directory) and enters `lively-koala-7`.
+1. *Device* calls `/oauth/device/code` and receives `user_code = 7BQA-9F3M`, `device_code = 550e…`.
+2. *User* on laptop/phone visits `https://EXAMPLE/activate` (UI outside the scope of this directory) and enters `7BQA-9F3M`.
 3. UI validates the code → sets `verifiedAt = now`, `verifiedByUserId = <user.id>` via `PersistenceService.verifyDevice`.
 4. *Device* polls `/oauth/token` (every 5 seconds recommended) with `device_code`.
 5. Once verified, server creates a row in `device_access_token`, deletes the verification row, and returns the token.

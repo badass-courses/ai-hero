@@ -6,8 +6,9 @@ import { redis } from '@/server/redis-client'
 /**
  * Budgets for the OAuth endpoints. Authorize, token and register are per
  * IP; the CIMD fetch is per client host, so one host cannot be made a
- * target through many sign-in attempts. Only the new authorization code
- * paths count: the device flow keeps no limit, as before.
+ * target through many sign-in attempts. Only the authorization code paths
+ * count here: starting a device sign-in has its own limit in
+ * `@/server/device-code-limit`.
  */
 const BUDGETS = {
 	authorize: 30,

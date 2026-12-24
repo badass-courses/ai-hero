@@ -5,11 +5,12 @@ const mocks = vi.hoisted(() => ({
 	set: vi.fn(),
 	where: vi.fn(),
 	findOwner: vi.fn(),
+	debug: vi.fn(),
 }))
 vi.mock('@/db', () => ({
 	db: {
 		query: {
-			deviceVerifications: { findFirst: mocks.find },
+			deviceVerifications: { findMany: mocks.find },
 			users: { findFirst: mocks.findOwner },
 		},
 		update: () => ({
@@ -22,17 +23,25 @@ vi.mock('@/db', () => ({
 }))
 vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.session }))
 vi.mock('@/server/logger', () => ({
-	log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+	log: { debug: mocks.debug, info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 import { mintDeviceCode, mintDeviceConsent } from '@/server/device-token-grant'
+import { deviceVerifications } from '@/db/schema'
+import { eq } from 'drizzle-orm'
 import { deviceVerificationRouter } from './device-verification'
 let deviceCode: string
+const live = () => ({
+	deviceCode,
+	expires: new Date(Date.now() + 60_000),
+	verifiedAt: null,
+})
 const verify = (
-	consent = mintDeviceConsent('test-code', deviceCode, 'u1') ?? 'invalid',
+	consent = mintDeviceConsent('7BQA-9F3M', deviceCode, 'u1') ?? 'invalid',
+	userCode = '7BQA-9F3M',
 ) =>
 	deviceVerificationRouter
 		.createCaller({ headers: new Headers() } as any)
-		.verify({ userCode: 'test-code', consent })
+		.verify({ userCode, consent })
 beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.findOwner.mockResolvedValue(owner())
@@ -42,11 +51,7 @@ beforeEach(() => {
 		session: { user: { id: 'u1' } },
 		ability: { can: () => true },
 	})
-	mocks.find.mockImplementation(async () => ({
-		deviceCode,
-		expires: new Date(Date.now() + 60_000),
-		verifiedAt: null,
-	}))
+	mocks.find.mockImplementation(async () => [live()])
 })
 function owner(deletedAt: Date | null = null) {
 	return {
@@ -78,7 +83,7 @@ describe('device scope approval', () => {
 			clientName: 'learner-device',
 			scope: 'learner:read',
 		})!
-		expect(await verify(mintDeviceConsent('test-code', other, 'u1')!)).toEqual({
+		expect(await verify(mintDeviceConsent('7BQA-9F3M', other, 'u1')!)).toEqual({
 			status: 'scope-denied',
 		})
 		expect(mocks.set).not.toHaveBeenCalled()
@@ -89,7 +94,7 @@ describe('device scope approval', () => {
 	})
 	it('refuses a consent ticket issued to a different signed-in user', async () => {
 		expect(
-			await verify(mintDeviceConsent('test-code', deviceCode, 'other-user')!),
+			await verify(mintDeviceConsent('7BQA-9F3M', deviceCode, 'other-user')!),
 		).toEqual({ status: 'scope-denied' })
 		expect(mocks.set).not.toHaveBeenCalled()
 	})
@@ -109,5 +114,52 @@ describe('device scope approval', () => {
 		})
 		expect(await verify()).toEqual({ status: 'device-verified' })
 		expect(mocks.findOwner).not.toHaveBeenCalled()
+	})
+	it.each(['7bqa-9f3m', '7BQA9F3M', ' 7bqa 9f3m '])(
+		'accepts %j against consent for the stored form',
+		async (typed) => {
+			expect(await verify(undefined, typed)).toEqual({
+				status: 'device-verified',
+			})
+			expect(mocks.find).toHaveBeenCalledWith(
+				expect.objectContaining({
+					where: eq(deviceVerifications.userCode, '7BQA-9F3M'),
+				}),
+			)
+		},
+	)
+	it('gives a malformed code the unknown-code answer without a lookup', async () => {
+		expect(await verify(undefined, 'fat-firefox-64')).toEqual({
+			status: 'no-verification-found',
+		})
+		expect(mocks.find).not.toHaveBeenCalled()
+	})
+	it('gives an unknown code the same answer', async () => {
+		mocks.find.mockResolvedValue([])
+		expect(await verify()).toEqual({ status: 'no-verification-found' })
+	})
+	it('refuses a code shared by two live requests, even with consent for one', async () => {
+		mocks.find.mockResolvedValue([live(), { ...live(), deviceCode: 'other' }])
+		expect(await verify()).toEqual({ status: 'no-verification-found' })
+		expect(mocks.set).not.toHaveBeenCalled()
+	})
+	it('approves the live request when an expired one has the same code', async () => {
+		mocks.find.mockResolvedValue([
+			live(),
+			{ ...live(), deviceCode: 'old', expires: new Date(Date.now() - 1) },
+		])
+		expect(await verify()).toEqual({ status: 'device-verified' })
+	})
+	it('still says when the only match has expired', async () => {
+		mocks.find.mockResolvedValue([
+			{ ...live(), expires: new Date(Date.now() - 1) },
+		])
+		expect(await verify()).toEqual({ status: 'code-expired' })
+		expect(mocks.set).not.toHaveBeenCalled()
+	})
+	it('keeps the code out of the logs', async () => {
+		await verify()
+		expect(mocks.debug).toHaveBeenCalledTimes(2)
+		expect(JSON.stringify(mocks.debug.mock.calls)).not.toMatch(/7bqa/i)
 	})
 })
