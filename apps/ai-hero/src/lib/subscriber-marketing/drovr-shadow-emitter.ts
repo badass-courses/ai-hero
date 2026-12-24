@@ -575,6 +575,12 @@ function mapContactEvent(event: ContactEventRecord): DrovrShadowEvent[] {
 			// purchaseIsSameOffer guard reads sameOffer as its own offer's.
 			const evergreenOffer = evergreenOfferRedemption(event.domainPayload)
 			const via = purchaseVia(event.domainPayload)
+			const payload = event.domainPayload
+			const suppressNewsletterBirth =
+				payload &&
+				typeof payload === 'object' &&
+				'suppressNewsletterBirth' in payload &&
+				payload.suppressNewsletterBirth === true
 			return [
 				...bothJourneys(base, 'purchase.recorded', {
 					productId,
@@ -589,9 +595,9 @@ function mapContactEvent(event: ContactEventRecord): DrovrShadowEvent[] {
 								}
 							: shadowEvent,
 				),
-				// A colleague handed a seat never signed up: every buyer-status
-				// fact above still goes out, but no weekly-newsletter birth.
-				...(via === 'transfer'
+				// Transfers and restricted claims retain every buyer-status fact
+				// above, but neither starts the weekly newsletter.
+				...(via === 'transfer' || suppressNewsletterBirth
 					? []
 					: [
 							shadowNewsletterBirth({

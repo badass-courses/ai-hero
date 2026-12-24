@@ -29,6 +29,8 @@ import {
 
 export type PurchaseRecordedSource = {
 	purchaseId: string
+	/** A restricted seat claim records ownership without starting marketing. */
+	suppressNewsletterBirth?: boolean
 	userId?: string | null
 	email?: string | null
 	name?: string | null
@@ -225,6 +227,7 @@ export function buildPurchaseRecordedEvent(
 			? ':buyer'
 			: ''
 	const domainPayload = {
+		...(source.suppressNewsletterBirth ? { suppressNewsletterBirth: true } : {}),
 		...(source.deadlineTimeZone
 			? { deadlineTimeZone: source.deadlineTimeZone }
 			: {}),

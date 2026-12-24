@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FULL_PRICE_COUPON_REDEEMED_EVENT } from '@coursebuilder/core/events/commerce'
 
 import {
 	issuedRow,
@@ -121,10 +122,10 @@ function purchaseRow(couponId: string | null) {
 	}
 }
 
-async function run() {
+async function run(name = 'commerce/new-purchase-created') {
 	await registered.handler({
 		event: {
-			name: 'commerce/new-purchase-created',
+			name,
 			data: { purchaseId: 'purch_1' },
 		},
 		step,
@@ -134,6 +135,7 @@ async function run() {
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	mocks.selectCoupon.mockResolvedValue([{ id: 'ppp-coupon', fields: {} }])
 	mocks.findUser.mockResolvedValue({ email: 'buyer@example.com', name: null })
 	mocks.write.mockResolvedValue({
 		counts: { written: 1, skippedByReason: {} },
@@ -211,12 +213,77 @@ describe('capture purchase contact event (row 194)', () => {
 		)
 	})
 
-	it('reads no coupon for any other purchase', async () => {
-		mocks.findPurchase.mockResolvedValue(purchaseRow('ppp-coupon'))
+	it('reads no coupon for a purchase without one', async () => {
+		mocks.findPurchase.mockResolvedValue(purchaseRow(null))
 
 		expect(await run()).not.toHaveProperty('evergreenOffer')
 		expect(mocks.selectCoupon).not.toHaveBeenCalled()
 	})
+
+	it.each([
+		['xero-future-batch', 'couponId', true],
+		['xero-another-product', 'redeemedBulkCouponId', true],
+		['not-xero-batch', 'couponId', false],
+		['xero', 'couponId', false],
+		['Xero-case-sensitive', 'couponId', false],
+		['xero-issued-not-claimed', 'bulkCouponId', false],
+		[null, null, false],
+	] as const)(
+		'maps %s on %s through the real purchase event mapper',
+		async (batch, column, restricted) => {
+			const { buildPurchaseRecordedEvent } = await vi.importActual<
+				typeof import('@/lib/subscriber-marketing/lifecycle-contact-events')
+			>('@/lib/subscriber-marketing/lifecycle-contact-events')
+			const { mapDrovrShadowFact } = await vi.importActual<
+				typeof import('@/lib/subscriber-marketing/drovr-shadow-emitter')
+			>('@/lib/subscriber-marketing/drovr-shadow-emitter')
+			const purchase = purchaseRow(null)
+			mocks.findPurchase.mockResolvedValue(
+				column ? { ...purchase, [column]: 'opaque' } : purchase,
+			)
+			mocks.selectCoupon.mockResolvedValue([
+				{ id: 'opaque', fields: { batch } },
+			])
+			mocks.findUser.mockResolvedValue({
+				email: 'learner@example.test',
+				name: null,
+			})
+			const source = await run(
+				column && column !== 'bulkCouponId'
+					? FULL_PRICE_COUPON_REDEEMED_EVENT
+					: undefined,
+			)
+			const fact = buildPurchaseRecordedEvent(source, {
+				source: 'ai-hero',
+				strength: 'strong',
+				userId: 'user-1',
+			})
+			const events = mapDrovrShadowFact({
+				kind: 'contact-event',
+				event: {
+					...fact,
+					id: 'event',
+					contactId: 'contact',
+					providerIdentityId: 'identity',
+					createdAt: source.purchasedAt,
+				},
+			})
+			expect(
+				events
+					.filter((event) => event.type === 'purchase.recorded')
+					.map((event) => event.journeyId),
+			).toEqual([
+				'value-path-skills-course',
+				'crash-course-evergreen-offer',
+				'contact-directory',
+			])
+			expect(
+				events
+					.filter((event) => event.type === 'contact.created')
+					.map((event) => event.journeyId),
+			).toEqual(restricted ? [] : ['shadow-newsletter'])
+		},
+	)
 
 	describe('buyer with no ai-hero contact', () => {
 		const noContact = {

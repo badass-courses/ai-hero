@@ -116,7 +116,23 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 			if (!row) {
 				return null
 			}
+			// Redemption writes exactly one of these. bulkCouponId, in contrast,
+			// is a code issued to a buyer, not a code they claimed.
+			const claimedId = row.couponId ?? row.redeemedBulkCouponId
+			let suppressNewsletterBirth = false
+			if (claimedId) {
+				const [coupon] = await db
+					.select({ fields: couponTable.fields })
+					.from(couponTable)
+					.where(eq(couponTable.id, claimedId))
+					.limit(1)
+				// Keep the buyer fact even if a deleted code can't be classified.
+				const batch = coupon?.fields?.batch
+				suppressNewsletterBirth =
+					!coupon || (typeof batch === 'string' && batch.startsWith('xero-'))
+			}
 			return {
+				suppressNewsletterBirth,
 				id: row.id,
 				userId: row.userId ?? null,
 				productId: row.productId,
@@ -175,6 +191,9 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 				createdAt: purchase.purchasedAt,
 			}),
 			userId: purchase.userId,
+			...(purchase.suppressNewsletterBirth
+				? { suppressNewsletterBirth: true }
+				: {}),
 			email:
 				user?.email ??
 				('customerEmail' in event.data ? event.data.customerEmail : null),
