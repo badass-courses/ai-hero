@@ -113,6 +113,7 @@ import { skillsNewsletterPathEntry } from './functions/skills-newsletter-path-en
 import { emailCourseShadowAnswer } from './functions/email-course-shadow-answer'
 import { captureContactUnsubscribed } from './functions/capture-contact-unsubscribed'
 import { applyEmailPreferenceChangeFunction } from './functions/apply-email-preference-change'
+import { denyRestrictedClaimMarketing, sweepRestrictedClaims } from './functions/deny-restricted-claim'
 import { capturePurchaseContactEvent } from './functions/capture-purchase-contact-event'
 import {
 	rehomePurchaseContactEvent,
@@ -250,6 +251,8 @@ const allFunctions = [
 	skillsCourseLessonOneRecovery,
 	emailCourseShadowAnswer,
 	capturePurchaseContactEvent,
+	denyRestrictedClaimMarketing,
+	sweepRestrictedClaims,
 	rehomePurchaseContactEvent,
 	performPurchaseRehome,
 	reconcilePurchaseOwnerFacts,
