@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FULL_PRICE_COUPON_REDEEMED_EVENT } from '@coursebuilder/core/events/commerce'
 
 import {
 	issuedRow,
@@ -55,6 +56,9 @@ vi.mock('@/lib/subscriber-marketing/lifecycle-contact-events', () => ({
 }))
 vi.mock('@/env.mjs', () => ({
 	env: {
+		get MARKETING_RESTRICTED_BATCH_PREFIXES() {
+			return process.env.MARKETING_RESTRICTED_BATCH_PREFIXES
+		},
 		DROVR_SHADOW_INGEST_URL: 'https://drovr.test/events',
 		DROVR_API_KEY_ORG_AIHERO: 'key',
 	},
@@ -121,10 +125,10 @@ function purchaseRow(couponId: string | null) {
 	}
 }
 
-async function run() {
+async function run(name = 'commerce/new-purchase-created') {
 	await registered.handler({
 		event: {
-			name: 'commerce/new-purchase-created',
+			name,
 			data: { purchaseId: 'purch_1' },
 		},
 		step,
@@ -132,8 +136,14 @@ async function run() {
 	return mocks.write.mock.calls[0]?.[0].rows[0]
 }
 
+afterEach(() => {
+	vi.unstubAllEnvs()
+})
+
 beforeEach(() => {
 	vi.clearAllMocks()
+	vi.stubEnv('MARKETING_RESTRICTED_BATCH_PREFIXES', ' , acme- ,, example- , ')
+	mocks.selectCoupon.mockResolvedValue([{ id: 'ppp-coupon', fields: {} }])
 	mocks.findUser.mockResolvedValue({ email: 'buyer@example.com', name: null })
 	mocks.write.mockResolvedValue({
 		counts: { written: 1, skippedByReason: {} },
@@ -211,11 +221,99 @@ describe('capture purchase contact event (row 194)', () => {
 		)
 	})
 
-	it('reads no coupon for any other purchase', async () => {
-		mocks.findPurchase.mockResolvedValue(purchaseRow('ppp-coupon'))
+	it('reads no coupon for an ordinary purchase', async () => {
+		mocks.findPurchase.mockResolvedValue(purchaseRow(null))
 
 		expect(await run()).not.toHaveProperty('evergreenOffer')
 		expect(mocks.selectCoupon).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['acme-seventh-batch', 'couponId', true],
+		['example-another-product', 'redeemedBulkCouponId', true],
+		['not-acme-batch', 'couponId', false],
+		['acme', 'couponId', false],
+		['Acme-case-sensitive', 'couponId', false],
+		['acme-issued-not-claimed', 'bulkCouponId', false],
+		[null, null, false],
+	] as const)(
+		'preserves purchase facts and gates only newsletter entry for %s on %s',
+		async (batch, column, restricted) => {
+			const { buildPurchaseRecordedEvent } = await vi.importActual<
+				typeof import('@/lib/subscriber-marketing/lifecycle-contact-events')
+			>('@/lib/subscriber-marketing/lifecycle-contact-events')
+			const { mapDrovrShadowFact } = await vi.importActual<
+				typeof import('@/lib/subscriber-marketing/drovr-shadow-emitter')
+			>('@/lib/subscriber-marketing/drovr-shadow-emitter')
+			const purchase = purchaseRow(null)
+			mocks.findPurchase.mockResolvedValue(
+				column ? { ...purchase, [column]: 'opaque' } : purchase,
+			)
+			mocks.selectCoupon.mockResolvedValue([{ id: 'opaque', fields: { batch } }])
+			mocks.findUser.mockResolvedValue({ email: 'learner@example.test', name: null })
+			const source = await run(
+				column && column !== 'bulkCouponId'
+					? FULL_PRICE_COUPON_REDEEMED_EVENT
+					: undefined,
+			)
+			const fact = buildPurchaseRecordedEvent(source, {
+				source: 'ai-hero',
+				strength: 'strong',
+				userId: 'user-1',
+			})
+			const events = mapDrovrShadowFact({
+				kind: 'contact-event',
+				event: {
+					...fact,
+					id: 'event',
+					contactId: 'contact',
+					providerIdentityId: 'identity',
+					createdAt: source.purchasedAt,
+				},
+			})
+			expect(
+				events
+					.filter((event) => event.type === 'purchase.recorded')
+					.map((event) => event.journeyId),
+			).toEqual([
+				'value-path-skills-course',
+				'crash-course-evergreen-offer',
+				'contact-directory',
+			])
+			expect(
+				events
+					.filter((event) => event.type === 'contact.created')
+					.map((event) => event.journeyId),
+			).toEqual(restricted ? [] : ['shadow-newsletter'])
+		},
+	)
+
+	it.each([undefined, '', '  , ,,, '])(
+		'logs missing production prefixes (%s) without delaying the buyer fact',
+		async (prefixes) => {
+			vi.stubEnv('VERCEL_ENV', 'production')
+			if (prefixes === undefined) delete process.env.MARKETING_RESTRICTED_BATCH_PREFIXES
+			else vi.stubEnv('MARKETING_RESTRICTED_BATCH_PREFIXES', prefixes)
+			mocks.findPurchase.mockResolvedValue(purchaseRow('opaque'))
+			mocks.log.error.mockRejectedValueOnce(new Error('logger offline'))
+			expect(await run(FULL_PRICE_COUPON_REDEEMED_EVENT)).not.toHaveProperty(
+				'suppressNewsletterBirth',
+			)
+			expect(mocks.log.error).toHaveBeenCalledWith(
+				'marketing.restricted_batches_unconfigured',
+				{ purchaseId: 'purch_1' },
+			)
+			expect(mocks.selectCoupon).not.toHaveBeenCalled()
+		},
+	)
+
+	it('withholds only newsletter entry when the claimed coupon is missing', async () => {
+		mocks.findPurchase.mockResolvedValue(purchaseRow('missing'))
+		mocks.selectCoupon.mockResolvedValue([])
+		expect(await run(FULL_PRICE_COUPON_REDEEMED_EVENT)).toMatchObject({
+			purchaseId: 'purch_1',
+			suppressNewsletterBirth: true,
+		})
 	})
 
 	describe('buyer with no ai-hero contact', () => {

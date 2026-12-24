@@ -152,6 +152,8 @@ export const env = createEnv({
 		AXIOM_ORG_ID: z.string().optional(),
 		// New magic-link recipients only; enabled exclusively by the string 'true'.
 		AIH_EMAIL_VALIDATION_ENABLED: z.string().optional(),
+		// Comma-separated coupon batch prefixes excluded from newsletter entry.
+		MARKETING_RESTRICTED_BATCH_PREFIXES: z.string().optional(),
 		DROVR_SHADOW_INGEST_URL: z.string().url().optional(),
 		// drovr's API origin for the /unsubscribe page (GET /unsubscribe/state,
 		// POST /unsubscribe). Optional: the page falls back to the origin of
@@ -371,6 +373,8 @@ export const env = createEnv({
 		PINECONE_API_KEY: process.env.PINECONE_API_KEY,
 		AXIOM_TOKEN: process.env.AXIOM_TOKEN,
 		AXIOM_ORG_ID: process.env.AXIOM_ORG_ID,
+		MARKETING_RESTRICTED_BATCH_PREFIXES:
+			process.env.MARKETING_RESTRICTED_BATCH_PREFIXES,
 		DROVR_SHADOW_INGEST_URL: process.env.DROVR_SHADOW_INGEST_URL,
 		AIH_EMAIL_VALIDATION_ENABLED: process.env.AIH_EMAIL_VALIDATION_ENABLED,
 		DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
