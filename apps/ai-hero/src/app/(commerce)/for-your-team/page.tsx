@@ -364,13 +364,29 @@ export default async function TeamPage() {
 									))}
 								</tbody>
 							</table>
-							<C5TeamCheckout
-								cancelUrl={checkoutCancelUrl(
-									env.NEXT_PUBLIC_URL,
-									'/for-your-team',
-									isPreviewDeployment(),
-								)}
-							/>
+							{/* After enrollment closes, checkout refuses card orders for
+							    teams. Invoices stay open, so they take the button's place. */}
+							<C5SaleSwitch
+								fallback={
+									<a
+										href="#c5-team-invoice"
+										className={cn(
+											WORKSHOP_CTA_BUTTON,
+											'mt-6 inline-flex w-fit items-center',
+										)}
+									>
+										Pay by invoice
+									</a>
+								}
+							>
+								<C5TeamCheckout
+									cancelUrl={checkoutCancelUrl(
+										env.NEXT_PUBLIC_URL,
+										'/for-your-team',
+										isPreviewDeployment(),
+									)}
+								/>
+							</C5SaleSwitch>
 							<div
 								className={cn(
 									TYPE.meta,
@@ -405,7 +421,7 @@ export default async function TeamPage() {
 									'text-muted-foreground mt-4 max-w-[65ch]',
 								)}
 							>
-								Self-serve checkout and invoicing start at two seats. For a
+								Self-serve orders start at two seats. For a
 								single employer-paid seat, email{' '}
 								<a
 									href="mailto:team@aihero.dev"

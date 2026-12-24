@@ -40,7 +40,11 @@ export type TeamSaleState =
 	  }
 
 const TEAM_PRODUCT_TYPES = new Set(['self-paced', 'cohort', 'live'])
-const ENROLLMENT_PRODUCT_TYPES = new Set(['cohort', 'live'])
+/** Product types sold in an enrollment window. */
+export const ENROLLMENT_PRODUCT_TYPES: ReadonlySet<string> = new Set([
+	'cohort',
+	'live',
+])
 
 const at = (value: string | Date | null | undefined) =>
 	value ? new Date(value) : null

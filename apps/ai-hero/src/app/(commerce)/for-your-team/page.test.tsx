@@ -135,7 +135,6 @@ describe('team hub C5 card', () => {
 
 	it('connects C5 seats, the existing invoice form, email, quote form and manual team credit', async () => {
 		const html = await render()
-		expect(html).toContain('productId=product-s00zs')
 		expect(html).toContain('with printable quotes for 2 to 100 seats')
 		const section = html
 			.split('id="software-factories"')[1]
@@ -153,9 +152,25 @@ describe('team hub C5 card', () => {
 		expect(html).toContain('That credit is handled manually.')
 	})
 
+	it('offers card checkout only while C5 is on sale, and the invoice always', async () => {
+		const card = 'productId=product-s00zs'
+		const invoice = 'data-invoice-product="product-s00zs"'
+		const closed = await render()
+		expect(closed).not.toContain(card)
+		expect(closed).toMatch(/href="#c5-team-invoice"[^>]*>Pay by invoice</)
+		expect(closed).toContain(invoice)
+
+		sale.active = true
+		const open = await render()
+		expect(open).toContain(card)
+		expect(open).not.toContain('Pay by invoice')
+		expect(open).toContain(invoice)
+	})
+
 	it.each(['preview', 'production', undefined])(
 		'renders the checkout cancel URL for %s',
 		async (deployment) => {
+			sale.active = true
 			vi.stubEnv('VERCEL_ENV', deployment ?? '')
 			if (deployment === undefined) delete process.env.VERCEL_ENV
 			try {

@@ -141,6 +141,7 @@ const mocks = vi.hoisted(() => {
 		merchantCoupon,
 		pppMerchantCoupon,
 		redirect: vi.fn((url: string) => url),
+		seatsTaken: vi.fn(async () => 0),
 		resetLifecycle(browserSessionHash: string) {
 			lifecycleState = 'issued'
 			boundUserId = undefined
@@ -188,6 +189,10 @@ vi.mock('@/db', () => ({
 		})),
 		getEntitlementsForUser: mocks.getEntitlementsForUser,
 	},
+}))
+vi.mock('@/lib/seats-taken-query', async (importActual) => ({
+	...(await importActual<typeof import('@/lib/seats-taken-query')>()),
+	getSeatsTaken: mocks.seatsTaken,
 }))
 vi.mock('@/lib/checkout-login-handoff-store', () => ({
 	checkoutLoginHandoffStore: {
@@ -281,6 +286,114 @@ describe('logged-in checkout coupon authorization', () => {
 		expect(mocks.redirect).toHaveBeenCalledWith('/subscribe/error?reason=product-unavailable')
 		expect(mocks.claim).not.toHaveBeenCalled()
 		expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		[
+			'closed',
+			{ closeEnrollment: '2020-01-01T00:00:00Z' },
+			'enrollment-closed',
+		],
+		[
+			'not open yet',
+			{ openEnrollment: '2100-01-01T00:00:00Z' },
+			'enrollment-not-open',
+		],
+	])(
+		'refuses a cohort that is %s before claiming the handoff or opening checkout',
+		async (_, dates, reason) => {
+			mocks.product.mockResolvedValueOnce({
+				type: 'cohort',
+				status: 1,
+				quantityAvailable: -1,
+				fields: { state: 'published', visibility: 'public', ...dates },
+			})
+			await LoginPage({
+				searchParams: Promise.resolve({
+					...searchParams,
+					allowPurchase: 'true',
+				}),
+			})
+			expect(mocks.redirect).toHaveBeenCalledWith(
+				`/subscribe/error?reason=${reason}`,
+			)
+			expect(mocks.claim).not.toHaveBeenCalled()
+			expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
+		},
+	)
+
+	it.each([
+		['sold out', 12, '1', 'sold-out'],
+		['short of the seats asked for', 10, '3', 'not-enough-seats'],
+	])(
+		'refuses a cohort that is %s before claiming the handoff or opening checkout',
+		async (_, taken, quantity, reason) => {
+			mocks.product.mockResolvedValueOnce({
+				type: 'cohort',
+				status: 1,
+				quantityAvailable: 12,
+				fields: { state: 'published', visibility: 'public' },
+			})
+			mocks.seatsTaken.mockResolvedValueOnce(taken)
+			await LoginPage({
+				searchParams: Promise.resolve({ ...searchParams, quantity }),
+			})
+			expect(mocks.redirect).toHaveBeenCalledWith(
+				`/subscribe/error?reason=${reason}`,
+			)
+			expect(mocks.claim).not.toHaveBeenCalled()
+			expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
+		},
+	)
+
+	it('lets a bypass coupon through after close, for the buyer it belongs to', async () => {
+		const fields = mocks.coupon.fields
+		mocks.coupon.fields = { ...fields, ...{ bypassSoldOut: true } }
+		const closedCohort = {
+			type: 'cohort',
+			status: 1,
+			quantityAvailable: -1,
+			fields: {
+				state: 'published',
+				visibility: 'public',
+				closeEnrollment: '2020-01-01T00:00:00Z',
+			},
+		}
+		try {
+			mocks.product.mockResolvedValueOnce(closedCohort)
+			await LoginPage({ searchParams: Promise.resolve(searchParams) })
+			expect(mocks.redirect).toHaveBeenCalledWith(
+				'/subscribe/error?reason=enrollment-closed',
+			)
+			expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
+
+			mocks.getEntitlementsForUser.mockResolvedValue([mocks.entitlement])
+			mocks.product.mockResolvedValueOnce(closedCohort)
+			await LoginPage({ searchParams: Promise.resolve(searchParams) })
+			expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
+				expect.objectContaining({ usedCouponId: mocks.coupon.id }),
+				expect.anything(),
+				expect.anything(),
+			)
+		} finally {
+			mocks.coupon.fields = fields
+		}
+	})
+
+	it.each([
+		['authoritative-price-closed', 'enrollment-closed'],
+		['authoritative-price-closing', 'enrollment-closed'],
+		['authoritative-price-not-open', 'enrollment-not-open'],
+		['authoritative-price-held', 'authoritative-price-held'],
+	])('sends a %s refusal to the %s page', async (code, reason) => {
+		mocks.createCheckoutSession.mockResolvedValueOnce({
+			kind: 'failure',
+			failure: { code, retryable: false },
+		})
+		await LoginPage({ searchParams: Promise.resolve(searchParams) })
+		expect(mocks.redirect).toHaveBeenCalledWith(
+			`/subscribe/error?reason=${reason}`,
+		)
 	})
 
 	it.each([undefined, 'owner', 'billing_admin'])(

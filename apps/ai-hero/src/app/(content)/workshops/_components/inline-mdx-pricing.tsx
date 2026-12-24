@@ -10,6 +10,7 @@ import { TYPE } from '@/components/landing/type'
 import Spinner from '@/components/spinner'
 import { env } from '@/env.mjs'
 import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { productEnrollmentPhase } from '@/lib/enrollment-window'
 import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import type { Cohort } from '@/lib/cohort'
 import type { Event } from '@/lib/events'
@@ -195,6 +196,7 @@ export const withEventPricing = (
 		resourceType,
 		className,
 		regionalPricingNoteTargetId,
+		previewPurchase = false,
 	}: {
 		pricingProps: Omit<CommerceProps, 'purchases'> & WorkshopOwnership
 		resource: Cohort | MinimalWorkshop
@@ -204,6 +206,8 @@ export const withEventPricing = (
 		resourceType: string
 		className?: string
 		regionalPricingNoteTargetId?: string
+		/** The `allowPurchase` preview override. Checkout ignores it. */
+		previewPurchase?: boolean
 	}) {
 		const { coupon } = React.useContext(CouponContext)
 		const preview = React.useContext(PreviewDeploymentContext)
@@ -246,27 +250,25 @@ export const withEventPricing = (
 			...pricingOptions,
 			...(preview ? { cancelUrl } : {}),
 		}
-		const { openEnrollment, closeEnrollment } = product?.fields || {}
-		const { startsAt, endsAt, timezone } = resource?.fields
+		const { startsAt, timezone } = resource?.fields
 		const tz = timezone || 'America/Los_Angeles'
 		const nowInPT = new Date(
 			formatInTimeZone(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ssXXX"),
 		)
-		const isOpenEnrollment = openEnrollment
-			? new Date(openEnrollment) < nowInPT &&
-				(closeEnrollment ? new Date(closeEnrollment) > nowInPT : true)
-			: false
-
-		// Check if enrollment hasn't opened yet
-		const enrollmentNotOpenYet = openEnrollment
-			? new Date(openEnrollment) > nowInPT
-			: false
-
 		// Check if cohort has actually started (different from enrollment status)
 		const hasStarted = startsAt ? new Date(startsAt) <= nowInPT : false
 
 		const hasPurchasedCurrentProduct = pricingProps.hasPurchasedCurrentProduct
 		const purchasedProductIds = pricingProps.hasPurchaseRecord ? [product.id] : []
+
+		// The same exceptions as the sidebar widget, and an owner keeps their
+		// invoice link whatever the window says.
+		const enrollment = productEnrollmentPhase(product, new Date())
+		const canShowPricing =
+			enrollment === 'open' ||
+			hasPurchasedCurrentProduct ||
+			previewPurchase ||
+			commerceProps.couponFromCode?.fields?.bypassSoldOut === true
 
 		return (
 			<PriceCheckProvider purchasedProductIds={purchasedProductIds}>
@@ -274,6 +276,12 @@ export const withEventPricing = (
 					<div className="font-heading flex w-full items-center justify-center py-5 text-lg font-medium">
 						The Cohort Has Started
 					</div>
+				) : !canShowPricing ? (
+					<p className={cn(TYPE.meta, 'text-muted-foreground')}>
+						{enrollment === 'closed'
+							? 'Enrollment is closed'
+							: 'Enrollment isn’t open yet'}
+					</p>
 				) : (
 					<PricingComponent
 						centered={centered}
