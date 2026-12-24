@@ -34,8 +34,8 @@ export async function requestEmailLogin(
 			redirect: false,
 		})
 		if (result?.error === 'CredentialsSignin') {
-			if (result.code === 'EmailInactive')
-				return authErrorView('EmailInactive').message
+			if (result.code === 'EmailInactive' || result.code === 'SignInLimited')
+				return authErrorView(result.code).message
 			const [code, domain, extra] = result.code?.split(':') ?? []
 			if (code === 'EmailRejected') {
 				const message =

@@ -9,6 +9,7 @@ const from = 'support@example.test'
 const invoice = `${siteRootUrl}/invoices/charge-test`
 const user = { id: 'user-test', email }
 
+vi.mock('./signin-limits', () => ({ signInLimited: async () => false }))
 vi.mock('@/db', () => ({
 	rawCourseBuilderAdapter: { getUserByEmail: async () => ({ id: 'user-test' }) },
 }))

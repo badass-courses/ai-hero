@@ -1,11 +1,14 @@
 import { readMagicLinkFragment } from '@/server/magic-link-fragment'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	adapterFindOrCreateUser: vi.fn(),
 	getUserByEmail: vi.fn(),
 	validate: vi.fn(),
 	info: vi.fn(),
+	warn: vi.fn(),
+	error: vi.fn(),
+	evalsha: vi.fn(),
 	env: {
 		POSTMARK_API_KEY: 'pm',
 		NEXT_PUBLIC_SUPPORT_EMAIL: 'team@example.test',
@@ -15,6 +18,9 @@ const mocks = vi.hoisted(() => ({
 	sendVerificationRequest: vi.fn(),
 }))
 
+vi.mock('@/server/redis-client', () => ({
+	redis: { scriptLoad: async () => 'script', evalsha: mocks.evalsha },
+}))
 vi.mock('@/db', () => ({
 	rawCourseBuilderAdapter: {
 		getUserByEmail: mocks.getUserByEmail,
@@ -28,7 +34,7 @@ vi.mock('@/lib/subscriber-marketing/drovr-email-validation', () => ({
 	validateEmailWithDrovr: mocks.validate,
 }))
 vi.mock('@/server/logger', () => ({
-	log: { info: mocks.info },
+	log: { info: mocks.info, warn: mocks.warn, error: mocks.error },
 	getLogContext: () => ({ requestId: 'req-1' }),
 }))
 vi.mock('@/lib/find-or-create-user', () => ({
@@ -57,6 +63,7 @@ vi.mock('next-auth/providers/postmark', () => ({
 import { PostmarkSendError } from '@coursebuilder/email/send-verification-request'
 
 import {
+	emailLogHash,
 	emailProvider,
 	EmailRejectedError,
 	loginEmailProvider,
@@ -65,6 +72,7 @@ import {
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	mocks.evalsha.mockResolvedValue(1)
 	mocks.env.AIH_EMAIL_VALIDATION_ENABLED = undefined
 	mocks.getUserByEmail.mockResolvedValue(null)
 	mocks.validate.mockResolvedValue({
@@ -254,7 +262,7 @@ describe('email validation gate', () => {
 	)
 })
 
-describe('preview login verification sink', () => {
+describe('login verification', () => {
 	const params: Parameters<
 		typeof loginEmailProvider.sendVerificationRequest
 	>[0] = {
@@ -268,6 +276,120 @@ describe('preview login verification sink', () => {
 			'https://preview.example.test/api/auth/signin/postmark',
 		),
 	}
+
+	describe('sign-in limits', () => {
+		beforeEach(() => {
+			vi.useFakeTimers()
+			vi.setSystemTime(new Date('2030-01-01T00:00:00Z'))
+			mocks.env.AIH_EMAIL_VALIDATION_ENABLED = 'true'
+			// Keep Upstash's real key construction, windows and timeout. Stand
+			// in for its Redis script with the clock fixed inside one window.
+			const counts = new Map<string, number>()
+			mocks.evalsha.mockImplementation(async (_script, [key], [budget]) => {
+				const count = (counts.get(key) ?? 0) + 1
+				counts.set(key, count)
+				return budget - count
+			})
+		})
+		afterEach(() => {
+			vi.useRealTimers()
+		})
+
+		function login(identifier: string, headers: HeadersInit = {}) {
+			return loginEmailProvider.options.sendVerificationRequest({
+				...params,
+				identifier,
+				request: new Request(params.request.url, { headers }),
+			})
+		}
+
+		async function expectLimited(
+			identifier: string,
+			headers: HeadersInit,
+			limit: string,
+		) {
+			vi.clearAllMocks()
+			await expect(login(identifier, headers)).rejects.toMatchObject({
+				type: 'CredentialsSignin',
+				kind: 'error',
+				code: 'SignInLimited',
+			})
+			expect(mocks.validate).not.toHaveBeenCalled()
+			expect(mocks.getUserByEmail).not.toHaveBeenCalled()
+			expect(mocks.findOrCreateUserWithPersonalOrg).not.toHaveBeenCalled()
+			expect(mocks.sendVerificationRequest).not.toHaveBeenCalled()
+			expect(mocks.warn).toHaveBeenCalledOnce()
+			expect(mocks.warn).toHaveBeenCalledWith('auth.signin_limited', {
+				limit,
+				email_hash: await emailLogHash(identifier),
+			})
+		}
+
+		it('allows ten requests per network in ten minutes', async () => {
+			const headers = {
+				'x-real-ip': '192.0.2.1',
+				'x-forwarded-for': '192.0.2.2',
+			}
+			for (let i = 0; i < 10; i++) await login(i + '@example.test', headers)
+			expect(mocks.sendVerificationRequest).toHaveBeenCalledTimes(10)
+			expect(mocks.evalsha).toHaveBeenCalledWith('script', expect.any(Array), [
+				10,
+				Date.now(),
+				600000,
+				1,
+			])
+			await expectLimited(
+				'next@example.test',
+				{ 'x-forwarded-for': '192.0.2.1, 192.0.2.2' },
+				'network',
+			)
+			await login('next@example.test', { 'x-real-ip': '192.0.2.2' })
+			expect(mocks.sendVerificationRequest).toHaveBeenCalledOnce()
+		})
+
+		it('allows six requests per normalized address per hour, even without IP headers', async () => {
+			for (let i = 0; i < 6; i++)
+				await login('A@x.com', { 'x-real-ip': '192.0.2.' + (10 + i) })
+			expect(mocks.sendVerificationRequest).toHaveBeenCalledTimes(6)
+			expect(mocks.evalsha).toHaveBeenCalledWith('script', expect.any(Array), [
+				6,
+				Date.now(),
+				3600000,
+				1,
+			])
+			expect(JSON.stringify(mocks.evalsha.mock.calls)).not.toContain('@')
+			mocks.getUserByEmail.mockResolvedValue({ id: 'existing' })
+			await expectLimited('a@x.com ', {}, 'email')
+			await login('different@example.test')
+			expect(mocks.evalsha).toHaveBeenCalledTimes(2)
+			expect(mocks.sendVerificationRequest).toHaveBeenCalledOnce()
+		})
+
+		it('never charges transactional sends', async () => {
+			await emailProvider.options?.sendVerificationRequest?.(params)
+			expect(mocks.evalsha).not.toHaveBeenCalled()
+			expect(mocks.sendVerificationRequest).toHaveBeenCalledOnce()
+		})
+
+		it('allows delivery when Redis throws', async () => {
+			mocks.evalsha.mockRejectedValue(new Error('offline'))
+			await login(params.identifier)
+			expect(mocks.error).toHaveBeenCalledOnce()
+			expect(mocks.sendVerificationRequest).toHaveBeenCalledOnce()
+		})
+
+		it('allows delivery after one second when Redis hangs', async () => {
+			mocks.evalsha.mockImplementation(() => new Promise(() => {}))
+			const pending = login(params.identifier, { 'x-real-ip': '192.0.2.99' })
+			await vi.waitFor(() => expect(mocks.evalsha).toHaveBeenCalledTimes(2))
+			await vi.advanceTimersByTimeAsync(1000)
+			await pending
+			expect(mocks.error).toHaveBeenCalledWith('auth.signin_limit_failed', {
+				reason: 'timeout',
+			})
+			expect(mocks.sendVerificationRequest).toHaveBeenCalledOnce()
+		})
+	})
 
 	it('returns success without delivery, identity lookup, or secrets in the log', async () => {
 		vi.stubEnv('VERCEL_ENV', 'preview')
