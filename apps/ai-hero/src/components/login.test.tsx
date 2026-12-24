@@ -3,7 +3,7 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signIn } from 'next-auth/react'
 
 vi.mock('next/navigation', () => ({
@@ -105,6 +105,153 @@ describe('inline email sign-in result', () => {
 		expect(
 			await requestEmailLogin('postmark', 'person@example.test', '/', vi.fn()),
 		).toBe(authErrorView(undefined).message)
+	})
+})
+
+describe('OAuth sign-in', () => {
+	let root: ReturnType<typeof createRoot>
+	let github: HTMLButtonElement
+	let discord: HTMLButtonElement
+
+	beforeEach(async () => {
+		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+		vi.useFakeTimers()
+		vi.mocked(signIn).mockImplementation(() => new Promise(() => {}))
+		const container = document.createElement('div')
+		root = createRoot(container)
+		const provider = (id: string, name: string) => ({
+			id,
+			name,
+			type: 'oauth',
+			style: { logo: '', bg: '', text: '' },
+			signinUrl: `/api/auth/signin/${id}`,
+		})
+		await act(async () =>
+			root.render(
+				<Login
+					callbackUrl="/discord"
+					providers={{
+						github: provider('github', 'GitHub'),
+						discord: provider('discord', 'Discord'),
+					}}
+				/>,
+			),
+		)
+		const buttons = Array.from(container.querySelectorAll('button'))
+		github = buttons.find((button) => button.textContent?.includes('GitHub'))!
+		discord = buttons.find((button) => button.textContent?.includes('Discord'))!
+	})
+
+	afterEach(() => {
+		act(() => root.unmount())
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
+	})
+
+	it('starts only one sign-in for two fast presses', () => {
+		act(() => {
+			github.click()
+			github.click()
+		})
+		expect(signIn).toHaveBeenCalledOnce()
+		expect(signIn).toHaveBeenCalledWith('github', {
+			callbackUrl: '/discord',
+			redirect: false,
+		})
+		expect(github.textContent).toContain('Opening GitHub…')
+		expect(github.getAttribute('aria-busy')).toBe('true')
+		expect(github.disabled).toBe(true)
+		expect(discord.disabled).toBe(true)
+	})
+
+	it('blocks the other provider before React renders the disabled buttons', () => {
+		act(() => {
+			discord.click()
+			github.click()
+		})
+		expect(signIn).toHaveBeenCalledOnce()
+		expect(discord.textContent).toContain('Opening Discord…')
+		expect(discord.getAttribute('aria-busy')).toBe('true')
+	})
+
+	const success = {
+		ok: true,
+		status: 200,
+		error: undefined,
+		code: undefined,
+		url: 'https://provider.example.test/authorize',
+	}
+
+	it('keeps both buttons locked while the browser opens the provider', async () => {
+		const navigate = vi
+			.spyOn(window.location, 'assign')
+			.mockImplementation(() => {})
+		vi.mocked(signIn).mockResolvedValueOnce(success)
+		await act(async () => github.click())
+		expect(navigate).toHaveBeenCalledWith(success.url)
+		expect(github.disabled).toBe(true)
+		expect(discord.disabled).toBe(true)
+	})
+
+	function expectRetry() {
+		expect(github.disabled).toBe(false)
+		expect(discord.disabled).toBe(false)
+		expect(github.textContent).not.toContain('Opening')
+		act(() => discord.click())
+		expect(signIn).toHaveBeenCalledTimes(2)
+	}
+
+	it.each(['rejects', 'returns without a URL'])(
+		'allows retry when signIn %s',
+		async (result) => {
+			if (result === 'rejects')
+				vi.mocked(signIn).mockRejectedValueOnce(new Error('offline'))
+			else
+				vi.mocked(signIn).mockResolvedValueOnce({
+					error: 'Configuration',
+					code: undefined,
+					ok: false,
+					status: 400,
+					url: null,
+				})
+			await act(async () => github.click())
+			expectRetry()
+		},
+	)
+
+	it('allows retry after a cached page is restored', () => {
+		act(() => github.click())
+		act(() => {
+			window.dispatchEvent(
+				Object.assign(new Event('pageshow'), { persisted: true }),
+			)
+		})
+		expectRetry()
+	})
+
+	it('allows retry after ten seconds and ignores the late response', async () => {
+		const navigate = vi
+			.spyOn(window.location, 'assign')
+			.mockImplementation(() => {})
+		let finish!: (result: typeof success) => void
+		vi.mocked(signIn).mockReturnValueOnce(
+			new Promise((resolve) => {
+				finish = resolve
+			}),
+		)
+		act(() => github.click())
+		act(() => {
+			vi.advanceTimersByTime(9999)
+		})
+		expect(github.disabled).toBe(true)
+		act(() => {
+			vi.advanceTimersByTime(1)
+		})
+		expectRetry()
+		await act(async () => finish(success))
+		expect(navigate).not.toHaveBeenCalled()
+		expect(discord.disabled).toBe(true)
 	})
 })
 
