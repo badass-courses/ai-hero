@@ -646,10 +646,24 @@ describe('LessonPage office-hours authorization context', () => {
 	it('passes signed playback and tokens to the persistent player host', async () => {
 		mocks.getAbilityForResource.mockResolvedValue(baseAbility)
 		const tokens = { playback: 'v-token', thumbnail: 't-token', storyboard: 's-token' }
-		mocks.getSignedLessonPlayback.mockResolvedValue({ muxPlaybackId: 'signed-fixture', tokens })
+		const signed = { resourceId: 'video-1', publicPlaybackId: 'playback-1', expiresAt: 1, ttlSeconds: 1 }
+		mocks.getSignedLessonPlayback.mockResolvedValue({ muxPlaybackId: 'signed-fixture', tokens, signed })
 		await resolveServerTree(await renderLessonPage())
-		expect(mocks.source.mock.calls[0]![0].video).toMatchObject({ muxPlaybackId: 'signed-fixture', tokens })
-		expect(mocks.getSignedLessonPlayback).toHaveBeenCalledWith(expect.objectContaining({ lessonId: lesson.id, workshopId: workshop.id }))
+		expect(mocks.source.mock.calls[0]![0].video).toMatchObject({
+			muxPlaybackId: 'signed-fixture',
+			tokens,
+			signed: { ...signed, lessonSlug: 'lesson-1', isSolution: false },
+		})
+		expect(mocks.getSignedLessonPlayback).toHaveBeenCalledWith(expect.objectContaining({ moduleSlug: 'workshop-1', lessonSlug: 'lesson-1', lessons: [lesson, undefined] }))
+	})
+
+	it('sends the player nothing new for unsigned playback', async () => {
+		mocks.getAbilityForResource.mockResolvedValue(baseAbility)
+		await resolveServerTree(await renderLessonPage())
+		const { video } = mocks.source.mock.calls[0]![0]
+		expect(video.muxPlaybackId).toBe('playback-1')
+		expect(video.tokens).toBeUndefined()
+		expect(video).not.toHaveProperty('signed')
 	})
 
 	it('renders a v5 text lesson without a player or signing playback', async () => {

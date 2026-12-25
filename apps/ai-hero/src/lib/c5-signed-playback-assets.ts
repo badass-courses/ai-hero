@@ -1,4 +1,7 @@
-import type { C5PlaybackRow } from './c5-signed-playback-inventory'
+import {
+	hasCurrentSignedId,
+	type C5PlaybackRow,
+} from './c5-signed-playback-inventory'
 
 export type PlaybackSnapshot = {
 	resourceId: string
@@ -13,6 +16,8 @@ export async function provisionC5SignedPlayback(
 	io: {
 		getSignedIds: (assetId: string) => Promise<string[]>
 		createSignedId: (assetId: string) => Promise<string>
+		/** Throws unless Mux plays this ID with our pass and refuses it without. */
+		provePlayable: (signedId: string) => Promise<void>
 		snapshot: (entry: PlaybackSnapshot) => void
 		store: (
 			resourceId: string,
@@ -23,8 +28,9 @@ export async function provisionC5SignedPlayback(
 ) {
 	const byAsset = new Map<string, string>()
 	let stored = 0
+	let proved = false
 	for (const row of rows) {
-		if (row.signedPlaybackId) continue
+		if (hasCurrentSignedId(row)) continue
 		if (!row.assetId || !row.publicPlaybackId)
 			throw new Error('Video is missing its Mux asset or public playback ID')
 		let signedId = byAsset.get(row.assetId)
@@ -42,6 +48,11 @@ export async function provisionC5SignedPlayback(
 				signedId = await io.createSignedId(row.assetId)
 			}
 			byAsset.set(row.assetId, signedId)
+		}
+		// One proof covers the run: the same key signs every ID.
+		if (!proved) {
+			await io.provePlayable(signedId)
+			proved = true
 		}
 		io.snapshot({
 			resourceId: row.resourceId,

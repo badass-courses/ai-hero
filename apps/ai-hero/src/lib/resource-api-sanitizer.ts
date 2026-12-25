@@ -1,4 +1,9 @@
-const capabilityBearingVideoFields = new Set(['muxAssetId', 'muxPlaybackId'])
+const capabilityBearingVideoFields = new Set([
+	'muxAssetId',
+	'muxPlaybackId',
+	'muxSignedPlaybackId',
+	'muxSignedPlaybackAssetId',
+])
 
 export function sanitizeResourcePayload(value: unknown): unknown {
 	if (Array.isArray(value)) {

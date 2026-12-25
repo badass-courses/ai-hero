@@ -17,8 +17,10 @@ const base = {
 	resourceId: 'video-fixture',
 	publicPlaybackId: 'public-fixture',
 	signedPlaybackId: 'signed-fixture',
+	signedPlaybackAssetId: 'asset-fixture',
+	assetId: 'asset-fixture',
 	canView: true,
-	inPilot: true,
+	openLesson: false,
 	flag: 'cohort-xdy1m',
 	keyId: 'key-fixture',
 	privateKey: pem,
@@ -64,7 +66,7 @@ describe('signed playback pilot', () => {
 
 	it('returns signed ID and all three tokens only for the enabled pilot', async () => {
 		const log = vi.fn()
-		const result = await selectLessonPlayback({ ...base, log })
+		const result = selectLessonPlayback({ ...base, now: 1000, log })
 		expect(result?.muxPlaybackId).toBe('signed-fixture')
 		expect(Object.keys(result?.tokens ?? {})).toEqual([
 			'playback',
@@ -75,6 +77,34 @@ describe('signed playback pilot', () => {
 			resourceId: base.resourceId,
 			ms: expect.any(Number),
 		})
+		// What the player needs to renew, or to give up on signing.
+		expect(result?.signed).toEqual({
+			resourceId: 'video-fixture',
+			publicPlaybackId: 'public-fixture',
+			expiresAt: 1000 + SIGNED_PLAYBACK_TTL_SECONDS,
+			ttlSeconds: SIGNED_PLAYBACK_TTL_SECONDS,
+		})
+	})
+
+	it.each([
+		['the video has a new asset', { assetId: 'asset-new' }],
+		['nothing says which asset it is for', { signedPlaybackAssetId: null }],
+		['the video lost its asset', { assetId: null }],
+		[
+			'neither side names an asset',
+			{ assetId: null, signedPlaybackAssetId: null },
+		],
+	])('plays the public ID when %s', (_, override) => {
+		const mint = vi.fn()
+		const log = vi.fn()
+		expect(selectLessonPlayback({ ...base, ...override, mint, log })).toEqual({
+			muxPlaybackId: base.publicPlaybackId,
+		})
+		expect(mint).not.toHaveBeenCalled()
+		expect(log).toHaveBeenCalledWith('video.signed_playback.fallback', {
+			resourceId: base.resourceId,
+			reason: 'asset_changed',
+		})
 	})
 
 	it.each([
@@ -82,7 +112,7 @@ describe('signed playback pilot', () => {
 		{ flag: '' },
 		{ flag: 'another-cohort' },
 		{ signedPlaybackId: null },
-		{ inPilot: false },
+		{ openLesson: true },
 	])('preserves public playback without minting: %j', async (override) => {
 		const mint = vi.fn()
 		expect(

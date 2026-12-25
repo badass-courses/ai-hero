@@ -5,6 +5,7 @@ import { sampleTimings } from '@/server/perf'
 
 import {
 	getAbilityForResource,
+	getRequestWorkshopAccessTree,
 	type AbilityTimingPart,
 } from './get-current-ability-rules'
 
@@ -111,6 +112,12 @@ describe('ability sub-timings', () => {
 		newRenderCache()
 		expect(await getAbilityForResource('lesson', 'workshop')).not.toBe(initial)
 		expect(mocks.ability).toHaveBeenCalledTimes(2)
+	})
+
+	it('gives signed playback the tree the rules read, without a second read', async () => {
+		await getAbilityForResource('lesson', 'workshop')
+		expect(await getRequestWorkshopAccessTree('workshop')).toEqual({ id: 'workshop' })
+		expect(mocks.workshop).toHaveBeenCalledOnce()
 	})
 
 	it('keeps a result warmed by an uninstrumented caller', async () => {

@@ -4,6 +4,7 @@ import { contentResourceRouter } from '@/trpc/api/routers/contentResources'
 import { cohortsRouter } from '@/trpc/api/routers/cohorts'
 import { deviceVerificationRouter } from '@/trpc/api/routers/device-verification'
 import { eventsRouter } from '@/trpc/api/routers/events'
+import { lessonPlaybackRouter } from '@/trpc/api/routers/lesson-playback'
 import { pricingRouter } from '@/trpc/api/routers/pricing'
 import { progressRouter } from '@/trpc/api/routers/progress'
 import { quizRouter } from '@/trpc/api/routers/quiz'
@@ -43,6 +44,7 @@ export const appRouter = createTRPCRouter({
 	emails: emailsRouter,
 	convertkit: convertkitRouter,
 	navigation: navigationRouter,
+	lessonPlayback: lessonPlaybackRouter,
 })
 
 // export type definition of API
