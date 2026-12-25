@@ -101,6 +101,8 @@ jobs:
           src/lib/subscriber-marketing/evergreen-offer-journey
           src/lib/exclusive-coupon-authorization.test.ts
           src/lib/shareable-evergreen-coupon.test.ts
+          src/tests/pricing-contract.test.ts
+          src/inngest/functions/coupon/create-ppp-credit-coupons-for-purchasers.test.ts
           src/coursebuilder/server-computed-checkout-coupon.test.ts
           src/lib/subscriber-marketing/drovr-evergreen-coupon.test.ts
           src/trpc/api/routers/pricing.test.ts
@@ -109,7 +111,6 @@ jobs:
           src/coursebuilder/protect-commerce-request.test.ts
           src/coursebuilder/coursebuilder-request-authorization.test.ts
           subscribe/
-          src/tests/pricing-contract.test.ts
           claim-own-seat
           thanks/purchase/
           welcome/page.viewer
