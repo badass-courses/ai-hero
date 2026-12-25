@@ -21,6 +21,9 @@ vi.mock('@/db', () => ({
 		update: mocks.update,
 	},
 }))
+vi.mock('./lesson-completion-access.server', () => ({
+	canCompleteLesson: vi.fn(),
+}))
 vi.mock('@/inngest/send-with-retry', () => ({ sendWithRetry: vi.fn() }))
 vi.mock('@/lib/find-or-create-user', () => ({
 	findOrCreateUserWithPersonalOrg: vi.fn(),
