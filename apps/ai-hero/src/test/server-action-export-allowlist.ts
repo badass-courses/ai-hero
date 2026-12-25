@@ -53,7 +53,6 @@ export const existingReadActions = {
 	'lib/posts-query.ts#getPostOrList': 'Existing post-or-list lookup.',
 	'lib/product-resources-query.ts#listProductResources': 'Existing product resource listing.',
 	'lib/products-query.ts#getActiveSelfPacedProducts': 'Existing active self-paced product listing.',
-	'lib/products-query.ts#getProduct': 'Existing product lookup.',
 	'lib/products-query.ts#getProducts': 'Existing product inventory.',
 	'lib/products-query.ts#getProductWithFullStructure': 'Existing product structure lookup.',
 	'lib/products-query.ts#getProductsWithFullStructure': 'Existing full product structure inventory.',

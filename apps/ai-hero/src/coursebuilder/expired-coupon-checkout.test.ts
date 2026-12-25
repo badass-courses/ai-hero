@@ -295,7 +295,7 @@ vi.mock('@/server/logger', () => ({
 		debug: vi.fn(async () => undefined),
 	},
 }))
-vi.mock('@/lib/products-query', () => ({
+vi.mock('@/lib/product-data.server', () => ({
 	getProduct: vi.fn(async (id: string) => fakeDbAdapter.getProduct(id)),
 }))
 vi.mock('@/server/auth', () => ({

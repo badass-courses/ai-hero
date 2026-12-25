@@ -13,7 +13,7 @@ import config from '@/config'
 import { MAGIC_LINK_FRAGMENT_BOOTSTRAP } from '@/server/magic-link-fragment'
 import { courseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
-import { getProduct } from '@/lib/products-query'
+import { getClaimProduct } from '@/lib/claim-product.server'
 import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { getNextOfferSafe } from '@/lib/next-offer'
 import { SiteStructuredData } from '@/lib/structured-data'
@@ -139,7 +139,10 @@ export default async function RootLayout({
 											courseBuilderAdapter,
 										)
 									}}
-									getProduct={getProduct}
+									getProductForCode={async (code: string) => {
+										'use server'
+										return getClaimProduct(code)
+									}}
 								>
 									<NavCtaProvider value={cohortOffer}>
 										{/* The bar resolves its own promo and suspends while it

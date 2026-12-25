@@ -61,6 +61,23 @@ describe('sendTransferLogin', () => {
 		},
 	)
 
+	it.each([0, 5, true, null, ['tr_1'], {}])(
+		'takes only text: %j',
+		async (transferId) => {
+			mocks.get.mockResolvedValue({
+				id: 'tr_1',
+				transferState: 'INITIATED',
+				purchase: { userId: 'source' },
+				targetUser: { email: 'pat@home.example' },
+			})
+			await expect(sendTransferLogin(transferId as string)).resolves.toEqual({
+				sent: false,
+			})
+			expect(mocks.get).not.toHaveBeenCalled()
+			expect(mocks.signIn).not.toHaveBeenCalled()
+		},
+	)
+
 	it('sends nothing when there is no recipient', async () => {
 		mocks.get.mockResolvedValue({
 			transferState: 'INITIATED',

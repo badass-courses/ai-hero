@@ -19,7 +19,7 @@ import {
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { couponTryRefused } from '@/lib/coupon-tries'
 import { authorizeExclusiveCouponSelection } from '@/lib/exclusive-coupon-authorization'
-import { getProduct } from '@/lib/products-query'
+import { getProduct } from '@/lib/product-data.server'
 import {
 	ALREADY_OWN_PATH,
 	CHECKOUT_LINK_EXPIRED_PATH,

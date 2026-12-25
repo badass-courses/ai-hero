@@ -50,7 +50,7 @@ vi.mock('@/lib/lesson-read-query', () => ({
 	getLesson: getLessonMock,
 }))
 
-vi.mock('@/lib/products-query', () => ({
+vi.mock('@/lib/product-data.server', () => ({
 	getProduct: getProductMock,
 }))
 

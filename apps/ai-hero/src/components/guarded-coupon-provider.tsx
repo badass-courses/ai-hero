@@ -18,25 +18,35 @@ import {
 
 import { ignoreEmptyCouponLookup } from './coupon-lookup'
 
-type CouponProviderProps = React.ComponentProps<
+type CourseBuilderProps = React.ComponentProps<
 	typeof CourseBuilderCouponProvider
 >
+type CouponProviderProps = Omit<CourseBuilderProps, 'getProduct'> & {
+	getProductForCode: (
+		code: string,
+	) => ReturnType<CourseBuilderProps['getProduct']>
+}
 
 /**
  * Preserve Course Builder coupon handling without invoking its server action
  * for the common case where the URL contains no coupon code. A claim link whose
  * code is inactive, expired or used up gets a notice where the claim dialog
  * would have opened.
+ * Course Builder asks for the claim's product by id; the server is asked with
+ * the link's code instead.
  */
 export function GuardedCouponProvider({
 	getCouponForCode,
+	getProductForCode,
 	...props
 }: CouponProviderProps) {
+	const linkCode = React.useRef<string | null>(null)
 	const [deadLink, setDeadLink] =
 		React.useState<ReturnType<typeof deadClaimLink>>(null)
 	const guardedLookup = React.useMemo(
 		() =>
 			ignoreEmptyCouponLookup(async (couponCodeOrId) => {
+				linkCode.current = couponCodeOrId
 				const coupon = await getCouponForCode(couponCodeOrId)
 				setDeadLink(deadClaimLink(coupon))
 				return coupon
@@ -49,6 +59,9 @@ export function GuardedCouponProvider({
 			<CourseBuilderCouponProvider
 				{...props}
 				getCouponForCode={guardedLookup}
+				getProduct={async () =>
+					linkCode.current ? getProductForCode(linkCode.current) : null
+				}
 			/>
 			{deadLink && (
 				<DeadLinkNotice reason={deadLink} onClose={() => setDeadLink(null)} />

@@ -52,10 +52,6 @@ export async function updateProduct(input: Product) {
 	return updated
 }
 
-export async function getProduct(productSlugOrId?: string) {
-	return courseBuilderAdapter.getProduct(productSlugOrId)
-}
-
 export async function getProducts() {
 	const productsData = await db.query.products.findMany({
 		where: eq(products.status, 1),

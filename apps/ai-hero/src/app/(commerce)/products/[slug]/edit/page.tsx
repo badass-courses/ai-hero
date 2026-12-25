@@ -2,7 +2,7 @@ import * as React from 'react'
 import { headers } from 'next/headers'
 import { notFound } from 'next/navigation'
 import LayoutClient from '@/components/layout-client'
-import { getProduct } from '@/lib/products-query'
+import { getProduct } from '@/lib/product-data.server'
 import { getServerAuthSession } from '@/server/auth'
 
 import { EditProductClient } from './edit-product-client'
