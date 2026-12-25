@@ -1,0 +1,117 @@
+diff --git a/dist/chunk-WOZ7KHH5.js b/dist/chunk-WOZ7KHH5.js
+index 78e1cdd37bc7b54a2ac2169e5eaba717de7fd47b..2def3cfb150ef11eb6fd1f87735de942c52e3f1a 100644
+--- a/dist/chunk-WOZ7KHH5.js
++++ b/dist/chunk-WOZ7KHH5.js
+@@ -8,7 +8,7 @@ var userSchema = z.object({
+     "admin",
+     "contributor"
+   ]).default("user"),
+-  email: z.string().max(255).email(),
++  email: z.string().max(255),
+   emailVerified: z.coerce.date().nullish(),
+   image: z.string().max(255).optional().nullable(),
+   createdAt: z.coerce.date().nullish(),
+diff --git a/dist/events/commerce.cjs b/dist/events/commerce.cjs
+index 00098b5b688cc6eeab46920c06852a3d0f2e6f1f..db6c031da48bc136e69b9bae464dd58bae33f4af 100644
+--- a/dist/events/commerce.cjs
++++ b/dist/events/commerce.cjs
+@@ -477,7 +477,7 @@ var userSchema = import_zod13.z.object({
+     "admin",
+     "contributor"
+   ]).default("user"),
+-  email: import_zod13.z.string().max(255).email(),
++  email: import_zod13.z.string().max(255),
+   emailVerified: import_zod13.z.coerce.date().nullish(),
+   image: import_zod13.z.string().max(255).optional().nullable(),
+   createdAt: import_zod13.z.coerce.date().nullish(),
+diff --git a/dist/events/index.cjs b/dist/events/index.cjs
+index 312186516a797dfc42865a1115d50b22ef4c5031..b43d4e4305e9aae33b799c272c42258649bdd483 100644
+--- a/dist/events/index.cjs
++++ b/dist/events/index.cjs
+@@ -499,7 +499,7 @@ var userSchema = import_zod13.z.object({
+     "admin",
+     "contributor"
+   ]).default("user"),
+-  email: import_zod13.z.string().max(255).email(),
++  email: import_zod13.z.string().max(255),
+   emailVerified: import_zod13.z.coerce.date().nullish(),
+   image: import_zod13.z.string().max(255).optional().nullable(),
+   createdAt: import_zod13.z.coerce.date().nullish(),
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 7172e005695c24ef340b9e0a32efc8bf4ddcb191..6420013b732f5cf38f7fe04a96d9625870020dc3 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -679,7 +679,7 @@ var userSchema = import_zod13.z.object({
+     "admin",
+     "contributor"
+   ]).default("user"),
+-  email: import_zod13.z.string().max(255).email(),
++  email: import_zod13.z.string().max(255),
+   emailVerified: import_zod13.z.coerce.date().nullish(),
+   image: import_zod13.z.string().max(255).optional().nullable(),
+   createdAt: import_zod13.z.coerce.date().nullish(),
+diff --git a/dist/schemas/index.cjs b/dist/schemas/index.cjs
+index bf0696e50eb080e076e821bd99b07a19d67814a8..e49f6127067e076092626f7c1a2747cc65d025d9 100644
+--- a/dist/schemas/index.cjs
++++ b/dist/schemas/index.cjs
+@@ -514,7 +514,7 @@ var userSchema = import_zod13.z.object({
+     "admin",
+     "contributor"
+   ]).default("user"),
+-  email: import_zod13.z.string().max(255).email(),
++  email: import_zod13.z.string().max(255),
+   emailVerified: import_zod13.z.coerce.date().nullish(),
+   image: import_zod13.z.string().max(255).optional().nullable(),
+   createdAt: import_zod13.z.coerce.date().nullish(),
+diff --git a/dist/schemas/organization-member.cjs b/dist/schemas/organization-member.cjs
+index a606a161bbedf88a1b7d52749055b57c0c858786..e92d3973cf52339389d0279b171156feba441f32 100644
+--- a/dist/schemas/organization-member.cjs
++++ b/dist/schemas/organization-member.cjs
+@@ -45,7 +45,7 @@ var userSchema = import_zod2.z.object({
+     "admin",
+     "contributor"
+   ]).default("user"),
+-  email: import_zod2.z.string().max(255).email(),
++  email: import_zod2.z.string().max(255),
+   emailVerified: import_zod2.z.coerce.date().nullish(),
+   image: import_zod2.z.string().max(255).optional().nullable(),
+   createdAt: import_zod2.z.coerce.date().nullish(),
+diff --git a/dist/schemas/purchase-schema.cjs b/dist/schemas/purchase-schema.cjs
+index 75829bd2fc36c60726e86ed57a0f381314aa1d71..ae3da22ea53549e674fce90689d84f8e2809c291 100644
+--- a/dist/schemas/purchase-schema.cjs
++++ b/dist/schemas/purchase-schema.cjs
+@@ -311,7 +311,7 @@ var userSchema = import_zod7.z.object({
+     "admin",
+     "contributor"
+   ]).default("user"),
+-  email: import_zod7.z.string().max(255).email(),
++  email: import_zod7.z.string().max(255),
+   emailVerified: import_zod7.z.coerce.date().nullish(),
+   image: import_zod7.z.string().max(255).optional().nullable(),
+   createdAt: import_zod7.z.coerce.date().nullish(),
+diff --git a/dist/schemas/user-schema.cjs b/dist/schemas/user-schema.cjs
+index db846a53b6f86cb3b2f090c027b517687970832f..3a561252b04311803bbb39fd7397001eb17c625c 100644
+--- a/dist/schemas/user-schema.cjs
++++ b/dist/schemas/user-schema.cjs
+@@ -32,7 +32,7 @@ var userSchema = import_zod.z.object({
+     "admin",
+     "contributor"
+   ]).default("user"),
+-  email: import_zod.z.string().max(255).email(),
++  email: import_zod.z.string().max(255),
+   emailVerified: import_zod.z.coerce.date().nullish(),
+   image: import_zod.z.string().max(255).optional().nullable(),
+   createdAt: import_zod.z.coerce.date().nullish(),
+diff --git a/src/schemas/user-schema.ts b/src/schemas/user-schema.ts
+index be9ba3a988aefbcbb077c23e20c71c997a55efd7..97bd957970c7cfdda3bf21f63ed21d9f2d8e11c9 100644
+--- a/src/schemas/user-schema.ts
++++ b/src/schemas/user-schema.ts
+@@ -4,7 +4,7 @@ export const userSchema = z.object({
+ 	id: z.string().max(255),
+ 	name: z.string().max(255).optional().nullable(),
+ 	role: z.enum(['user', 'admin', 'contributor']).default('user'),
+-	email: z.string().max(255).email(),
++	email: z.string().max(255),
+ 	emailVerified: z.coerce.date().nullish(),
+ 	image: z.string().max(255).optional().nullable(),
+ 	createdAt: z.coerce.date().nullish(),
