@@ -23,7 +23,7 @@ overrides:
 packageExtensionsChecksum: sha256-ZMmt6GZWoJtnZ5+9BALtlM1MuYOQiex9rnALJE9cJAI=
 
 patchedDependencies:
-  '@coursebuilder/adapter-drizzle@3.3.1': adbd74c45fc00a84b75d86164e0511c925154a60c9c2adfbf37020b23d79cfff
+  '@coursebuilder/adapter-drizzle@3.3.1': c419022573fd4530e7018c25b5592e4dc7f8ed66941fd3a41a55bb35f0d46f6b
   '@coursebuilder/analytics@1.1.3': bff6441e54d57aa397488ffb658372d0277f145b46017c59b2160842babf4695
   '@coursebuilder/commerce-next@0.2.25': dff1bf38f64ea0b793d87e2bff22af72d11224d3c934706316ffdfcb04c9ab51
   '@coursebuilder/commerce@0.3.5': 1e9a6c7f76f060fd9b2125ceb6a61e58e295b8c42f1eac66211958d2d0c03cc8
@@ -135,7 +135,7 @@ importers:
         version: 6.43.2
       '@coursebuilder/adapter-drizzle':
         specifier: 3.3.1
-        version: 3.3.1(patch_hash=adbd74c45fc00a84b75d86164e0511c925154a60c9c2adfbf37020b23d79cfff)(@babel/core@7.29.7)(@babel/runtime@7.29.7)(@opentelemetry/api@1.9.1)(@opentelemetry/core@1.30.1(@opentelemetry/api@1.9.1))(@swc/core@1.3.101(@swc/helpers@0.5.24))(@swc/helpers@0.5.24)(drizzle-orm@0.36.0(@opentelemetry/api@1.9.1)(@planetscale/database@1.19.0)(@types/pg@8.15.6)(@types/react@19.2.7)(better-sqlite3@12.10.0)(mysql2@3.22.5(@types/node@24.13.1))(react@19.2.3))(encoding@0.1.13)(eslint@9.39.4(jiti@2.7.0))(express@5.3.0)(hono@4.13.27)(lightningcss@1.32.0)(next@16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(@playwright/test@1.60.0)(@types/node@24.13.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(postcss@8.5.15)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.4.5)(ws@8.23.3)
+        version: 3.3.1(patch_hash=c419022573fd4530e7018c25b5592e4dc7f8ed66941fd3a41a55bb35f0d46f6b)(@babel/core@7.29.7)(@babel/runtime@7.29.7)(@opentelemetry/api@1.9.1)(@opentelemetry/core@1.30.1(@opentelemetry/api@1.9.1))(@swc/core@1.3.101(@swc/helpers@0.5.24))(@swc/helpers@0.5.24)(drizzle-orm@0.36.0(@opentelemetry/api@1.9.1)(@planetscale/database@1.19.0)(@types/pg@8.15.6)(@types/react@19.2.7)(better-sqlite3@12.10.0)(mysql2@3.22.5(@types/node@24.13.1))(react@19.2.3))(encoding@0.1.13)(eslint@9.39.4(jiti@2.7.0))(express@5.3.0)(hono@4.13.27)(lightningcss@1.32.0)(next@16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(@playwright/test@1.60.0)(@types/node@24.13.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(postcss@8.5.15)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.4.5)(ws@8.23.3)
       '@coursebuilder/analytics':
         specifier: ^1.1.3
         version: 1.1.3(patch_hash=bff6441e54d57aa397488ffb658372d0277f145b46017c59b2160842babf4695)(3d67079ea126090a197c037897b8e214)
@@ -15690,7 +15690,7 @@ snapshots:
       csstype: 3.2.3
       react: 19.2.3
 
-  '@coursebuilder/adapter-drizzle@3.3.1(patch_hash=adbd74c45fc00a84b75d86164e0511c925154a60c9c2adfbf37020b23d79cfff)(@babel/core@7.29.7)(@babel/runtime@7.29.7)(@opentelemetry/api@1.9.1)(@opentelemetry/core@1.30.1(@opentelemetry/api@1.9.1))(@swc/core@1.3.101(@swc/helpers@0.5.24))(@swc/helpers@0.5.24)(drizzle-orm@0.36.0(@opentelemetry/api@1.9.1)(@planetscale/database@1.19.0)(@types/pg@8.15.6)(@types/react@19.2.7)(better-sqlite3@12.10.0)(mysql2@3.22.5(@types/node@24.13.1))(react@19.2.3))(encoding@0.1.13)(eslint@9.39.4(jiti@2.7.0))(express@5.3.0)(hono@4.13.27)(lightningcss@1.32.0)(next@16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(@playwright/test@1.60.0)(@types/node@24.13.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(postcss@8.5.15)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.4.5)(ws@8.23.3)':
+  '@coursebuilder/adapter-drizzle@3.3.1(patch_hash=c419022573fd4530e7018c25b5592e4dc7f8ed66941fd3a41a55bb35f0d46f6b)(@babel/core@7.29.7)(@babel/runtime@7.29.7)(@opentelemetry/api@1.9.1)(@opentelemetry/core@1.30.1(@opentelemetry/api@1.9.1))(@swc/core@1.3.101(@swc/helpers@0.5.24))(@swc/helpers@0.5.24)(drizzle-orm@0.36.0(@opentelemetry/api@1.9.1)(@planetscale/database@1.19.0)(@types/pg@8.15.6)(@types/react@19.2.7)(better-sqlite3@12.10.0)(mysql2@3.22.5(@types/node@24.13.1))(react@19.2.3))(encoding@0.1.13)(eslint@9.39.4(jiti@2.7.0))(express@5.3.0)(hono@4.13.27)(lightningcss@1.32.0)(next@16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(@playwright/test@1.60.0)(@types/node@24.13.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(postcss@8.5.15)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.4.5)(ws@8.23.3)':
     dependencies:
       '@coursebuilder/commerce': 0.3.5(patch_hash=1e9a6c7f76f060fd9b2125ceb6a61e58e295b8c42f1eac66211958d2d0c03cc8)(@babel/core@7.29.7)(@babel/runtime@7.29.7)(@opentelemetry/api@1.9.1)(@opentelemetry/core@1.30.1(@opentelemetry/api@1.9.1))(@swc/core@1.3.101(@swc/helpers@0.5.24))(@swc/helpers@0.5.24)(encoding@0.1.13)(eslint@9.39.4(jiti@2.7.0))(express@5.3.0)(hono@4.13.27)(lightningcss@1.32.0)(next@16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(@playwright/test@1.60.0)(@types/node@24.13.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(postcss@8.5.15)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.4.5)(ws@8.23.3)
       '@coursebuilder/core': 3.3.1(patch_hash=8fe998ee6a1717194ce604ff81233884817201a286150dc72ec50dad91f66ef4)(@opentelemetry/core@1.30.1(@opentelemetry/api@1.9.1))(encoding@0.1.13)(express@5.3.0)(hono@4.13.27)(next@16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(@playwright/test@1.60.0)(@types/node@24.13.1)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(typescript@5.4.5)
