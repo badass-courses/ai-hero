@@ -20,7 +20,16 @@ const pair = () => {
 const account = pair()
 const other = pair()
 
-type Broken = 'master' | 'quality' | 'segment'
+type Broken =
+	| 'master'
+	| 'quality'
+	| 'segment'
+	| '480p'
+	| 'poster'
+	| 'storyboard'
+
+const claimsOf = (token: string) =>
+	JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString())
 
 /**
  * Mux: one account with one signing key. Asset `asset-n` has ids `signed-n` and
@@ -33,6 +42,7 @@ function setup({
 	broken = {} as Record<string, Broken>,
 	keyStatus,
 	busy = 0,
+	unreachable = () => false,
 }: {
 	keyId?: string
 	privateKey?: string
@@ -43,8 +53,10 @@ function setup({
 	keyStatus?: number
 	/** How many calls to answer with "too many requests" first. */
 	busy?: number
+	/** Requests that never get an answer. */
+	unreachable?: (url: URL) => boolean
 } = {}) {
-	const mayPlay = (id: string, token: string) => {
+	const mayPlay = (id: string, token: string, aud: string) => {
 		if (!id.startsWith('signed-') || open.includes(id)) return true
 		const [head, claims, signature] = token.split('.')
 		return (
@@ -55,7 +67,8 @@ function setup({
 				account.publicKey,
 				Buffer.from(signature, 'base64url'),
 			) &&
-			JSON.parse(Buffer.from(claims!, 'base64url').toString()).sub === id
+			claimsOf(token).sub === id &&
+			claimsOf(token).aud === aud
 		)
 	}
 	const json = (body: object, status = 200) =>
@@ -63,6 +76,7 @@ function setup({
 	const fetch = vi.fn(
 		async (input: string | URL | Request, init?: RequestInit) => {
 			const url = new URL(String(input))
+			if (unreachable(url)) throw new TypeError('fetch failed')
 			if (url.hostname === 'api.mux.com') {
 				if (busy-- > 0) return json({}, 429)
 				if (url.pathname.startsWith('/system/v1/signing-keys/'))
@@ -86,14 +100,27 @@ function setup({
 			}
 			const [, first, file] = url.pathname.split('/')
 			const id = first!.replace('.m3u8', '')
-			const step: Broken = !file
-				? 'master'
-				: file.endsWith('.m3u8')
-					? 'quality'
-					: 'segment'
-			if (!mayPlay(id, url.searchParams.get('token') ?? ''))
-				return new Response('', { status: 403 })
-			if (broken[id] === step) return new Response('', { status: 500 })
+			const token = url.searchParams.get('token') ?? ''
+			const step: Broken =
+				url.hostname === 'image.mux.com'
+					? file === 'storyboard.vtt'
+						? 'storyboard'
+						: 'poster'
+					: !file
+						? 'master'
+						: file.endsWith('.m3u8')
+							? 'quality'
+							: 'segment'
+			const aud = { poster: 't', storyboard: 's' }[step as string] ?? 'v'
+			if (!mayPlay(id, token, aud)) return new Response('', { status: 403 })
+			if (
+				broken[id] === step ||
+				(broken[id] === '480p' &&
+					token &&
+					claimsOf(token).min_resolution === '480p')
+			)
+				return new Response('', { status: 500 })
+			if (aud !== 'v') return new Response('image')
 			if (step === 'master')
 				return new Response(
 					`#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,URI="${id}/subs.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1\n${id}/540p.m3u8${url.search}\n`,
@@ -137,7 +164,7 @@ const serverPasses = (rows: ReturnType<typeof row>[], key = account.secret) =>
 				playbackId: signedPlaybackId,
 				keyId: 'key-1',
 				privateKey: key,
-			}).playback,
+			}),
 		]),
 	)
 
@@ -195,6 +222,15 @@ describe('the operator script and Mux', () => {
 		expect(wait).toHaveBeenCalledTimes(5)
 	})
 
+	it('says so when Mux cannot be reached to test an id', async () => {
+		const { mux } = setup({
+			unreachable: (url) => url.hostname === 'stream.mux.com',
+		})
+		await expect(mux.assertPlays('signed-1')).rejects.toThrow(
+			'Could not reach Mux',
+		)
+	})
+
 	it('proves a signed id plays with a pass and not without', async () => {
 		await expect(setup().mux.assertPlays('signed-1')).resolves.toBeUndefined()
 		await expect(
@@ -230,6 +266,16 @@ describe('checking the whole course', () => {
 			{ signedPlaybackId: 'signed-2' },
 			'another_videos_id',
 		],
+		[
+			"falls back to another video's public id",
+			{ publicPlaybackId: 'public-2' },
+			'another_videos_public_id',
+		],
+		[
+			'has its signed id as its public one',
+			{ publicPlaybackId: 'signed-8' },
+			'public_id_dead',
+		],
 	])('fails when one video in twelve %s', async (_, override, problem) => {
 		const mixed = rows.map((r, i) => (i === 7 ? row(8, override) : r))
 		const { ok, problems } = await setup().mux.check(mixed, serverPasses(rows))
@@ -252,6 +298,44 @@ describe('checking the whole course', () => {
 			expect(problems.size).toBe(1)
 		},
 	)
+
+	it.each(['480p', 'poster', 'storyboard'] as const)(
+		'fails when the %s pass of one video does not work',
+		async (what) => {
+			const { mux } = setup({ broken: { 'signed-3': what } })
+			const { ok, problems } = await mux.check(rows, serverPasses(rows))
+			expect(ok).toBe(false)
+			expect(problems).toEqual(
+				new Map([
+					[
+						'video-3',
+						[`no_${what}_with_operator_pass`, `no_${what}_with_server_pass`],
+					],
+				]),
+			)
+		},
+	)
+
+	it.each([
+		['stream.mux.com', '/signed-6'],
+		['stream.mux.com', '/public-6'],
+		['image.mux.com', '/signed-6'],
+	])('never passes a video when %s%s cannot be reached', async (host, path) => {
+		const { mux } = setup({
+			unreachable: (url) =>
+				url.hostname === host && url.pathname.startsWith(path),
+		})
+		const { ok, problems } = await mux.check(rows, serverPasses(rows))
+		expect(ok).toBe(false)
+		expect(problems).toEqual(new Map([['video-6', ['mux_unreachable']]]))
+	})
+
+	it('passes nothing when Mux is down altogether', async () => {
+		const { mux } = setup({ unreachable: () => true })
+		const { ok, problems } = await mux.check(rows, serverPasses(rows))
+		expect(ok).toBe(false)
+		expect([...problems.values()]).toEqual(rows.map(() => ['mux_unreachable']))
+	})
 
 	it('fails when the live server holds another key, or none', async () => {
 		const { mux } = setup()

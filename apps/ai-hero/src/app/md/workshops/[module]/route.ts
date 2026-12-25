@@ -1,5 +1,5 @@
 import { serializeToMarkdown } from '@/lib/markdown-serializer'
-import { getWorkshop } from '@/lib/workshops-query'
+import { getWorkshop } from '@/lib/workshop-read.server'
 
 import {
 	createMarkdownResponse,

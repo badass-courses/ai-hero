@@ -7,6 +7,11 @@ const mocks = vi.hoisted(() => ({
 	insert: vi.fn(),
 	update: vi.fn(),
 	findFirst: vi.fn(),
+	canComplete: vi.fn(),
+}))
+
+vi.mock('./lesson-completion-access.server', () => ({
+	canCompleteLesson: mocks.canComplete,
 }))
 
 vi.mock('next/headers', () => ({
@@ -50,6 +55,7 @@ describe('setProgressForResource Inngest send handling', () => {
 		vi.clearAllMocks()
 		mocks.findFirst.mockResolvedValue(undefined)
 		mocks.insert.mockResolvedValue(undefined)
+		mocks.canComplete.mockResolvedValue(true)
 	})
 
 	it('saves and returns progress when every send attempt fails', async () => {
@@ -87,5 +93,46 @@ describe('setProgressForResource Inngest send handling', () => {
 		expect(progress).not.toBeNull()
 		expect(mocks.send).toHaveBeenCalledTimes(2)
 		expect(mocks.warn).not.toHaveBeenCalled()
+	})
+})
+
+describe('setProgressForResource for a lesson that does not open', () => {
+	const finished = {
+		userId: 'user-1',
+		resourceId: 'lesson-1',
+		completedAt: new Date('2026-11-01T00:00:00Z'),
+		updatedAt: new Date('2026-11-01T00:00:00Z'),
+	}
+	const mark = (isCompleted: boolean) =>
+		setProgressForResource({ resourceId: 'lesson-1', isCompleted })
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+		mocks.canComplete.mockResolvedValue(false)
+		mocks.findFirst.mockResolvedValue(undefined)
+	})
+
+	it.each([
+		['no row', undefined],
+		['only a playback position', { ...finished, completedAt: null }],
+	])('saves and sends nothing when there is %s', async (_, row) => {
+		mocks.findFirst.mockResolvedValue(row)
+		expect(await mark(true)).toBeNull()
+		expect(mocks.insert).not.toHaveBeenCalled()
+		expect(mocks.update).not.toHaveBeenCalled()
+		expect(mocks.send).not.toHaveBeenCalled()
+	})
+
+	it('keeps a mark already made, with its date', async () => {
+		mocks.findFirst.mockResolvedValue(finished)
+		expect(await mark(true)).toMatchObject({ completedAt: finished.completedAt })
+		expect(mocks.update).not.toHaveBeenCalled()
+	})
+
+	it('still clears a mark', async () => {
+		mocks.findFirst.mockResolvedValue(finished)
+		await mark(false)
+		expect(mocks.update).toHaveBeenCalledOnce()
+		expect(mocks.canComplete).not.toHaveBeenCalled()
 	})
 })

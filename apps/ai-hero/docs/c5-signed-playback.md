@@ -18,17 +18,27 @@ This is signed playback, not DRM. A copied token works until its six-hour expiry
 
 **Replaced videos.** A signed ID belongs to one Mux asset. Course sync, the upload pipeline, the resources API and the editors all keep fields they don't know, so a replaced video keeps its old signed ID. The asset comparison makes that leftover harmless: the new video plays from its public ID until the script runs again.
 
-**What is in the pass.** Once an ID needs a pass, Mux ignores limits in the URL, so they are claims in the pass: 540p to 2160p, and the lesson's chosen poster frame. A viewer who allows 480p on their profile needs a different pass, so each page and renewal carries both and the player picks.
+**What is in the pass.** Once an ID needs a pass, Mux ignores limits in the URL, so they are claims in the pass: 540p to 2160p, Mux's backup streams (`redundant_streams`), and the lesson's chosen poster frame. A viewer who allows 480p on their profile needs a different pass, so each page and renewal carries both and the player picks.
 
 **Renewal.** A pass lasts six hours. The open player asks `lessonPlayback.renew` for a new one, naming the lesson by its URL. The server runs the same access check and lesson lookup as the page.
 
 - It renews ten minutes before expiry, when a sleeping tab or connection comes back, and when Mux refuses the pass.
 - It holds the new pass. Giving Mux Player a new pass reloads the video, so that happens only after a refusal, or in the last 20 seconds of a pass while the video is playing or being moved. The video carries on from the same second, in fullscreen, at the same speed and volume and with the same captions. Expect a short pause while it reloads.
-- Two failures within five minutes, in renewing or in Mux taking the pass, switch that viewing to the public ID.
+- A renewal that gets no answer is tried again, slower each time, while the pass still works.
 
-**A reload that fails.** The player tries the same pass again after a second. If that fails too, it goes to the public ID, and tries that after 1, 2, 5, 10 and then every 30 seconds until it plays. It keeps the place throughout. Pressing play or getting the connection back tries at once. The first tries happen without showing an error.
+**A video that stops.** That means an error, or a reload that shows nothing for 30 seconds. The player loads the same pass once more after a second. After that it asks the server before every try, and the answer decides:
 
-**"Don't know" is not "no".** Auth.js reports a viewer as signed out when their session can't be read. So before the server refuses a renewal, it reads the session itself, and fails rather than refuse if it can't be sure. The browser doesn't act on one refusal either. While the pass works, the video plays on and the player asks again every minute. Only when the pass has stopped working, and the server has said no twice in a row, does the video stop and the page reload its data to show what the lesson page shows.
+| The server says | The player |
+| --- | --- |
+| No, twice in a row | Stops, and the page shows what the lesson page shows. It never uses the public ID. If the page then plays the video after all, so does the player. |
+| Yes | Loads the new pass. If two passes in a row have failed, it loads the public ID. |
+| Nothing, or an error, twice in a row | Loads the public ID. Once is enough if two passes have already failed. After a "no" it stops instead. |
+
+The public ID is treated the same way: when it fails, the player asks again and goes back to a pass if it gets one. Tries are 1, 2, 4, 8 seconds apart and so on, up to ten minutes. After the first two waits an error shows, and a paused video is left alone until someone presses play. Pressing play, coming back to the tab or getting the connection back tries at once.
+
+The place and speed are kept throughout. A move or a speed the viewer picks while the video reloads wins over the remembered one.
+
+**"Don't know" is not "no".** Auth.js reports a viewer as signed out when their session can't be read. So before the server refuses a renewal, it reads the session itself, and fails rather than refuse if it can't be sure. The browser doesn't act on one refusal either. While the pass works, the video plays on and the player asks again every minute. Only when the pass has stopped working, and the server has said no twice in a row, does the video stop.
 
 The code is `signed-pass-keeper.ts` (when to do what), `use-signed-playback.ts` (events), `lesson-playback-renewal.ts` (server) and `confirmed-session.ts` (the session check).
 
@@ -68,10 +78,13 @@ The operator supplies every credential through the secret runner and works from 
    | --- | --- |
    | `not_signed` | No signed ID, or one from an asset the video no longer uses. Run step 3. |
    | `another_videos_id` | Mux says the signed ID isn't on this video's asset. Learners would see the wrong lesson. Run step 3. |
+   | `another_videos_public_id` | Mux says the public ID isn't on this video's asset. The fallback would show the wrong lesson. Fix the video's `muxPlaybackId`; the script never changes it. |
    | `no_play_with_operator_pass` | Mux wouldn't play it with a pass from your key. |
    | `no_play_with_server_pass` | Mux wouldn't play it with a pass from the live server's key. |
+   | `no_480p_…`, `no_poster_…`, `no_storyboard_…` | It plays, but Mux refused the 480p, poster or hover-preview pass from that key. |
    | `plays_without_pass` | The ID isn't protected. |
    | `public_id_dead` | The fallback doesn't play, so a signing problem would stop this video. |
+   | `mux_unreachable` | Mux didn't answer, so nothing is known about this video. Run the check again. |
 
    "Play" means what a player does: the playlist, one quality's playlist and the first piece of video.
 
@@ -93,7 +106,7 @@ Events from the server carry the video `resourceId`. Events from the browser car
 | `video.signed_playback.renewed` | An open player got a new pass. `reason`: `before_expiry`, `after_sleep`, `player_error`. |
 | `video.signed_playback.renewal_refused` | The page would no longer play it. `reason`: `no_access`, `no_lesson`, `no_video`. Has `lessonId` instead of `resourceId`. |
 | `video.signed_playback.fallback` | The public ID was used. From the server: `asset_changed`, `missing_keys`, `mint_failed`, `scope_lookup_failed`. From the browser (`source: player`): `renewal_failed`, `pass_refused`, `reload_failed`. |
-| `video.signed_playback.player_error` | A signed video hit an error, recovered or not. `code` is the media error, `muxCode` is Mux's, `status` is the HTTP status or 0. |
+| `video.signed_playback.player_error` | A signed video hit an error, recovered or not. `code` is the media error, `muxCode` is Mux's, `status` is the HTTP status or 0. The same error is sent once until the video plays again. |
 
 Count them per hour:
 
@@ -136,7 +149,7 @@ In the table, "carries on" means: a pause of a few seconds at most, then the sam
 fetch(`https://stream.mux.com/${document.querySelector('mux-player').playbackId}.m3u8`).then((r) => console.log(r.status), () => console.log('cannot read'))
 ```
 
-Test 12 decides how fast the player recovers, not whether it does. If it can read a refusal, it fetches a new pass at once. If it can't, it tries the same pass once more and then plays the public ID. Mux let any page read its 400 and 404 replies when we asked it on 2026-12-25; we could not ask for a real 403.
+Test 12 decides how fast the player recovers, not whether it does. If it can read a refusal, it fetches a new pass at once. If it can't, it tries the same pass once more and then plays the public ID, after asking the server. Mux let any page read its 400 and 404 replies when we asked it on 2026-12-25; we could not ask for a real 403.
 
 Afterwards, look for the tests in the logs. Tests 1 to 11 should each have a `renewed` with `after_sleep`, and no `fallback`. Any error box that stays, or any video that plays only after reloading the page, means don't switch on.
 
@@ -152,4 +165,6 @@ Keep the signing key valid in Mux for at least six hours after switching off. If
 
 - The inventory follows at most eight relation levels, through workshops, sections, lessons, exercises, solutions and videos only. Inspect unexpected shapes rather than widening the script.
 - Passes are made per request and never stored in a shared cache.
+- Mux Player reports the video's address to Mux Data, and the address includes the pass. We accept that: it is Mux's own system, only our team can see it, and a pass stops working after six hours.
+- A lesson needs a stored public ID to play at all, signed or not. Change that before removing any public IDs.
 - The snapshot holds content IDs, never customers. Keep it private and outside Git.

@@ -384,7 +384,7 @@ vi.mock('@/inngest/inngest.server', () => ({
 	inngest: { createFunction: vi.fn(() => ({})) },
 }))
 vi.mock('@/lib/cohorts-query', () => ({ getCohort: vi.fn() }))
-vi.mock('@/lib/workshops-query', () => ({ getWorkshop: vi.fn() }))
+vi.mock('@/lib/workshop-read.server', () => ({ getWorkshop: vi.fn() }))
 vi.mock('@/lib/discord-utils', () => ({
 	removeDiscordRole: mocks.removeDiscordRole,
 }))

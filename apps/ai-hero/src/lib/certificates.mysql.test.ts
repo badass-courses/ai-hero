@@ -26,11 +26,21 @@ vi.mock('@/server/logger', () => ({
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 vi.mock('./cohorts-query', () => ({ getAllWorkshopsInCohort: vi.fn() }))
+const opensIn = vi.hoisted(() => vi.fn())
+vi.mock('@/server/confirmed-session', () => ({
+	isSignedInForSure: async () => true,
+}))
+vi.mock('@/utils/get-current-ability-rules', () => ({
+	getAbilityForResource: async (lessonId: string, workshopId: string) => ({
+		canViewLesson: opensIn(lessonId, workshopId),
+	}),
+}))
 
 import {
 	checkCertificateEligibility,
 	checkCohortCertificateEligibilityFromWorkshops,
 } from './certificates'
+import { canCompleteLesson } from './lesson-completion-access.server'
 import { validateMySqlIntegrationServerUrl } from './team-purchase-mysql-test-guard'
 import type { Workshop } from './workshops'
 
@@ -239,5 +249,41 @@ integration('certificate eligibility on MySQL', () => {
 		expect((await cohort()).hasCompletedCohort).toBe(false)
 		await complete('lesson-4')
 		expect((await cohort()).hasCompletedCohort).toBe(true)
+	})
+
+	describe('marking a lesson complete', () => {
+		beforeEach(() => {
+			opensIn.mockReset().mockReturnValue(false)
+		})
+
+		it('checks every lesson a certificate counts', async () => {
+			await resource('exercise', 'exercise')
+			await link('lesson-1', 'exercise')
+			await complete('lesson-1', 'lesson-2', 'lesson-3')
+			// The exercise counts too, so it has to be checked as well.
+			expect(await earned('workshop')).toBe(false)
+			for (const id of ['lesson-1', 'lesson-2', 'lesson-3', 'exercise']) {
+				expect(await canCompleteLesson(id)).toBe(false)
+				expect(opensIn).toHaveBeenLastCalledWith(id, 'workshop')
+			}
+		})
+
+		it('is allowed when any one workshop opens the lesson', async () => {
+			await resource('bundle', 'workshop')
+			await link('bundle', 'section')
+			opensIn.mockImplementation((_, workshop) => workshop === 'bundle')
+			expect(await canCompleteLesson('lesson-3')).toBe(true)
+			expect(await canCompleteLesson('lesson-1')).toBe(false)
+		})
+
+		it('is allowed for anything outside a workshop', async () => {
+			await resource('post', 'post')
+			await resource('loose', 'lesson')
+			await resource('list', 'list')
+			await link('list', 'loose')
+			for (const id of ['post', 'loose', 'section', 'nothing'])
+				expect(await canCompleteLesson(id)).toBe(true)
+			expect(opensIn).not.toHaveBeenCalled()
+		})
 	})
 })
