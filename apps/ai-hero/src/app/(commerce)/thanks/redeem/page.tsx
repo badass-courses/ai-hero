@@ -70,7 +70,8 @@ const ThanksRedeem = async (props: {
 						<PurchaseCardSection>
 							{stands ? (
 								<PostPurchaseLoginLink
-									email={purchase.user.email}
+									// The way a claim writes addresses.
+									email={purchase.user.email.toLowerCase()}
 									supportEmail={supportEmail}
 									signInTo={
 										searchParams.email === 'unsent'

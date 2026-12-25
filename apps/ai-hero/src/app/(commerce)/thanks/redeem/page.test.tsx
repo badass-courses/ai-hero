@@ -118,6 +118,18 @@ describe('redeemed seat thanks', () => {
 		},
 	)
 
+	it('shows the address the way a claim writes it', async () => {
+		mocks.getPurchaseWithUser.mockResolvedValue({
+			id: 'purchase-1',
+			productId: 'product-1',
+			status: 'Valid',
+			user: { id: 'user-1', email: 'Teammate@Example.test' },
+		})
+		const html = await render()
+		expect(html).toContain('teammate@example.test')
+		expect(html).not.toContain('Teammate@')
+	})
+
 	it('reads the email off the purchase, without a second user lookup', async () => {
 		await render()
 		expect(mocks.getPurchaseWithUser).toHaveBeenCalledWith('purchase-1')
