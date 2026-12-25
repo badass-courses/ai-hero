@@ -7,8 +7,8 @@ import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 import { getTableColumns } from 'drizzle-orm'
 import { applyCatalogOverlay, catalog, fixtures, fixtureFor } from './fixtures.mjs'
-import { assertDatabase, assertTestKey, assertTestObject, cleanEnv, databaseUrl, origin, privateWrite, readCatalogOverlay, readPrivateKey, publicSession } from './safety.mjs'
-import { provesAccess, checkoutHandoffRefusal, payHostedCheckout } from './checkout.mjs'
+import { assertDatabase, assertTestKey, assertTestObject, cleanEnv, databaseUrl, origin, owner, privateWrite, readCatalogOverlay, readPrivateKey, publicSession } from './safety.mjs'
+import { provesAccess, checkoutHandoffRefusal, payHostedCheckout, pressUntilSent, checkoutFailure } from './checkout.mjs'
 
 test('provider refusal is not misdiagnosed as a login failure or persisted as a capability', () => {
   const base = 'http://127.0.0.1:3350'
@@ -20,11 +20,56 @@ test('provider refusal is not misdiagnosed as a login failure or persisted as a 
   assert.deepEqual(checkoutHandoffRefusal(handoff('invalid'), base), { classification: 'checkout-refused-before-login', checkoutHost: null })
 })
 import { tables } from './seed.mjs'
+import { assertOwned, claimDatabase } from './local-owner.mjs'
 
 test('the owned listener forwards invoice fulfillment, reservation expiry and dispute lifecycle events', async () => {
   const source = await readFile(new URL('./serve.mjs', import.meta.url), 'utf8')
   const events = source.match(/'--events', '([^']+)'/)?.[1].split(',') ?? []
   for (const event of ['invoice.payment_succeeded', 'checkout.session.expired', 'charge.dispute.created', 'charge.dispute.closed']) assert.ok(events.includes(event), `Listener must forward ${event}`)
+})
+
+test('Pay is pressed again only when no payment request left the page', async () => {
+  const confirm = { method: () => 'POST', url: () => 'https://api.stripe.com/v1/payment_pages/cs_test_fixture/confirm' }
+  const other = { method: () => 'POST', url: () => 'https://api.stripe.com/v1/consumers/sessions/lookup' }
+  const press = async outcomes => {
+    let clicks = 0, seen
+    const page = { waitForRequest: matches => new Promise((resolve, reject) => { seen = request => request && matches(request) ? resolve(request) : reject(new Error('timeout')) }) }
+    const button = { click: async () => { const outcome = outcomes[clicks++]; seen(outcome instanceof Error ? null : outcome); if (outcome instanceof Error) throw outcome } }
+    const pressed = await pressUntilSent(page, button).catch(error => error.message)
+    return [pressed, clicks]
+  }
+  assert.deepEqual(await press([confirm]), [1, 1])
+  assert.deepEqual(await press([null, confirm]), [2, 2])
+  assert.deepEqual(await press([other, confirm]), [2, 2])
+  assert.deepEqual(await press([null, new Error('gone'), null]), [null, 3])
+  assert.deepEqual(await press([new Error('no button')]), ['no button', 1])
+})
+
+test('a failed checkout says whether the payment request was ever sent', () => {
+  const failure = new Error('Hosted checkout did not complete at https://checkout.stripe.com/c/pay/cs_test_fixture\nmore')
+  assert.deepEqual(checkoutFailure(failure, 2, []), { reason: 'Hosted checkout did not complete at <url>', pay: 'payment request sent on press 2', controls: [] })
+  assert.match(checkoutFailure(failure, null, []).pay, /no payment request was seen/)
+  assert.equal(checkoutFailure(failure, undefined, []).pay, 'not reached')
+})
+
+test('a database without Docker is used only by the clone that made it', async () => {
+  const denied = Object.assign(new Error('denied'), { code: 'ER_DBACCESS_DENIED_ERROR' })
+  await assertOwned(async () => [{ owner, clone: '/this/clone' }])
+  await assert.rejects(assertOwned(async () => [{ owner: 'another', clone: '/their/clone' }]), /Slot 0's database belongs to \/their\/clone; pick another RIG_SLOT/)
+  await assert.rejects(assertOwned(async () => []), /no owner record.*pick another RIG_SLOT/)
+  await assert.rejects(assertOwned(async () => { throw denied }), /no owner record.*pick another RIG_SLOT/)
+  await assert.rejects(assertOwned(async () => { throw new Error('gone away') }), /gone away/)
+})
+
+test('the rig user is limited to this machine and cannot change the owner record', async () => {
+  const statements = []
+  await claimDatabase(async sql => { statements.push(sql); return sql.includes('USER()') ? [{ host: '127.0.0.1' }] : [] })
+  const grants = statements.filter(sql => /^(CREATE USER|GRANT)/.test(sql))
+  assert.deepEqual(grants, [
+    "CREATE USER 'rig'@'127.0.0.1' IDENTIFIED BY 'rig-local-only'",
+    "GRANT ALL ON commerce_rig.* TO 'rig'@'127.0.0.1'",
+    "GRANT SELECT ON commerce_rig_owner.* TO 'rig'@'127.0.0.1'",
+  ])
 })
 
 test('unknown payment-card scenarios fail before opening a browser', async () => {
@@ -33,7 +78,7 @@ test('unknown payment-card scenarios fail before opening a browser', async () =>
 import { missingSchema, overlay, splitStatements } from './schema.mjs'
 import { remember, archiveRun } from './stripe-state.mjs'
 import { startLifecycle } from './lifecycle.mjs'
-import { keySource, keyPrefix } from './sandbox.mjs'
+import { assertSameMode, keySource, keyPrefix, stripeMode } from './sandbox.mjs'
 import { provisioningHosts, provisioningProxy } from './provision-proxy.mjs'
 import https from 'node:https'
 import http from 'node:http'
@@ -57,6 +102,13 @@ test('named, file alias and ephemeral sources are explicit and conflicting overr
   assert.equal(keySource({ RIG_STRIPE_KEY_SOURCE: 'agent-secrets:alternate' }), 'agent-secrets:alternate')
   assert.throws(() => keySource({ RIG_STRIPE_KEY_SOURCE: 'anonymous', RIG_STRIPE_KEY_FILE: '/private/key' }), /only one/)
   assert.throws(() => keySource({ RIG_STRIPE: 'live' }), /named or ephemeral/)
+  assert.equal(stripeMode({}), 'none')
+  assert.equal(stripeMode({ RIG_STRIPE_KEY_SOURCE: 'agent-secrets:x' }), 'named')
+  assert.equal(stripeMode({ RIG_STRIPE_KEY_FILE: '/x' }), 'named')
+  assert.equal(stripeMode({ RIG_STRIPE: 'ephemeral' }), 'ephemeral')
+  assertSameMode('none', 'none')
+  assert.throws(() => assertSameMode('named', 'none'), /set RIG_STRIPE_KEY_SOURCE/)
+  assert.throws(() => assertSameMode('none', 'named'), /run rig reset/)
 })
 test('prefix diagnostics retain no key material', () => {
   assert.equal(keyPrefix('sk_test_doNotRecordThis'), 'sk_test_')
@@ -77,6 +129,26 @@ test('all child env is constructed, never inherited', () => {
   for (const name of ['VERCEL_URL', 'VERCEL_PROJECT_PRODUCTION_URL', 'KIT_V4_API_KEY', 'FRONT_DESK_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'DROVR_EXECUTOR_TOKEN', 'SKIP_ENV_VALIDATION']) assert.equal(env[name], undefined)
   assert.equal(env.CONVERTKIT_API_KEY, 'rig-disabled')
   assert.throws(() => cleanEnv({ key: 'sk_live_dummy', state: temp, home: temp }), /test-mode/)
+})
+test('the app accepts the settings the rig gives it', () => {
+  const env = cleanEnv({ state: temp, home: temp })
+  const load = values => spawnSync(process.execPath, ['--input-type=module', '-e', "await import('./src/env.mjs')"], { cwd: join(import.meta.dirname, '../..'), encoding: 'utf8', env: values })
+  const result = load(env)
+  assert.equal(result.status, 0, result.stderr)
+  const { AI_HERO_VALUE_PATH_TOKEN_SECRET: _, ...missing } = env
+  assert.notEqual(load(missing).status, 0)
+})
+test('the rig builds every workspace package the app builds first', async () => {
+  const read = async path => JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'))
+  const { scripts } = await read('../../package.json')
+  const wanted = [...scripts.prebuild.matchAll(/--filter (\S+) build/g)].map(([, name]) => name)
+  assert.ok(wanted.length > 0)
+  assert.deepEqual((await read('./workspace-packages.json')).sort(), wanted.sort())
+})
+test('every seeded product is one checkout will sell', async () => {
+  const { productRow } = await import('./seed.mjs')
+  const { isProductForSale } = await import('../../src/lib/product-availability.ts')
+  for (const product of catalog) assert.ok(isProductForSale(productRow(product)), product.key)
 })
 test('private key files accept raw and operator assignment; reject public files and symlinks', async () => {
   const raw = join(temp, 'raw.key'), envFile = join(temp, 'operator.env'), link = join(temp, 'link.key')

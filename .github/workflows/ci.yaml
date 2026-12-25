@@ -43,6 +43,9 @@ jobs:
       - name: Typecheck
         run: pnpm turbo typecheck
 
+      - name: Commerce rig tooling
+        run: pnpm --filter ai-hero exec node --test scripts/commerce-rig/rig.test.mjs
+
       - name: Capability projections and analytics compatibility
         run: |
           pnpm --filter @rat-stack/capability test

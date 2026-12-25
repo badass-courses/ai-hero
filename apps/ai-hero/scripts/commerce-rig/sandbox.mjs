@@ -3,10 +3,21 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { assertTestKey, privateWrite, readPrivateKey } from './safety.mjs'
+import { NO_KEY, assertTestKey, privateWrite, readPrivateKey } from './safety.mjs'
 import { provisioningProxy } from './provision-proxy.mjs'
 const exec = promisify(execFile)
 export const stripeCli = ['-y', '@stripe/cli@1.53.1']
+/** How this run gets its Stripe key. `none` when no source is set: the rig runs with checkout off. */
+export function stripeMode(env = process.env) {
+  return env.RIG_STRIPE ?? (env.RIG_STRIPE_KEY_SOURCE || env.RIG_STRIPE_KEY_FILE ? 'named' : 'none')
+}
+export const CHECKOUT_OFF = 'checkout is off because there is no Stripe key; to turn it on, set RIG_STRIPE_KEY_SOURCE and run rig reset'
+/** A run keeps the Stripe mode it was made with. */
+export function assertSameMode(saved, mode = stripeMode()) {
+  if (saved === mode) return
+  if (mode === 'none') throw new Error('This run was made with a Stripe key; set RIG_STRIPE_KEY_SOURCE as you did then')
+  throw new Error(saved === 'none' ? 'This run was made without a Stripe key; run rig reset to use one' : 'Stripe mode changed; down and reset before changing modes')
+}
 export function keySource(env = process.env) {
   const mode = env.RIG_STRIPE ?? 'named'
   if (!['named', 'ephemeral'].includes(mode)) throw new Error('RIG_STRIPE must be named or ephemeral')
@@ -21,6 +32,11 @@ export function keyPrefix(value) {
   return typeof value === 'string' ? value.match(/^[a-z]{1,16}_(?:test|live|sandbox|anon)_/)?.[0] ?? 'unrecognized-format' : 'missing'
 }
 export async function sandbox(state) {
+  if (stripeMode() === 'none') {
+    await privateWrite(join(state, 'stripe.env'), `STRIPE_SECRET_TOKEN=${NO_KEY}\n`)
+    await privateWrite(join(state, 'sandbox.json'), JSON.stringify({ source: 'none', expiresAt: null }, null, 2) + '\n')
+    return { key: NO_KEY, source: 'none', expiresAt: null }
+  }
   const source = keySource()
   if (source.startsWith('file:')) {
     const key = await readPrivateKey(source.slice(5))
