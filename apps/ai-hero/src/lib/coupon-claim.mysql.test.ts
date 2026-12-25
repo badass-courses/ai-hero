@@ -596,6 +596,30 @@ suite('claiming a free place, real MySQL', () => {
 				)
 			})
 
+			it("does not count a seat on another team's code", async () => {
+				const full = await memberOf(1)
+				const theirs = await teamCode(ON, 'Valid', 3)
+				const { purchase } = await claim(theirs, 'elsewhere')
+				await giveAccess(purchase!.id)
+				expect(await claim(full.id, 'elsewhere')).toEqual(
+					await claim(randomUUID(), 'nobody'),
+				)
+			})
+
+			it('does not take somebody with an accent for somebody without', async () => {
+				const id = await teamCode(ON, 'Valid', 1)
+				const { purchase } = await claim(id, 'member')
+				await giveAccess(purchase!.id)
+				// A claim refuses an accent, but an older account can have one.
+				await db
+					.update(schema.users)
+					.set({ email: email('josé') })
+					.where(eq(schema.users.id, purchase!.userId!))
+				expect(await claim(id, 'jose')).toEqual(
+					await claim(randomUUID(), 'nobody'),
+				)
+			})
+
 			it('answers a stranger on a full code like an unknown code', async () => {
 				const { id, purchaseId } = await memberOf(1)
 				await giveAccess(purchaseId)
