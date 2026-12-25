@@ -37,6 +37,7 @@ const free = {
 	restrictedToProductId: 'product-1',
 }
 const PAST = new Date('2026-10-02T00:00:00Z')
+const nothing = { claim: false, dead: false, used: false, full: false }
 
 describe('opening a link with a code', () => {
 	let root: Root
@@ -78,11 +79,31 @@ describe('opening a link with a code', () => {
 		return {
 			claim: !!document.querySelector('[data-submit]'),
 			dead: text.includes('This link no longer works'),
+			used: text.includes('This link has already been used'),
+			full: text.includes('Every seat on this link has been claimed'),
 		}
 	}
 
 	it('offers the claim when the code is active', async () => {
-		expect(await open(free)).toEqual({ claim: true, dead: false })
+		expect(await open(free)).toEqual({ ...nothing, claim: true })
+	})
+
+	it.each([
+		['one place', 'used', { maxUses: 1, usedCount: 1 }],
+		[
+			'one place, and has expired',
+			'used',
+			{ maxUses: 1, usedCount: 1, expires: PAST },
+		],
+		['five seats', 'full', { usedCount: 5 }],
+	])('says so when the code is used up: %s', async (_name, notice, change) => {
+		expect(await open({ ...free, ...change })).toEqual({
+			...nothing,
+			[notice]: true,
+		})
+		expect(document.body.textContent).toMatch(/contact support/i)
+		const signIn = document.querySelector('[role=dialog] a[href="/login"]')
+		expect(signIn?.textContent).toBe('Sign in')
 	})
 
 	it.each([
@@ -92,14 +113,18 @@ describe('opening a link with a code', () => {
 		['inactive and expired', { status: 0, expires: PAST }],
 	])('says the link no longer works when it is %s', async (_name, change) => {
 		expect(await open({ ...free, ...change })).toEqual({
-			claim: false,
+			...nothing,
 			dead: true,
 		})
 		expect(document.body.textContent).toMatch(/contact support/i)
+		expect(document.querySelector('[role=dialog] a[href="/login"]')).toBeNull()
 	})
 
-	it('can be closed', async () => {
-		await open({ ...free, status: 0 })
+	it.each([
+		['inactive', { status: 0 }],
+		['used up', { usedCount: 5 }],
+	])('can be closed when %s', async (_name, change) => {
+		await open({ ...free, ...change })
 		await act(async () =>
 			document
 				.querySelector<HTMLButtonElement>('[role=dialog] button')!
@@ -110,11 +135,19 @@ describe('opening a link with a code', () => {
 
 	it.each([
 		['an unknown code', null],
-		['an active code with every seat taken', { ...free, usedCount: 5 }],
+		['a used-up discount', { ...free, usedCount: 5, percentageDiscount: 0.4 }],
+		['a used-up sale', { ...free, usedCount: 5, default: true }],
 		['an inactive discount', { ...free, status: 0, percentageDiscount: 0.4 }],
 		['an inactive sale', { ...free, status: 0, default: true }],
-	])('shows neither for %s', async (_name, row) => {
-		expect(await open(row)).toEqual({ claim: false, dead: false })
+	])('says nothing for %s', async (_name, row) => {
+		expect(await open(row)).toEqual(nothing)
+	})
+
+	it.each([0, -1])('offers the claim when the limit is %s', async (maxUses) => {
+		expect(await open({ ...free, maxUses, usedCount: 9 })).toEqual({
+			...nothing,
+			claim: true,
+		})
 	})
 })
 
