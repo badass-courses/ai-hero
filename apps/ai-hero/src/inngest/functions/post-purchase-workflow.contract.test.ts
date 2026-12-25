@@ -1,20 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
-	const state = { consumed: false }
-	const updateWhere = vi.fn(async () => {
-		if (state.consumed) return { rowsAffected: 0 }
-		state.consumed = true
-		return { rowsAffected: 1 }
-	})
-	const updateSet = vi.fn(() => ({ where: updateWhere }))
-	const update = vi.fn(() => ({ set: updateSet }))
-
 	return {
-		state,
-		update,
-		updateSet,
-		updateWhere,
+		spend: vi.fn(),
 		findEntitlementType: vi.fn(),
 		grantIncluded: vi.fn(async () => []),
 		grantCore: vi.fn(async () => []),
@@ -36,7 +24,6 @@ vi.mock('@/db', () => ({
 				findFirst: mocks.findEntitlementType,
 			},
 		},
-		update: mocks.update,
 	},
 }))
 vi.mock('@/emails/live-office-hours-invitation', () => ({
@@ -56,6 +43,7 @@ vi.mock('@/inngest/inngest.server', () => ({
 		),
 	},
 }))
+vi.mock('@/lib/account-credits', () => ({ spendAccountCredits: mocks.spend }))
 vi.mock('@/lib/archive-products', () => ({
 	ARCHIVE_PRODUCT_TYPE: 'cohort-archive',
 	ensureArchiveEntitlementContext: vi.fn(),
@@ -233,33 +221,51 @@ const event = {
 describe('post-purchase exclusive-credit consumption contract', () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
-		mocks.state.consumed = false
 		mocks.findEntitlementType.mockResolvedValue({
 			id: 'entitlement_type_credit',
 			name: 'apply_special_credit',
 		})
 	})
 
-	it('consumes metadata.usedEntitlementCouponIds exactly once across a retry', async () => {
+	async function spend(outcome: { marked: number; alreadyGone: string[] }) {
+		mocks.spend.mockResolvedValueOnce(outcome)
 		const results: unknown[] = []
+		const { adapter, paymentProvider, step } = createRun(results)
+		await expect(
+			handler({ event, step, db: adapter, paymentProvider, runId: 'run' }),
+		).rejects.toBe(stopAfterConsumption)
+		return results
+	}
 
-		for (const runId of ['run_first', 'run_retry']) {
-			const { adapter, paymentProvider, step } = createRun(results)
-			await expect(
-				handler({ event, step, db: adapter, paymentProvider, runId }),
-			).rejects.toBe(stopAfterConsumption)
-		}
-
-		expect(results).toEqual([
+	it('spends metadata.usedEntitlementCouponIds on the purchase', async () => {
+		expect(await spend({ marked: 1, alreadyGone: [] })).toEqual([
 			{ marked: 1, couponIds: ['coupon_alumni_credit_200'] },
-			{ marked: 0, couponIds: ['coupon_alumni_credit_200'] },
 		])
-		expect(mocks.findEntitlementType).toHaveBeenCalledTimes(2)
-		expect(mocks.update).toHaveBeenCalledTimes(2)
-		expect(mocks.updateSet).toHaveBeenNthCalledWith(
-			1,
-			expect.objectContaining({ deletedAt: expect.any(Date) }),
-		)
+		expect(mocks.spend).toHaveBeenCalledWith(expect.anything(), {
+			purchase: expect.objectContaining({
+				id: 'purchase_contract',
+				userId: 'user_contract',
+				createdAt: expect.anything(),
+			}),
+			entitlementTypeId: 'entitlement_type_credit',
+			couponIds: ['coupon_alumni_credit_200'],
+		})
+		expect(mocks.log.warn).not.toHaveBeenCalled()
+	})
+
+	it('logs a credit that was gone before the payment, and carries on', async () => {
+		await spend({ marked: 0, alreadyGone: ['coupon_alumni_credit_200'] })
+		expect(mocks.log.warn.mock.calls).toEqual([
+			[
+				'checkout.credit.already_gone',
+				{
+					purchaseId: 'purchase_contract',
+					checkoutSessionId: 'cs_contract',
+					userId: 'user_contract',
+					couponIds: ['coupon_alumni_credit_200'],
+				},
+			],
+		])
 	})
 })
 

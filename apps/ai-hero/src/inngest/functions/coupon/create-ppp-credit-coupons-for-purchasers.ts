@@ -9,6 +9,7 @@ import {
 	users,
 } from '@/db/schema'
 import { inngest } from '@/inngest/inngest.server'
+import { hasHadAccountCredit } from '@/lib/account-credits'
 import { EntitlementSourceType } from '@/lib/entitlements'
 import { log } from '@/server/logger'
 import { personalOrganizations } from '@/server/personal-organizations'
@@ -428,7 +429,12 @@ export const createPPPCreditCouponsForPurchasers = inngest.createFunction(
 				const amountInCents = Math.round(Number(purchase.totalAmount) * 100)
 				const couponId = couponsMap.get(amountInCents)
 
-				if (couponId) {
+				// Two purchases at the same price still earn one credit.
+				const listed = data.some(
+					(entry) =>
+						entry.userId === purchase.userId && entry.couponId === couponId,
+				)
+				if (couponId && !listed) {
 					data.push({
 						couponId,
 						userId: purchase.userId,
@@ -478,34 +484,28 @@ export const createPPPCreditCouponsForPurchasers = inngest.createFunction(
 								{ id: user.id, email: user.email },
 							)
 
-						// Check for existing entitlement
-						const existingEntitlement = await db.query.entitlements.findFirst({
-							where: and(
-								eq(entitlements.userId, userId),
-								eq(entitlements.sourceId, couponId),
-								eq(entitlements.sourceType, EntitlementSourceType.COUPON),
-								eq(
-									entitlements.entitlementType,
+						if (
+							await hasHadAccountCredit(db, {
+								userId,
+								entitlementTypeId:
 									couponCreditEntitlementType.entitlementType.id,
-								),
-								isNull(entitlements.deletedAt),
-							),
-						})
-
-						if (existingEntitlement) {
+								fromProductId: productId,
+								forProductId: restrictedToProductId,
+								amountInCents,
+							})
+						) {
 							await log.info(
 								'coupon.create_ppp_credit_for_purchasers.entitlement_already_exists',
 								{
 									userId,
 									couponId,
-									entitlementId: existingEntitlement.id,
 								},
 							)
 							return {
 								status: 'skipped' as const,
 								userId,
 								couponId,
-								reason: 'Entitlement already exists',
+								reason: 'Has had this credit',
 							}
 						}
 
