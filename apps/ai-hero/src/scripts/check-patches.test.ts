@@ -37,8 +37,8 @@ const after = {
 /** A small workspace, installed the way pnpm lays it out. */
 type Files = Record<string, string>
 type Copy = { files?: Files; version?: string; linked?: boolean }
-type Options = { copies?: Copy[]; patches?: string; repaired?: Files; git?: boolean }
-function workspace({ copies = [{}], patches, repaired, git = false }: Options = {}) {
+type Options = { copies?: Copy[]; patches?: string; repaired?: Files; git?: boolean; installExit?: number }
+function workspace({ copies = [{}], patches, repaired, git = false, installExit = 0 }: Options = {}) {
 	const root = fs.mkdtempSync(path.join(tmpdir(), 'check-patches-'))
 	onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
 	const write = (file: string, content: string) => {
@@ -99,6 +99,7 @@ const at = root + '/apps/site/node_modules/@scope/patched'
 fs.mkdirSync(at + '/lib', { recursive: true })
 fs.writeFileSync(at + '/package.json', '{"version":"1.0.0"}')
 for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(at, file), content)
+process.exit(${installExit})
 `,
 	)
 	fs.chmodSync(path.join(root, 'bin/npx'), 0o755)
@@ -173,6 +174,7 @@ test('leaves out folders that nothing uses', () => {
 test('stops when it cannot read the list of patches', () => {
 	for (const patches of [
 		'patchedDependencies:\n  broken\n',
+		"patchedDependencies:\n  '@scope/patched@1.0.0': patches/one.patch\n  broken\n",
 		'patchedDependencies:\n\noverrides:\n  other: 1.0.0\n',
 	])
 		assert.equal(workspace({ patches })().status, 1)
@@ -206,6 +208,16 @@ test('--repair fails when a new install does not help', () => {
 		assert.equal(status, 1, output)
 		assert.match(output, /stopping/)
 	}
+})
+
+test('--repair fails when the new install does', () => {
+	const { status, reinstall } = workspace({
+		copies: [{ files: before }],
+		repaired: after,
+		installExit: 1,
+	})('--repair')
+	assert.equal(status, 1)
+	assert.ok(reinstall)
 })
 
 test('--repair leaves a good install alone', () => {
