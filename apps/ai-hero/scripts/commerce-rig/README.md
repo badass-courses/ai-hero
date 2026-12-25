@@ -41,7 +41,7 @@ fleet-mysql run --version 8.0 -- node scripts/commerce-rig/local-db.mjs
 RIG_DB=local ./scripts/commerce-rig/rig up
 ```
 
-This database is thrown away when the first command stops. After that, start it again and run `reset`, not `up`.
+This database is thrown away when the first command stops. After that, start it again and run `reset`. `up` checks that the database still holds the run and refuses if it does not.
 
 The database records which clone and slot made it. `up` and `reset` refuse any other clone's database and name its owner; pick another `RIG_SLOT`.
 
@@ -75,7 +75,7 @@ State lives under **`scripts/commerce-rig/.state/slot-N/`**, ignored by Git. Dir
 
 The app runs from a private mirror: an `rsync` copy of the app source that excludes every original `.env*` file, `.next` and the rig's own state, plus a link to `node_modules`. Turbopack does not discover routes through a symlinked `src/app`, so the mirror is a real copy, refreshed on each `up`. A rig-only `next.config.mjs` wraps the original and pins `turbopack.root` to the monorepo, because Turbopack otherwise infers a root from any lockfile above the checkout. The workspace packages the app imports from `dist/` are built before startup, as the app's `prebuild` does. Child env is constructed from local values, never spread from the operator's environment. Vercel variables cannot redirect the app to production.
 
-Only the exact rig TCP database URL is accepted. MySQL binds to loopback. Slot 0 uses app 3310, MySQL 13316, Inngest 18288, gateway 18289 and Inngest gRPC 18290/18291. The rig avoids Inngest's default 8288, which a real Inngest server may own, and `up` refuses to start when any service port already accepts connections. Set `RIG_SLOT=1` through `9` to reserve separate ports, state and Docker project/volume names; each slot adds 10 to these ports. Use the same slot and Stripe mode for every command in that run. Separate slots support independent named runs; ephemeral runs additionally isolate the Stripe account when provisioning succeeds.
+Only the exact rig TCP database URL is accepted. MySQL binds to loopback. Slot 0 uses app 3310, MySQL 13316, Inngest 18288, gateway 18289 and Inngest gRPC 18290/18291. The rig avoids Inngest's default 8288, which a real Inngest server may own, and `up` refuses to start when any service port already accepts connections. Set `RIG_SLOT=1` through `9` to reserve separate ports, state and Docker project/volume names; each slot adds 10 to these ports. Use the same slot and Stripe mode for every command in that run. Separate slots support independent named runs; ephemeral runs additionally isolate the Stripe account when provisioning succeeds. Inngest listens for its gateway and gRPC on every network interface and has no setting to change that, so rely on the machine's firewall for those three ports.
 
 The app preload allows outbound sockets only to its selected loopback ports and `api.stripe.com:443`. The one addition is Turbopack's loader IPC: a process whose entry script is inside the rig's own `.next` may connect to the loopback port in its argv. It also guards global fetch. This is a Node-process test fence, **not an OS security sandbox**. Native executables or an uninstrumented runtime are not covered. Browser checkout automation has its own request allowlist for the local app and Stripe domains.
 

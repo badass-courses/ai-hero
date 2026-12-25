@@ -67,6 +67,8 @@ export function cleanEnv({ key = NO_KEY, webhook = 'whsec_rig_placeholder', stat
     NEXT_PUBLIC_APP_NAME: 'Commerce Rig', NEXT_PUBLIC_SITE_TITLE: 'Commerce Rig',
     NEXT_PUBLIC_SUPPORT_EMAIL: 'support@example.test',
     NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: 'disabled', NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET: 'disabled',
+    // Without a port the search client builds an address that hangs the posts page.
+    NEXT_PUBLIC_TYPESENSE_PORT: '9',
     COMMERCE_RIG_STATE: state, NEXT_TELEMETRY_DISABLED: '1',
   }
   for (const name of ['OPENAI_API_KEY', 'MUX_SECRET_KEY', 'MUX_ACCESS_TOKEN_ID', 'UPSTASH_REDIS_REST_TOKEN', 'DEEPGRAM_API_KEY', 'POSTMARK_API_KEY', 'POSTMARK_WEBHOOK_SECRET', 'CONVERTKIT_API_SECRET', 'CONVERTKIT_API_KEY', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET']) env[name] = 'rig-disabled'

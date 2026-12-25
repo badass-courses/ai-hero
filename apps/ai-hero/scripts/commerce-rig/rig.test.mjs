@@ -1,10 +1,12 @@
 // @ts-nocheck: untyped Node operator tooling, covered by rig.test.mjs; not app code.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, chmod, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import mysql from 'mysql2'
 import { getTableColumns } from 'drizzle-orm'
 import { applyCatalogOverlay, catalog, fixtures, fixtureFor } from './fixtures.mjs'
 import { assertDatabase, assertTestKey, assertTestObject, cleanEnv, databaseUrl, origin, owner, privateWrite, readCatalogOverlay, readPrivateKey, publicSession } from './safety.mjs'
@@ -59,6 +61,50 @@ test('a database without Docker is used only by the clone that made it', async (
   await assert.rejects(assertOwned(async () => []), /no owner record.*pick another RIG_SLOT/)
   await assert.rejects(assertOwned(async () => { throw denied }), /no owner record.*pick another RIG_SLOT/)
   await assert.rejects(assertOwned(async () => { throw new Error('gone away') }), /gone away/)
+})
+
+// A stand-in for a MySQL server that another clone's local-db.mjs is serving.
+function anothersDatabase(asked) {
+  const server = mysql.createServer()
+  server.on('connection', connection => {
+    connection.on('error', () => {})
+    connection.serverHandshake({ protocolVersion: 10, serverVersion: '8.0.0', connectionId: 1, statusFlags: 2, characterSet: 33, capabilityFlags: 0xffffff })
+    connection.on('query', sql => {
+      asked.push(sql)
+      if (!sql.includes('commerce_rig_owner.record')) return connection.writeError({ code: 1064, message: 'stand-in' })
+      const column = name => ({ catalog: 'def', schema: '', table: '', orgTable: '', name, orgName: name, characterSet: 33, columnLength: 255, columnType: 253, flags: 0, decimals: 0 })
+      connection.writeColumns([column('owner'), column('clone')])
+      connection.writeTextRow(['another', '/their/clone'])
+      connection.writeEof()
+    })
+  })
+  return server
+}
+
+test('rig reset drops nothing in another clone\'s database', async t => {
+  // A slot nobody has used here, so the run's files are this test's own.
+  const asked = [], states = join(import.meta.dirname, '.state')
+  let server, free
+  for (free = 9; free >= 0; free--) {
+    if (await stat(join(states, `slot-${free}`)).catch(() => null)) continue
+    server = anothersDatabase(asked)
+    const listening = await new Promise(resolve => { server._server.once('error', () => resolve(false)); server.listen(13316 + free * 10, '127.0.0.1', () => resolve(true)) })
+    if (listening) break
+    server = null
+  }
+  if (!server) return t.skip('every slot is in use')
+  try {
+    const run = spawn(process.execPath, [join(import.meta.dirname, 'cli.mjs'), 'reset'], { env: { PATH: process.env.PATH, HOME: temp, RIG_SLOT: String(free), RIG_DB: 'local' } })
+    let output = ''
+    for (const stream of [run.stdout, run.stderr]) stream.on('data', text => { output += text })
+    const [status] = await once(run, 'exit')
+    assert.equal(status, 1, output)
+    assert.match(output, /belongs to \/their\/clone; pick another RIG_SLOT/)
+    assert.deepEqual(asked, ['SELECT owner, clone FROM commerce_rig_owner.record'])
+  } finally {
+    server.close()
+    await rm(join(states, `slot-${free}`), { recursive: true, force: true })
+  }
 })
 
 test('the rig user is limited to this machine and cannot change the owner record', async () => {
