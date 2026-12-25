@@ -113,6 +113,7 @@ jobs:
           claim-own-seat
           thanks/purchase/
           welcome/page.viewer
+          pricing-widget.team
           src/emails/__tests__/
 
       # Every PR, no path filter: every drovr, subscriber-marketing and
