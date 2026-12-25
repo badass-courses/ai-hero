@@ -26,6 +26,10 @@ export async function GET(
 		return markdownNotFoundResponse()
 	}
 
+	if (lessonReference.metadata?.tier !== 'free') {
+		return markdownNotFoundResponse()
+	}
+
 	const lessonResource = await getLesson(lessonReference.resource.id)
 
 	if (!lessonResource || !isPublishedPublicResource(lessonResource)) {
