@@ -163,6 +163,11 @@ describe.each(methods)('%s, even with the secret,', (method) => {
 	})
 })
 
+it.each(methods)('does not serve transfer for %s', async (method) => {
+	for (const path of ['transfer', 'transfer/', 'transfer/x', '%74ransfer'])
+		expectRefused(await send(method, `${base}/${path}`))
+})
+
 it('stays off on preview, even with the secret', async () => {
 	vi.stubEnv('VERCEL_ENV', 'preview')
 	vi.spyOn(console, 'info').mockImplementation(() => {})
@@ -176,7 +181,6 @@ it.each([
 	'checkout/stripe',
 	'prices-formatted',
 	'webhook/stripe',
-	'transfer',
 	'subscribe-to-list',
 	'subscribe-to-list/convertkit',
 	// Only the exact action is reserved.
@@ -185,6 +189,8 @@ it.each([
 	'claimed.json',
 	'unclaimed',
 	'redeem/claimed',
+	'transfers',
+	'redeem/transfer',
 ])('still passes %s to Course Builder without the secret', async (path) => {
 	const { response } = await send('POST', `${base}/${path}`, {
 		'stripe-signature': 'fixture',

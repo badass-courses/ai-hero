@@ -187,7 +187,12 @@ const isSrtPath = (path: string) => isActionPath(path, 'srt')
 const CLAIMED_PATH = '/api/coursebuilder/claimed'
 const isClaimedPath = (path: string) => isActionPath(path, 'claimed')
 
-const isReservedPath = (path: string) => isSrtPath(path) || isClaimedPath(path)
+// Not served here: a transfer goes through the invite the recipient accepts,
+// which also moves the course access.
+const isTransferPath = (path: string) => isActionPath(path, 'transfer')
+
+const isReservedPath = (path: string) =>
+	isSrtPath(path) || isClaimedPath(path) || isTransferPath(path)
 
 const courseBuilderGETWithCouponAuthorization = async (
 	request: NextRequest,
@@ -373,15 +378,14 @@ const isSupportClaimedRequest = async (request: NextRequest) =>
 	))
 
 // Outermost, so a refused request never reaches logging or any handler.
-function guardClaimed<Args extends [NextRequest, ...unknown[]]>(
+function guardReserved<Args extends [NextRequest, ...unknown[]]>(
 	handler: (...args: Args) => Promise<Response>,
 ) {
 	return async (...args: Args) => {
 		const request = args[0]
-		if (
-			isClaimedPath(request.nextUrl.pathname) &&
-			!(await isSupportClaimedRequest(request))
-		)
+		const path = request.nextUrl.pathname
+		if (isTransferPath(path)) return new Response(null, { status: 404 })
+		if (isClaimedPath(path) && !(await isSupportClaimedRequest(request)))
 			return new Response(null, { status: 404 })
 		return handler(...args)
 	}
@@ -389,8 +393,8 @@ function guardClaimed<Args extends [NextRequest, ...unknown[]]>(
 
 const GETHandler = withSkill(courseBuilderGETWithCouponAuthorization)
 const POSTHandler = withSkill(courseBuilderPOSTWithCashBalanceReconciliation)
-export const GET = guardClaimed(guardPreviewCommerce(GETHandler))
-export const POST = guardClaimed(guardPreviewCommerce(POSTHandler))
+export const GET = guardReserved(guardPreviewCommerce(GETHandler))
+export const POST = guardReserved(guardPreviewCommerce(POSTHandler))
 
 // Preserve Next's implicit HEAD, OPTIONS and 405 behavior for other actions.
 export function HEAD(request: NextRequest) {
