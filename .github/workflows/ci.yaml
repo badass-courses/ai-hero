@@ -85,6 +85,7 @@ jobs:
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts
           src/lib/failed-request-logging.test.ts
           src/lib/typesense-read.test.ts
+          src/lib/sentry-send-less.test.ts
           src/uploadthing/
 
       # Every PR, no path filter: a coupon or checkout policy change must meet

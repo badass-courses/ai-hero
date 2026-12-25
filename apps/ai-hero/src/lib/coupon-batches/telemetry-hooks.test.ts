@@ -1,5 +1,6 @@
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-node'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { discardCompReplayEvent } from './telemetry'
 import { scrubCouponSpans } from './trace-telemetry'
 
 const sentry = vi.hoisted(() => ({
@@ -37,13 +38,16 @@ it('passes normal flag-off Sentry errors, transactions and Replay frames through
 				headers: { Cookie: 'aih-c5-comp=opaque-cookie-a; other=ok; aih-c5-comp-redeem=opaque-cookie-b' },
 			},
 		}
-		for (const result of [config.beforeSend(captured), config.beforeSendTransaction(captured)]) {
-			expect(result.request.cookies).toEqual({ other: 'ok' })
-			expect(result.request.headers.Cookie).toBe('other=ok')
-		}
+		const result = config.beforeSendTransaction(captured)
+		expect(result.request.cookies).toEqual({ other: 'ok' })
+		expect(result.request.headers.Cookie).toBe('other=ok')
+		expect(config.beforeSend(captured).request).toEqual({
+			method: undefined,
+			url: 'https://example.test/cohorts/c5',
+			headers: {},
+		})
 	}
-	const replay =
-		sentry.replayIntegration.mock.calls[0]?.[0].beforeAddRecordingEvent
+	const replay = discardCompReplayEvent
 	const normalFrame = {
 		type: 4,
 		data: { href: 'https://example.test/cohorts/c5?code=normal' },
