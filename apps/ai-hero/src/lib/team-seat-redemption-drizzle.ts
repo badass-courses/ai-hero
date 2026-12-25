@@ -17,6 +17,9 @@ import { sendServerEmail } from '@/coursebuilder/send-email'
 
 const OWNED_PURCHASE_STATES = ['Valid', 'Restricted']
 
+/** As long as Course Builder's `redeem` waits. A manager can add 50 people at once. */
+const LOGIN_EMAIL_WAIT_MS = 8_000
+
 /** Adapter errors can embed the learner's address; logs never carry it. */
 function redactedMessage(error: unknown): string {
 	const message = error instanceof Error ? error.message : String(error)
@@ -94,7 +97,7 @@ export const drizzleTeamSeatRedemptionDataSource: TeamSeatRedemptionDataSource =
 
 		async afterSeatRedeemed(input) {
 			try {
-				await sendSeatFollowUp(input)
+				await sendSeatEvents(input)
 			} catch (error) {
 				await log.error('team.seats.follow-up-failed', {
 					purchaseId: input.redemption.purchase?.id,
@@ -103,13 +106,46 @@ export const drizzleTeamSeatRedemptionDataSource: TeamSeatRedemptionDataSource =
 				throw error
 			}
 		},
+
+		async sendLoginEmail({ redemption: { purchase } }) {
+			let timer: ReturnType<typeof setTimeout> | undefined
+			try {
+				const user =
+					purchase?.userId &&
+					(await courseBuilderAdapter.getUserById(purchase.userId))
+				if (!user) throw new Error('team-seat-user-not-found')
+				await Promise.race([
+					sendServerEmail({
+						email: user.email,
+						baseUrl: env.COURSEBUILDER_URL,
+						callbackUrl: `${env.COURSEBUILDER_URL}/welcome?purchaseId=${purchase.id}`,
+						adapter: courseBuilderAdapter,
+						authOptions: authOptions as NextAuthConfig,
+						emailProvider,
+					}),
+					new Promise((_, reject) => {
+						timer = setTimeout(
+							() => reject(new Error('login-email-timed-out')),
+							LOGIN_EMAIL_WAIT_MS,
+						)
+					}),
+				])
+			} catch (error) {
+				await log.error('team.seats.login-email-failed', {
+					purchaseId: purchase?.id,
+					error: redactedMessage(error),
+				})
+				throw error
+			} finally {
+				clearTimeout(timer)
+			}
+		},
 	}
 
-async function sendSeatFollowUp({
+async function sendSeatEvents({
 	email,
-	redemption,
+	redemption: { purchase },
 }: Parameters<TeamSeatRedemptionDataSource['afterSeatRedeemed']>[0]) {
-	const { purchase, redeemingForCurrentUser } = redemption
 	if (!purchase?.userId) return
 	const user = await courseBuilderAdapter.getUserById(purchase.userId)
 	const userEmail = user?.email || email
@@ -138,21 +174,6 @@ async function sendSeatFollowUp({
 				checkoutSessionId: `coupon-${purchase.id}`,
 			},
 			user: { id: purchase.userId, email: userEmail },
-		})
-	}
-
-	// An existing account is "the current user" to Course Builder's redeem
-	// and gets no login email; a new account gets one, as with the invite
-	// link.
-	if (!redeemingForCurrentUser) {
-		if (!user) throw new Error('team-seat-user-not-found')
-		await sendServerEmail({
-			email: user.email,
-			baseUrl: env.COURSEBUILDER_URL,
-			callbackUrl: `${env.COURSEBUILDER_URL}/welcome?purchaseId=${purchase.id}`,
-			adapter: courseBuilderAdapter,
-			authOptions: authOptions as NextAuthConfig,
-			emailProvider,
 		})
 	}
 }

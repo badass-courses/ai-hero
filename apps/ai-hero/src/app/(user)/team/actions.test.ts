@@ -99,8 +99,8 @@ describe('addTeamSeatsByEmailAction', () => {
 		expect(state.status).toBe('success')
 		expect(state.message).toBe('Added 2 learners.')
 		expect(state.results.map(({ status }) => status)).toEqual([
-			'added',
-			'added',
+			'added-emailed',
+			'added-emailed',
 			'no-seats-left',
 		])
 		expect(mocks.revalidate).toHaveBeenCalledWith('/team')
@@ -109,11 +109,34 @@ describe('addTeamSeatsByEmailAction', () => {
 			purchaseId: 'purchase-team',
 			addedCount: 2,
 			emailFailedCount: 0,
+			accessFailedCount: 0,
 			alreadyHadAccessCount: 0,
 			noSeatsLeftCount: 1,
 			invalidCount: 0,
 			failedCount: 0,
 		})
 		expect(JSON.stringify(mocks.info.mock.calls)).not.toContain('@')
+	})
+
+	it('counts emails and access that failed', async () => {
+		mocks.dataSource.current = createFakeSeatDataSource({
+			seats: 5,
+			failLoginEmailFor: ['a@example.com'],
+			failEventsFor: ['b@example.com', 'c@example.com'],
+		}).dataSource
+
+		await addTeamSeatsByEmailAction(
+			idle,
+			form('a@example.com b@example.com c@example.com d@example.com'),
+		)
+
+		expect(mocks.info).toHaveBeenCalledWith(
+			'team.seats.added-by-email',
+			expect.objectContaining({
+				addedCount: 4,
+				emailFailedCount: 1,
+				accessFailedCount: 2,
+			}),
+		)
 	})
 })
