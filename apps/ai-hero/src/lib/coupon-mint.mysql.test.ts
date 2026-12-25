@@ -299,7 +299,7 @@ suite('coupon minting against real MySQL', () => {
 			id: merchantId, merchantAccountId: `fixture-merchant-${run}`,
 			percentageDiscount: '0.95', type: 'special',
 		})
-		await db.insert(schema.coupon).values({ id, restrictedToProductId: product })
+		await db.insert(schema.coupon).values({ id, restrictedToProductId: product, status: 0 })
 		await pool.query(
 			`CREATE TRIGGER \`${trigger}\` BEFORE INSERT ON AI_Coupon FOR EACH ROW
 			SET NEW.id = IF(NEW.restrictedToProductId = ?
