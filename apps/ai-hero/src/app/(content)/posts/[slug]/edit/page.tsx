@@ -6,6 +6,7 @@ import { env } from '@/env.mjs'
 import { getPost, getPostLists } from '@/lib/posts-query'
 import { getTags } from '@/lib/tags-query'
 import { getServerAuthSession } from '@/server/auth'
+import { dropQueryValues } from '@/server/drop-query-values'
 import { subject } from '@casl/ability'
 
 import type { ListMembership } from '@coursebuilder/ui/cms/manifest'
@@ -72,7 +73,7 @@ export default async function ArticleEditPage(props: Props) {
 				videoResourceRef.id,
 			)
 		} catch (error) {
-			console.error('Error loading video resource:', error)
+			console.error('Error loading video resource:', dropQueryValues(error))
 		}
 	}
 
