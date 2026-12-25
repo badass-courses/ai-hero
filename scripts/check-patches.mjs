@@ -7,7 +7,13 @@
 // install, before anything is built.
 //
 //   node scripts/check-patches.mjs           fails when a patch is missing
-//   node scripts/check-patches.mjs --repair  installs again from nothing first
+//   node scripts/check-patches.mjs --repair  installs again from nothing first,
+//                                            only on Vercel
+//
+// Two kinds of patch can pass without being there: one that only changes a
+// file's mode, and one that only removes lines which also appear elsewhere in
+// the file. A key without a version, a version range, `{}` and a comment after
+// the file name stop the build. We use none of these.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -112,17 +118,31 @@ function hasPatch(folder, file) {
 	return status === 0
 }
 
+/** `undefined` when a half-restored package has no readable `package.json`. */
+function versionOf(folder) {
+	try {
+		return JSON.parse(
+			fs.readFileSync(path.join(folder, 'package.json'), 'utf8'),
+		).version
+	} catch {
+		return undefined
+	}
+}
+
 /** One line for each patch, and whether every copy in use has it. */
 export function checkPatches(root) {
 	const installed = [...findInstalled(root)]
 	return readPatches(root).map(({ name, version, file }) => {
-		const copies = installed.filter((folder) => {
-			if (!folder.endsWith(`${path.sep}node_modules${path.sep}${name}`))
-				return false
-			const manifest = path.join(folder, 'package.json')
-			return JSON.parse(fs.readFileSync(manifest, 'utf8')).version === version
-		})
-		const missing = copies.filter((folder) => !hasPatch(folder, file))
+		const copies = installed
+			.filter((folder) =>
+				folder.endsWith(`${path.sep}node_modules${path.sep}${name}`),
+			)
+			.map((folder) => ({ folder, found: versionOf(folder) }))
+			// It could be this version, so an unreadable copy counts as unpatched.
+			.filter(({ found }) => found === undefined || found === version)
+		const missing = copies.filter(
+			({ folder, found }) => found === undefined || !hasPatch(folder, file),
+		)
 		return {
 			ok: copies.length > 0 && missing.length === 0,
 			message:
@@ -143,6 +163,13 @@ function report(root) {
 }
 
 function installAgain(root) {
+	// Elsewhere these folders can belong to someone's work, or be shared.
+	if (!process.env.VERCEL) {
+		console.error(
+			'check-patches: --repair only runs on Vercel. Here, remove the node_modules folders yourself and install again',
+		)
+		return false
+	}
 	console.log('check-patches: installing again without the restored files')
 	for (const folder of findWorkspaces(root))
 		// Next keeps compiled packages by version, and a patch doesn't change that.

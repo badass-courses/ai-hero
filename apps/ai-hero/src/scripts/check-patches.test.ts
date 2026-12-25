@@ -34,11 +34,14 @@ const after = {
 	'lib/other.js': 'one\ntwo, fixed\n',
 }
 
+const HOISTED = 'node_modules/.pnpm/node_modules/@scope/patched'
+const CONFIG = 'packages/config/lint/node_modules/@scope/patched'
+
 /** A small workspace, installed the way pnpm lays it out. */
 type Files = Record<string, string>
-type Copy = { files?: Files; version?: string; linked?: boolean }
-type Options = { copies?: Copy[]; patches?: string; repaired?: Files; git?: boolean; installExit?: number }
-function workspace({ copies = [{}], patches, repaired, git = false, installExit = 0 }: Options = {}) {
+type Copy = { files?: Files; version?: string; linked?: boolean; at?: string; broken?: boolean }
+type Options = { copies?: Copy[]; patches?: string; repaired?: Files; git?: boolean; installExit?: number; vercel?: boolean; noGit?: boolean }
+function workspace({ copies = [{}], patches, repaired, git = false, installExit = 0, vercel = true, noGit = false }: Options = {}) {
 	const root = fs.mkdtempSync(path.join(tmpdir(), 'check-patches-'))
 	onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
 	const write = (file: string, content: string) => {
@@ -58,6 +61,7 @@ function workspace({ copies = [{}], patches, repaired, git = false, installExit 
 	}
 	write('package.json', '{"packageManager":"pnpm@1.2.3"}')
 	write('apps/site/package.json', '{}')
+	write('packages/config/lint/package.json', '{}')
 	write('apps/site/.next/cache/old', '')
 	write('apps/site/.next/keep', '')
 	write('patches/one.patch', PATCH)
@@ -68,8 +72,10 @@ function workspace({ copies = [{}], patches, repaired, git = false, installExit 
 	)
 	write('scripts/check-patches.mjs', '')
 	fs.copyFileSync(script, path.join(root, 'scripts/check-patches.mjs'))
-	copies.forEach(({ files = after, version, linked = true }, index) => {
+	copies.forEach(({ files = after, version, linked = true, at: from, broken }, index) => {
 		const at = install(`patched@${index}`, files, version)
+		if (broken) fs.rmSync(path.join(root, at, 'package.json'))
+		if (from) return link(from, at)
 		if (!linked) return
 		// The site needs `parent`, and only `parent` needs the patched package.
 		const parent = `node_modules/.pnpm/parent@${index}/node_modules`
@@ -114,7 +120,10 @@ process.exit(${installExit})
 				encoding: 'utf8',
 				env: {
 					...process.env,
-					PATH: `${root}/bin${path.delimiter}${process.env.PATH}`,
+					VERCEL: vercel ? '1' : undefined,
+					PATH: noGit
+						? `${root}/bin`
+						: `${root}/bin${path.delimiter}${process.env.PATH}`,
 				},
 			},
 		)
@@ -122,6 +131,7 @@ process.exit(${installExit})
 		return {
 			status,
 			output: stdout + stderr,
+			left: (file: string) => fs.existsSync(path.join(root, file)),
 			reinstall: fs.existsSync(log)
 				? JSON.parse(fs.readFileSync(log, 'utf8'))
 				: undefined,
@@ -143,6 +153,9 @@ for (const [what, copies] of <Array<[string, Copy[]]>>[
 	],
 	['only another version is installed', [{ version: '1.0.1' }]],
 	['nothing links to it', [{ linked: false }]],
+	['a hoisted copy has the original files', [{}, { files: before, at: HOISTED }]],
+	['a config package uses the original files', [{}, { files: before, at: CONFIG }]],
+	['a copy was only partly restored', [{}, { broken: true }]],
 ])
 	test(`fails and names the package when ${what}`, () => {
 		const { status, output, reinstall } = workspace({ copies })()
@@ -169,6 +182,10 @@ test('leaves out folders that nothing uses', () => {
 	const { status, output } = workspace({ copies })()
 	assert.equal(status, 0, output)
 	assert.match(output, /\(1 copies\)/)
+})
+
+test('stops when git is missing', () => {
+	assert.equal(workspace({ noGit: true })().status, 1)
 })
 
 test('stops when it cannot read the list of patches', () => {
@@ -218,6 +235,27 @@ test('--repair fails when the new install does', () => {
 	})('--repair')
 	assert.equal(status, 1)
 	assert.ok(reinstall)
+})
+
+test('--repair replaces a copy that was only partly restored', () => {
+	const { status, output } = workspace({
+		copies: [{ broken: true }],
+		repaired: after,
+	})('--repair')
+	assert.equal(status, 0, output)
+})
+
+test('--repair removes nothing outside Vercel', () => {
+	const { status, output, reinstall, left } = workspace({
+		copies: [{ files: before }],
+		repaired: after,
+		vercel: false,
+	})('--repair')
+	assert.equal(status, 1)
+	assert.match(output, /only runs on Vercel/)
+	assert.equal(reinstall, undefined)
+	assert.ok(left('apps/site/node_modules/parent-0'))
+	assert.ok(left('apps/site/.next/cache/old'))
 })
 
 test('--repair leaves a good install alone', () => {
