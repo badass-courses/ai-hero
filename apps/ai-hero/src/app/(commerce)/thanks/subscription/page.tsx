@@ -7,6 +7,7 @@ import Spinner from '@/components/spinner'
 import { stripeProvider } from '@/coursebuilder/stripe-provider'
 import { courseBuilderAdapter } from '@/db'
 import { getServerAuthSession } from '@/server/auth'
+import { dropQueryValuesFromText } from '@/server/drop-query-values'
 import { Mail } from 'lucide-react'
 
 import * as LoginLink from '@coursebuilder/commerce-next/post-purchase/login-link'
@@ -52,7 +53,6 @@ const getServerSideProps = async (session_id: string) => {
 			} = subscriptionInfo
 
 			logger.debug('Got subscription info', {
-				email,
 				subscriptionIdentifier,
 				merchantProduct,
 			})
@@ -64,7 +64,7 @@ const getServerSideProps = async (session_id: string) => {
 					subscriptionIdentifier,
 				)
 
-			logger.debug('Got subscription', { subscription })
+			logger.debug('Got subscription', { subscriptionId: subscription?.id })
 
 			if (!subscription || !email) {
 				logger.error(new Error('Subscription or email not found'))
@@ -75,7 +75,7 @@ const getServerSideProps = async (session_id: string) => {
 				subscription.productId,
 			)
 
-			logger.debug('Got product', { product })
+			logger.debug('Got product', { productId: product?.id })
 			return {
 				subscription: convertToSerializeForNextResponse(subscription),
 				email,
@@ -84,10 +84,9 @@ const getServerSideProps = async (session_id: string) => {
 			}
 		} catch (error) {
 			retries++
-			console.log((error as Error).message)
 			logger.error(
 				new Error(
-					`Error getting subscription info: ${error} ${retries}/${maxRetries}`,
+					`Error getting subscription info: ${dropQueryValuesFromText(String(error))} ${retries}/${maxRetries}`,
 				),
 			)
 			await new Promise((resolve) => setTimeout(resolve, delay))

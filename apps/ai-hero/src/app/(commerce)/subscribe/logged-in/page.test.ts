@@ -878,7 +878,7 @@ describe('logged-in checkout coupon authorization', () => {
 		},
 	)
 
-	it('uses the trusted callback country for an alumni-only checkout', async () => {
+	it('starts no regional checkout for an alumni credit alone', async () => {
 		mocks.getEntitlementsForUser.mockResolvedValue([mocks.entitlement])
 		mocks.headers.mockResolvedValue(
 			new Headers({ 'x-vercel-ip-country': 'CA' }),
@@ -891,12 +891,12 @@ describe('logged-in checkout coupon authorization', () => {
 		expect(mocks.resolveServerComputedCheckoutCoupon).not.toHaveBeenCalled()
 		expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
 			expect.objectContaining({
-				country: 'CA',
+				country: 'US',
 				couponId: mocks.merchantCoupon.id,
 				usedCouponId: mocks.coupon.id,
 			}),
 			expect.anything(),
-			expect.objectContaining({ trustedCountry: 'CA' }),
+			expect.objectContaining({ trustedCountry: 'US' }),
 		)
 	})
 

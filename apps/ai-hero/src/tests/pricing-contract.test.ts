@@ -5,6 +5,7 @@ import { resolveServerComputedCheckoutCoupon } from '@/coursebuilder/server-comp
 import { createCheckoutLoginHandoff } from '@/lib/checkout-login-handoff'
 import type { CheckoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { resolveLoggedInCheckoutPricing } from '@/lib/logged-in-checkout-pricing'
+import { paidCouponPricingView } from '@/lib/paid-coupon-pricing-view'
 import { appTeamPriceSource } from '@/lib/team-invoice/app-team-price-source'
 
 import { formatPricesForProduct } from '@coursebuilder/commerce/format-prices-for-product'
@@ -118,6 +119,7 @@ function creditRecords(credit: Credit) {
 		...defaultSiteCoupon,
 		id: exclusive ? CREDIT_SITE_COUPON_ID : `coupon_${credit.kind}_${credit.amount}`,
 		code: 'CREDIT',
+		status: 1,
 		merchantCouponId: exclusive
 			? 'merchant_alumni_credit_200'
 			: `merchant_${credit.kind}_${credit.amount}`,
@@ -818,9 +820,19 @@ describe('AI Hero single-seat pricing contract', () => {
 		const now = new Date('2026-08-19T20:00:00.000Z')
 		const secret = 'test-checkout-handoff-secret'
 		const pppCoupon = pppCoupons.get(0.7)!
-		const appAdapter = createAppAdapter({
+		const held = createAppAdapter({
 			credit: { kind: 'exclusive', amount: 20000 },
 		})
+		const sale = { ...defaultSiteCoupon, status: 1 } as never
+		const appAdapter: CommerceAdapter = {
+			...held,
+			getDefaultCoupon: async () => ({
+				defaultMerchantCoupon: defaultMerchantCoupon as never,
+				defaultCoupon: sale,
+			}),
+			getCoupon: async (id) =>
+				id === DEFAULT_SITE_COUPON_ID ? sale : held.getCoupon(id),
+		}
 		const handoffStore: CheckoutLoginHandoffStore = {
 			issue: async () => undefined,
 			claim: async ({ nonceHash, userId }) => ({
@@ -887,6 +899,98 @@ describe('AI Hero single-seat pricing contract', () => {
 		expect(payload?.metadata?.usedEntitlementCouponIds).toBeUndefined()
 	})
 
+	describe.each([PRODUCT_ID, 'product-another-course'])(
+		'signing in at checkout for %s',
+		(productId) => {
+			const now = new Date('2026-08-19T20:00:00.000Z')
+			const secret = 'test-checkout-handoff-secret'
+			async function signIn({
+				ticked,
+				getPurchase = async () => null,
+				upgradeFromPurchaseId,
+			}: {
+				ticked: boolean
+				getPurchase?: CommerceAdapter['getPurchase']
+				upgradeFromPurchaseId?: string
+			}) {
+				const appAdapter: CommerceAdapter = {
+					...createAppAdapter(),
+					getDefaultCoupon: async () => null,
+					getPurchase,
+				}
+				const pricing = await resolveLoggedInCheckoutPricing({
+					adapter: appAdapter,
+					handoffStore: {
+						issue: async () => undefined,
+						claim: async ({ nonceHash, userId }) => ({
+							kind: 'acquired',
+							claim: { nonceHash, claimId: 'claim-contract', userId },
+						}),
+						complete: async () => true,
+						failRetryable: async () => true,
+						failTerminal: async () => true,
+					},
+					verifiedUserId: USER_ID,
+					checkoutParams: {
+						productId,
+						quantity: 1,
+						country: 'TR',
+						upgradeFromPurchaseId,
+						...(ticked && { couponId: pppCoupons.get(0.7)!.id }),
+					},
+					checkoutHandoffToken: createCheckoutLoginHandoff({
+						secret,
+						country: 'TR',
+						pppSelected: ticked,
+						productId,
+						quantity: 1,
+						nonce: 'nonce-pricing-contract',
+						now,
+					}),
+					browserSession: 'browser-contract',
+					trustedCountry: 'TR',
+					handoffSecret: secret,
+					now,
+				})
+				if (pricing.kind !== 'ready') throw new Error('expected ready pricing')
+				return { pricing, appAdapter }
+			}
+
+			it.each([
+				{ ticked: false, total: '29900', candidate: 'base' },
+				{ ticked: true, total: '8970', candidate: 'ppp' },
+			])(
+				'charges $total cents in Turkey when the regional price box is ticked: $ticked',
+				async ({ ticked, total, candidate }) => {
+					const { pricing, appAdapter } = await signIn({ ticked })
+					const { payload } = await checkout({
+						country: pricing.country,
+						couponId: pricing.couponId,
+						appAdapter,
+					})
+					expect(payload?.metadata).toMatchObject({
+						expectedTotalCents: total,
+						pricingCandidate: candidate,
+					})
+				},
+			)
+
+			it.each([
+				['their own regional purchase', USER_ID, 'Restricted', 'TR'],
+				['their own full purchase', USER_ID, 'Valid', 'US'],
+				["somebody else's regional purchase", 'user_other', 'Restricted', 'US'],
+			])('upgrading %s', async (_, userId, status, country) => {
+				const { pricing } = await signIn({
+					ticked: false,
+					upgradeFromPurchaseId: 'purchase_prior',
+					getPurchase: async (id) =>
+						(id === 'purchase_prior' ? { id, userId, status } : null) as never,
+				})
+				expect(pricing.country).toBe(country)
+			})
+		},
+	)
+
 	it('uses the current $99 alumni policy instead of Thailand PPP at $104.65', async () => {
 		const { payload } = await checkout({
 			country: 'TH',
@@ -900,6 +1004,65 @@ describe('AI Hero single-seat pricing contract', () => {
 			usedEntitlementCouponIds: CREDIT_SITE_COUPON_ID,
 		})
 		expect(payload?.metadata?.provenanceIds).toContain(CREDIT_SITE_COUPON_ID)
+	})
+
+	it.each<{ country: string; credit: Credit }>([
+		{ country: 'US', credit: { kind: 'exclusive', amount: 20000 } },
+		{ country: 'CZ', credit: { kind: 'exclusive', amount: 20000 } },
+		{ country: 'US', credit: { kind: 'ordinary', amount: 2000 } },
+		{ country: 'TR', credit: { kind: 'ordinary', amount: 2000 } },
+	])(
+		'prices $country with a switched-off $credit.kind credit as if there were none',
+		async ({ country, credit }) => {
+			const priceWith = async (held: Credit, status = 1) => {
+				const adapter = createAppAdapter({ credit: held })
+				const { calculatedPrice, appliedMerchantCoupon } =
+					await formatPricesForProduct({
+						ctx: paidCouponPricingView({
+							...adapter,
+							getDefaultCoupon: async () => null,
+							getCoupon: async (id: string) => {
+								const row = await adapter.getCoupon(id)
+								return row ? { ...row, status } : row
+							},
+						}),
+						productId: PRODUCT_ID,
+						userId: USER_ID,
+						country,
+						quantity: 1,
+					})
+				return { calculatedPrice, coupon: appliedMerchantCoupon?.id }
+			}
+			const none = await priceWith({ kind: 'none' })
+			expect(await priceWith(credit, 0)).toEqual(none)
+			expect(await priceWith(credit)).not.toEqual(none)
+		},
+	)
+
+	it.each([
+		['merchant coupon', { merchantCouponId: 'merchant_ordinary_2000' }],
+		['id', { usedCouponId: 'coupon_ordinary_2000' }],
+	])('prices a credit from the account when only its %s is passed', async (_, named) => {
+		const held = createAppAdapter({
+			credit: { kind: 'ordinary', amount: 2000 },
+		})
+		const { calculatedPrice } = await formatPricesForProduct({
+			ctx: {
+				...held,
+				getDefaultCoupon: async () => null,
+				getMerchantCoupon: async (id) =>
+					({
+						...(await held.getMerchantCoupon(id)),
+						type: 'special credit',
+					}) as never,
+			},
+			productId: PRODUCT_ID,
+			userId: USER_ID,
+			country: 'US',
+			quantity: 1,
+			...named,
+		})
+		expect(calculatedPrice).toBe(279)
 	})
 
 	it('uses the alumni credit where PPP is unavailable', async () => {

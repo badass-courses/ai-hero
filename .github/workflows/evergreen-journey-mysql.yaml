@@ -123,16 +123,21 @@ on:
       - "apps/ai-hero/src/lib/purchase-fields-write*"
       - "apps/ai-hero/src/lib/entitlements-query.ts"
       - "apps/ai-hero/src/lib/entitlements-per-purchase*"
+      - "apps/ai-hero/src/lib/claim-access-repair*"
+      - "apps/ai-hero/src/inngest/functions/post-purchase-discord-role*"
       - "apps/ai-hero/src/lib/admin-sales-globe-stripe-geo.ts"
       - "apps/ai-hero/src/lib/archive-products.ts"
       - "apps/ai-hero/src/lib/purchase-benefit-entitlements.ts"
       - "apps/ai-hero/src/lib/discord-utils.ts"
+      - "apps/ai-hero/src/lib/account-credits*"
       - "apps/ai-hero/src/lib/coupon-mint*"
       - "apps/ai-hero/src/lib/coupon-id.ts"
       - "apps/ai-hero/src/lib/coupon-claim*"
       - "apps/ai-hero/src/lib/legend-gift-coupon-guard.ts"
       - "patches/@coursebuilder__adapter-drizzle@*.patch"
       - "apps/ai-hero/src/lib/coupon-tries*"
+      - "apps/ai-hero/src/lib/held-team-seat*"
+      - "apps/ai-hero/src/lib/team-seat-redemption*"
       - "apps/ai-hero/src/lib/redeem-visitor.ts"
       - "apps/ai-hero/src/test/coupon-tries-store.ts"
       - "apps/ai-hero/src/lib/team-invoice/early-access*"
@@ -147,6 +152,7 @@ on:
       - "apps/ai-hero/src/db/contact-sync-schema.ts"
       - "apps/ai-hero/src/lib/checkout-reconcile/**"
       - "apps/ai-hero/src/lib/certificates*"
+      - "apps/ai-hero/src/lib/lesson-completion*"
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-ownership-replay*"
   push:
     branches: [main]
@@ -271,16 +277,21 @@ on:
       - "apps/ai-hero/src/lib/purchase-fields-write*"
       - "apps/ai-hero/src/lib/entitlements-query.ts"
       - "apps/ai-hero/src/lib/entitlements-per-purchase*"
+      - "apps/ai-hero/src/lib/claim-access-repair*"
+      - "apps/ai-hero/src/inngest/functions/post-purchase-discord-role*"
       - "apps/ai-hero/src/lib/admin-sales-globe-stripe-geo.ts"
       - "apps/ai-hero/src/lib/archive-products.ts"
       - "apps/ai-hero/src/lib/purchase-benefit-entitlements.ts"
       - "apps/ai-hero/src/lib/discord-utils.ts"
+      - "apps/ai-hero/src/lib/account-credits*"
       - "apps/ai-hero/src/lib/coupon-mint*"
       - "apps/ai-hero/src/lib/coupon-id.ts"
       - "apps/ai-hero/src/lib/coupon-claim*"
       - "apps/ai-hero/src/lib/legend-gift-coupon-guard.ts"
       - "patches/@coursebuilder__adapter-drizzle@*.patch"
       - "apps/ai-hero/src/lib/coupon-tries*"
+      - "apps/ai-hero/src/lib/held-team-seat*"
+      - "apps/ai-hero/src/lib/team-seat-redemption*"
       - "apps/ai-hero/src/lib/redeem-visitor.ts"
       - "apps/ai-hero/src/test/coupon-tries-store.ts"
       - "apps/ai-hero/src/lib/team-invoice/early-access*"
@@ -295,6 +306,7 @@ on:
       - "apps/ai-hero/src/db/contact-sync-schema.ts"
       - "apps/ai-hero/src/lib/checkout-reconcile/**"
       - "apps/ai-hero/src/lib/certificates*"
+      - "apps/ai-hero/src/lib/lesson-completion*"
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-ownership-replay*"
 
 permissions:
@@ -437,7 +449,22 @@ jobs:
         run: |
           mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE IF NOT EXISTS coupon_claim_test'
           pnpm --filter ai-hero exec node scripts/test-mysql-schema.mjs "$AIH_COUPON_CLAIM_MYSQL_URL"
-          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/coupon-claim.mysql.test.ts
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/coupon-claim.mysql.test.ts src/lib/account-credits.mysql.test.ts
+
+      - name: Run guarded team seat suite
+        env:
+          AIH_TEAM_SEATS_MYSQL_URL: mysql://root:aih_test_password@127.0.0.1:3307/team_seats_test
+        run: |
+          mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE IF NOT EXISTS team_seats_test'
+          pnpm --filter ai-hero exec node scripts/test-mysql-schema.mjs "$AIH_TEAM_SEATS_MYSQL_URL"
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/team-seat-redemption.mysql.test.ts
+
+      - name: Run guarded claim access repair suite
+        env:
+          AIH_CLAIM_ACCESS_MYSQL_URL: mysql://root:aih_test_password@127.0.0.1:3307/claim_access_test
+        run: |
+          mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE IF NOT EXISTS claim_access_test'
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/claim-access-repair.mysql.test.ts
 
       - name: Run guarded team refund suite
         env:

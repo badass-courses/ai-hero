@@ -8,7 +8,7 @@ import { getUserWorkshopEntitlements } from '@/lib/cohort-workshop-entitlements-
 import { getAllWorkshopsInCohort } from '@/lib/cohorts-query'
 import { groupWorkshopsByStartTime } from '@/lib/group-workshops-by-start-time'
 import type { Workshop } from '@/lib/workshops'
-import { getWorkshop } from '@/lib/workshops-query'
+import { getWorkshop } from '@/lib/workshop-read.server'
 import { assertPostmarkAccepted } from '@/lib/postmark-accepted'
 import { log } from '@/server/logger'
 import { sendAnEmail } from '@/coursebuilder/send-email'
@@ -242,6 +242,7 @@ export const sendWorkshopAccessEmails = inngest.createFunction(
 									To: user.email,
 									Subject: subject,
 									From: `${process.env.NEXT_PUBLIC_SITE_TITLE} <${process.env.NEXT_PUBLIC_SUPPORT_EMAIL}>`,
+									logAs: { message: 'workshop-access', userId: user.id },
 								})
 								assertPostmarkAccepted(response)
 

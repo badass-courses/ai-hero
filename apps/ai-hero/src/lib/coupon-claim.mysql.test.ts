@@ -20,6 +20,10 @@ import {
 } from 'vitest'
 
 import { getCourseBuilderSchema } from '@coursebuilder/adapter-drizzle/mysql'
+import {
+	FULL_PRICE_COUPON_REDEEMED_EVENT,
+	TEAM_SEAT_REDEMPTION_CREATED_EVENT,
+} from '@coursebuilder/core/events/commerce'
 import { CourseBuilder } from '@coursebuilder/server/http'
 
 import { withPrivateCompClaim } from './coupon-batches/free-claim-request'
@@ -33,6 +37,7 @@ import {
 	TEMPLATE,
 } from './coupon-batches/namespace'
 import { newSelector, selectorDigest } from './coupon-batches/selector'
+import { answerHeldTeamSeat } from './held-team-seat'
 
 // Claiming a free place runs for real, from the HTTP route through the app's
 // guards to MySQL. Only events and logging are stubbed.
@@ -66,9 +71,21 @@ function assertLoopbackTestDatabase(raw: string) {
 
 const COURSE = `product-${randomUUID().slice(0, 8)}`
 const INACTIVE = 'adapter.coupon.redeem.inactive'
+const LOGIN_EMAIL = {
+	id: 'postmark',
+	type: 'email',
+	options: { from: 'support@example.test' },
+} as never
 const ON = 1
 const OFF = 0
 const OTHER = 2
+const refusal = (message: string) => ({
+	purchase: null,
+	redeemingForCurrentUser: false,
+	error: { message },
+})
+const HAS_ACCESS = refusal('team-seat-redemption-already-claimed')
+const NOT_READY = refusal('team-seat-access-not-ready')
 const BONUS = JSON.stringify({ v: 1, b: [['access', 'workshop', 'bonus']] })
 
 suite('claiming a free place, real MySQL', () => {
@@ -76,6 +93,7 @@ suite('claiming a free place, real MySQL', () => {
 	let db: MySqlDatabase<any, any, typeof schema>
 	let adapter: ReturnType<typeof createAppCommerceAdapter>
 	let run: string
+	const sendEvent = vi.fn(async (_event: { name: string; data: object }) => {})
 	const email = (name: string) => `${name}-${run}@example.test`
 
 	beforeAll(async () => {
@@ -189,38 +207,56 @@ suite('claiming a free place, real MySQL', () => {
 		return { selector, id }
 	}
 
-	/** The visitor's route, as the claim dialog calls it. */
-	async function claim(couponId: string, who: string, product = COURSE) {
+	/** The visitor's route, as the claim dialog calls it, for a name or an exact address. */
+	async function claim(
+		couponId: string,
+		who: string | { address: unknown },
+		product = COURSE,
+		sendEmail = false,
+		providers = sendEmail ? [LOGIN_EMAIL] : [],
+		signedIn: () => Promise<{ id: string } | null> = async () => null,
+	) {
 		const response = await withPrivateCompClaim(
 			new Request('https://example.test/api/coursebuilder/redeem/coupon', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					couponId,
-					email: email(who),
+					email: typeof who === 'string' ? email(who) : who.address,
 					productIds: [product],
-					sendEmail: false,
+					sendEmail,
 				}),
 			}),
 			(request) =>
 				CourseBuilder(request, {
 					baseUrl: 'https://example.test',
 					basePath: '/api/coursebuilder',
-					adapter,
-					providers: [],
+					adapter: {
+						...adapter,
+						redeemFullPriceCoupon: answerHeldTeamSeat(
+							db as never,
+							adapter.redeemFullPriceCoupon,
+						),
+					},
+					providers,
 					authConfig: {} as never,
-					getCurrentUser: async () => null,
-					inngest: { send: vi.fn() } as never,
+					getCurrentUser: signedIn as never,
+					inngest: { send: sendEvent } as never,
 					logger,
 				}),
 		)
 		const text = await response.text()
+		const answer = text.startsWith('{') ? JSON.parse(text) : {}
 		return {
 			status: response.status,
 			body: text.replaceAll(couponId, '<code>'),
-			purchase: text.startsWith('{')
-				? (JSON.parse(text).purchase ?? null)
+			answer,
+			purchase: answer.purchase
+				? ((await db.query.purchases.findFirst({
+						where: eq(schema.purchases.id, answer.purchase.id),
+					})) ?? null)
 				: null,
+			emailSent: answer.emailSent,
 		}
 	}
 	const load = createRequire(import.meta.url)
@@ -472,10 +508,125 @@ suite('claiming a free place, real MySQL', () => {
 				couponId: null,
 			})
 			await buy('more', 1)
-			expect((await claim(id, 'member')).body).toContain(
-				'team-seat-redemption-already-claimed',
-			)
+			expect((await claim(id, 'member')).answer).toEqual(NOT_READY)
 			expect(await used(id)).toBe(1)
+		})
+
+		describe('claiming again', () => {
+			const DAY = 86_400_000
+			/** What the job after a claim writes, or what is left of it. */
+			const giveAccess = (
+				purchaseId: string,
+				more: Partial<typeof schema.entitlements.$inferInsert> = {},
+			) =>
+				db.insert(schema.entitlements).values({
+					id: randomUUID(),
+					entitlementType: 'type',
+					sourceType: 'PURCHASE',
+					sourceId: purchaseId,
+					...more,
+				})
+			/** One person on a code for `seats`, who then presses again. */
+			async function memberOf(seats: number) {
+				const id = await teamCode(ON, 'Valid', seats)
+				const { purchase } = await claim(id, 'member')
+				return { id, purchaseId: purchase!.id }
+			}
+
+			describe.each([
+				['full', 1],
+				['with seats left', 3],
+			])('on a code that is %s', (_name, seats) => {
+				it('says they have access when they do', async () => {
+					const { id, purchaseId } = await memberOf(seats)
+					await giveAccess(purchaseId, { deletedAt: new Date() })
+					await giveAccess(purchaseId, {
+						expiresAt: new Date(Date.now() + DAY),
+					})
+					expect((await claim(id, 'member')).answer).toEqual(HAS_ACCESS)
+					expect((await claim(id, 'MEMBER')).answer).toEqual(HAS_ACCESS)
+					expect(await used(id)).toBe(1)
+				})
+
+				it.each([
+					['was never set up', null],
+					['was taken away', { deletedAt: new Date() }],
+					['has ended', { expiresAt: new Date(Date.now() - DAY) }],
+					['came from something else', { sourceType: 'MANUAL' }],
+				])('says the seat is saved when access %s', async (_why, left) => {
+					const { id, purchaseId } = await memberOf(seats)
+					if (left) await giveAccess(purchaseId, left)
+					expect((await claim(id, 'member')).answer).toEqual(NOT_READY)
+					expect(await used(id)).toBe(1)
+				})
+			})
+
+			it('tells a Restricted seat the same', async () => {
+				const { id, purchaseId } = await memberOf(1)
+				await db
+					.update(schema.purchases)
+					.set({ status: 'Restricted' })
+					.where(eq(schema.purchases.id, purchaseId))
+				expect((await claim(id, 'member')).answer).toEqual(NOT_READY)
+			})
+
+			it.each<[string, (seat: { id: string; purchaseId: string }) => unknown]>([
+				[
+					'the code is switched off',
+					({ id }) =>
+						db
+							.update(schema.coupon)
+							.set({ status: OFF })
+							.where(eq(schema.coupon.id, id)),
+				],
+				[
+					'the seat was refunded',
+					({ purchaseId }) =>
+						db
+							.update(schema.purchases)
+							.set({ status: 'Refunded' })
+							.where(eq(schema.purchases.id, purchaseId)),
+				],
+			])('answers like an unknown code when %s', async (_why, change) => {
+				const seat = await memberOf(1)
+				await giveAccess(seat.purchaseId)
+				await change(seat)
+				expect(await claim(seat.id, 'member')).toEqual(
+					await claim(randomUUID(), 'member'),
+				)
+			})
+
+			it("does not count a seat on another team's code", async () => {
+				const full = await memberOf(1)
+				const theirs = await teamCode(ON, 'Valid', 3)
+				const { purchase } = await claim(theirs, 'elsewhere')
+				await giveAccess(purchase!.id)
+				expect(await claim(full.id, 'elsewhere')).toEqual(
+					await claim(randomUUID(), 'nobody'),
+				)
+			})
+
+			it('does not take somebody with an accent for somebody without', async () => {
+				const id = await teamCode(ON, 'Valid', 1)
+				const { purchase } = await claim(id, 'member')
+				await giveAccess(purchase!.id)
+				// A claim refuses an accent, but an older account can have one.
+				await db
+					.update(schema.users)
+					.set({ email: email('josé') })
+					.where(eq(schema.users.id, purchase!.userId!))
+				expect(await claim(id, 'jose')).toEqual(
+					await claim(randomUUID(), 'nobody'),
+				)
+			})
+
+			it('answers a stranger on a full code like an unknown code', async () => {
+				const { id, purchaseId } = await memberOf(1)
+				await giveAccess(purchaseId)
+				expect(await claim(id, 'stranger')).toEqual(
+					await claim(randomUUID(), 'stranger'),
+				)
+			})
 		})
 
 		it.each([
@@ -562,6 +713,453 @@ suite('claiming a free place, real MySQL', () => {
 		expect(await used(late)).toBe(0)
 	})
 
+	describe('the login email after a claim', () => {
+		const postmark = vi.fn<Parameters<typeof fetch>, Promise<Response>>()
+		const EMAIL_WAIT_MS = 8_000
+		/** Records the wait a claim asks for. `skip` lets it pass at once. */
+		function watchTheWait(skip: boolean) {
+			const real = setTimeout
+			const waits: unknown[] = []
+			vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+				run: () => void,
+				ms?: number,
+				...rest: []
+			) => {
+				waits.push(ms)
+				return real(run, skip && ms === EMAIL_WAIT_MS ? 0 : ms, ...rest)
+			}) as typeof setTimeout)
+			return waits
+		}
+		beforeEach(() => {
+			vi.stubEnv('POSTMARK_API_KEY', 'synthetic')
+			vi.stubEnv('SKIP_EMAIL', '')
+			vi.stubGlobal('fetch', postmark)
+			vi.spyOn(console, 'error').mockImplementation(() => {})
+		})
+		afterEach(() => {
+			postmark.mockReset()
+			vi.unstubAllGlobals()
+			vi.restoreAllMocks()
+		})
+
+		it('says the email went out', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			const id = await code(ON)
+			const claimed = await claim(id, 'friend', COURSE, true)
+			expect(claimed).toMatchObject({ status: 200, emailSent: true })
+			expect(claimed.purchase).toMatchObject({ couponId: id })
+			expect(postmark).toHaveBeenCalledTimes(1)
+
+			// The link signs them in on the page where their course starts.
+			const mail = JSON.parse(String(postmark.mock.calls[0]![1]!.body))
+			expect(mail.To).toBe(email('friend'))
+			expect(decodeURIComponent(decodeURIComponent(mail.TextBody))).toContain(
+				`https://example.test/welcome?purchaseId=${claimed.purchase!.id}`,
+			)
+		})
+
+		it('cannot say so without an email provider', async () => {
+			const id = await code(ON)
+			const claimed = await claim(id, 'friend', COURSE, true, [])
+			expect(claimed).toMatchObject({ status: 200, emailSent: false })
+			expect(claimed.purchase).not.toBeNull()
+			expect(postmark).not.toHaveBeenCalled()
+		})
+
+		const signUp = () =>
+			adapter.createUser!({ email: email('friend') } as never)
+		const people: [string, () => Promise<{ id: string } | null>, string][] = [
+			['a new person', async () => null, 'redeem.inngest-send'],
+			[
+				'someone with an account who is signed out',
+				async () => {
+					await signUp()
+					return null
+				},
+				'redeem.inngest-send',
+			],
+			[
+				'someone signed in',
+				signUp as never,
+				'redeem.current-user.inngest-send',
+			],
+		]
+		it.each(people)('asks for access for %s', async (_who, before) => {
+			const user = await before()
+			postmark.mockResolvedValue(Response.json({}))
+			const claimed = await claim(
+				await teamCode(ON, 'Valid', 3),
+				'friend',
+				COURSE,
+				true,
+				[LOGIN_EMAIL],
+				async () => user,
+			)
+			const purchaseId = claimed.purchase!.id
+			expect(sendEvent.mock.calls.map(([event]) => event)).toEqual([
+				expect.objectContaining({
+					name: TEAM_SEAT_REDEMPTION_CREATED_EVENT,
+					data: expect.objectContaining({ redeemedPurchaseId: purchaseId }),
+				}),
+				expect.objectContaining({
+					name: FULL_PRICE_COUPON_REDEEMED_EVENT,
+					data: expect.objectContaining({ purchaseId }),
+				}),
+			])
+		})
+
+		it.each(people)(
+			'reports a failed request for access for %s',
+			async (_who, before, context) => {
+				const user = await before()
+				sendEvent.mockRejectedValueOnce(new Error('offline'))
+				const claimed = await claim(
+					await code(ON),
+					'friend',
+					COURSE,
+					true,
+					[LOGIN_EMAIL],
+					async () => user,
+				)
+				expect(claimed.purchase).toBeNull()
+				expect(claimed.body).toContain('unable-to-send-inngest-event')
+				expect(logger.error).toHaveBeenCalledWith(
+					expect.any(Error),
+					expect.objectContaining({ context }),
+				)
+				expect(postmark).not.toHaveBeenCalled()
+			},
+		)
+
+		const claimAs = async (
+			signedIn: () => Promise<{ id: string } | null>,
+			sendEmail = true,
+			couponId?: string,
+		) =>
+			claim(
+				couponId ?? (await teamCode(ON, 'Valid', 3)),
+				'friend',
+				COURSE,
+				sendEmail,
+				[LOGIN_EMAIL],
+				signedIn,
+			)
+
+		it('answers someone with an account like a new person when signed out', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			const fresh = await claimAs(async () => null)
+			run = randomUUID().slice(0, 8)
+			await signUp()
+			const known = await claimAs(async () => null)
+			for (const claimed of [fresh, known])
+				expect(claimed.answer).toEqual({
+					purchase: { id: expect.any(String) },
+					redeemingForCurrentUser: false,
+					emailSent: true,
+				})
+			expect(postmark).toHaveBeenCalledTimes(2)
+		})
+
+		it('emails the person it is for when somebody else is signed in', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			const other = await adapter.createUser!({
+				id: `other-${run}`,
+				email: email('other'),
+				emailVerified: null,
+			} as never)
+			const { answer } = await claimAs(async () => other as { id: string })
+			expect(answer).toMatchObject({
+				redeemingForCurrentUser: false,
+				emailSent: true,
+			})
+			const mail = JSON.parse(String(postmark.mock.calls[0]![1]!.body))
+			expect(mail.To).toBe(email('friend'))
+		})
+
+		it('sends no email to the person signed in', async () => {
+			const user = (await signUp()) as { id: string }
+			const { answer } = await claimAs(async () => user)
+			expect(answer).toEqual({
+				purchase: { id: expect.any(String) },
+				redeemingForCurrentUser: true,
+			})
+			expect(postmark).not.toHaveBeenCalled()
+		})
+
+		it('keeps an address with a space on its own account', async () => {
+			const user = (await adapter.createUser!({
+				id: `space-${run}`,
+				email: email('first last'),
+				emailVerified: null,
+			} as never)) as { id: string }
+			const id = await teamCode(ON, 'Valid', 1)
+			const ask = () =>
+				claim(id, 'first last', COURSE, false, [], async () => user)
+			const { purchase, answer } = await ask()
+			expect(purchase?.userId).toBe(user.id)
+			expect(answer.redeemingForCurrentUser).toBe(true)
+			expect(await account('first+last')).toBeUndefined()
+			expect((await ask()).answer).toEqual(NOT_READY)
+		})
+
+		it('counts a session it cannot read as signed out', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			await signUp()
+			const { answer } = await claimAs(async () => {
+				throw new Error('offline')
+			})
+			expect(answer).toMatchObject({
+				redeemingForCurrentUser: false,
+				emailSent: true,
+			})
+			expect(logger.error).toHaveBeenCalledWith(expect.any(Error), {
+				context: 'redeem.current-user',
+			})
+		})
+
+		it('asks for access even when no email was wanted', async () => {
+			const { purchase, emailSent } = await claimAs(async () => null, false)
+			expect(emailSent).toBeUndefined()
+			expect(postmark).not.toHaveBeenCalled()
+			expect(sendEvent).toHaveBeenCalledWith(
+				expect.objectContaining({
+					name: FULL_PRICE_COUPON_REDEEMED_EVENT,
+					data: expect.objectContaining({ purchaseId: purchase!.id }),
+				}),
+			)
+		})
+
+		it.each([
+			[TEAM_SEAT_REDEMPTION_CREATED_EVENT, 'redeem.team-seat.inngest-send'],
+			[FULL_PRICE_COUPON_REDEEMED_EVENT, 'redeem.inngest-send'],
+		])('logs a failed %s', async (failing, context) => {
+			sendEvent.mockImplementation(async ({ name }) => {
+				if (name === failing) throw new Error('offline')
+			})
+			const id = await teamCode(ON, 'Valid', 3)
+			const claimed = await claimAs(async () => null, true, id)
+			sendEvent.mockImplementation(async () => {})
+			expect(claimed.body).toContain('unable-to-send-inngest-event')
+			expect(logger.error).toHaveBeenCalledWith(expect.any(Error), {
+				context,
+				purchaseId: expect.any(String),
+				userId: expect.any(String),
+				productId: COURSE,
+			})
+			// The seat is saved, so the next press must not promise access.
+			expect(await used(id)).toBe(1)
+			expect((await claim(id, 'friend')).answer).toEqual(NOT_READY)
+		})
+
+		it('emails once when the button is pressed twice at once', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			await signUp()
+			const id = await teamCode(ON, 'Valid', 3)
+			const press = () => claimAs(async () => null, true, id)
+			const answers = await Promise.all([press(), press()])
+			expect(answers.filter(({ purchase }) => purchase)).toHaveLength(1)
+			expect(await used(id)).toBe(1)
+			expect(postmark).toHaveBeenCalledTimes(1)
+		})
+
+		it.each<[string, () => Promise<Response>]>([
+			['fails', () => Promise.reject(new Error('offline'))],
+			['is refused', async () => new Response('{}', { status: 500 })],
+			['never answers', () => new Promise(() => {})],
+		])('keeps the seat when the email %s', async (how, answer) => {
+			postmark.mockImplementation(answer)
+			const waits = watchTheWait(how === 'never answers')
+			const id = await teamCode(ON, 'Valid', 3)
+			const claimed = await claim(id, 'friend', COURSE, true)
+			expect(waits).toContain(EMAIL_WAIT_MS)
+			expect(claimed).toMatchObject({ status: 200, emailSent: false })
+			expect(claimed.purchase).toMatchObject({ redeemedBulkCouponId: id })
+			expect(await used(id)).toBe(1)
+
+			// Pressing the button again must not take another seat.
+			const again = await claim(id, 'friend', COURSE, true)
+			expect(again.purchase).toBeNull()
+			expect(again.answer).toEqual(NOT_READY)
+			expect(await used(id)).toBe(1)
+			expect(postmark).toHaveBeenCalledTimes(1)
+		})
+
+		it('keeps a private free place when the email fails', async () => {
+			postmark.mockRejectedValue(new Error('offline'))
+			const { selector, id } = await batchCode(ON)
+			const claimed = await claim(selector, 'guest', C5, true)
+			expect(claimed).toMatchObject({ status: 200, emailSent: false })
+			expect(claimed.purchase).not.toBeNull()
+			expect(await used(id)).toBe(1)
+		})
+
+		it('says nothing about an email when no seat was taken', async () => {
+			const refused = await claim(await code(OFF), 'stranger', COURSE, true)
+			expect(refused.purchase).toBeNull()
+			expect(refused.emailSent).toBeUndefined()
+			expect(postmark).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('unusual addresses', () => {
+		const unusual = (r: string) => ({
+			dots: `first..last.${r}.@example.test`,
+			'dots and capitals': `First..Last${r}@Example.test`,
+			space: `first last${r}@example.test`,
+			'two spaces': `first  last${r}@example.test`,
+			tab: `first\tlast${r}@example.test`,
+			'leading space': ` lead${r}@example.test`,
+			'trailing space': `trail${r}@example.test `,
+			'trailing tab': `trail-tab${r}@example.test\t`,
+			'line break': `first\r\nlast${r}@example.test`,
+			accent: `jos\u00e9${r}@example.test`,
+			'separate accent': `jose\u0301n${r}@example.test`,
+			'full width letters': `\uff4a\uff4f${r}@example.test`,
+			'dotted capital i': `\u0130o${r}@example.test`,
+			'no top-level domain': `first${r}@example`,
+			comma: `a,b${r}@example.test`,
+			brackets: `<a>${r}@example.test`,
+		})
+		type Kind = keyof ReturnType<typeof unusual>
+		const kinds = Object.keys(unusual('')) as Kind[]
+
+		const person = async (address: string) =>
+			(await adapter.createUser!({
+				id: `person-${randomUUID()}`,
+				email: address,
+				emailVerified: null,
+			} as never)) as { id: string; email: string }
+		const claimAt = (
+			couponId: string,
+			address: unknown,
+			me: unknown = null,
+			product = COURSE,
+		) =>
+			claim(
+				couponId,
+				{ address },
+				product,
+				false,
+				[],
+				async () => me as { id: string } | null,
+			)
+		const people = async () =>
+			(await db.select({ id: schema.users.id }).from(schema.users)).length
+
+		it.each(kinds)(
+			'a personal code reaches its own account: %s',
+			async (kind) => {
+				const me = await person(unusual(run)[kind])
+				const before = await people()
+				const { purchase, answer } = await claimAt(await code(ON), me.email, me)
+				expect(purchase?.userId).toBe(me.id)
+				expect(answer.redeemingForCurrentUser).toBe(true)
+				expect(await people()).toBe(before)
+			},
+		)
+
+		it.each(kinds)(
+			'a team code reaches its own account, and says so again: %s',
+			async (kind) => {
+				const me = await person(unusual(run)[kind])
+				const id = await teamCode(ON, 'Valid', 3)
+				const before = await people()
+				const { purchase, answer } = await claimAt(id, me.email, me)
+				expect(purchase?.userId).toBe(me.id)
+				expect(answer.redeemingForCurrentUser).toBe(true)
+				expect((await claimAt(id, me.email, me)).answer.error).toEqual(
+					NOT_READY.error,
+				)
+				expect(await used(id)).toBe(1)
+				expect(await people()).toBe(before)
+			},
+		)
+
+		it.each(kinds)(
+			'a private free code reaches its own account: %s',
+			async (kind) => {
+				const me = await person(unusual(run)[kind])
+				const { selector, id } = await batchCode(ON)
+				const before = await people()
+				const { purchase } = await claimAt(selector, me.email, me, C5)
+				expect(purchase).toMatchObject({ userId: me.id, couponId: id })
+				expect(await people()).toBe(before)
+			},
+		)
+
+		it.each(kinds)(
+			'nobody else learns whether there is an account: %s',
+			async (kind) => {
+				const address = unusual(run)[kind]
+				const id = await teamCode(ON, 'Valid', 3)
+				const before = await people()
+				const none = await claimAt(id, address)
+				expect(none.purchase).toBeNull()
+				expect(await people()).toBe(before)
+				await person(address)
+				expect(await claimAt(id, address)).toEqual(none)
+				const other = await person(email('other'))
+				expect(await claimAt(id, address, other)).toEqual(none)
+				expect(await used(id)).toBe(0)
+			},
+		)
+
+		it.each([
+			[['a@example.test']],
+			[{ a: 1 }],
+			[5],
+			[null],
+			[true],
+			[''],
+			[undefined],
+		])('refuses %j, whoever is signed in', async (value) => {
+			const id = await teamCode(ON, 'Valid', 3)
+			const before = await people()
+			for (const me of [
+				null,
+				{ id: 'u' },
+				{ id: 'u', email: null },
+				{ id: 'u', email: value },
+			])
+				expect((await claimAt(id, value, me)).purchase).toBeNull()
+			expect(await used(id)).toBe(0)
+			expect(await people()).toBe(before)
+		})
+
+		it('takes only the exact spelling as your own', async () => {
+			const me = await person(`jos\u00e9${run}@example.test`)
+			const id = await teamCode(ON, 'Valid', 9)
+			for (const spelling of [
+				`${me.email} `,
+				` ${me.email}`,
+				`JOS\u00c9${run}@example.test`,
+				`jose\u0301${run}@example.test`,
+				`jose${run}@example.test`,
+			])
+				expect([spelling, (await claimAt(id, spelling, me)).purchase]).toEqual([
+					spelling,
+					null,
+				])
+			expect(await used(id)).toBe(0)
+		})
+
+		it('keeps an account with a space apart from one with a plus', async () => {
+			const plus = await person(email('first+last'))
+			const space = await person(email('first last'))
+			const id = await teamCode(ON, 'Valid', 1)
+			expect((await claimAt(id, plus.email, plus)).purchase?.userId).toBe(
+				plus.id,
+			)
+			expect((await claimAt(id, space.email, space)).body).toBe(
+				(await claimAt(id, email('nobody'))).body,
+			)
+			const another = await teamCode(ON, 'Valid', 1)
+			expect(
+				(await claimAt(another, space.email, space)).purchase?.userId,
+			).toBe(space.id)
+		})
+	})
+
 	describe('private free codes', () => {
 		it('gives a place when active and none when inactive', async () => {
 			const on = await batchCode(ON)
@@ -574,6 +1172,27 @@ suite('claiming a free place, real MySQL', () => {
 			expect(refused.purchase).toBeNull()
 			expect(await used(off.id)).toBe(0)
 			expect(await account('other')).toBeUndefined()
+		})
+
+		it('goes to a friend when someone who has a place is signed in', async () => {
+			const me = (await adapter.createUser!({
+				id: `owner-${run}`,
+				email: email('owner'),
+				emailVerified: null,
+			} as never)) as { id: string }
+			const claimFor = async (who: string) =>
+				claim(
+					(await batchCode(ON)).selector,
+					who,
+					C5,
+					false,
+					[],
+					async () => me,
+				)
+			expect((await claimFor('owner')).purchase?.userId).toBe(me.id)
+			const { purchase, answer } = await claimFor('friend')
+			expect(purchase?.userId).toBe((await account('friend'))?.id)
+			expect(answer.redeemingForCurrentUser).toBe(false)
 		})
 
 		it('refuses one switched off partway through a claim', async () => {

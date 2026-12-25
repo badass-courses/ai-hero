@@ -24,8 +24,10 @@ vi.mock('@/lib/entitlements-query', () => ({
 	getAllUserEntitlements: mocks.getAllUserEntitlements,
 }))
 vi.mock('@/lib/lesson-read-query', () => ({ getLesson: mocks.getLesson }))
-vi.mock('@/lib/workshops-query', () => ({
+vi.mock('@/lib/workshop-read.server', () => ({
 	getWorkshop: mocks.getWorkshop,
+}))
+vi.mock('@/lib/workshops-query', () => ({
 	getWorkshopsForLesson: mocks.getWorkshopsForLesson,
 }))
 vi.mock('@/lib/library-query', () => ({

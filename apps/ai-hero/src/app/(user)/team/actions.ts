@@ -71,6 +71,8 @@ export async function inviteBillingAdminAction(
 
 export type AddTeamSeatsActionState = TeamManagerActionState & {
 	results: SeatEmailResult[]
+	/** What was sent, when nothing came of it, so the form can offer it again. */
+	emails?: string
 }
 
 export async function addTeamSeatsByEmailAction(
@@ -96,6 +98,7 @@ export async function addTeamSeatsByEmailAction(
 			purchaseId: input.purchaseId,
 			addedCount,
 			emailFailedCount: count('added-email-failed'),
+			accessFailedCount: count('added-access-failed'),
 			alreadyHadAccessCount: count('already-had-access'),
 			noSeatsLeftCount: count('no-seats-left'),
 			invalidCount: count('invalid'),
@@ -114,7 +117,12 @@ export async function addTeamSeatsByEmailAction(
 		await log.error('team.seats.add-by-email-failed', {
 			error: error instanceof TeamManagerError ? error.code : 'unexpected',
 		})
-		return { ...actionError(error), results: [] }
+		const emails = formData.get('emails')
+		return {
+			...actionError(error),
+			results: [],
+			...(typeof emails === 'string' && { emails }),
+		}
 	}
 }
 

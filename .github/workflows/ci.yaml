@@ -43,6 +43,9 @@ jobs:
       - name: Typecheck
         run: pnpm turbo typecheck
 
+      - name: Commerce rig tooling
+        run: pnpm --filter ai-hero exec node --test scripts/commerce-rig/rig.test.mjs
+
       - name: Capability projections and analytics compatibility
         run: |
           pnpm --filter @rat-stack/capability test
@@ -85,6 +88,8 @@ jobs:
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts
           src/lib/failed-request-logging.test.ts
           src/lib/typesense-read.test.ts
+          src/lib/sentry-send-less.test.ts
+          src/lib/server-search-requests.test.ts
           src/uploadthing/
 
       # Every PR, no path filter: a coupon or checkout policy change must meet
@@ -96,6 +101,9 @@ jobs:
           src/lib/subscriber-marketing/evergreen-offer-journey
           src/lib/exclusive-coupon-authorization.test.ts
           src/lib/shareable-evergreen-coupon.test.ts
+          subscribe/logged-in
+          src/tests/pricing-contract.test.ts
+          src/inngest/functions/coupon/create-ppp-credit-coupons-for-purchasers.test.ts
           src/coursebuilder/server-computed-checkout-coupon.test.ts
           src/lib/subscriber-marketing/drovr-evergreen-coupon.test.ts
           src/trpc/api/routers/pricing.test.ts
@@ -152,6 +160,15 @@ jobs:
 
       - name: Email countdown GIF
         run: pnpm --filter ai-hero exec vitest run -c vitest.config.ts src/lib/email-countdown "src/app/api/email/countdown.gif"
+
+      - name: Log fields and failed search renders
+        run: >-
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts
+          src/server/drop-query-values.test.ts
+          src/server/log-fields.test.ts
+          src/app/api/support/__tests__/integration.test.ts
+          "src/app/api/(content)/memory/route.test.ts"
+          src/components/end-failed-server-search.test.tsx
 
       - name: Workshop pricing actor contract
         run: pnpm --filter ai-hero exec vitest run -c vitest.config.ts "src/app/(content)/workshops/_components/workshop-pricing.mounted.test.tsx"

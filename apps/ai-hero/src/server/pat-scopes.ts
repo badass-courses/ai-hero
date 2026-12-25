@@ -38,6 +38,9 @@ type ScopeAbility = {
  * requires manage-all (admin), and the intended holders are admins working
  * across all content from external harnesses. Do not add createdById
  * conditions here without a product decision to per-user PATs.
+ *
+ * A token keeps its scopes when its owner stops being an admin. Revoke that
+ * person's tokens when you take the role away.
  */
 export const personalAccessTokenScopeRegistry = {
 	'analytics:read': () => undefined,

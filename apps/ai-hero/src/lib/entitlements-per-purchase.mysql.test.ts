@@ -36,6 +36,19 @@ vi.mock('@/inngest/config/product-types', async () => {
 	}
 })
 
+vi.mock('@/inngest/inngest.server', () => ({
+	inngest: {
+		createFunction: (_config: unknown, _trigger: unknown, handler: unknown) =>
+			handler,
+	},
+}))
+vi.mock('@/inngest/functions/discord/add-discord-role-workflow', () => ({
+	USER_ADDED_TO_COHORT_EVENT: 'cohort/user-added',
+	USER_ADDED_TO_WORKSHOP_EVENT: 'workshop/user-added',
+}))
+
+import { postPurchaseDiscordRole } from '@/inngest/functions/post-purchase-discord-role'
+
 import { createResourceEntitlements } from './entitlements-query'
 import { softDeleteEntitlementsForPurchase } from './entitlements'
 
@@ -161,6 +174,44 @@ suite('content entitlements are minted per purchase', () => {
 		expect(await liveContent('purch-first')).toHaveLength(0)
 		const [row] = await liveContent('purch-second')
 		expect(row?.metadata).toMatchObject({ contentIds: ['workshop-in-cohort'] })
+	})
+
+	it('records a Discord role once for each person, purchase and role', async () => {
+		const db = state.database as ReturnType<typeof drizzle<typeof schema>>
+		const role = async (more: Record<string, string> = {}) => {
+			await (
+				postPurchaseDiscordRole as unknown as (input: unknown) => Promise<void>
+			)({
+				event: {
+					data: {
+						purchaseId: 'purch-first',
+						userId: 'user-buyer',
+						organizationId: 'org-buyer',
+						organizationMembershipId: 'member-buyer',
+						resourceId: 'workshop-fixture',
+						resourceType: 'workshop',
+						resourceProductType: 'self-paced',
+						resourceDataId: 'workshop-fixture',
+						discordRoleId: 'role-one',
+						discordRoleEntitlementTypeId: 'type-discord',
+						...more,
+					},
+				},
+				step: {
+					run: (_name: string, work: () => unknown) => work(),
+					sendEvent: vi.fn(),
+				},
+			})
+			return (await db.select().from(schema.entitlements)).length
+		}
+		expect(await role()).toBe(1)
+		expect(await role()).toBe(1)
+		expect(await role({ discordRoleId: 'role-two' })).toBe(2)
+		expect(await role({ purchaseId: 'purch-second' })).toBe(3)
+		expect(await role({ userId: 'user-new-owner' })).toBe(4)
+		await db.update(schema.entitlements).set({ deletedAt: new Date() })
+		expect(await role()).toBe(5)
+		expect(await role()).toBe(5)
 	})
 
 	it('does not duplicate when the same purchase is fulfilled twice', async () => {

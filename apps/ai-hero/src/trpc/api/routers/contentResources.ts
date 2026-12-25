@@ -5,7 +5,6 @@ import {
 	getResourceParents,
 	listResourcesForPicker,
 } from '@/lib/resources-query'
-import { getWorkshop } from '@/lib/workshops-query'
 import { getServerAuthSession } from '@/server/auth'
 import {
 	createTRPCRouter,
@@ -75,10 +74,5 @@ export const contentResourceRouter = createTRPCRouter({
 		.input(z.object({ resourceId: z.string() }))
 		.query(async ({ input }) => {
 			return await getResourceParents(input.resourceId)
-		}),
-	getWorkshop: protectedProcedure
-		.input(z.object({ id: z.string() }))
-		.query(async ({ input }) => {
-			return await getWorkshop(input.id)
 		}),
 })

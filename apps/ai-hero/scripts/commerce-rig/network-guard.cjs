@@ -43,6 +43,7 @@ if (originalFetch) globalThis.fetch = function (input, options) {
   if (!allowed(url.hostname, url.port || (url.protocol === 'https:' ? 443 : 80))) return Promise.reject(new Error('commerce-rig: third-party fetch blocked'))
   return originalFetch.call(this, input, options)
 }
+require('./search-stub.cjs').install()
 syncBuiltinESMExports()
 if (process.env.COMMERCE_RIG_RUN) require('./stripe-metadata.cjs').install(process.env.COMMERCE_RIG_RUN)
 module.exports = { allowed, check, turbopackIpcPort }

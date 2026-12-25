@@ -16,8 +16,11 @@ export function createFakeSeatDataSource(options: {
 	usedCount?: number
 	roles?: Record<string, string[]>
 	owners?: string[]
+	/** Accounts that don't own the product, by address. */
+	accounts?: Record<string, string>
 	purchaseStatus?: string
-	failFollowUpFor?: string[]
+	failEventsFor?: string[]
+	failLoginEmailFor?: string[]
 	adapterError?: Record<string, string>
 }) {
 	const coupon = {
@@ -26,7 +29,7 @@ export function createFakeSeatDataSource(options: {
 		usedCount: options.usedCount ?? 0,
 		status: 1,
 	}
-	const users = new Map<string, string>()
+	const users = new Map<string, string>(Object.entries(options.accounts ?? {}))
 	const owned = new Set<string>()
 	for (const email of options.owners ?? []) {
 		users.set(email, `user-${email}`)
@@ -57,7 +60,7 @@ export function createFakeSeatDataSource(options: {
 			if (adapterError) {
 				return {
 					purchase: null,
-					redeemingForCurrentUser: Boolean(currentUserId),
+					redeemingForCurrentUser: currentUserId === users.get(email),
 					error: { message: adapterError },
 				}
 			}
@@ -77,7 +80,13 @@ export function createFakeSeatDataSource(options: {
 			}
 		}),
 		afterSeatRedeemed: vi.fn(async ({ email }) => {
-			if (options.failFollowUpFor?.includes(email)) {
+			if (options.failEventsFor?.includes(email)) {
+				throw new Error('inngest down')
+			}
+		}),
+		sendLoginEmail: vi.fn(async ({ redemption }) => {
+			const email = redemption.purchase?.id.replace('seat-', '') ?? ''
+			if (options.failLoginEmailFor?.includes(email)) {
 				throw new Error('postmark down')
 			}
 		}),

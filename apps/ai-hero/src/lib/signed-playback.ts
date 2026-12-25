@@ -33,6 +33,8 @@ export type LessonPlayback = {
 }
 
 export const SIGNED_PLAYBACK_TTL_SECONDS = 6 * 60 * 60
+/** For the test account: long enough to start a video, short enough to wait for. */
+export const SIGNED_PLAYBACK_TEST_TTL_SECONDS = 2 * 60
 export const SIGNED_PLAYBACK_COHORT = 'cohort-xdy1m'
 
 export function signedPlaybackEnabled(flag: string | undefined) {
@@ -40,6 +42,14 @@ export function signedPlaybackEnabled(flag: string | undefined) {
 		.split(',')
 		.map((id) => id.trim())
 		.includes(SIGNED_PLAYBACK_COHORT)
+}
+
+/**
+ * The one user in `AIH_SIGNED_PLAYBACK_TEST_USER`, or null for nobody. A list, a
+ * wildcard, an email address or a stray space is a mistake, not a user.
+ */
+export function signedPlaybackTestUser(setting: string | undefined) {
+	return setting && /^[A-Za-z0-9_-]{1,255}$/.test(setting) ? setting : null
 }
 
 /** Signs `claims` with the Mux signing key. Server and operator only. */
@@ -73,6 +83,7 @@ export function mintPlaybackTokens({
 	keyId,
 	privateKey,
 	thumbnailTime = 0,
+	ttlSeconds = SIGNED_PLAYBACK_TTL_SECONDS,
 	now = Math.floor(Date.now() / 1000),
 }: {
 	playbackId: string
@@ -81,6 +92,7 @@ export function mintPlaybackTokens({
 	privateKey: string
 	/** The poster's second. */
 	thumbnailTime?: number
+	ttlSeconds?: number
 	now?: number
 }): PlaybackTokens {
 	const token = (aud: string, limits?: object) =>
@@ -89,14 +101,20 @@ export function mintPlaybackTokens({
 				sub: playbackId,
 				aud,
 				iat: now,
-				exp: now + SIGNED_PLAYBACK_TTL_SECONDS,
+				exp: now + ttlSeconds,
 				...limits,
 			},
 			keyId,
 			privateKey,
 		})
 	const playback = (min_resolution: string) =>
-		token('v', { min_resolution, max_resolution: MUX_MAX_RESOLUTION })
+		token('v', {
+			min_resolution,
+			max_resolution: MUX_MAX_RESOLUTION,
+			// Mux lists each quality on a second network too, so the player can
+			// change over when one is down.
+			redundant_streams: true,
+		})
 	return {
 		playback: playback(MUX_DEFAULT_MIN_RESOLUTION),
 		playbackAllowing480p: playback(MUX_LOW_MIN_RESOLUTION),
@@ -115,6 +133,7 @@ export function selectLessonPlayback({
 	openLesson,
 	thumbnailTime,
 	flag,
+	testViewer = false,
 	keyId,
 	privateKey,
 	mint = mintPlaybackTokens,
@@ -133,6 +152,8 @@ export function selectLessonPlayback({
 	openLesson: boolean
 	thumbnailTime?: number
 	flag?: string
+	/** The test account: signed whatever the flag says, for two minutes. */
+	testViewer?: boolean
 	keyId?: string
 	privateKey?: string
 	mint?: typeof mintPlaybackTokens
@@ -141,8 +162,8 @@ export function selectLessonPlayback({
 }): LessonPlayback | null {
 	if (!canView) return null
 	const unsigned = { muxPlaybackId: publicPlaybackId }
-	if (!signedPlaybackEnabled(flag) || openLesson || !signedPlaybackId)
-		return unsigned
+	const enabled = testViewer || signedPlaybackEnabled(flag)
+	if (!enabled || openLesson || !signedPlaybackId) return unsigned
 	const fallback = (reason: string) => {
 		log('video.signed_playback.fallback', { resourceId, reason })
 		return unsigned
@@ -153,6 +174,9 @@ export function selectLessonPlayback({
 	if (!assetId || signedPlaybackAssetId !== assetId)
 		return fallback('asset_changed')
 	if (!keyId || !privateKey) return fallback('missing_keys')
+	const ttlSeconds = testViewer
+		? SIGNED_PLAYBACK_TEST_TTL_SECONDS
+		: SIGNED_PLAYBACK_TTL_SECONDS
 	const start = performance.now()
 	try {
 		const tokens = mint({
@@ -160,6 +184,7 @@ export function selectLessonPlayback({
 			keyId,
 			privateKey,
 			thumbnailTime,
+			ttlSeconds,
 			now,
 		})
 		log('video.signed_playback.minted', {
@@ -172,8 +197,8 @@ export function selectLessonPlayback({
 			signed: {
 				assetId,
 				publicPlaybackId,
-				expiresAt: now + SIGNED_PLAYBACK_TTL_SECONDS,
-				ttlSeconds: SIGNED_PLAYBACK_TTL_SECONDS,
+				expiresAt: now + ttlSeconds,
+				ttlSeconds,
 			},
 		}
 	} catch {

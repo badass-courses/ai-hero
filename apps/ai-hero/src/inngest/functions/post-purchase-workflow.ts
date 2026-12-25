@@ -1,6 +1,6 @@
 import config from '@/config'
 import { courseBuilderAdapter, db } from '@/db'
-import { entitlements, entitlementTypes } from '@/db/schema'
+import { entitlementTypes } from '@/db/schema'
 import LiveOfficeHoursInvitation, {
 	generateICSAttachments,
 } from '@/emails/live-office-hours-invitation'
@@ -18,8 +18,8 @@ import {
 	persistArchivePolicySnapshot,
 	reconcileArchivePurchaseEntitlements,
 } from '@/lib/archive-products'
+import { spendAccountCredits } from '@/lib/account-credits'
 import { resolvePurchaseOrganization } from '@/lib/checkout-organization.server'
-import { EntitlementSourceType } from '@/lib/entitlements'
 import { createResourceEntitlements } from '@/lib/entitlements-query'
 import type { WorkshopAvailability } from '@/lib/get-workshop-availability'
 import {
@@ -38,7 +38,7 @@ import {
 	buyPathContextForCheckout,
 	type BuyPathContext,
 } from '@/lib/buy-path/schema'
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 
 import { guid } from '@coursebuilder/adapter-drizzle/mysql'
 import { FULL_PRICE_COUPON_REDEEMED_EVENT } from '@coursebuilder/core/events/commerce'
@@ -359,26 +359,22 @@ export const postPurchaseWorkflow = inngest.createFunction(
 				return { marked: 0, reason: 'Entitlement type not found' }
 			}
 
-			const result = await db
-				.update(entitlements)
-				.set({ deletedAt: new Date() })
-				.where(
-					and(
-						eq(entitlements.userId, purchase.userId),
-						eq(entitlements.entitlementType, specialCreditEntitlementType.id),
-						eq(entitlements.sourceType, EntitlementSourceType.COUPON),
-						sql`${entitlements.sourceId} IN (${sql.join(
-							couponIds.map((id) => sql`${id}`),
-							sql`, `,
-						)})`,
-						isNull(entitlements.deletedAt),
-					),
-				)
-
-			return {
-				marked: result.rowsAffected || 0,
+			const { marked, alreadyGone } = await spendAccountCredits(db, {
+				purchase: { ...purchase, userId: purchase.userId },
+				entitlementTypeId: specialCreditEntitlementType.id,
 				couponIds,
+			})
+			// The buyer keeps the course at the price they paid.
+			if (alreadyGone.length > 0) {
+				await log.warn('checkout.credit.already_gone', {
+					purchaseId: purchase.id,
+					checkoutSessionId,
+					userId: purchase.userId,
+					couponIds: alreadyGone,
+				})
 			}
+
+			return { marked, couponIds }
 		})
 
 		// Step 7: Get bulk coupon data if needed
@@ -504,6 +500,7 @@ export const postPurchaseWorkflow = inngest.createFunction(
 						ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 						From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 						type: 'transactional',
+						logAs: { message: 'archive-welcome', userId: user.id },
 					})
 
 					await log.info('archive_purchase.welcome_email_sent', {
@@ -653,6 +650,7 @@ export const postPurchaseWorkflow = inngest.createFunction(
 								ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								type: 'transactional',
+								logAs: { message: 'cohort-team-welcome', userId: user.id },
 							})
 						} else {
 							await sendAnEmail({
@@ -670,6 +668,7 @@ export const postPurchaseWorkflow = inngest.createFunction(
 								ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								type: 'transactional',
+								logAs: { message: 'workshop-team-welcome', userId: user.id },
 							})
 						}
 

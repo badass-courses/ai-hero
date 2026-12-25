@@ -166,7 +166,7 @@ vi.mock('@/server/logger', async (importOriginal) => ({
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 vi.mock('@/lib/buy-path/server', () => ({ emitBuyPath: vi.fn() }))
-vi.mock('@/lib/products-query', () => ({ getProduct: vi.fn() }))
+vi.mock('@/lib/product-data.server', () => ({ getProduct: vi.fn() }))
 vi.mock('@/lib/purchase-disputes', () => ({
 	isUserBlockedFromPurchasing: async () => false,
 }))
@@ -677,6 +677,16 @@ describe.skipIf(!uri)(
 						}),
 					}),
 				)
+			/** The purchase a claim made. The answer holds only its id. */
+			const claimed = async (response: Response) => {
+				const answer = await response.json()
+				expect(answer.purchase).toEqual({ id: expect.any(String) })
+				const [purchase] = await runtime.db
+					.select()
+					.from(purchases)
+					.where(eq(purchases.id, answer.purchase.id))
+				return purchase!
+			}
 			for (const prefix of ['bátch-coupon-', 'ｂａｔｃｈ-coupon-']) {
 				const lookalike = couponRef.replace('batch-coupon-', prefix)
 				// The raw DB matches these inputs under its default collation.
@@ -697,8 +707,9 @@ describe.skipIf(!uri)(
 					// Main's direct legacy free claim does not consult the seat cap.
 					const legacy = await claim(id, `c5comp_legacy-claimant-${index}`)
 					expect(legacy.status).toBe(200)
-					expect(await legacy.json()).toMatchObject({
-						purchase: { couponId: id, status: 'Valid' },
+					expect(await claimed(legacy)).toMatchObject({
+						couponId: id,
+						status: 'Valid',
 					})
 					expect((await rawCourseBuilderAdapter.getCoupon(id))?.usedCount).toBe(
 						1,
@@ -715,10 +726,10 @@ describe.skipIf(!uri)(
 				else process.env.AIH_COUPON_BATCH_ENABLED = previousFlag
 			}
 			expect(response.status).toBe(200)
-			const { purchase } = await response.json()
+			const purchase = await claimed(response)
 			expect(purchase).toMatchObject({ couponId: couponRef, status: 'Valid' })
 			const organization =
-				await rawCourseBuilderAdapter.getPersonalOrganization(purchase.userId)
+				await rawCourseBuilderAdapter.getPersonalOrganization(purchase.userId!)
 			expect(organization).not.toBeNull()
 			expect(purchase.organizationId).toBe(organization?.id)
 			expect(await rawCourseBuilderAdapter.getCoupon(couponRef)).toMatchObject({
@@ -744,14 +755,15 @@ describe.skipIf(!uri)(
 				expect(alreadyOwned.status).toBe(200)
 				const refusal = await alreadyOwned.text()
 				expect(JSON.parse(refusal)).toEqual({
-					purchase: null, redeemingForCurrentUser: true,
+					// Nobody is signed in here, whatever address they type.
+					purchase: null, redeemingForCurrentUser: false,
 					error: { message: 'already-purchased-c5' },
 				})
 				expect(refusal).not.toContain(secondBearer)
 				expect(refusal).not.toContain('@example.test')
 			}
 			expect(await rawCourseBuilderAdapter.getCoupon(secondCouponRef)).toMatchObject({ usedCount: 0 })
-			expect(await rawCourseBuilderAdapter.getPurchasesForUser(purchase.userId)).toHaveLength(1)
+			expect(await rawCourseBuilderAdapter.getPurchasesForUser(purchase.userId!)).toHaveLength(1)
 			for (const status of ['Refunded', 'Restricted', 'Disputed'] as const) {
 				await runtime.db.update(purchases).set({ status }).where(eq(purchases.id, purchase.id))
 				const fresh = newSelector()
@@ -763,11 +775,11 @@ describe.skipIf(!uri)(
 					percentageDiscount: '1.00', expires: new Date(Date.now() + 300000),
 					fields: { couponBatchTemplate: 'c5-comp-v1' },
 				})
-				const result = await (await claim(fresh, 'first-claimant')).json()
-				expect(result).toMatchObject({ purchase: { couponId: ref, status: 'Valid' } })
+				const result = await claimed(await claim(fresh, 'first-claimant'))
+				expect(result).toMatchObject({ couponId: ref, status: 'Valid' })
 				expect(await rawCourseBuilderAdapter.getCoupon(ref)).toMatchObject({ usedCount: 1 })
 				// The next iteration must not encounter this iteration's Valid purchase.
-				await runtime.db.update(purchases).set({ status: 'Refunded' }).where(eq(purchases.id, result.purchase.id))
+				await runtime.db.update(purchases).set({ status: 'Refunded' }).where(eq(purchases.id, result.id))
 			}
 			expect(paymentCalls).not.toHaveBeenCalled()
 		})

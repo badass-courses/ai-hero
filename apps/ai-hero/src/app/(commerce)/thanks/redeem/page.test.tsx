@@ -27,10 +27,10 @@ vi.mock('@/db', () => ({
 
 import ThanksRedeem from './page'
 
-const render = async () =>
+const render = async (email?: string) =>
 	renderToStaticMarkup(
 		(await ThanksRedeem({
-			searchParams: Promise.resolve({ purchaseId: 'purchase-1' }),
+			searchParams: Promise.resolve({ purchaseId: 'purchase-1', email }),
 		})) as ReactElement,
 	)
 
@@ -39,6 +39,7 @@ beforeEach(() => {
 	mocks.getPurchaseWithUser.mockResolvedValue({
 		id: 'purchase-1',
 		productId: 'product-1',
+		status: 'Valid',
 		user: { id: 'user-1', email: 'teammate@example.test' },
 	})
 	mocks.getProduct.mockResolvedValue({
@@ -59,6 +60,74 @@ describe('redeemed seat thanks', () => {
 		expect(html).toContain('support@example.test')
 		expect(html).toContain('data-purchase-icon="email"')
 		expect(html.match(/<h1/g)).toHaveLength(1)
+	})
+
+	it('says how to sign in when the login email may not have gone out', async () => {
+		const html = await render('unsent')
+		expect(html).toContain('Team seat claimed')
+		expect(html).toContain('Your seat is saved')
+		expect(html).toContain('teammate@example.test')
+		expect(html).toContain(
+			'href="/login?callbackUrl=%2Fwelcome%3FpurchaseId%3Dpurchase-1"',
+		)
+		expect(html).not.toContain('Open the login link we emailed you')
+		expect(html).not.toContain('Sent to')
+	})
+
+	const withStatus = async (status: string) =>
+		mocks.getPurchaseWithUser.mockResolvedValueOnce({
+			...(await mocks.getPurchaseWithUser()),
+			status,
+		})
+
+	it('calls a Restricted seat claimed and saved', async () => {
+		await withStatus('Restricted')
+		const html = await render('unsent')
+		expect(html).toContain('Team seat claimed')
+		expect(html).toContain('Your seat is saved')
+	})
+
+	it.each(
+		['Refunded', 'Transferred', 'Banned', 'Disputed', 'Pending'].flatMap(
+			(status) => [
+				[status, 'unsent'],
+				[status, undefined],
+			],
+		),
+	)(
+		'says a %s seat is not active, and promises no email (email=%s)',
+		async (status, email) => {
+			await withStatus(status!)
+			const html = await render(email)
+			expect(html).toMatch(/<h1[^>]*>This seat is not active<\/h1>/)
+			expect(html).toContain('Synthetic course')
+			expect(html).toContain('href="mailto:support@example.test"')
+			expect(html).toContain('href="/login"')
+			expect(html).not.toMatch(
+				/Team seat claimed|data-purchase-badge="ready"|seat is saved|login link|Sent to|teammate@/,
+			)
+		},
+	)
+
+	it.each(['', 'sent', 'true', 'unsent2'])(
+		'does not take email=%s for an unsent one',
+		async (value) => {
+			const html = await render(value)
+			expect(html).toContain('Open the login link we emailed you')
+			expect(html).not.toContain('Your seat is saved')
+		},
+	)
+
+	it('shows the address the way a claim writes it', async () => {
+		mocks.getPurchaseWithUser.mockResolvedValue({
+			id: 'purchase-1',
+			productId: 'product-1',
+			status: 'Valid',
+			user: { id: 'user-1', email: 'Teammate@Example.test' },
+		})
+		const html = await render()
+		expect(html).toContain('teammate@example.test')
+		expect(html).not.toContain('Teammate@')
 	})
 
 	it('reads the email off the purchase, without a second user lookup', async () => {

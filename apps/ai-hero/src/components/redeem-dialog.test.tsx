@@ -9,15 +9,18 @@ import RedeemDialog from '@coursebuilder/commerce-next/pricing/redeem-dialog'
 
 // The package's real dialog and its real request. Only the network is made up.
 const router = vi.hoisted(() => ({ push: vi.fn() }))
+const viewer = vi.hoisted(() => ({ email: 'friend@example.test' }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
-vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
+vi.mock('next/headers', () => ({
+	headers: async () => new Headers({ cookie: 'session=synthetic' }),
+}))
 vi.mock('next/navigation', () => ({
 	useRouter: () => router,
 	usePathname: () => '/',
 	useSearchParams: () => new URLSearchParams(),
 }))
 vi.mock('next-auth/react', () => ({
-	useSession: () => ({ data: { user: { email: 'friend@example.test' } } }),
+	useSession: () => ({ data: { user: { email: viewer.email } } }),
 }))
 
 const CODE = 'synthetic-code'
@@ -35,7 +38,10 @@ describe('claim dialog', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => {})
 		const element = document.body.appendChild(document.createElement('div'))
 		root = createRoot(element)
-		await act(async () =>
+		await render()
+	})
+	const render = () =>
+		act(async () =>
 			root.render(
 				<RedeemDialog
 					open
@@ -44,12 +50,12 @@ describe('claim dialog', () => {
 				/>,
 			),
 		)
-	})
 	afterEach(async () => {
 		await act(async () => root.unmount())
 		document.body.innerHTML = ''
 		request.mockReset()
 		router.push.mockReset()
+		viewer.email = 'friend@example.test'
 		vi.restoreAllMocks()
 		vi.unstubAllGlobals()
 	})
@@ -107,6 +113,26 @@ describe('claim dialog', () => {
 		expect(button()).toBeNull()
 	})
 
+	it.each([
+		[true, '/thanks/redeem?purchaseId=purchase-1'],
+		[false, '/thanks/redeem?purchaseId=purchase-1&email=unsent'],
+	])('finishes the claim when emailSent is %s', async (emailSent, page) => {
+		request.mockResolvedValueOnce(
+			json({ purchase: { id: 'purchase-1' }, emailSent }),
+		)
+		await press()
+		expect(router.push).toHaveBeenCalledWith(page)
+		expect(button()).toBeNull()
+	})
+
+	it("passes on the visitor's cookies, so the route sees who is signed in", async () => {
+		request.mockResolvedValueOnce(claimed())
+		await press()
+		const [url, init] = request.mock.calls[0] as [string, RequestInit]
+		expect(url).toMatch(/\/api\/coursebuilder\/redeem\/coupon$/)
+		expect(new Headers(init.headers).get('cookie')).toBe('session=synthetic')
+	})
+
 	it('can be closed after a failed claim', async () => {
 		request.mockResolvedValueOnce(json('something broke', 400))
 		await press()
@@ -116,17 +142,80 @@ describe('claim dialog', () => {
 		expect(button()).toBeNull()
 	})
 
-	it('says when the person already has access', async () => {
+	it.each([
+		'already-purchased-friend@example.test',
+		'team-seat-redemption-already-claimed',
+	])('says when the person already has access: %s', async (message) => {
 		request.mockResolvedValueOnce(
 			json({
 				purchase: null,
-				error: { message: 'already-purchased-friend@example.test' },
+				error: { message },
 			}),
 		)
 		await press()
 		expect(alert()).toContain(
-			'This email address already has access to this product.',
+			'This email address already has access to this product. Sign in with it to start.',
 		)
+	})
+
+	it("says the seat is saved when its access isn't there yet", async () => {
+		vi.stubEnv('NEXT_PUBLIC_SUPPORT_EMAIL', 'support@example.test')
+		request.mockResolvedValueOnce(
+			json({
+				purchase: null,
+				error: { message: 'team-seat-access-not-ready' },
+			}),
+		)
+		await press()
+		expect(alert()).toContain('Your seat is saved for friend@example.test.')
+		expect(alert()).toContain('please contact support at support@example.test.')
+		expect(alert()).not.toMatch(/already has access|unable to redeem/)
+		expect(button().disabled).toBe(false)
+		vi.unstubAllEnvs()
+	})
+
+	describe.each([
+		'a..b.@example.test',
+		'first last@example.test',
+		'first@example',
+	])('an account whose own address is %s', (address) => {
+		beforeEach(async () => {
+			await act(async () => root.unmount())
+			viewer.email = address
+			root = createRoot(
+				document.body.appendChild(document.createElement('div')),
+			)
+			await render()
+		})
+		const input = () => document.querySelector<HTMLInputElement>('#email')!
+		const type = (value: string) =>
+			act(async () => {
+				Object.getOwnPropertyDescriptor(
+					HTMLInputElement.prototype,
+					'value',
+				)!.set!.call(input(), value)
+				input().dispatchEvent(new Event('input', { bubbles: true }))
+			})
+
+		it('can claim with it', async () => {
+			expect(input().form!.noValidate).toBe(true)
+			request.mockResolvedValueOnce(claimed(true))
+			await press()
+			const [, init] = request.mock.calls[0] as [string, RequestInit]
+			expect(JSON.parse(String(init.body)).email).toBe(address)
+		})
+
+		it('still has any other address checked', async () => {
+			await type('someone..else.@example.test')
+			expect(input().form!.noValidate).toBe(false)
+			await act(async () => {
+				input().form!.dispatchEvent(
+					new Event('submit', { bubbles: true, cancelable: true }),
+				)
+				await new Promise((resolve) => setTimeout(resolve, 20))
+			})
+			expect(request).not.toHaveBeenCalled()
+		})
 	})
 
 	it('finishes the claim when refreshing the session fails', async () => {

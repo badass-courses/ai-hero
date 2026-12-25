@@ -26,7 +26,7 @@ index b577682ce69191089dd799aeebb4aa9a57503714..f0ffdcf189fdba921a7a5a62e753aed7
        status: this.status
      };
 diff --git a/dist/node/axios.cjs b/dist/node/axios.cjs
-index 11ff189601b7a1e1e1d0d9554e46e60896c4d0f3..3242aa04139558ff7400283afe873f968fbf99c9 100644
+index 11ff189601b7a1e1e1d0d9554e46e60896c4d0f3..64fb67dbe5500b2dbf4fa95bb72e70f2cb327657 100644
 --- a/dist/node/axios.cjs
 +++ b/dist/node/axios.cjs
 @@ -796,6 +796,14 @@ function AxiosError(message, code, config, request, response) {
@@ -52,6 +52,34 @@ index 11ff189601b7a1e1e1d0d9554e46e60896c4d0f3..3242aa04139558ff7400283afe873f96
        code: this.code,
        status: this.status
      };
+@@ -2947,8 +2954,9 @@ const httpAdapter = isHttpAdapterSupported && function httpAdapter(config) {
+       ).replace(/^\?/, '');
+     } catch (err) {
+       const customErr = new Error(err.message);
+-      customErr.config = config;
+-      customErr.url = config.url;
++      // Readable but not printed, as in AxiosError.
++      Object.defineProperty(customErr, 'config', {value: config, writable: true, configurable: true});
++      Object.defineProperty(customErr, 'url', {value: config.url, writable: true, configurable: true});
+       customErr.exists = true;
+       return reject(customErr);
+     }
+diff --git a/lib/adapters/http.js b/lib/adapters/http.js
+index 0577bf0b82aed8e0dcb43ccfc3bd27dfda32a456..9f0c331efae929d7ff45431c0544d26faf975e47 100644
+--- a/lib/adapters/http.js
++++ b/lib/adapters/http.js
+@@ -398,8 +398,9 @@ export default isHttpAdapterSupported && function httpAdapter(config) {
+       ).replace(/^\?/, '');
+     } catch (err) {
+       const customErr = new Error(err.message);
+-      customErr.config = config;
+-      customErr.url = config.url;
++      // Readable but not printed, as in AxiosError.
++      Object.defineProperty(customErr, 'config', {value: config, writable: true, configurable: true});
++      Object.defineProperty(customErr, 'url', {value: config.url, writable: true, configurable: true});
+       customErr.exists = true;
+       return reject(customErr);
+     }
 diff --git a/lib/core/AxiosError.js b/lib/core/AxiosError.js
 index 73da248bbe692be7ae93a345279ddd50500a9291..8acafbca430d31038fcd63a7bdab4a4f34e24133 100644
 --- a/lib/core/AxiosError.js

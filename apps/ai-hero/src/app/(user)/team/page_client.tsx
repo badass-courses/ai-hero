@@ -90,53 +90,75 @@ const SEAT_RESULT_COPY: Record<
 	string
 > = {
 	added: 'Added',
-	'added-email-failed': "Added, but the welcome email didn't send. Contact support.",
+	'added-emailed': 'Added. We emailed them a login link.',
+	'added-email-failed':
+		"Added, but we couldn't confirm their login email was sent. Ask them to sign in with this address.",
+	'added-access-failed':
+		"Added, but we couldn't finish setting up their access. Contact support.",
 	'already-had-access': 'Already had access',
 	'no-seats-left': 'No seats left',
 	invalid: 'Not a valid email address',
 	failed: "Couldn't add. Try again or contact support.",
 }
 
-function AddSeatsByEmailForm({ purchaseId }: { purchaseId: string }) {
+/** Filling the last seat closes the form, but what happened stays on the page. */
+function AddSeatsByEmailForm({
+	purchaseId,
+	seatsLeft,
+}: {
+	purchaseId: string
+	seatsLeft: boolean
+}) {
 	const [state, action, pending] = useActionState(
 		addTeamSeatsByEmailAction,
 		initialAddTeamSeatsActionState,
 	)
 	const fieldId = `seat-emails-${purchaseId}`
+	if (!seatsLeft && state.status === 'idle') return null
 	return (
 		<form action={action} className="flex flex-col gap-3">
-			<input type="hidden" name="purchaseId" value={purchaseId} />
-			<Label htmlFor={fieldId}>Add learners by email</Label>
-			<p id={`${fieldId}-help`} className="text-foreground/70 text-sm">
-				Each seat is for one person and can't be moved to someone else later,
-				so check the addresses before adding. Up to 50 at a time.
-			</p>
-			<Textarea
-				id={fieldId}
-				name="emails"
-				required
-				rows={4}
-				aria-describedby={`${fieldId}-help`}
-				placeholder={'learner@company.com\nanother@company.com'}
-				className="rounded-none"
-			/>
-			<Button type="submit" disabled={pending} className="w-fit rounded-none">
-				{pending ? 'Adding…' : 'Add learners'}
-			</Button>
+			{seatsLeft ? (
+				<>
+					<input type="hidden" name="purchaseId" value={purchaseId} />
+					<Label htmlFor={fieldId}>Add learners by email</Label>
+					<p id={`${fieldId}-help`} className="text-foreground/70 text-sm">
+						Each seat is for one person and can't be moved to someone else
+						later, so check the addresses before adding. Up to 50 at a time.
+					</p>
+					<Textarea
+						id={fieldId}
+						name="emails"
+						required
+						rows={4}
+						defaultValue={state.emails}
+						aria-describedby={`${fieldId}-help`}
+						placeholder={'learner@company.com\nanother@company.com'}
+						className="rounded-none"
+					/>
+					<Button
+						type="submit"
+						disabled={pending}
+						className="w-fit rounded-none"
+					>
+						{pending ? 'Adding…' : 'Add learners'}
+					</Button>
+				</>
+			) : null}
 			<ActionMessage state={state} />
 			{state.results.length > 0 ? (
 				<ul className="border-border divide-border divide-y border-y text-sm">
 					{state.results.map((result) => (
 						<li
 							key={result.email}
-							className="flex flex-col justify-between gap-1 py-2 sm:flex-row"
+							className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2"
 						>
 							<span className="break-all">{result.email}</span>
 							<span
 								className={cn(
 									'text-muted-foreground',
 									(result.status === 'failed' ||
-										result.status === 'added-email-failed') &&
+										result.status === 'added-email-failed' ||
+										result.status === 'added-access-failed') &&
 										'text-destructive',
 								)}
 							>
@@ -354,8 +376,11 @@ function TeamPurchases({
 											</div>
 										</InviteTeamRoot>
 
-										{organizationName && redemptionsLeft ? (
-											<AddSeatsByEmailForm purchaseId={purchase.id} />
+										{organizationName ? (
+											<AddSeatsByEmailForm
+												purchaseId={purchase.id}
+												seatsLeft={redemptionsLeft}
+											/>
 										) : null}
 
 										<ClaimedTeamSeats

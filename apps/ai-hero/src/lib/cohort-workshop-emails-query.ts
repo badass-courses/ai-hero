@@ -2,7 +2,8 @@
 
 import { Email } from '@/lib/emails'
 import { getEmail } from '@/lib/emails-query'
-import { getProduct, getProducts } from '@/lib/products-query'
+import { getProduct } from '@/lib/product-data.server'
+import { getProducts } from '@/lib/products-query'
 import { Workshop } from '@/lib/workshops'
 import { log } from '@/server/logger'
 import { formatInTimeZone } from 'date-fns-tz'

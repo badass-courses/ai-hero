@@ -15,7 +15,7 @@ vi.mock('@/db', () => ({
 	courseBuilderAdapter: { getDefaultCoupon: mocks.coupon },
 }))
 vi.mock('@/lib/pricing-query', () => ({ getPricingData: mocks.getPricingData }))
-vi.mock('@/lib/products-query', () => ({ getProduct: mocks.getProduct }))
+vi.mock('@/lib/product-data.server', () => ({ getProduct: mocks.getProduct }))
 vi.mock('@/lib/workshops-query', () => ({
 	getCachedAllWorkshopProducts: mocks.products,
 }))

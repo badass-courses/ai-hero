@@ -41,10 +41,21 @@ describe("checking the live server's signing key", () => {
 		expect(response.status).toBe(200)
 		expect(response.headers.get('cache-control')).toBe('no-store')
 		const { passes } = await response.json()
-		expect(passes.map((pass: string) => claimsOf(pass).sub)).toEqual([
-			'signed-1',
-			'signed-2',
-		])
+		expect(
+			passes.map((some: object) =>
+				Object.entries(some).map(([kind, pass]) => {
+					const { sub, aud, min_resolution } = claimsOf(pass)
+					return [kind, sub, aud, min_resolution]
+				}),
+			),
+		).toEqual(
+			['signed-1', 'signed-2'].map((id) => [
+				['playback', id, 'v', '540p'],
+				['playbackAllowing480p', id, 'v', '480p'],
+				['thumbnail', id, 't', undefined],
+				['storyboard', id, 's', undefined],
+			]),
+		)
 	})
 
 	it.each([
@@ -117,5 +128,27 @@ describe("checking the live server's signing key", () => {
 			status: 401,
 			passes: null,
 		})
+	})
+
+	it.each([
+		['too few passes', (passes: object[]) => ({ passes: passes.slice(1) })],
+		[
+			'passes of another shape, from an older build',
+			(passes: object[]) => ({ passes: passes.map(() => 'a.b.c') }),
+		],
+		['a web page', () => '<html>'],
+	])('takes %s for no answer', async (_, spoil) => {
+		const fetch = (async (_url: unknown, init: { body: string }) => {
+			const { passes } = await (await ask(init.body)).json()
+			return Response.json(spoil(passes))
+		}) as unknown as typeof globalThis.fetch
+		expect(
+			await fetchServerPasses({
+				fetch,
+				server: 'https://www.example.test',
+				playbackIds: ['signed-1', 'signed-2'],
+				...good,
+			}),
+		).toEqual({ status: 200, passes: null })
 	})
 })

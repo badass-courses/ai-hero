@@ -31,7 +31,6 @@ vi.mock('@/lib/product-cache', () => ({ revalidateProducts: vi.fn() }))
 vi.mock('@/lib/products-query', () => ({
 	createProduct: vi.fn(),
 	getProducts: vi.fn(),
-	getProduct: vi.fn(),
 }))
 vi.mock('@/lib/cms/calendar-attendees-service', () => ({
 	CalendarError: class extends Error {},

@@ -3,13 +3,14 @@ import { emailProvider } from '@/coursebuilder/email-provider'
 import { openaiProvider } from '@/coursebuilder/openai-provider'
 import { stripeProvider } from '@/coursebuilder/stripe-provider'
 import { transcriptProvider } from '@/coursebuilder/transcript-provider'
-import { courseBuilderAdapter, rawCourseBuilderAdapter } from '@/db'
+import { courseBuilderAdapter, db, rawCourseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
 import { previewDeploymentOrigin } from '@/lib/preview-deployment.mjs'
 import { inngest } from '@/inngest/inngest.server'
 import { createUserWithPersonalOrg } from '@/lib/find-or-create-user'
 import { newCouponId } from '@/lib/coupon-id'
 import { couponTryRefused } from '@/lib/coupon-tries'
+import { answerHeldTeamSeat } from '@/lib/held-team-seat'
 import { withPrivateCompClaim } from '@/lib/coupon-batches/free-claim-request'
 import {
 	cloneAdapter,
@@ -27,6 +28,10 @@ import NextCourseBuilder, {
 const previewOrigin = previewDeploymentOrigin()
 if (previewOrigin) process.env.COURSEBUILDER_URL = previewOrigin
 
+const redeemFullPriceCoupon = answerHeldTeamSeat(db, (input) =>
+	rawCourseBuilderAdapter.redeemFullPriceCoupon(input),
+)
+
 /**
  * What a visitor may do through Course Builder's HTTP routes, on top of the
  * adapter. Fulfillment and the app's own claims use the adapter directly.
@@ -37,7 +42,7 @@ const visitorActions = {
 		input: Parameters<typeof rawCourseBuilderAdapter.redeemFullPriceCoupon>[0],
 	) => {
 		const refused = await couponTryRefused(input.couponId)
-		return rawCourseBuilderAdapter.redeemFullPriceCoupon(
+		return redeemFullPriceCoupon(
 			// An id no row has, so the answer is the one for an unknown code.
 			refused ? { ...input, couponId: newCouponId() } : input,
 		)

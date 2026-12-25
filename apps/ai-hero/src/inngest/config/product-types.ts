@@ -8,7 +8,7 @@ import {
 	getWorkshopAvailability,
 	type WorkshopAvailability,
 } from '@/lib/get-workshop-availability'
-import { getWorkshop } from '@/lib/workshops-query'
+import { getWorkshop } from '@/lib/workshop-read.server'
 import { log } from '@/server/logger'
 import { formatInTimeZone } from 'date-fns-tz'
 

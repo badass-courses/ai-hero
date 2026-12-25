@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => {
 	const read = async (key?: string) => (key === known.id ? known : null)
 	return {
 		known,
+		/** The database query for a seat the person already has. */
+		heldSeat: vi.fn(async (): Promise<object[]> => []),
 		/** Digests of the codes Redis has no place for. */
 		refused: new Set<unknown>(),
 		taken: vi.fn(),
@@ -68,14 +70,23 @@ vi.mock('@/db/client', () => ({
 	},
 }))
 vi.mock('@/db', () => ({
-	db: {},
+	db: {
+		select: () => {
+			const query: object = new Proxy(
+				{},
+				{ get: (_, key) => (key === 'orderBy' ? mocks.heldSeat : () => query) },
+			)
+			return query
+		},
+	},
 	courseBuilderAdapter: mocks.adapter,
 	rawCourseBuilderAdapter: mocks.adapter,
 }))
 vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: vi.fn() } }))
+const signedIn = vi.hoisted(() => ({ session: null as object | null }))
 vi.mock('@/server/auth', () => ({
 	authOptions: {},
-	getServerAuthSession: async () => ({ session: null, ability: null }),
+	getServerAuthSession: async () => ({ ...signedIn, ability: null }),
 }))
 vi.mock('@/server/with-skill', () => ({
 	withSkill: (handler: unknown) => handler,
@@ -148,6 +159,42 @@ describe('redeem', () => {
 				sendEmail: false,
 			}),
 		)
+
+	it.each([
+		['access', { access: 'row' }, 'team-seat-redemption-already-claimed'],
+		['no access yet', { access: null }, 'team-seat-access-not-ready'],
+	])(
+		'tells someone who holds a seat on a full code: %s',
+		async (_name, seat, message) => {
+			mocks.adapter.redeemFullPriceCoupon.mockResolvedValueOnce(null)
+			mocks.heldSeat.mockResolvedValueOnce([
+				{ ...seat, email: 'seat@example.test' },
+			])
+			const response = await redeem(mocks.known.id)
+			expect(await response.json()).toMatchObject({
+				purchase: null,
+				error: { message },
+			})
+		},
+	)
+
+	it.each([
+		['somebody signed in', { user: { id: 'me', email: 'me@example.test' } }],
+		['nobody signed in', null],
+	])('tells the claim who is asking: %s', async (_name, session) => {
+		signedIn.session = session
+		try {
+			await redeem(mocks.known.id)
+		} finally {
+			signedIn.session = null
+		}
+		expect(mocks.adapter.redeemFullPriceCoupon).toHaveBeenCalledWith(
+			expect.objectContaining({
+				email: 'seat@example.test',
+				currentUserId: session?.user.id,
+			}),
+		)
+	})
 
 	it('does not read a code sent inside a list', async () => {
 		const response = await redeem([mocks.known.id])
