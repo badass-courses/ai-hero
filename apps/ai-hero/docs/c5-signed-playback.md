@@ -103,7 +103,7 @@ After a synced or re-uploaded video, run steps 3 and 4 again. Until then the new
 
 | Step | Writes | Undo |
 | --- | --- | --- |
-| 1. Keys | Two server settings. | Unset them and deploy. If passes were given out, let them run out first: six hours, or two minutes for the test account. |
+| 1. Keys | **Server:** two settings.<br>**Mux:** a signing key, if you make a new one for this. | Unset the settings and deploy. If you made the key for this, delete it in Mux, at least six hours after the last pass was given out. Never delete a key that was there before. |
 | 2. Dry run | Nothing. | |
 | 3. Write | **Mux:** one signed playback ID on each asset that has none.<br>**Database:** `muxSignedPlaybackId` and `muxSignedPlaybackAssetId` in the `fields` of each paid video of the pilot. No lesson, user or purchase.<br>**Operator's machine:** the snapshot. | See below. Often there is no need: with both playback settings empty, nothing plays the signed IDs. |
 | 4. Check | Nothing. It plays the start of every video, so Mux counts a little delivery. | |
@@ -127,6 +127,7 @@ Production, Preview and Development share one database, so step 3 shows in all o
 
    The second condition leaves alone a video that has been signed again since. `0 rows` for a `before_database` line without a `stored` one means the crash came first.
 3. In Mux, only for assets with a `before_mux` line in one of the snapshots: `DELETE /video/v1/assets/<assetId>/playback-ids/<newSignedId>`. The script reuses signed IDs that were there already; those have no `before_mux` line and must stay. If no line holds the new ID, the run stopped right after Mux made it: read it from the asset in Mux.
+4. If you saved the two fields of some videos before step 3, put them back now, but only where the video still has the same `muxAssetId`.
 
 ## Watch it
 
@@ -164,10 +165,10 @@ It runs on the live site with the main setting off. `AIH_SIGNED_PLAYBACK_TEST_US
 1. Finish steps 1 to 4 under "Switch on".
 2. Pick a test account that owns the course. Sign in with it and open `/api/auth/session`: `user.id` is its user ID.
 3. Set `AIH_SIGNED_PLAYBACK_TEST_USER` to that ID and deploy. It takes one plain ID. A list, an email address or a stray space means nobody.
-4. Pick **video A**: a paid lesson whose next video is shorter. Take one of at least 25 minutes if there is one, and never less than ten: a shorter one can end in the middle of a test. The test account must never have opened the next video, and must have no tick there. Otherwise the next video starts at its saved place, and test 3 looks like a fault.
+4. Pick **video A**: a paid lesson whose next video is shorter, and whose button under the video says "Next lesson". Not "Solution": a solution has no tick of its own in the list, so the tester would miss a wrong one. Take one of at least 25 minutes if there is one, and never less than ten: a shorter one can end in the middle of a test. The test account must never have opened the next video, and must have no tick there. Otherwise the next video starts at its saved place, and test 3 looks like a fault.
 5. Pick **the place**: a point in A that is later than the whole length of the next video.
 6. Open video A as the test account, but not the next video. Check that the logs show `video.signed_playback.minted` for it. Without that, the tester would be testing the public ID.
-7. Signing in sends a link to the test account's email address. Agree who gets that email. If it isn't the tester, be there when they sign in, and send them the link.
+7. Signing in sends a link to the test account's email address. Agree who gets that email. If it isn't the tester, be there when they sign in, and send them the link without opening it.
 8. Send the tester everything from "On an iPhone" to "What to write down", with this card filled in. The rest of this page is not for them.
 
    > Site: … · Email address to sign in with: … · Who gets the sign-in email: … · Video A: … · The place in video A: … · The next video: … · Send your notes to: …
@@ -181,7 +182,7 @@ You are checking that a video keeps playing when it should. Behind the video is 
 **Get ready**
 
 1. In Safari, open the site and sign in with the email address on your card. A sign-in link goes to the person named on your card.
-2. Open that link in Safari on this phone. If your mail app opens it in a window of its own, copy the link and paste it into Safari.
+2. In the email, press and hold the sign-in link, copy it, and paste it into Safari on this phone. Then tap "Continue to AI Hero". The link works once, for one hour. Don't open it in the mail app first.
 3. Open video A.
 4. Tap the video. If "Autoplay" in the top left corner is on, turn it off.
 
@@ -227,7 +228,7 @@ You should see: within about ten seconds the video goes on from about where you 
 6. Tap the big pause button.
 7. Wait three minutes. The phone may lock itself; unlock it afterwards.
 8. Tap the big play button.
-9. At once, before the picture moves, tap the button under the video on the right. It says "Solution" or "Next lesson".
+9. At once, before the picture moves, tap the button under the video on the right. It says "Next lesson".
 10. Look at where the new video is.
 11. Tap the big play button.
 12. After about two seconds, tap the big pause button. After more than five, the page remembers this place, and the second round can't be judged.
@@ -278,7 +279,7 @@ Take the screenshot before you touch anything else. A second press of play count
 
 **Don't switch on** if an error stayed on screen while the device was online, if a video played only after reloading the page, or if the new video in test 3 started anywhere but its beginning or got a tick. A tick or a place it had before the test doesn't count: pick another pair of videos and do test 3 again.
 
-**Ask a developer first** if a video needed a second press of play, stood still for more than ten seconds, or left full screen by itself. The viewer could still watch, so it isn't a no by itself.
+**Ask a developer first** if a video needed a second press of play, stood still for more than ten seconds, or left full screen by itself, or if the logs show a `fallback` while the device was online. The viewer could still watch, so it isn't a no by itself. A `fallback` means the signed video failed and the public one took over.
 
 Then look for the tests in the logs, by time of day. Tests 1 and 5 should have a `renewed` with `before_expiry` about once a minute. There should be no `fallback`, except that tests 4 and 7 may have one with `reload_failed`: the player tried the public ID while it had no connection.
 
