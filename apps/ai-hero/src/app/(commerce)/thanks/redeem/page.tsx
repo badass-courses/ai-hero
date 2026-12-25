@@ -1,4 +1,5 @@
 import * as React from 'react'
+import Link from 'next/link'
 import { headers } from 'next/headers'
 import { notFound } from 'next/navigation'
 import LayoutClient from '@/components/layout-client'
@@ -13,6 +14,7 @@ import {
 	PurchaseCardSection,
 	PurchaseColumn,
 	PurchaseHeading,
+	PurchaseNextStep,
 } from '../../_components/post-purchase-parts'
 
 /**
@@ -25,6 +27,8 @@ import {
  *
  * `email=unsent` means the claim worked but its login email failed or was slow,
  * so the page can't promise one.
+ *
+ * A seat that was refunded, transferred or otherwise stopped says so instead.
  */
 const ThanksRedeem = async (props: {
 	searchParams: Promise<{ purchaseId: string; email?: string }>
@@ -41,6 +45,8 @@ const ThanksRedeem = async (props: {
 	}
 
 	const product = await courseBuilderAdapter.getProduct(purchase.productId)
+	const stands = ['Valid', 'Restricted'].includes(purchase.status)
+	const supportEmail = env.NEXT_PUBLIC_SUPPORT_EMAIL
 
 	return (
 		<LayoutClient withContainer>
@@ -50,22 +56,47 @@ const ThanksRedeem = async (props: {
 						<PurchaseCardSection>
 							<PurchaseHeading
 								artwork={purchaseArtwork(product)}
-								badge={<PostPurchaseIconBadge kind="ready" size="sm" />}
-								eyebrow="Team seat claimed"
+								badge={
+									stands ? (
+										<PostPurchaseIconBadge kind="ready" size="sm" />
+									) : null
+								}
+								eyebrow={
+									stands ? 'Team seat claimed' : 'This seat is not active'
+								}
 								title={product?.name || 'Your course'}
 							/>
 						</PurchaseCardSection>
 						<PurchaseCardSection>
-							<PostPurchaseLoginLink
-								email={purchase.user.email}
-								supportEmail={env.NEXT_PUBLIC_SUPPORT_EMAIL}
-								unsent={searchParams.email === 'unsent'}
-								startPath={
-									['Valid', 'Restricted'].includes(purchase.status)
-										? `/welcome?purchaseId=${encodeURIComponent(purchase.id)}`
-										: undefined
-								}
-							/>
+							{stands ? (
+								<PostPurchaseLoginLink
+									email={purchase.user.email}
+									supportEmail={supportEmail}
+									signInTo={
+										searchParams.email === 'unsent'
+											? `/welcome?purchaseId=${encodeURIComponent(purchase.id)}`
+											: undefined
+									}
+								/>
+							) : (
+								<PurchaseNextStep
+									icon={<PostPurchaseIconBadge kind="email" />}
+									title="Think this is a mistake?"
+									action={
+										<Link href="/login" className="font-semibold underline">
+											Sign in
+										</Link>
+									}
+								>
+									<p>
+										Email{' '}
+										<a href={`mailto:${supportEmail}`} className="underline">
+											{supportEmail}
+										</a>{' '}
+										and we'll look into it.
+									</p>
+								</PurchaseNextStep>
+							)}
 						</PurchaseCardSection>
 					</PurchaseCard>
 				</PurchaseColumn>
