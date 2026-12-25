@@ -26,6 +26,8 @@ import { contactEventId } from './contact-event-id'
 import { longId } from './long-id'
 import type { CourseSyncBinding, SyncPlan } from '@/course-sync/types'
 
+const courseBuilderSchema = getCourseBuilderSchema(mysqlTable)
+
 export const {
 	accounts,
 	accountsRelations,
@@ -46,7 +48,6 @@ export const {
 	users,
 	usersRelations,
 	verificationTokens,
-	coupon,
 	couponRelations,
 	merchantAccount,
 	merchantCharge,
@@ -115,7 +116,16 @@ export const {
 	entitlements,
 	entitlementsRelations,
 	entitlementTypes,
-} = getCourseBuilderSchema(mysqlTable)
+} = courseBuilderSchema
+
+/**
+ * A coupon works only while `status` is 1, and the database fills in 0 when it
+ * is left out. So every insert must say which it means; the types insist.
+ */
+type CouponTable = typeof courseBuilderSchema.coupon
+export const coupon = courseBuilderSchema.coupon as CouponTable & {
+	$inferInsert: { status: number }
+}
 
 export const checkoutLoginHandoff = mysqlTable(
 	'CheckoutLoginHandoff',

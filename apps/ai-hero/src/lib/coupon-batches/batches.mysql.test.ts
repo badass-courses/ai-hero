@@ -526,7 +526,7 @@ describe.skipIf(!uri)(
 			const occupiedId = `batch-coupon-${run}-occupied`
 			await db
 				.insert(schema.coupon)
-				.values({ id: occupiedId, code: selectorDigest(collision) })
+				.values({ id: occupiedId, code: selectorDigest(collision), status: 0 })
 			const generate = vi.mocked(newSelector)
 			generate.mockClear()
 			generate
