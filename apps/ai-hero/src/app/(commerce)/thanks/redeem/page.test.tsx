@@ -27,10 +27,10 @@ vi.mock('@/db', () => ({
 
 import ThanksRedeem from './page'
 
-const render = async () =>
+const render = async (email?: string) =>
 	renderToStaticMarkup(
 		(await ThanksRedeem({
-			searchParams: Promise.resolve({ purchaseId: 'purchase-1' }),
+			searchParams: Promise.resolve({ purchaseId: 'purchase-1', email }),
 		})) as ReactElement,
 	)
 
@@ -59,6 +59,16 @@ describe('redeemed seat thanks', () => {
 		expect(html).toContain('support@example.test')
 		expect(html).toContain('data-purchase-icon="email"')
 		expect(html.match(/<h1/g)).toHaveLength(1)
+	})
+
+	it('says how to sign in when the login email may not have gone out', async () => {
+		const html = await render('unsent')
+		expect(html).toContain('Team seat claimed')
+		expect(html).toContain('Your seat is saved')
+		expect(html).toContain('teammate@example.test')
+		expect(html).toMatch(/<a [^>]*href="\/login"[^>]*>Sign in<\/a>/)
+		expect(html).not.toContain('Open the login link we emailed you')
+		expect(html).not.toContain('Sent to')
 	})
 
 	it('reads the email off the purchase, without a second user lookup', async () => {

@@ -50,7 +50,9 @@ export function PrivateCompOffer({
 					if (result.redeemingForCurrentUser)
 						await fetch('/api/auth/session?update').catch(() => {})
 					router.push(
-						`${result.redeemingForCurrentUser ? '/welcome' : '/thanks/redeem'}?purchaseId=${id}`,
+						result.redeemingForCurrentUser
+							? `/welcome?purchaseId=${id}`
+							: `/thanks/redeem?purchaseId=${id}${result.emailSent === false ? '&email=unsent' : ''}`,
 					)
 					return
 				}
