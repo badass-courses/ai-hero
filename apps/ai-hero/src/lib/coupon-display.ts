@@ -4,6 +4,7 @@ import {
 } from '@coursebuilder/commerce/props-for-commerce'
 
 import { inRowNamespace } from './coupon-batches/namespace'
+import { couponTryRefused } from './coupon-tries'
 import { couponDisplayView } from './paid-coupon-pricing-view'
 
 const selectorDisplay = <T extends Parameters<typeof coreGetCouponForCode>[2]>(
@@ -12,18 +13,22 @@ const selectorDisplay = <T extends Parameters<typeof coreGetCouponForCode>[2]>(
 	const display = couponDisplayView(adapter)
 	const read = display.getCoupon.bind(display)
 	return Object.assign(display, {
-		getCoupon: (key: string) =>
-			inRowNamespace(key) ? Promise.resolve(null) : read(key),
+		getCoupon: async (key: string) =>
+			inRowNamespace(key) || (await couponTryRefused(key)) ? null : read(key),
 	})
 }
 
 export type { PropsForCommerce } from '@coursebuilder/commerce/props-for-commerce'
 
-export const getCouponForCode: typeof coreGetCouponForCode = (
-	code,
+/** The layout serves this to browsers, so the code can be anything at all. */
+export const getCouponForCode: typeof coreGetCouponForCode = async (
+	code: unknown,
 	products,
 	adapter,
-) => coreGetCouponForCode(code, products, selectorDisplay(adapter))
+) =>
+	typeof code === 'string'
+		? coreGetCouponForCode(code, products, selectorDisplay(adapter))
+		: undefined
 
 export const propsForCommerce: typeof corePropsForCommerce = (input, adapter) =>
 	corePropsForCommerce(input, selectorDisplay(adapter))

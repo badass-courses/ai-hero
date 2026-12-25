@@ -12,6 +12,7 @@ import { CHECKOUT_LOGIN_BROWSER_COOKIE } from '@/lib/checkout-login-browser-sess
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { resolveCheckoutOrganization } from '@/lib/checkout-organization.server'
 import { addKitSubscriberToCheckoutAttribution } from '@/lib/checkout-subscriber-attribution'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import { KIT_ATTRIBUTION_COOKIE } from '@/lib/kit-attribution-cookie'
 import { paidCouponPricingView } from '@/lib/paid-coupon-pricing-view'
 import { createLoggedInCheckoutSession } from '@/lib/logged-in-checkout-provider'
@@ -66,6 +67,9 @@ export default async function LoginPage({
 	if (hasActiveSubscription) {
 		return redirect(`/subscribe/already-subscribed`)
 	}
+
+	if (await couponTryRefused(checkoutParams.usedCouponId))
+		checkoutParams.usedCouponId = undefined
 
 	const product = await getSaleProduct(checkoutParams.productId)
 	if (!product) {

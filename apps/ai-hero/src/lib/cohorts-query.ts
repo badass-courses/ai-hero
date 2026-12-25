@@ -21,6 +21,7 @@ import { withAnonymousPricingContext } from '@/lib/c5-pricing/anonymous-pricing-
 import { COMP_COOKIE, parseCompCookie } from '@/lib/coupon-batches/browser-claim'
 import { PRODUCT as COMP_PRODUCT } from '@/lib/coupon-batches/namespace'
 import { isPubliclyViewable } from '@/lib/public-content-visibility'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import { getPurchaseCount } from '@/lib/purchase-count'
 import { visibleToViewer } from '@/lib/viewer-visibility'
 import { and, asc, eq, gt, isNull, or, sql } from 'drizzle-orm'
@@ -582,8 +583,10 @@ export async function loadCohortPageData(
 			couponIdFromCoupon: commerceProps.couponIdFromCoupon,
 			couponFromCode: commerceProps.couponFromCode,
 			defaultCoupon: defaultCouponFromAdapter,
-			lookupCouponById: (couponId) =>
-				courseBuilderAdapter.couponForIdOrCode({ couponId }),
+			lookupCouponById: async (couponId) =>
+				(await couponTryRefused(couponId))
+					? null
+					: courseBuilderAdapter.couponForIdOrCode({ couponId }),
 		})
 		const { merchantCouponId, usedCouponId } = resolvedLoaderCoupon
 

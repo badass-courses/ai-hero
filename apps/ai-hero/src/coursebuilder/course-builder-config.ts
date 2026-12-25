@@ -8,6 +8,8 @@ import { env } from '@/env.mjs'
 import { previewDeploymentOrigin } from '@/lib/preview-deployment.mjs'
 import { inngest } from '@/inngest/inngest.server'
 import { createUserWithPersonalOrg } from '@/lib/find-or-create-user'
+import { newCouponId } from '@/lib/coupon-id'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import { withPrivateCompClaim } from '@/lib/coupon-batches/free-claim-request'
 import {
 	cloneAdapter,
@@ -25,13 +27,31 @@ import NextCourseBuilder, {
 const previewOrigin = previewDeploymentOrigin()
 if (previewOrigin) process.env.COURSEBUILDER_URL = previewOrigin
 
+/**
+ * What a visitor may do through Course Builder's HTTP routes, on top of the
+ * adapter. Fulfillment and the app's own claims use the adapter directly.
+ */
+const visitorActions = {
+	createUser: createUserWithPersonalOrg,
+	redeemFullPriceCoupon: async (
+		input: Parameters<typeof rawCourseBuilderAdapter.redeemFullPriceCoupon>[0],
+	) => {
+		const refused = await couponTryRefused(input.couponId)
+		return rawCourseBuilderAdapter.redeemFullPriceCoupon(
+			// An id no row has, so the answer is the one for an unknown code.
+			refused ? { ...input, couponId: newCouponId() } : input,
+		)
+	},
+}
+
 export const courseBuilderConfig = {
 	baseUrl: env.COURSEBUILDER_URL,
 	// Course Builder's handlers mint users (newsletter subscribe) through this
 	// adapter, so its createUser provisions the personal organization.
-	adapter: Object.assign(cloneAdapter(rawCourseBuilderAdapter), {
-		createUser: createUserWithPersonalOrg,
-	}),
+	adapter: Object.assign(
+		cloneAdapter(rawCourseBuilderAdapter),
+		visitorActions,
+	),
 	inngest,
 	providers: [
 		transcriptProvider,
@@ -87,7 +107,8 @@ export const POST = withPrivateClaimBoundary(post)
 // Separate HTTP pricing handlers; purchase/webhook writes retain the raw adapter.
 export const { handlers: commercePricingHandlers } = NextCourseBuilder({
 	...courseBuilderConfig,
-	adapter: Object.assign(paidCouponPricingView(courseBuilderAdapter), {
-		createUser: createUserWithPersonalOrg,
-	}),
+	adapter: Object.assign(
+		paidCouponPricingView(courseBuilderAdapter),
+		visitorActions,
+	),
 })

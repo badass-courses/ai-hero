@@ -17,6 +17,7 @@ import {
 	hashCheckoutLoginHandoffNonce,
 } from '@/lib/checkout-login-handoff'
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import { authorizeExclusiveCouponSelection } from '@/lib/exclusive-coupon-authorization'
 import { getProduct } from '@/lib/products-query'
 import {
@@ -76,13 +77,16 @@ export default async function VerifyLoginPage({
 		return redirect('/login')
 	}
 
+	const { usedCouponId } = parsedCheckoutParams.data
 	const couponAuthorization = await authorizeExclusiveCouponSelection({
 		adapter: courseBuilderAdapter,
 		verifiedUserId: user?.id,
 		productId: parsedCheckoutParams.data.productId,
 		quantity: checkoutQuantity,
 		requestedMerchantCouponId: parsedCheckoutParams.data.couponId,
-		requestedSiteCouponId: parsedCheckoutParams.data.usedCouponId,
+		requestedSiteCouponId: (await couponTryRefused(usedCouponId))
+			? undefined
+			: usedCouponId,
 	})
 	const regionalCouponApplied = isRegionalCoupon({
 		couponId: parsedCheckoutParams.data.couponId,

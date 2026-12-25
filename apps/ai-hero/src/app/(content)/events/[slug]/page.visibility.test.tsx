@@ -97,6 +97,9 @@ vi.mock('./_components/event-sidebar', () => ({
 	},
 }))
 
+const couponTryRefused = vi.hoisted(() => vi.fn(async (_code: unknown) => false))
+vi.mock('@/lib/coupon-tries', () => ({ couponTryRefused }))
+
 import { EventPricing } from './_components/event-pricing-server'
 import EventPage, { generateMetadata } from './page'
 
@@ -293,6 +296,42 @@ describe('event client payloads', () => {
 			})
 			expect(sent.couponIdFromCoupon).toBe(coupon.id)
 			expect(JSON.stringify(sent)).not.toContain('PRIVATE_QUERY')
+		}
+	})
+
+	const searchParams = { coupon: 'coupon_known' }
+	it.each([
+		[
+			'page',
+			async () =>
+				void renderToStaticMarkup(
+					await EventPage({
+						...props(),
+						searchParams: Promise.resolve(searchParams),
+					}),
+				),
+		],
+		[
+			'embedded pricing',
+			async () =>
+				void (await EventPricing({
+					eventSlug: 'hidden-event',
+					searchParams,
+					children: () => 'pricing',
+				})),
+		],
+	])('does not read a refused ?coupon id on the event %s', async (_name, load) => {
+		await load()
+		expect(mocks.coupon).toHaveBeenCalledWith({ couponId: 'coupon_known' })
+
+		mocks.coupon.mockClear()
+		couponTryRefused.mockResolvedValue(true)
+		try {
+			await load()
+			expect(couponTryRefused).toHaveBeenLastCalledWith('coupon_known')
+			expect(mocks.coupon).not.toHaveBeenCalled()
+		} finally {
+			couponTryRefused.mockResolvedValue(false)
 		}
 	})
 

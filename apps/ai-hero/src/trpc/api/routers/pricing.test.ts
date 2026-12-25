@@ -175,6 +175,9 @@ vi.mock('@coursebuilder/commerce/props-for-commerce', () => ({
 	propsForCommerce: mocks.commerce,
 }))
 
+const couponTryRefused = vi.hoisted(() => vi.fn(async () => false))
+vi.mock('@/lib/coupon-tries', () => ({ couponTryRefused }))
+
 import { pricingRouter } from './pricing'
 
 const caller = () =>
@@ -399,6 +402,33 @@ describe('pricing.formatted exclusive coupon authorization', () => {
 			expect.objectContaining({
 				merchantCouponId: mocks.defaultMerchantCoupon.id,
 			}),
+		)
+	})
+
+	it('prices a refused code like an unknown one', async () => {
+		mocks.getServerAuthSession.mockResolvedValue({ session: null })
+		mocks.getEntitlementsForUser.mockResolvedValue([])
+		const quote = async (couponId: string) => {
+			mocks.adapter.getCoupon.mockClear()
+			mocks.formatPricesForProduct.mockClear()
+			const result = await caller().formatted({
+				productId: 'product-crash-course',
+				quantity: 1,
+				couponId,
+			})
+			const { ctx: _, ...priced } =
+				mocks.formatPricesForProduct.mock.calls[0]?.[0]
+			return { result, priced }
+		}
+		const unknown = await quote('coupon-never')
+
+		couponTryRefused.mockResolvedValueOnce(true)
+		const refused = await quote('coupon-public-expired')
+
+		expect(couponTryRefused).toHaveBeenLastCalledWith('coupon-public-expired')
+		expect(refused).toEqual(unknown)
+		expect(mocks.adapter.getCoupon).not.toHaveBeenCalledWith(
+			'coupon-public-expired',
 		)
 	})
 

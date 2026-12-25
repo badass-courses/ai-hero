@@ -63,6 +63,9 @@ vi.mock('next/headers', () => ({
 }))
 vi.mock('next/navigation', () => ({ redirect: mocks.redirect }))
 
+const couponTryRefused = vi.hoisted(() => vi.fn(async (_code: unknown) => false))
+vi.mock('@/lib/coupon-tries', () => ({ couponTryRefused }))
+
 import { hashCheckoutLoginBrowserSession } from '@/lib/checkout-login-browser-session'
 import {
 	hashCheckoutLoginHandoffNonce,
@@ -159,6 +162,27 @@ describe('verify-login checkout handoff', () => {
 			)
 		},
 	)
+
+	it('does not read a refused coupon, but keeps it for after sign-in', async () => {
+		const run = () =>
+			VerifyLoginPage({
+				searchParams: Promise.resolve({
+					...checkoutParams,
+					usedCouponId: 'coupon_known',
+				}),
+			})
+		await run()
+		expect(mocks.authorizeExclusiveCouponSelection).toHaveBeenLastCalledWith(
+			expect.objectContaining({ requestedSiteCouponId: 'coupon_known' }),
+		)
+		couponTryRefused.mockResolvedValueOnce(true)
+		const callbackUrl = callbackUrlFrom(await run())
+		expect(couponTryRefused).toHaveBeenLastCalledWith('coupon_known')
+		expect(mocks.authorizeExclusiveCouponSelection).toHaveBeenLastCalledWith(
+			expect.objectContaining({ requestedSiteCouponId: undefined }),
+		)
+		expect(callbackUrl.searchParams.get('usedCouponId')).toBe('coupon_known')
+	})
 
 	it('bootstraps an HttpOnly browser session before issuing a handoff', async () => {
 		mocks.cookies.mockResolvedValue({

@@ -23,8 +23,12 @@ export default defineConfig({
 			},
 			{ find: /^next\/link$/, replacement: here('./shims/next-link.tsx') },
 			{ find: /^next\/image$/, replacement: here('./shims/next-image.tsx') },
-			// Course Builder's coupon action imports next/cache. Next compiles
-			// server actions out of the client bundle; this Vite fixture does not.
+			// Next compiles server actions out of the client bundle; this Vite
+			// fixture does not, so Course Builder's coupon action is a stand-in.
+			{
+				find: /^.*\/redeem-full-price-coupon(\.js)?$/,
+				replacement: here('./shims/redeem-full-price-coupon.ts'),
+			},
 			{ find: /^next\/cache$/, replacement: here('./shims/next-cache.ts') },
 			{
 				find: /^next-auth\/react$/,

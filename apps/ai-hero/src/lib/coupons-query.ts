@@ -5,6 +5,7 @@ import { db } from '@/db'
 import { coupon } from '@/db/schema'
 import { GRANT_COUPON_ENTITLEMENTS_EVENT } from '@/inngest/functions/coupon/grant-coupon-entitlements'
 import { inngest } from '@/inngest/inngest.server'
+import { newCouponId } from '@/lib/coupon-id'
 import { invalidateDefaultCoupon } from '@/lib/default-coupon-invalidation'
 import {
 	createOrFindFixedMerchantCoupon,
@@ -12,7 +13,6 @@ import {
 } from '@/lib/merchant-coupons'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
-import { guid } from '@coursebuilder/utils/guid'
 import { z } from 'zod'
 
 import { CreateCouponInputSchema } from './coupon-create-input'
@@ -65,7 +65,7 @@ export async function createCoupon(rawInput: CouponInput) {
 
 		await db.transaction(async (trx) => {
 			for (let i = 0; i < Number(input.quantity); i++) {
-				const id = `coupon_${guid()}`
+				const id = newCouponId()
 				await trx.insert(coupon).values({
 					...input,
 					merchantCouponId,

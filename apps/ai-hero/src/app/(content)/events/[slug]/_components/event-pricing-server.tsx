@@ -2,6 +2,7 @@ import * as React from 'react'
 import { headers } from 'next/headers'
 import { courseBuilderAdapter, db } from '@/db'
 import { products } from '@/db/schema'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-count'
 import { getEvent } from '@/lib/events-query'
 import { visibleToViewer } from '@/lib/viewer-visibility'
@@ -81,8 +82,10 @@ export async function EventPricing({
 		const { merchantCouponId, usedCouponId } = await resolvePricingLoaderCoupon({
 			couponIdFromCoupon: commerceProps.couponIdFromCoupon,
 			couponFromCode: commerceProps.couponFromCode,
-			lookupCouponById: (couponId) =>
-				courseBuilderAdapter.couponForIdOrCode({ couponId }),
+			lookupCouponById: async (couponId) =>
+				(await couponTryRefused(couponId))
+					? null
+					: courseBuilderAdapter.couponForIdOrCode({ couponId }),
 		})
 		const pricingDataLoader = getPricingData({
 			productId: product.id,

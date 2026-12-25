@@ -20,6 +20,7 @@ import { log } from '@/server/logger'
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
+import { newCouponId } from '@/lib/coupon-id'
 import { guid } from '@coursebuilder/adapter-drizzle/mysql'
 import { createPersonalOrganizationService } from '@coursebuilder/organizations'
 
@@ -396,7 +397,7 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 
 					// Create the coupon if we don't have one yet
 					if (!matchingCoupon && merchantCouponId) {
-						const newCouponId = `coupon_${guid()}`
+						const createdCouponId = newCouponId()
 						const fields: Record<string, any> = {
 							stackable: true,
 							eligibilityCondition: {
@@ -406,7 +407,7 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 						}
 
 						await db.insert(coupon).values({
-							id: newCouponId,
+							id: createdCouponId,
 							merchantCouponId,
 							maxUses: -1,
 							amountDiscount: amountInCents,
@@ -415,13 +416,13 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 						})
 
 						const createdCoupon = await db.query.coupon.findFirst({
-							where: eq(coupon.id, newCouponId),
+							where: eq(coupon.id, createdCouponId),
 						})
 
 						await log.info(
 							'coupon.entitlements.coupon_created_for_restricted',
 							{
-								couponId: newCouponId,
+								couponId: createdCouponId,
 								amountInCents,
 								productId,
 								userId,
