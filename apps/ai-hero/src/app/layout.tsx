@@ -139,9 +139,9 @@ export default async function RootLayout({
 											courseBuilderAdapter,
 										)
 									}}
-									getProduct={async (productId: string) => {
+									getProductForCode={async (code: string) => {
 										'use server'
-										return getClaimProduct(productId)
+										return getClaimProduct(code)
 									}}
 								>
 									<NavCtaProvider value={cohortOffer}>

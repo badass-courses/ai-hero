@@ -1,11 +1,15 @@
 import * as React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const stored = vi.hoisted(() => ({ product: vi.fn() }))
+const stored = vi.hoisted(() => ({ product: vi.fn(), coupon: vi.fn() }))
 vi.mock('@/db', () => ({
 	db: { query: { products: { findFirst: stored.product } } },
-	courseBuilderAdapter: { getProduct: stored.product },
+	courseBuilderAdapter: {
+		getProduct: stored.product,
+		getCoupon: stored.coupon,
+	},
 }))
+vi.mock('@/lib/coupon-tries', () => ({ couponTryRefused: async () => false }))
 vi.mock('@/server/auth', () => ({
 	getServerAuthSession: async () => ({ session: null }),
 }))
@@ -61,12 +65,36 @@ const product = {
 	],
 }
 
-describe('the product lookup the layout gives the browser', () => {
-	beforeEach(() => stored.product.mockResolvedValue(product))
+const CODE = 'synthetic-code'
+const free = {
+	id: CODE,
+	createdAt: new Date('2026-10-01T00:00:00Z'),
+	expires: null,
+	fields: {},
+	maxUses: 5,
+	usedCount: 0,
+	default: false,
+	status: 1,
+	percentageDiscount: 1,
+	restrictedToProductId: 'product-1',
+}
 
-	it('answers a signed-out visitor with only what the dialog shows', async () => {
+describe('the product lookup the layout gives the browser', () => {
+	beforeEach(() => {
+		stored.product.mockResolvedValue(product)
+		stored.coupon.mockImplementation(async (key: string) =>
+			key === CODE ? free : null,
+		)
+	})
+
+	it('answers a signed-out visitor nothing without a working code', async () => {
 		const props = providerProps(await RootLayout({ children: null }))
-		const answer = await props!.getProduct('product-1')
+		expect(await props!.getProductForCode('product-1')).toBeNull()
+	})
+
+	it('answers a working code with only what the dialog shows', async () => {
+		const props = providerProps(await RootLayout({ children: null }))
+		const answer = await props!.getProductForCode(CODE)
 		expect(JSON.stringify(answer)).not.toContain('for attendees')
 		expect(answer).toStrictEqual({
 			id: 'product-1',
