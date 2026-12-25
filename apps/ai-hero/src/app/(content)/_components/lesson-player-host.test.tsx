@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
+	signing: vi.fn(),
 	mux: vi.fn(),
 	chip: vi.fn(),
 	dispatch: vi.fn(),
@@ -100,6 +101,7 @@ vi.mock('@/hooks/use-mux-player-prefs', () => ({
 	setPreferredTextTrack: () => {},
 }))
 vi.mock('@/lib/mux-player-prefs', () => ({
+	MUX_MAX_RESOLUTION: '2160p',
 	muxMinResolutionForPrefs: () => undefined,
 }))
 vi.mock('@/utils/analytics', () => ({ track: vi.fn() }))
@@ -121,6 +123,18 @@ vi.mock('./module-progress-provider', () => ({
 }))
 vi.mock('./autoplay-toggle', () => ({ AutoPlayToggle: () => null }))
 vi.mock('./video-player-overlay', () => ({ default: () => null }))
+vi.mock('./use-signed-playback', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('./use-signed-playback')>()
+	return {
+		...actual,
+		useSignedPlayback: (
+			input: Parameters<typeof actual.useSignedPlayback>[0],
+		) => {
+			mocks.signing(input)
+			return actual.useSignedPlayback(input)
+		},
+	}
+})
 vi.mock('./session-extract-panel', () => ({
 	SessionExtractPanel: ({ onHide }: { onHide?: () => void }) => (
 		<section aria-label="Agent session">
@@ -241,11 +255,33 @@ describe('LessonPlayerHost', () => {
 			thumbnail: 't-token',
 			storyboard: 's-token',
 		}
-		await render({ ...video('signed'), tokens })
+		await render({
+			...video('signed'),
+			tokens: { ...tokens, playbackAllowing480p: 'v-token-480p' },
+		})
 		expect(player().tokens).toEqual(tokens)
 		await render(video('public'))
 		expect(player().tokens).toBeUndefined()
 		expect(player().playbackId).toBe('playback-public')
+	})
+
+	it('gives the player what it needs to renew a signed pass', async () => {
+		Object.assign(mocks.media, {
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+		})
+		const signed = {
+			assetId: 'asset-1',
+			publicPlaybackId: 'public-1',
+			expiresAt: Date.now() / 1000 + 21_600,
+			ttlSeconds: 21_600,
+			lessonSlug: 'lesson-slug',
+			isSolution: true,
+		}
+		await render({ ...video('signed'), signed })
+		expect(mocks.signing).toHaveBeenLastCalledWith(
+			expect.objectContaining({ signed, moduleSlug: 'workshop' }),
+		)
 	})
 
 	it('keeps one player across a swap', async () => {

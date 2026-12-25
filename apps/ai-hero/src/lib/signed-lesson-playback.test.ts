@@ -89,6 +89,23 @@ describe('server signed lesson playback boundary', () => {
 		expect(mocks.tree).toHaveBeenCalledWith('workshop-slug')
 	})
 
+	it.each([
+		['the poster chosen for the lesson', 12.5, 12.5],
+		['the first frame when none is chosen', null, 0],
+	])('signs %s', async (_, thumbnailTime, time) => {
+		const playback = await getSignedLessonPlayback({
+			...input,
+			lessons: [
+				{ fields: { ...lesson.fields, thumbnailTime } },
+				{ fields: { thumbnailTime: 99 } },
+			],
+		})
+		const claims = playback!.tokens!.thumbnail.split('.')[1]!
+		expect(JSON.parse(Buffer.from(claims, 'base64url').toString()).time).toBe(
+			time,
+		)
+	})
+
 	it('gives a viewer without access nothing', async () => {
 		mocks.gate.mockResolvedValue({ canViewLesson: false })
 		expect(await getSignedLessonPlayback(input)).toBeNull()

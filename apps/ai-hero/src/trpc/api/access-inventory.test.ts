@@ -15,6 +15,15 @@ type InventoryProcedure = {
 const ACCESS_ENFORCE = false
 
 describe('tRPC access inventory', () => {
+	it('serves the lesson pass renewal the open player calls', () => {
+		const procedures = appRouter._def.procedures as unknown as Record<
+			string,
+			InventoryProcedure & { _def: { type: string } }
+		>
+		// A mutation: a query could be cached or prefetched, and passes must not be.
+		expect(procedures['lessonPlayback.renew']?._def.type).toBe('mutation')
+	})
+
 	it('reports undeclared access and missing outputs without blocking migration', () => {
 		const rows: Record<
 			string,

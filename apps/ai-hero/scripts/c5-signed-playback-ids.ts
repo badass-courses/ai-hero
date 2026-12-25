@@ -1,32 +1,34 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { contentResource } from '../src/db/schema'
 import {
 	c5SignedPlaybackInventoryQuery,
 	hasCurrentSignedId,
+	unchangedSinceInventory,
 	type C5PlaybackRow,
 } from '../src/lib/c5-signed-playback-inventory'
 import { provisionC5SignedPlayback } from '../src/lib/c5-signed-playback-assets'
 import {
 	createMuxSigning,
 	OperatorError,
-	spreadSample,
 } from '../src/lib/c5-signed-playback-mux'
+import { fetchServerPasses } from '../src/lib/signed-playback-server-check'
 
-const CHECK_SAMPLE = 5
+const LIVE_SERVER = 'https://www.aihero.dev'
 
 async function main() {
 	const args = process.argv.slice(2)
 	if (args.includes('--help')) {
 		console.log(
-			'Usage: pnpm exec tsx scripts/c5-signed-playback-ids.ts [--check | --allow-write [--snapshot /private/path.jsonl]]',
+			'Usage: pnpm exec tsx scripts/c5-signed-playback-ids.ts [--check [--server https://host] | --allow-write [--snapshot /private/path.jsonl]]',
 		)
 		return
 	}
 	const allowWrite = args.includes('--allow-write')
 	const check = args.includes('--check')
+	let server = LIVE_SERVER
 	let snapshotPath = join(
 		homedir(),
 		'.cache',
@@ -37,10 +39,13 @@ async function main() {
 		if (args[i] === '--allow-write' || args[i] === '--check') continue
 		if (args[i] === '--snapshot' && args[i + 1])
 			snapshotPath = resolve(args[++i]!)
+		else if (args[i] === '--server' && args[i + 1]) server = args[++i]!
 		else throw new OperatorError('Unknown or incomplete argument; use --help')
 	}
 	if (allowWrite && check)
 		throw new OperatorError('Use --check or --allow-write, not both')
+	if (!/^https:\/\/|^http:\/\/127\.0\.0\.1(:|\/|$)/.test(server))
+		throw new OperatorError('--server must be an https address')
 	if (!process.env.DATABASE_URL)
 		throw new OperatorError(
 			'DATABASE_URL is required (read-only access is enough for a dry run or --check)',
@@ -72,7 +77,8 @@ async function main() {
 				assets: new Set(rows.map((r) => r.assetId).filter(Boolean)).size,
 				alreadySigned: current.length,
 				// Left from an asset the video no longer uses. Not played; a write
-				// run replaces it.
+				// run replaces it. Only --check and a write run ask Mux whose the
+				// others are.
 				signedForAnotherAsset: rows.filter(
 					(r) => r.signedPlaybackId && !hasCurrentSignedId(r),
 				).length,
@@ -102,13 +108,34 @@ async function main() {
 		await mux.assertKeyInAccount()
 
 		if (check) {
-			const { ok, ...counts } = await mux.check(
-				spreadSample(current, CHECK_SAMPLE).map((r) => r.signedPlaybackId!),
+			const ids = [...new Set(current.map((r) => r.signedPlaybackId!))]
+			const live = await fetchServerPasses({
+				fetch,
+				server,
+				playbackIds: ids,
+				keyId,
+				privateKey,
+			})
+			if (!live.passes)
+				console.log(
+					`${new URL(server).host} gave no passes (HTTP ${live.status}). It has no signing key, a different one, or an older build.`,
+				)
+			const { ok, problems } = await mux.check(
+				rows,
+				new Map(ids.map((id, i) => [id, live.passes?.[i] ?? ''])),
 			)
-			console.log(JSON.stringify({ ok, ...counts }))
+			for (const [resourceId, found] of problems)
+				console.log(JSON.stringify({ resourceId, problems: found }))
+			console.log(
+				JSON.stringify({
+					ok,
+					videos: rows.length,
+					good: rows.length - problems.size,
+				}),
+			)
 			if (!ok)
 				throw new OperatorError(
-					'Check failed. Every sampled video must play with a pass and be refused without one',
+					'Check failed. Do not switch signed playback on until every video is good',
 				)
 			return
 		}
@@ -128,23 +155,15 @@ async function main() {
 				writeSync(journal!, `${JSON.stringify(entry)}\n`)
 				fsyncSync(journal!) // Durable intent before Mux; durable signed ID before DB.
 			},
-			store: async (resourceId, assetId, signedId) => {
+			store: async (row, signedId) => {
+				const { resourceId, assetId } = row
 				await db
 					.update(contentResource)
 					.set({
 						// One statement, so the id and the asset it belongs to never part.
 						fields: sql`JSON_SET(${contentResource.fields}, '$.muxSignedPlaybackId', ${signedId}, '$.muxSignedPlaybackAssetId', ${assetId})`,
 					})
-					.where(
-						and(
-							eq(contentResource.id, resourceId),
-							eq(contentResource.type, 'videoResource'),
-							isNull(contentResource.deletedAt),
-							// Unchanged since the inventory, and not already done.
-							sql`${contentResource.fields}->>'$.muxAssetId' = ${assetId}`,
-							sql`(COALESCE(${contentResource.fields}->>'$.muxSignedPlaybackId', '') = '' OR COALESCE(${contentResource.fields}->>'$.muxSignedPlaybackAssetId', '') <> ${assetId})`,
-						),
-					)
+					.where(unchangedSinceInventory(row))
 				const [stored] = await db
 					.select({ fields: contentResource.fields })
 					.from(contentResource)

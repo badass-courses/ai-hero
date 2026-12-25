@@ -1,15 +1,23 @@
 import { createPrivateKey, sign } from 'node:crypto'
 
+import {
+	MUX_DEFAULT_MIN_RESOLUTION,
+	MUX_LOW_MIN_RESOLUTION,
+	MUX_MAX_RESOLUTION,
+} from './mux-player-prefs'
+
 export type PlaybackTokens = {
 	playback: string
+	/** The same pass, for a viewer who allows 480p. */
+	playbackAllowing480p: string
 	thumbnail: string
 	storyboard: string
 }
 
 /** What a signed player needs to renew its pass, or to give up on signing. */
 export type SignedPlaybackDetails = {
-	/** The video resource, for logs. Never a playback id. */
-	resourceId: string
+	/** The Mux asset, for logs. Nothing plays from it, unlike a playback id. */
+	assetId: string
 	/** What plays if signing stops working for this viewer. */
 	publicPlaybackId: string
 	/** The pass's expiry on the server's clock, in epoch seconds. */
@@ -34,38 +42,65 @@ export function signedPlaybackEnabled(flag: string | undefined) {
 		.includes(SIGNED_PLAYBACK_COHORT)
 }
 
-/** Server callers only. Each Mux resource needs its own audience. */
+/** Signs `claims` with the Mux signing key. Server and operator only. */
+export function signWithMuxKey({
+	claims,
+	keyId,
+	privateKey,
+}: {
+	claims: object
+	keyId: string
+	/** Base64-encoded PEM, never sent to the browser. */
+	privateKey: string
+}) {
+	const key = createPrivateKey(Buffer.from(privateKey, 'base64'))
+	if (key.asymmetricKeyType !== 'rsa')
+		throw new Error('Signing key must be RSA')
+	const encode = (value: object) =>
+		Buffer.from(JSON.stringify(value)).toString('base64url')
+	const input = `${encode({ alg: 'RS256', typ: 'JWT', kid: keyId })}.${encode(claims)}`
+	return `${input}.${sign('RSA-SHA256', Buffer.from(input), key).toString('base64url')}`
+}
+
+/**
+ * Server callers only. Each Mux resource needs its own audience.
+ *
+ * With a pass, Mux ignores limits in the URL and Mux Player leaves them out,
+ * so whatever the player asks for on an open video has to be a claim here.
+ */
 export function mintPlaybackTokens({
 	playbackId,
 	keyId,
 	privateKey,
+	thumbnailTime = 0,
 	now = Math.floor(Date.now() / 1000),
 }: {
 	playbackId: string
 	keyId: string
 	/** Base64-encoded PEM, never sent to the browser. */
 	privateKey: string
+	/** The poster's second. */
+	thumbnailTime?: number
 	now?: number
 }): PlaybackTokens {
-	const key = createPrivateKey(Buffer.from(privateKey, 'base64'))
-	if (key.asymmetricKeyType !== 'rsa')
-		throw new Error('Signing key must be RSA')
-	const encode = (value: object) =>
-		Buffer.from(JSON.stringify(value)).toString('base64url')
-	const token = (aud: string) => {
-		const input = `${encode({ alg: 'RS256', typ: 'JWT', kid: keyId })}.${encode(
-			{
+	const token = (aud: string, limits?: object) =>
+		signWithMuxKey({
+			claims: {
 				sub: playbackId,
 				aud,
 				iat: now,
 				exp: now + SIGNED_PLAYBACK_TTL_SECONDS,
+				...limits,
 			},
-		)}`
-		return `${input}.${sign('RSA-SHA256', Buffer.from(input), key).toString('base64url')}`
-	}
+			keyId,
+			privateKey,
+		})
+	const playback = (min_resolution: string) =>
+		token('v', { min_resolution, max_resolution: MUX_MAX_RESOLUTION })
 	return {
-		playback: token('v'),
-		thumbnail: token('t'),
+		playback: playback(MUX_DEFAULT_MIN_RESOLUTION),
+		playbackAllowing480p: playback(MUX_LOW_MIN_RESOLUTION),
+		thumbnail: token('t', { time: thumbnailTime }),
 		storyboard: token('s'),
 	}
 }
@@ -78,6 +113,7 @@ export function selectLessonPlayback({
 	assetId,
 	canView,
 	openLesson,
+	thumbnailTime,
 	flag,
 	keyId,
 	privateKey,
@@ -95,6 +131,7 @@ export function selectLessonPlayback({
 	canView: boolean
 	/** Free or public in this workshop: nothing to sign. */
 	openLesson: boolean
+	thumbnailTime?: number
 	flag?: string
 	keyId?: string
 	privateKey?: string
@@ -122,6 +159,7 @@ export function selectLessonPlayback({
 			playbackId: signedPlaybackId,
 			keyId,
 			privateKey,
+			thumbnailTime,
 			now,
 		})
 		log('video.signed_playback.minted', {
@@ -132,7 +170,7 @@ export function selectLessonPlayback({
 			muxPlaybackId: signedPlaybackId,
 			tokens,
 			signed: {
-				resourceId,
+				assetId,
 				publicPlaybackId,
 				expiresAt: now + SIGNED_PLAYBACK_TTL_SECONDS,
 				ttlSeconds: SIGNED_PLAYBACK_TTL_SECONDS,

@@ -19,9 +19,7 @@ const makeIO = () => ({
 	createSignedId: vi.fn(async () => 'signed-fixture'),
 	provePlayable: vi.fn(async (_signedId: string) => {}),
 	snapshot: vi.fn((_entry: PlaybackSnapshot) => {}),
-	store: vi.fn(
-		async (_resourceId: string, _assetId: string, _signedId: string) => {},
-	),
+	store: vi.fn(async (_row: C5PlaybackRow, _signedId: string) => {}),
 })
 
 describe('C5 signed asset provisioning', () => {
@@ -58,8 +56,9 @@ describe('C5 signed asset provisioning', () => {
 		})
 	})
 
-	it('skips resources already provisioned', async () => {
+	it('skips a video whose stored ID is on its own asset', async () => {
 		const io = makeIO()
+		io.getSignedIds.mockResolvedValue(['existing'])
 		expect(
 			await provisionC5SignedPlayback(
 				[
@@ -72,21 +71,34 @@ describe('C5 signed asset provisioning', () => {
 				io,
 			),
 		).toEqual({ stored: 0 })
-		expect(io.getSignedIds).not.toHaveBeenCalled()
+		expect(io.getSignedIds).toHaveBeenCalledWith(row.assetId)
 		expect(io.store).not.toHaveBeenCalled()
 	})
 
 	it('replaces a signed ID left from another asset', async () => {
 		const io = makeIO()
-		await provisionC5SignedPlayback(
-			[{ ...row, signedPlaybackId: 'old', signedPlaybackAssetId: 'asset-old' }],
-			io,
-		)
-		expect(io.store).toHaveBeenCalledWith(
-			row.resourceId,
-			row.assetId,
-			'signed-fixture',
-		)
+		const left = {
+			...row,
+			signedPlaybackId: 'old',
+			signedPlaybackAssetId: 'asset-old',
+		}
+		await provisionC5SignedPlayback([left], io)
+		expect(io.store).toHaveBeenCalledWith(left, 'signed-fixture')
+	})
+
+	it("replaces another video's signed ID, even when it is stored as this one's", async () => {
+		const io = makeIO()
+		io.getSignedIds.mockResolvedValue(['own-id'])
+		const mixedUp = {
+			...row,
+			signedPlaybackId: 'anothers-id',
+			signedPlaybackAssetId: row.assetId,
+		}
+		expect(await provisionC5SignedPlayback([mixedUp], io)).toEqual({
+			stored: 1,
+		})
+		expect(io.store).toHaveBeenCalledWith(mixedUp, 'own-id')
+		expect(io.createSignedId).not.toHaveBeenCalled()
 	})
 
 	it('stores nothing when Mux will not play the ID with our key', async () => {

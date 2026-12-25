@@ -42,6 +42,8 @@ export type VideoQualityPreference = number | 'auto'
 export const MUX_DEFAULT_MIN_RESOLUTION = '540p' as const
 /** Lowest Mux Player minResolution that still includes the 480p HLS rung. */
 export const MUX_LOW_MIN_RESOLUTION = '480p' as const
+/** Ceiling for every viewer. */
+export const MUX_MAX_RESOLUTION = '2160p' as const
 
 export type MuxMinResolution =
 	| typeof MUX_DEFAULT_MIN_RESOLUTION

@@ -27,17 +27,25 @@ const base = {
 }
 
 describe('signed playback pilot', () => {
-	it('signs verifiable RS256 tokens with kid, sub, separate audiences and six-hour expiry', () => {
+	it('signs verifiable RS256 tokens with kid, sub, separate audiences, limits and six-hour expiry', () => {
 		const tokens = mintPlaybackTokens({
 			playbackId: 'signed-fixture',
 			keyId: 'key-fixture',
 			privateKey: pem,
+			thumbnailTime: 42,
 			now: 1000,
 		})
-		for (const [kind, aud] of Object.entries({
-			playback: 'v',
-			thumbnail: 't',
-			storyboard: 's',
+		// Mux ignores limits in the URL once there is a pass. What the player asks
+		// for on an open video is in here, or it is lost.
+		for (const [kind, expected] of Object.entries({
+			playback: { aud: 'v', min_resolution: '540p', max_resolution: '2160p' },
+			playbackAllowing480p: {
+				aud: 'v',
+				min_resolution: '480p',
+				max_resolution: '2160p',
+			},
+			thumbnail: { aud: 't', time: 42 },
+			storyboard: { aud: 's' },
 		})) {
 			const [header, claims, signature] = tokens[
 				kind as keyof typeof tokens
@@ -49,9 +57,10 @@ describe('signed playback pilot', () => {
 			})
 			expect(JSON.parse(Buffer.from(claims, 'base64url').toString())).toEqual({
 				sub: 'signed-fixture',
-				aud,
+				...expected,
 				iat: 1000,
-				exp: 1000 + SIGNED_PLAYBACK_TTL_SECONDS,
+				// Six hours, written out so that a slip in the constant shows.
+				exp: 1000 + 21_600,
 			})
 			expect(
 				verify(
@@ -64,12 +73,13 @@ describe('signed playback pilot', () => {
 		}
 	})
 
-	it('returns signed ID and all three tokens only for the enabled pilot', async () => {
+	it('returns signed ID and all its tokens only for the enabled pilot', async () => {
 		const log = vi.fn()
 		const result = selectLessonPlayback({ ...base, now: 1000, log })
 		expect(result?.muxPlaybackId).toBe('signed-fixture')
 		expect(Object.keys(result?.tokens ?? {})).toEqual([
 			'playback',
+			'playbackAllowing480p',
 			'thumbnail',
 			'storyboard',
 		])
@@ -79,7 +89,7 @@ describe('signed playback pilot', () => {
 		})
 		// What the player needs to renew, or to give up on signing.
 		expect(result?.signed).toEqual({
-			resourceId: 'video-fixture',
+			assetId: 'asset-fixture',
 			publicPlaybackId: 'public-fixture',
 			expiresAt: 1000 + SIGNED_PLAYBACK_TTL_SECONDS,
 			ttlSeconds: SIGNED_PLAYBACK_TTL_SECONDS,

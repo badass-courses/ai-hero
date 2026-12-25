@@ -105,6 +105,7 @@ vi.mock('@/hooks/use-mux-player-prefs', () => ({
 	setPreferredTextTrack: () => {},
 }))
 vi.mock('@/lib/mux-player-prefs', () => ({
+	MUX_MAX_RESOLUTION: '2160p',
 	muxMinResolutionForPrefs: () => undefined,
 }))
 vi.mock('@/utils/analytics', () => ({ track: vi.fn() }))

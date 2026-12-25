@@ -14,7 +14,12 @@ const mocks = vi.hoisted(() => ({
 	report: vi.fn(),
 	refresh: vi.fn(),
 	setPrefs: vi.fn(),
-	prefs: { autoplay: false, playbackRate: 1, volume: 1 },
+	prefs: {
+		autoplay: false,
+		playbackRate: 1,
+		volume: 1,
+		allowLowResolution: false,
+	},
 	chip: vi.fn(),
 }))
 
@@ -25,7 +30,12 @@ class FakePlayer extends EventTarget {
 	paused = true
 	ended = false
 	playbackRate = 1
-	media: { error: unknown; seeking: boolean } = { error: null, seeking: false }
+	readyState = 4
+	media: {
+		error: unknown
+		seeking: boolean
+		nativeEl?: { error: unknown }
+	} = { error: null, seeking: false }
 	play = vi.fn(async () => {
 		this.paused = false
 	})
@@ -33,6 +43,7 @@ class FakePlayer extends EventTarget {
 		this.paused = true
 	})
 	setAttribute = vi.fn()
+	removeAttribute = vi.fn()
 	addEventListener = vi.fn(super.addEventListener)
 }
 
@@ -133,33 +144,47 @@ vi.mock('./use-set-lesson-completed', () => ({
 const TTL = 21600
 const signedPlayback = (pass: string): LessonPlayback => ({
 	muxPlaybackId: 'signed-1',
-	tokens: { playback: pass, thumbnail: 't', storyboard: 's' },
+	tokens: {
+		playback: pass,
+		playbackAllowing480p: `${pass}-480p`,
+		thumbnail: 't',
+		storyboard: 's',
+	},
 	signed: {
-		resourceId: 'video-1',
+		assetId: 'asset-1',
 		publicPlaybackId: 'public-1',
 		expiresAt: Math.floor(Date.now() / 1000) + TTL,
 		ttlSeconds: TTL,
 	},
 })
+/** A request that never got an answer. */
+const LOST = { code: 2, muxCode: 0, data: { response: { code: 0 } } }
 const EXPIRED = { code: 2, muxCode: 2403210, data: { response: { code: 403 } } }
 
 let root: ReturnType<typeof createRoot>
 const sessionPositions = new Map<string, number>()
 
-async function render(playback: LessonPlayback) {
+async function render(
+	playback: LessonPlayback,
+	{
+		id = 'lesson-1',
+		lessonSlug = 'lesson-slug',
+		isSolution = false,
+		publicPlaybackId = 'public-1',
+	} = {},
+) {
 	await act(async () => {
 		root.render(
 			<AuthedVideoPlayer
-				resource={
-					{ id: 'lesson-1', type: 'lesson', fields: {}, resources: [] } as never
-				}
+				resource={{ id, type: 'lesson', fields: {}, resources: [] } as never}
 				muxPlaybackId={playback.muxPlaybackId}
 				tokens={playback.tokens}
 				signed={
 					playback.signed && {
 						...playback.signed,
-						lessonSlug: 'lesson-slug',
-						isSolution: false,
+						publicPlaybackId,
+						lessonSlug,
+						isSolution,
 					}
 				}
 				savedPosition={12}
@@ -186,7 +211,7 @@ async function watch({ paused = false } = {}) {
 	mocks.player.play.mockClear()
 }
 /** Mux Player's own dialog listens after ours. Did it hear the error? */
-async function muxError(error: object) {
+async function muxError(error: object | null) {
 	const dialog = vi.fn()
 	mocks.player.addEventListener('error', dialog)
 	mocks.player.media.error = error
@@ -214,7 +239,12 @@ describe('a signed lesson video', () => {
 		vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) })
 		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 		mocks.player = new FakePlayer()
-		mocks.prefs = { autoplay: false, playbackRate: 1, volume: 1 }
+		mocks.prefs = {
+			autoplay: false,
+			playbackRate: 1,
+			volume: 1,
+			allowLowResolution: false,
+		}
 		mocks.renew.mockImplementation(async () => ({
 			status: 'ok',
 			playback: signedPlayback('pass-2'),
@@ -256,7 +286,7 @@ describe('a signed lesson video', () => {
 			[
 				{
 					event: 'player_error',
-					resourceId: 'video-1',
+					assetId: 'asset-1',
 					code: 2,
 					muxCode: 2403210,
 					status: 403,
@@ -345,7 +375,7 @@ describe('a signed lesson video', () => {
 		expect(props().tokens).toBeUndefined()
 		expect(mocks.report).toHaveBeenLastCalledWith({
 			event: 'fallback',
-			resourceId: 'video-1',
+			assetId: 'asset-1',
 			reason: 'renewal_failed',
 		})
 		await reload()
@@ -357,20 +387,180 @@ describe('a signed lesson video', () => {
 		await render(signedPlayback('pass-1'))
 		await watch()
 		await muxError(EXPIRED)
+		await act(async () => void (await vi.advanceTimersByTimeAsync(2000)))
+		expect(mocks.renew).toHaveBeenCalledTimes(2)
 		expect(mocks.player.pause).toHaveBeenCalled()
 		expect(mocks.refresh).toHaveBeenCalledTimes(1)
 		expect(props().playbackId).toBe('signed-1')
 		expect(props().tokens?.playback).toBe('pass-1')
 	})
 
-	it('leaves other errors to the player, but reports them', async () => {
+	it('loads the same pass again after an error that is not about the pass', async () => {
 		await render(signedPlayback('pass-1'))
 		await watch()
-		expect(await muxError({ code: 3, muxCode: 3000000 })).toBe(true)
+		expect(await muxError(LOST)).toBe(false)
 		expect(mocks.renew).not.toHaveBeenCalled()
 		expect(mocks.report).toHaveBeenCalledWith(
 			expect.objectContaining({ event: 'player_error', status: 0 }),
 		)
+		// Nothing Mux Player can see has changed, so the id goes away and returns.
+		expect(mocks.player.removeAttribute.mock.calls).toEqual([['playback-id']])
+		expect(mocks.player.setAttribute.mock.calls).toEqual([
+			['playback-id', 'signed-1'],
+		])
+		await reload()
+		expect(mocks.player.currentTime).toBe(100)
+		expect(mocks.player.play).toHaveBeenCalledTimes(1)
+	})
+
+	it('keeps the place through a pass change that fails twice', async () => {
+		await render(signedPlayback('pass-1'))
+		await watch()
+		vi.setSystemTime(Date.now() + 7 * 3_600_000)
+		await muxError(EXPIRED)
+		expect(props().tokens?.playback).toBe('pass-2')
+		mocks.player.currentTime = 0
+		mocks.player.paused = true
+		expect(await muxError(LOST)).toBe(false)
+		expect(await muxError(LOST)).toBe(false)
+		expect(props().playbackId).toBe('public-1')
+		expect(mocks.report).toHaveBeenCalledWith({
+			event: 'fallback',
+			assetId: 'asset-1',
+			reason: 'reload_failed',
+		})
+		await reload()
+		expect(mocks.player.currentTime).toBe(100)
+		expect(mocks.player.play).toHaveBeenCalledTimes(1)
+	})
+
+	it('keeps the place when a reload breaks half way', async () => {
+		await render(signedPlayback('pass-1'))
+		await watch()
+		await muxError(LOST)
+		mocks.player.media.error = null
+		await fire('onLoadedMetadata')
+		mocks.player.currentTime = 0
+		await muxError(LOST)
+		expect(props().playbackId).toBe('public-1')
+		await reload()
+		expect(mocks.player.currentTime).toBe(100)
+	})
+
+	it('plays on after the built-in player pauses itself on an error', async () => {
+		await render(signedPlayback('pass-1'))
+		await watch()
+		mocks.player.media.nativeEl = { error: { code: 4 } }
+		mocks.player.paused = true
+		await fire('onPause')
+		await muxError(EXPIRED)
+		mocks.player.media.nativeEl = { error: null }
+		await reload()
+		expect(mocks.player.play).toHaveBeenCalledTimes(1)
+	})
+
+	it('tries again when the browser reports an error and nobody explains it', async () => {
+		await render(signedPlayback('pass-1'))
+		await watch()
+		mocks.player.readyState = 0
+		await muxError(null)
+		expect(mocks.report).not.toHaveBeenCalled()
+		await act(async () => void (await vi.advanceTimersByTimeAsync(4000)))
+		expect(mocks.player.removeAttribute).toHaveBeenCalledTimes(1)
+	})
+
+	it('rescues a video that ran dry while offline', async () => {
+		await render(signedPlayback('pass-1'))
+		await watch()
+		mocks.player.readyState = 1
+		await act(async () => {
+			window.dispatchEvent(new Event('offline'))
+			window.dispatchEvent(new Event('online'))
+			await vi.advanceTimersByTimeAsync(4000)
+		})
+		expect(mocks.player.removeAttribute).not.toHaveBeenCalled()
+		await act(async () => void (await vi.advanceTimersByTimeAsync(2000)))
+		expect(mocks.player.removeAttribute).toHaveBeenCalledTimes(1)
+	})
+
+	it('tries at once when the connection comes back', async () => {
+		await render(signedPlayback('pass-1'))
+		await watch()
+		mocks.player.media.error = LOST
+		await act(async () => {
+			mocks.player.dispatchEvent(new Event('error'))
+			window.dispatchEvent(new Event('online'))
+		})
+		expect(mocks.player.removeAttribute).toHaveBeenCalledTimes(1)
+	})
+
+	it('does not make the play button wait for the next try', async () => {
+		await render(signedPlayback('pass-1'))
+		await watch({ paused: true })
+		mocks.player.media.error = LOST
+		await act(async () => {
+			mocks.player.dispatchEvent(new Event('error'))
+			mocks.player.dispatchEvent(new Event('mediaplayrequest'))
+		})
+		expect(mocks.player.removeAttribute).toHaveBeenCalledTimes(1)
+	})
+
+	it("plays the pass that fits the viewer's quality choice", async () => {
+		mocks.prefs = { ...mocks.prefs, allowLowResolution: true }
+		await render(signedPlayback('pass-1'))
+		expect(props().tokens).toEqual({
+			playback: 'pass-1-480p',
+			thumbnail: 't',
+			storyboard: 's',
+		})
+		mocks.prefs = { ...mocks.prefs, allowLowResolution: false }
+		await render(signedPlayback('pass-1'))
+		expect(props().tokens?.playback).toBe('pass-1')
+	})
+
+	it('changes quality under a playing video without losing the place', async () => {
+		await render(signedPlayback('pass-1'))
+		await watch()
+		mocks.prefs = { ...mocks.prefs, allowLowResolution: true }
+		await render(signedPlayback('pass-1'))
+		expect(props().tokens?.playback).toBe('pass-1-480p')
+		expect(mocks.player.setAttribute.mock.calls).toEqual([
+			['playback-id', 'signed-1'],
+		])
+		await reload()
+		expect(mocks.player.currentTime).toBe(100)
+		// And a new pass keeps the choice.
+		vi.setSystemTime(Date.now() + 7 * 3_600_000)
+		await muxError(EXPIRED)
+		expect(props().tokens?.playback).toBe('pass-2-480p')
+	})
+
+	it('renews the next lesson too, by its own name', async () => {
+		await render(signedPlayback('pass-1'))
+		await watch()
+		await render(signedPlayback('next-1'), {
+			id: 'solution-2',
+			lessonSlug: 'lesson-two',
+			isSolution: true,
+			publicPlaybackId: 'public-2',
+		})
+		expect(props().tokens?.playback).toBe('next-1')
+		mocks.renew.mockResolvedValue({
+			status: 'ok',
+			playback: signedPlayback('next-2'),
+		})
+		await muxError(EXPIRED)
+		expect(mocks.renew.mock.calls).toEqual([
+			[
+				{
+					moduleSlug: 'workshop-slug',
+					lessonSlug: 'lesson-two',
+					isSolution: true,
+					reason: 'player_error',
+				},
+			],
+		])
+		expect(props().tokens?.playback).toBe('next-2')
 	})
 
 	it('does not reload when the page renders again with new tokens', async () => {

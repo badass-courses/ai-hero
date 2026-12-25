@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { isSignedInForSure } from '@/server/confirmed-session'
 import { getAbilityForResource } from '@/utils/get-current-ability-rules'
 
 import { resolvePageLesson } from './lesson-page-lesson'
@@ -21,7 +22,7 @@ export type LessonPlaybackRenewal =
 /**
  * A fresh pass for a lesson that is already open. The caller names the lesson
  * by its URL, never by a playback id, and goes through the page's own access
- * check and lesson lookup. Throws if either cannot be answered: "don't know"
+ * check and lesson lookup. Throws if any of it cannot be answered: "don't know"
  * must not reach a viewer as "no".
  */
 export async function renewLessonPlayback({
@@ -42,7 +43,11 @@ export async function renewLessonPlayback({
 		})
 		return { status: 'refused' } as const
 	}
-	const ability = await getAbilityForResource(lessonSlug, moduleSlug)
+	let ability = await getAbilityForResource(lessonSlug, moduleSlug)
+	// The access check sees a viewer whose session could not be read as signed
+	// out. Make sure of the session, then ask again.
+	if (!ability.canViewLesson && (await isSignedInForSure()))
+		ability = await getAbilityForResource(lessonSlug, moduleSlug)
 	if (!ability.canViewLesson) return refuse('no_access', ability.lessonId)
 
 	const [workshop, requestedLesson] = await Promise.all([

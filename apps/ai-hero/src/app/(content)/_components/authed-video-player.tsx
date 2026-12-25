@@ -22,7 +22,10 @@ import {
 	getModuleCompletionState,
 	type ResourceNavigation,
 } from '@/lib/content-navigation'
-import { muxMinResolutionForPrefs } from '@/lib/mux-player-prefs'
+import {
+	MUX_MAX_RESOLUTION,
+	muxMinResolutionForPrefs,
+} from '@/lib/mux-player-prefs'
 import {
 	createPlaybackPositionSaveQueue,
 	getResumeStartTime,
@@ -296,6 +299,8 @@ export function AuthedVideoPlayer({
 		play: boolean
 		playbackRate: number
 	} | null>(null)
+	// The built-in player pauses itself when it breaks. The viewer did not.
+	const pausedByErrorRef = React.useRef(false)
 	const playback = useSignedPlayback({
 		playerRef,
 		resourceId: resource.id,
@@ -303,21 +308,28 @@ export function AuthedVideoPlayer({
 		muxPlaybackId,
 		tokens,
 		signed,
+		allow480p: playerPrefs.allowLowResolution === true,
+		reloading: carryOnRef,
 		onSwap: () => {
 			const player = playerRef.current
 			if (!player) return
 			const loading = carryOnRef.current
-			const at = sourceReadyRef.current
-				? player.ended
+			const at = !sourceReadyRef.current
+				? (loading?.at ?? null)
+				: player.ended
 					? 0
-					: player.currentTime
-				: (loading?.at ?? null)
+					: // A reload that broke half way can read 0.
+						player.currentTime || (loading?.at ?? 0)
 			if (at) void persistPlaybackPosition(at, true)
 			carryOnRef.current = {
 				at,
-				play: (!player.paused && !player.ended) || Boolean(loading?.play),
+				play:
+					(!player.paused && !player.ended) ||
+					pausedByErrorRef.current ||
+					Boolean(loading?.play),
 				playbackRate: loading?.playbackRate ?? player.playbackRate,
 			}
+			pausedByErrorRef.current = false
 			// The reload reports position 0; none of that is the viewer's.
 			sourceReadyRef.current = false
 		},
@@ -328,6 +340,7 @@ export function AuthedVideoPlayer({
 	React.useLayoutEffect(() => {
 		sourceReadyRef.current = false
 		carryOnRef.current = null
+		pausedByErrorRef.current = false
 		lastPositionRef.current = null
 		lastSavedAtRef.current = 0
 		lastSavedPositionRef.current = null
@@ -351,7 +364,7 @@ export function AuthedVideoPlayer({
 		thumbnailTime: bingeMode ? 0 : resource.fields?.thumbnailTime || 0,
 		poster,
 		playbackRates: [0.75, 1, 1.25, 1.5, 1.75, 2],
-		maxResolution: '2160p',
+		maxResolution: MUX_MAX_RESOLUTION,
 		minResolution,
 		accentColor: '#DD9637',
 		playbackRate,
@@ -427,11 +440,18 @@ export function AuthedVideoPlayer({
 			lastPositionRef.current = null
 		},
 		onPlay: () => {
+			pausedByErrorRef.current = false
 			if (carryOnRef.current) carryOnRef.current.play = true
 			dispatchVideoPlayerOverlay({ type: 'HIDDEN' })
 		},
 		onPause: (evt: Event) => {
-			if (carryOnRef.current) carryOnRef.current.play = false
+			const media = playerRef.current?.media as
+				| { nativeEl?: HTMLVideoElement }
+				| null
+				| undefined
+			pausedByErrorRef.current = Boolean(media?.nativeEl?.error)
+			if (carryOnRef.current && !pausedByErrorRef.current)
+				carryOnRef.current.play = false
 			const target = evt.target as HTMLVideoElement
 			void persistPlaybackPosition(target.currentTime, true)
 		},

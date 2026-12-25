@@ -25,6 +25,30 @@ describe('lessonPlayback.renew', () => {
 		expect(mocks.renew).toHaveBeenCalledWith(input)
 	})
 
+	it('hands back everything the player needs to renew again', async () => {
+		const answer = {
+			status: 'ok',
+			playback: {
+				muxPlaybackId: 'signed-1',
+				tokens: {
+					playback: 'v',
+					playbackAllowing480p: 'v-480p',
+					thumbnail: 't',
+					storyboard: 's',
+				},
+				signed: {
+					assetId: 'asset-1',
+					publicPlaybackId: 'public-1',
+					expiresAt: 21_600,
+					ttlSeconds: 21_600,
+				},
+			},
+		}
+		mocks.renew.mockResolvedValue(answer)
+		// Through the output schema, which drops what it does not name.
+		expect(await caller.renew(input)).toStrictEqual(answer)
+	})
+
 	it('will not take a playback id', async () => {
 		await expect(
 			caller.renew({ ...input, muxPlaybackId: 'any' } as never),
