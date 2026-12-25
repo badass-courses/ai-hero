@@ -1,4 +1,5 @@
 import { scrubCouponSpans } from './lib/coupon-batches/trace-telemetry'
+import { dropSpanSecrets } from './lib/telemetry-secrets'
 
 declare global {
 	var __aiHeroAxiomOtelRegistered: boolean | undefined
@@ -43,7 +44,7 @@ async function registerAxiomTracing() {
 		spanProcessors: [
 			new BatchSpanProcessor({
 				export: (spans, done) =>
-					axiomExporter.export(scrubCouponSpans(spans), done),
+					axiomExporter.export(scrubCouponSpans(dropSpanSecrets(spans)), done),
 				shutdown: () => axiomExporter.shutdown(),
 			}),
 		],

@@ -85,6 +85,7 @@ jobs:
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts
           src/lib/failed-request-logging.test.ts
           src/lib/typesense-read.test.ts
+          src/lib/server-search-requests.test.ts
           src/uploadthing/
 
       # Every PR, no path filter: a coupon or checkout policy change must meet
@@ -158,6 +159,9 @@ jobs:
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts
           src/server/drop-query-values.test.ts
           src/server/log-fields.test.ts
+          src/lib/telemetry-secrets.test.ts
+          src/app/api/support/__tests__/integration.test.ts
+          "src/app/api/(content)/memory/route.test.ts"
           src/components/end-failed-server-search.test.tsx
 
       - name: Workshop pricing actor contract

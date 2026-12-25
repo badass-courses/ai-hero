@@ -4,14 +4,17 @@
 
 import * as Sentry from '@sentry/nextjs'
 import { scrubCouponTelemetry } from './src/lib/coupon-batches/telemetry'
+import { dropTelemetrySecrets } from './src/lib/telemetry-secrets'
 
 Sentry.init({
 	dsn: 'https://936f0f7cc2484582b9a4ed2b8381248d@o1184810.ingest.sentry.io/6763299',
 
 	// Adjust this value in production, or use tracesSampler for greater control
 	tracesSampleRate: 1,
-	beforeSend: (event) => scrubCouponTelemetry(event),
-	beforeSendTransaction: (event) => scrubCouponTelemetry(event),
+	beforeSend: (event) =>
+		scrubCouponTelemetry(dropTelemetrySecrets(event)),
+	beforeSendTransaction: (event) =>
+		scrubCouponTelemetry(dropTelemetrySecrets(event)),
 
 	// Setting this option to true will print useful information to the console while you're setting up Sentry.
 	debug: false,

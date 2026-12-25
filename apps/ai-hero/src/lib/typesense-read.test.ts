@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const { warn, keys } = vi.hoisted(() => ({
+const { warn, keys, clients } = vi.hoisted(() => ({
 	warn: vi.fn(),
 	keys: [] as string[],
+	clients: [] as Record<string, unknown>[],
 }))
 
 vi.mock('@/server/logger', () => ({ log: { warn } }))
 vi.mock('typesense', () => ({
 	default: {
 		Client: class {
-			constructor({ apiKey }: { apiKey: string }) {
-				keys.push(apiKey)
+			constructor(options: { apiKey: string }) {
+				keys.push(options.apiKey)
+				clients.push(options)
 			}
 		},
 	},
@@ -23,6 +25,7 @@ const refused = (httpStatus: number) =>
 
 beforeEach(() => {
 	keys.length = 0
+	clients.length = 0
 	warn.mockReset()
 	vi.stubEnv('NEXT_PUBLIC_TYPESENSE_HOST', 'search.example.test')
 	vi.stubEnv('TYPESENSE_WRITE_API_KEY', 'made-up-write')
@@ -59,11 +62,68 @@ it.each([401, 403])(
 	},
 )
 
-it('passes on any other failure without a second try', async () => {
-	const read = vi.fn().mockRejectedValue(refused(400))
-	await expect(readFromTypesense(read)).rejects.toThrow('refused')
-	expect(read).toHaveBeenCalledOnce()
-	expect(warn).not.toHaveBeenCalled()
+it('keeps search working when Node will not send the read-only key', async () => {
+	const unsendable = Object.assign(new TypeError('Invalid character'), {
+		code: 'ERR_INVALID_CHAR',
+	})
+	const read = vi
+		.fn()
+		.mockRejectedValueOnce(unsendable)
+		.mockResolvedValueOnce('hits')
+	await expect(readFromTypesense(read)).resolves.toBe('hits')
+	expect(keys).toEqual(['made-up-read', 'made-up-write'])
+	expect(warn).toHaveBeenCalledWith('typesense.read.key-refused', {
+		code: 'ERR_INVALID_CHAR',
+	})
+})
+
+it.each(['\n', '\r\n', ' ', '\t'])(
+	'reads with a key pasted with %j around it',
+	async (space) => {
+		vi.stubEnv('TYPESENSE_READ_API_KEY', `${space}made-up-read${space}`)
+		vi.stubEnv('TYPESENSE_WRITE_API_KEY', `made-up-write${space}`)
+		await expect(
+			readFromTypesense(vi.fn().mockRejectedValue(refused(401))),
+		).rejects.toThrow('refused')
+		expect(keys).toEqual(['made-up-read', 'made-up-write'])
+	},
+)
+
+it('treats a blank read-only key as not set', async () => {
+	vi.stubEnv('TYPESENSE_READ_API_KEY', ' \n')
+	await readFromTypesense(async () => 'hits')
+	expect(keys).toEqual(['made-up-write'])
+	vi.stubEnv('TYPESENSE_WRITE_API_KEY', ' ')
+	expect(isTypesenseReadConfigured()).toBe(false)
+})
+
+it.each([400, 404, 500])(
+	'passes on a %i without a second try',
+	async (httpStatus) => {
+		const read = vi.fn().mockRejectedValue(refused(httpStatus))
+		await expect(readFromTypesense(read)).rejects.toThrow('refused')
+		expect(read).toHaveBeenCalledOnce()
+		expect(warn).not.toHaveBeenCalled()
+	},
+)
+
+it('passes on the failure when the write key fails too', async () => {
+	const read = vi
+		.fn()
+		.mockRejectedValueOnce(refused(401))
+		.mockRejectedValueOnce(new Error('search is down'))
+	await expect(readFromTypesense(read)).rejects.toThrow('search is down')
+	expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('connects over https and gives up in the time it was given', async () => {
+	await readFromTypesense(async () => 'hits')
+	await readFromTypesense(async () => 'hits', { connectionTimeoutSeconds: 2 })
+	const nodes = [{ host: 'search.example.test', port: 443, protocol: 'https' }]
+	expect(clients).toEqual([
+		{ apiKey: 'made-up-read', nodes, connectionTimeoutSeconds: 5 },
+		{ apiKey: 'made-up-read', nodes, connectionTimeoutSeconds: 2 },
+	])
 })
 
 it('passes on a refused write key without a second try', async () => {
