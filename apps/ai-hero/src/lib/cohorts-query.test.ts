@@ -81,6 +81,9 @@ vi.mock('next/headers', () => ({
 	cookies: mocks.cookies,
 }))
 
+const couponTryRefused = vi.hoisted(() => vi.fn(async (_code: unknown) => false))
+vi.mock('@/lib/coupon-tries', () => ({ couponTryRefused }))
+
 import {
 	getAllWorkshopsInCohort,
 	getCachedCohort,
@@ -294,6 +297,29 @@ describe('loadCohortPageData pricing loader coupon precedence and comp-cookie co
 			merchantCouponId: 'mc-code-199',
 			usedCouponId: 'coupon-code-199',
 		})
+	})
+
+	it('does not read a refused ?coupon id', async () => {
+		const load = async () => {
+			mocks.getCoupon.mockClear()
+			mocks.couponForIdOrCode.mockClear()
+			mocks.findFirst.mockResolvedValueOnce(makeCohortRow())
+			await loadCohortPageData('cohort-1', { coupon: 'coupon_known' })
+		}
+		await load()
+		expect(mocks.couponForIdOrCode).toHaveBeenCalledWith({
+			couponId: 'coupon_known',
+		})
+
+		couponTryRefused.mockResolvedValue(true)
+		try {
+			await load()
+			expect(couponTryRefused).toHaveBeenLastCalledWith('coupon_known')
+			expect(mocks.couponForIdOrCode).not.toHaveBeenCalled()
+			expect(mocks.getCoupon).not.toHaveBeenCalled()
+		} finally {
+			couponTryRefused.mockResolvedValue(false)
+		}
 	})
 
 	it('returns source "default" when a supplied ?coupon id is expired and falls back to the active default sale', async () => {

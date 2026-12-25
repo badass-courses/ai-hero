@@ -128,6 +128,10 @@ on:
       - "apps/ai-hero/src/lib/purchase-benefit-entitlements.ts"
       - "apps/ai-hero/src/lib/discord-utils.ts"
       - "apps/ai-hero/src/lib/coupon-mint*"
+      - "apps/ai-hero/src/lib/coupon-id.ts"
+      - "apps/ai-hero/src/lib/coupon-tries*"
+      - "apps/ai-hero/src/lib/redeem-visitor.ts"
+      - "apps/ai-hero/src/test/coupon-tries-store.ts"
       - "apps/ai-hero/src/lib/team-invoice/early-access*"
       - "apps/ai-hero/src/app/api/support/coupons/**"
       - "apps/ai-hero/src/server/magic-link-confirmation*"
@@ -269,6 +273,10 @@ on:
       - "apps/ai-hero/src/lib/purchase-benefit-entitlements.ts"
       - "apps/ai-hero/src/lib/discord-utils.ts"
       - "apps/ai-hero/src/lib/coupon-mint*"
+      - "apps/ai-hero/src/lib/coupon-id.ts"
+      - "apps/ai-hero/src/lib/coupon-tries*"
+      - "apps/ai-hero/src/lib/redeem-visitor.ts"
+      - "apps/ai-hero/src/test/coupon-tries-store.ts"
       - "apps/ai-hero/src/lib/team-invoice/early-access*"
       - "apps/ai-hero/src/app/api/support/coupons/**"
       - "apps/ai-hero/src/server/magic-link-confirmation*"
@@ -299,6 +307,15 @@ jobs:
           - 3307:3306
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -paih_test_password --silent"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=30
+      redis:
+        image: redis:8
+        ports:
+          - 16399:6379
+        options: >-
+          --health-cmd="redis-cli ping"
           --health-interval=2s
           --health-timeout=5s
           --health-retries=30
@@ -367,6 +384,11 @@ jobs:
         run: >-
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000
           src/course-sync/drizzle-persistence.mysql.test.ts
+
+      - name: Run the coupon check against a real Redis
+        env:
+          AIH_COUPON_TRIES_REDIS_URL: redis://127.0.0.1:16399
+        run: pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/coupon-tries.test.ts
 
       - name: Run guarded coupon mint suite
         env:

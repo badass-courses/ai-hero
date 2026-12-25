@@ -27,8 +27,6 @@ export function createEvergreenOfferStatusHandler(deps: {
 
 export const evergreenOfferStatusHandler = createEvergreenOfferStatusHandler({
 	loadCoupon: async (id) => {
-		const { couponTryRefused } = await import('@/lib/coupon-tries')
-		if (await couponTryRefused(id)) return null
 		const { db } = await import('@/db')
 		const { coupon } = await import('@/db/schema')
 		const { eq } = await import('drizzle-orm')

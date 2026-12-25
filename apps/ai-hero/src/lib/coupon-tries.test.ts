@@ -1,26 +1,31 @@
-import { selectorDigest } from '@/lib/coupon-batches/selector'
+import { BROWSER_COMP_CLAIM } from '@/lib/coupon-batches/namespace'
+import { newSelector, selectorDigest } from '@/lib/coupon-batches/selector'
+import { deriveCouponIds } from '@/lib/coupon-mint'
 import { REDEEM_VISITOR_HEADER, redeemVisitor } from '@/lib/redeem-visitor'
+import { semanticCouponId } from '@/lib/subscriber-marketing/evergreen-offer-journey/coupon-authority'
+import { couponTriesStore } from '@/test/coupon-tries-store'
 import { MySqlDialect } from 'drizzle-orm/mysql-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { redeemFullPriceCoupon } from '@coursebuilder/commerce-next/utils/redeem-full-price-coupon'
 
-import { newCouponId } from './coupon-id'
+import { isLongRandomCode, newCouponId } from './coupon-id'
 import { couponTryRefused } from './coupon-tries'
 
 const state = vi.hoisted(() => ({
 	headers: undefined as Headers | undefined,
 	rows: new Set<string>(),
-	used: new Map<string, number>(),
-	keys: new Set<string>(),
+	reads: 0,
 	redis: 'up' as 'up' | 'down' | 'slow',
 	db: 'up' as 'up' | 'down',
+	store: undefined as
+		| import('@/test/coupon-tries-store').CouponTriesStore
+		| undefined,
 	warn: vi.fn(),
 	error: vi.fn(),
-	info: vi.fn(),
 }))
 
-const redisCall = vi.hoisted(() => async <T>(run: () => T): Promise<T> => {
+const redisCall = vi.hoisted(() => async <T>(run: () => Promise<T>): Promise<T> => {
 	if (state.redis === 'down') throw new Error('redis is down')
 	if (state.redis === 'slow') return new Promise<T>(() => {})
 	return run()
@@ -34,34 +39,14 @@ vi.mock('next/headers', () => ({
 }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/server/logger', () => ({
-	log: { warn: state.warn, error: state.error, info: state.info },
+	log: { warn: state.warn, error: state.error, info: vi.fn() },
 }))
 vi.mock('@/server/redis-client', () => ({
 	redis: {
-		set: (key: string) =>
-			redisCall(() => {
-				if (state.keys.has(key)) return null
-				state.keys.add(key)
-				return 'OK'
-			}),
-	},
-}))
-vi.mock('@upstash/ratelimit', () => ({
-	Ratelimit: class {
-		static slidingWindow = (tokens: number) => tokens
-		tokens: number
-		constructor(options: { limiter: number }) {
-			this.tokens = options.limiter
-		}
-		getRemaining = (id: string) =>
-			redisCall(() => Math.max(0, this.tokens - (state.used.get(id) ?? 0)))
-		limit = (id: string) =>
-			redisCall(() => {
-				const used = state.used.get(id) ?? 0
-				if (used >= this.tokens) return { success: false, remaining: 0 }
-				state.used.set(id, used + 1)
-				return { success: true, remaining: this.tokens - used - 1 }
-			})
+		eval: (script: string, keys: string[], args: (string | number)[]) =>
+			redisCall(() => state.store!.eval(script, keys, args)),
+		zrem: (key: string, member: string) =>
+			redisCall(() => state.store!.zrem(key, member)),
 	},
 }))
 vi.mock('@/db/client', () => ({
@@ -70,6 +55,8 @@ vi.mock('@/db/client', () => ({
 			from: () => ({
 				where: (condition: never) => ({
 					limit: async () => {
+						state.reads++
+						await new Promise((resolve) => setImmediate(resolve))
 						if (state.db === 'down') throw new Error('database is down')
 						const { params } = new MySqlDialect().sqlToQuery(condition)
 						const found = params.find((value) => state.rows.has(String(value)))
@@ -81,11 +68,15 @@ vi.mock('@/db/client', () => ({
 	},
 }))
 
+const store = couponTriesStore()
+state.store = store
+
 const visitor = (address: string) =>
 	new Headers({ 'x-real-ip': address, 'user-agent': 'test' })
 const SERVER = '198.51.100.7'
 const OFFICE = '203.0.113.10'
 const OTHER = '203.0.113.99'
+const TEAM_CODE = 'coupon_team'
 
 const tryUnknown = async (count: number, prefix = 'nope') => {
 	const answers: boolean[] = []
@@ -112,16 +103,16 @@ async function redeemThroughOurServer(couponId: string) {
 	return sent!
 }
 
-beforeEach(() => {
+beforeEach(async () => {
 	vi.clearAllMocks()
 	vi.stubEnv('NEXTAUTH_SECRET', 'test-only')
 	vi.stubEnv('NEXT_PUBLIC_URL', 'https://example.test')
 	state.headers = visitor(OFFICE)
-	state.rows = new Set(['coupon_team'])
-	state.used.clear()
-	state.keys.clear()
+	state.rows = new Set([TEAM_CODE])
+	state.reads = 0
 	state.redis = 'up'
 	state.db = 'up'
+	await store.clear()
 })
 afterEach(() => {
 	vi.useRealTimers()
@@ -129,76 +120,169 @@ afterEach(() => {
 	vi.unstubAllGlobals()
 })
 
-describe('a team claiming from one address', () => {
-	it('lets all 300 seats through, direct or through our server', async () => {
-		const direct = await Promise.all(
-			Array.from({ length: 300 }, () => couponTryRefused('coupon_team')),
-		)
-		expect(direct).toEqual(Array(300).fill(false))
+describe('a team on one address', () => {
+	it('claims all 300 seats, direct or through our server', async () => {
+		const claimAll = () =>
+			Promise.all(Array.from({ length: 300 }, () => couponTryRefused(TEAM_CODE)))
+		expect(await claimAll()).toEqual(Array(300).fill(false))
 
-		state.headers = await redeemThroughOurServer('coupon_team')
-		const relayed = await Promise.all(
-			Array.from({ length: 300 }, () => couponTryRefused('coupon_team')),
-		)
-		expect(relayed).toEqual(Array(300).fill(false))
-		expect(state.used.size).toBe(0)
+		state.headers = await redeemThroughOurServer(TEAM_CODE)
+		expect(await claimAll()).toEqual(Array(300).fill(false))
+		expect(await store.held(OFFICE)).toBe(0)
 		expect(state.warn).not.toHaveBeenCalled()
 		// Let through because the code exists, not because a check failed.
 		expect(state.error).not.toHaveBeenCalled()
 	})
 
-	it('counts one bad link once, however many people open it', async () => {
-		for (let i = 0; i < 300; i++)
+	it('is not locked out by one bad link, however often it loads', async () => {
+		for (let i = 0; i < 40; i++)
 			expect(await couponTryRefused('coupon_mistyped')).toBe(false)
-		expect(state.used.get(OFFICE)).toBe(1)
-		expect(await couponTryRefused('coupon_team')).toBe(false)
+		await Promise.all(
+			Array.from({ length: 40 }, () => couponTryRefused('coupon_mistyped')),
+		)
+		expect(await store.held(OFFICE)).toBe(1)
+		expect(await couponTryRefused(TEAM_CODE)).toBe(false)
+	})
+
+	it('can use any number of different real codes', async () => {
+		state.rows = new Set(Array.from({ length: 50 }, (_, i) => `REAL${i}`))
+		for (const code of state.rows)
+			expect(await couponTryRefused(code)).toBe(false)
+		expect(await store.held(OFFICE)).toBe(0)
 	})
 })
 
-it('refuses every code after 20 unknown ones and warns once, without a code', async () => {
-	expect(await tryUnknown(20)).toEqual(Array(20).fill(false))
-	expect(await tryUnknown(5, 'more')).toEqual(Array(5).fill(true))
-	expect(await couponTryRefused('coupon_team')).toBe(true)
-	expect(state.warn.mock.calls).toEqual([
-		[
-			'coupon.unknown_code_limit_reached',
-			{ unknownCodes: 20, windowMinutes: 10 },
-		],
-	])
+describe('after 20 unknown codes', () => {
+	it('refuses short codes and warns once, without a code', async () => {
+		expect(await tryUnknown(20)).toEqual(Array(20).fill(false))
+		expect(await tryUnknown(5, 'more')).toEqual(Array(5).fill(true))
+		const { reads } = state
+		expect(await couponTryRefused(TEAM_CODE)).toBe(true)
+		expect(state.reads).toBe(reads)
+		expect(state.warn.mock.calls).toEqual([
+			[
+				'coupon.unknown_code_limit_reached',
+				{ unknownCodes: 20, windowMinutes: 10 },
+			],
+		])
 
-	state.headers = visitor(OTHER)
-	expect(await couponTryRefused('coupon_team')).toBe(false)
+		state.headers = visitor(OTHER)
+		expect(await couponTryRefused(TEAM_CODE)).toBe(false)
+	})
+
+	it('answers only 20 of 90 sent together in one request', async () => {
+		const answers = await Promise.all(
+			Array.from({ length: 90 }, (_, i) => couponTryRefused(`bulk-${i}`)),
+		)
+		expect(answers.filter((refused) => !refused)).toHaveLength(20)
+		expect(state.reads).toBe(20)
+		expect(state.warn).toHaveBeenCalledOnce()
+	})
+
+	it('lets the visitor try again 10 minutes later, and not before', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] })
+		const start = Date.now()
+		await tryUnknown(20)
+		vi.setSystemTime(start + 10 * 60 * 1000 - 1000)
+		expect(await couponTryRefused(TEAM_CODE)).toBe(true)
+		vi.setSystemTime(start + 10 * 60 * 1000 + 1000)
+		expect(await couponTryRefused(TEAM_CODE)).toBe(false)
+	})
+
+	it.each([
+		['new', newCouponId()],
+		[
+			'support-made',
+			deriveCouponIds({
+				secret: 's',
+				actorId: 'a',
+				idempotencyKey: 'k',
+				quantity: 1,
+			})[0]!,
+		],
+		['private free', newSelector()],
+		['stored private free', selectorDigest(newSelector())!],
+		['evergreen', semanticCouponId('intent')],
+		['team seat', crypto.randomUUID()],
+		['early team seat', `early_${crypto.randomUUID()}`],
+		['private claim marker', BROWSER_COMP_CLAIM],
+	])('still lets a %s code through, and never counts one', async (_kind, code) => {
+		await couponTryRefused(code)
+		expect(await store.held(OFFICE)).toBe(0)
+		await tryUnknown(20)
+		expect(await couponTryRefused('short')).toBe(true)
+		expect(await couponTryRefused(code)).toBe(false)
+	})
 })
 
-it('finds a private comp by its digest', async () => {
-	const code = `c5comp_${'a'.repeat(40)}`
-	state.rows = new Set([selectorDigest(code)!])
-	await couponTryRefused(code)
-	await couponTryRefused(selectorDigest(code)!)
-	expect(state.used.size).toBe(0)
-	await couponTryRefused(`c5comp_${'b'.repeat(40)}`)
-	expect(state.used.get(OFFICE)).toBe(1)
+it.each([
+	'SAVE20',
+	'coupon_ab12c',
+	`coupon_${'a'.repeat(15)}`,
+	`coupon_${'a'.repeat(17)}`,
+	` ${newCouponId()}`,
+	`${newCouponId()}\n`,
+])('counts %j as short', (code) => {
+	expect(isLongRandomCode(code)).toBe(false)
+})
+
+it.each([[['coupon_team']], [['a', 'b']], [{ id: 'coupon_team' }], [7], [true]])(
+	'refuses %j without reading it',
+	async (key) => {
+		expect(await couponTryRefused(key)).toBe(true)
+		expect(state.reads).toBe(0)
+	},
+)
+
+it.each([undefined, null, ''])('has nothing to check for %j', async (key) => {
+	expect(await couponTryRefused(key)).toBe(false)
+	expect(state.reads).toBe(0)
 })
 
 describe('whose address counts', () => {
+	it('counts an IPv6 /64 as one visitor', async () => {
+		const at = async (address: string) => {
+			state.headers = visitor(address)
+			return couponTryRefused(TEAM_CODE)
+		}
+		for (let i = 0; i < 20; i++) {
+			state.headers = visitor(`2001:db8:1:2:${i + 1}::${i + 1}`)
+			await couponTryRefused(`nope-${i}`)
+		}
+		expect(await store.held('2001:db8:1:2')).toBe(20)
+		expect(await at('2001:db8:1:2::1')).toBe(true)
+		expect(await at('2001:0db8:0001:0002:ffff:ffff:ffff:ffff')).toBe(true)
+		expect(await at('2001:db8:1:3::1')).toBe(false)
+		expect(await at('2001:db8::1:2:0:1')).toBe(false)
+	})
+
+	it('keeps IPv4 visitors apart when written as IPv6', async () => {
+		state.headers = visitor(`::ffff:${OFFICE}`)
+		await tryUnknown(20)
+		expect(await couponTryRefused(TEAM_CODE)).toBe(true)
+		state.headers = visitor(`::ffff:${OTHER}`)
+		expect(await couponTryRefused(TEAM_CODE)).toBe(false)
+	})
+
 	it('counts the visitor, not our server, for a relayed redemption', async () => {
 		const relayed = await redeemThroughOurServer('nope')
 		expect(redeemVisitor(relayed)).toBe(OFFICE)
 		state.headers = relayed
 		await tryUnknown(20)
-		expect([...state.used]).toEqual([[OFFICE, 20]])
+		expect(await store.held(OFFICE)).toBe(20)
+		expect(await store.held(SERVER)).toBe(0)
 
 		state.headers = visitor(OTHER)
-		state.headers = await redeemThroughOurServer('coupon_team')
-		expect(await couponTryRefused('coupon_team')).toBe(false)
+		state.headers = await redeemThroughOurServer(TEAM_CODE)
+		expect(await couponTryRefused(TEAM_CODE)).toBe(false)
 	})
 
 	it('counts nobody when our server had no address to pass on', async () => {
 		state.headers = new Headers()
 		state.headers = await redeemThroughOurServer('nope')
 		expect(redeemVisitor(state.headers)).toBe('')
-		await tryUnknown(30)
-		expect(state.used.size).toBe(0)
+		expect(await tryUnknown(30)).toEqual(Array(30).fill(false))
+		expect(await store.held(SERVER)).toBe(0)
 	})
 
 	it.each([
@@ -214,9 +298,9 @@ describe('whose address counts', () => {
 		)!
 		state.headers = visitor(SERVER)
 		state.headers.set(REDEEM_VISITOR_HEADER, forge(real))
-		state.headers.set('user-agent', 'node')
 		await couponTryRefused('nope')
-		expect([...state.used.keys()]).toEqual([SERVER])
+		expect(await store.held(SERVER)).toBe(1)
+		expect(await store.held(OTHER)).toBe(0)
 	})
 
 	it('ignores a stale visitor header', async () => {
@@ -227,11 +311,11 @@ describe('whose address counts', () => {
 	})
 
 	it('counts nobody outside a request or without a real address', async () => {
-		state.headers = undefined
-		await tryUnknown(30)
-		state.headers = new Headers()
-		await tryUnknown(30)
-		expect(state.used.size).toBe(0)
+		for (const from of [undefined, new Headers()]) {
+			state.headers = from
+			expect(await tryUnknown(30)).toEqual(Array(30).fill(false))
+		}
+		expect(state.reads).toBe(0)
 	})
 })
 
@@ -239,10 +323,10 @@ describe('when something is down', () => {
 	it.each(['down', 'slow'] as const)(
 		'lets the visitor through when Redis is %s',
 		async (redis) => {
-			state.used.set(OFFICE, 20)
+			await tryUnknown(20)
 			state.redis = redis
 			const started = Date.now()
-			expect(await couponTryRefused('coupon_team')).toBe(false)
+			expect(await couponTryRefused(TEAM_CODE)).toBe(false)
 			expect(Date.now() - started).toBeLessThan(1500)
 			expect(state.error.mock.calls).toEqual([
 				[
@@ -253,17 +337,12 @@ describe('when something is down', () => {
 		},
 	)
 
-	it('lets the visitor through when the database is down', async () => {
+	it('lets the visitor through, uncounted, when the database is down', async () => {
 		state.db = 'down'
-		expect(await couponTryRefused('coupon_team')).toBe(false)
-		expect(state.used.size).toBe(0)
+		expect(await couponTryRefused(TEAM_CODE)).toBe(false)
+		expect(await store.held(OFFICE)).toBe(0)
 		expect(state.error).toHaveBeenCalledOnce()
 	})
-})
-
-it.each([undefined, null, '', ['a', 'b'], 7])('ignores %j', async (key) => {
-	expect(await couponTryRefused(key)).toBe(false)
-	expect(state.used.size).toBe(0)
 })
 
 it('makes coupon ids with 16 random characters', () => {

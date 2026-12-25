@@ -11,7 +11,6 @@ import { createUserWithPersonalOrg } from '@/lib/find-or-create-user'
 import { newCouponId } from '@/lib/coupon-id'
 import { couponTryRefused } from '@/lib/coupon-tries'
 import { withPrivateCompClaim } from '@/lib/coupon-batches/free-claim-request'
-import { isPrivateCompReference } from '@/lib/coupon-batches/namespace'
 import {
 	cloneAdapter,
 	paidCouponPricingView,
@@ -37,10 +36,7 @@ const visitorActions = {
 	redeemFullPriceCoupon: async (
 		input: Parameters<typeof rawCourseBuilderAdapter.redeemFullPriceCoupon>[0],
 	) => {
-		const { couponId } = input
-		// A private comp arrives here as a marker; its claim checks the real code.
-		const refused =
-			!isPrivateCompReference(couponId) && (await couponTryRefused(couponId))
+		const refused = await couponTryRefused(input.couponId)
 		return rawCourseBuilderAdapter.redeemFullPriceCoupon(
 			// An id no row has, so the answer is the one for an unknown code.
 			refused ? { ...input, couponId: newCouponId() } : input,

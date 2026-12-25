@@ -5,28 +5,52 @@ import { isIP } from 'node:net'
 import { headers } from 'next/headers'
 import { unstable_rethrow } from 'next/navigation'
 import { coupon } from '@/db/schema'
-import { selectorDigest } from '@/lib/coupon-batches/selector'
+import { isLongRandomCode } from '@/lib/coupon-id'
 import { requestIp } from '@/lib/learner-agent/rate-limit'
 import { redeemVisitor } from '@/lib/redeem-visitor'
 import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
-import { Ratelimit } from '@upstash/ratelimit'
 import { eq, or } from 'drizzle-orm'
 
 const UNKNOWN_CODES = 20
-const WINDOW_MINUTES = 10
+const WINDOW_MS = 10 * 60 * 1000
 const REDIS_BUDGET_MS = 500
 const PREFIX = 'coupon:unknown-codes'
 
-const unknownCodes = new Ratelimit({
-	redis,
-	prefix: PREFIX,
-	limiter: Ratelimit.slidingWindow(UNKNOWN_CODES, `${WINDOW_MINUTES} m`),
-})
-const once = { nx: true, ex: WINDOW_MINUTES * 60 } as const
+// Take a place for a code, in one step, so codes sent together can't share the
+// last one. A code that already holds a place takes no other. The answer is 1
+// for a place, 0 for none left, -1 for none left and nobody warned yet.
+// @upstash/ratelimit can count but can't give a place back.
+const TAKE_PLACE = `
+local now, window, places, code = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3]), ARGV[4]
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
+if redis.call('ZSCORE', KEYS[1], code) then return 1 end
+if redis.call('ZCARD', KEYS[1]) >= places then
+	if redis.call('SET', KEYS[2], 1, 'NX', 'PX', window) then return -1 end
+	return 0
+end
+redis.call('ZADD', KEYS[1], now, code)
+redis.call('PEXPIRE', KEYS[1], window)
+return 1
+`
 
-/** The visitor's address, or null when there is nobody we can fairly count. */
-async function visitorAddress() {
+/** One person can hold a whole IPv6 /64, so count that as one address. */
+function network(address: string) {
+	if (isIP(address) !== 6) return address
+	const full = new URL(`http://[${address.split('%')[0]}]`).hostname.slice(1, -1)
+	if (full.startsWith('::ffff:')) return full // an IPv4 address in IPv6 form
+	const [head = '', tail] = full.split('::')
+	const groups = head.split(':').filter(Boolean)
+	if (tail !== undefined) {
+		const last = tail.split(':').filter(Boolean)
+		while (groups.length + last.length < 8) groups.push('0')
+		groups.push(...last)
+	}
+	return groups.slice(0, 4).join(':')
+}
+
+/** The visitor's network, or null when there is nobody we can fairly count. */
+async function visitorNetwork() {
 	let from: Headers
 	try {
 		from = await headers()
@@ -35,7 +59,7 @@ async function visitorAddress() {
 		return null // a job or script, not a request
 	}
 	const address = redeemVisitor(from) ?? requestIp({ headers: from })
-	return isIP(address) ? address : null
+	return isIP(address) ? network(address) : null
 }
 
 // The client reads DATABASE_URL as it loads, so load it on first use, once.
@@ -48,7 +72,7 @@ async function couponExists(key: string) {
 	const [row] = await db
 		.select({ id: coupon.id })
 		.from(coupon)
-		.where(or(eq(coupon.id, key), eq(coupon.code, selectorDigest(key) ?? key)))
+		.where(or(eq(coupon.id, key), eq(coupon.code, key)))
 		.limit(1)
 	return row !== undefined
 }
@@ -67,39 +91,47 @@ async function withinBudget<T>(work: Promise<T>): Promise<T> {
 	}
 }
 
-async function countUnknownCode(address: string, key: string) {
-	// Reloading one bad link, or a whole team opening it, is one unknown code.
-	const digest = createHash('sha256').update(key).digest('hex')
-	if (!(await redis.set(`${PREFIX}:seen:${address}:${digest}`, 1, once))) return
-	const { success, remaining } = await unknownCodes.limit(address)
-	if (success && remaining > 0) return
-	if (!(await redis.set(`${PREFIX}:warned:${address}`, 1, once))) return
-	void log.warn('coupon.unknown_code_limit_reached', {
-		unknownCodes: UNKNOWN_CODES,
-		windowMinutes: WINDOW_MINUTES,
-	})
-}
-
 /**
  * Call with every coupon id or code a visitor supplies, before reading it. True
- * means this address has tried too many codes that don't exist, and the caller
- * must answer as it would for an unknown code.
+ * means the caller must answer as it would for an unknown code: either this
+ * isn't text, or this visitor's network has tried too many codes that don't
+ * exist.
  *
- * Only distinct codes with no row count. Codes that exist never do, so a team
- * claiming hundreds of seats from one address is not slowed. Any failure here
- * lets the visitor through.
+ * Each code takes a place before it is read and gives it back if it exists, so
+ * a team claiming hundreds of seats from one address is not slowed. Long random
+ * codes are never counted or refused. Any failure lets the visitor through.
  */
 export async function couponTryRefused(key: unknown): Promise<boolean> {
-	if (typeof key !== 'string' || !key) return false
-	const address = await visitorAddress()
-	if (!address) return false
+	if (key === undefined || key === null || key === '') return false
+	// Only text can be a code.
+	if (typeof key !== 'string') return true
+	if (isLongRandomCode(key)) return false
+	const visitor = await visitorNetwork()
+	if (!visitor) return false
+	const places = `${PREFIX}:${visitor}`
+	const code = createHash('sha256').update(key).digest('hex')
 	try {
-		const [remaining, exists] = await Promise.all([
-			withinBudget(unknownCodes.getRemaining(address)),
-			couponExists(key),
-		])
-		if (remaining <= 0) return true
-		if (!exists) await withinBudget(countUnknownCode(address, key))
+		const place = await withinBudget(
+			redis.eval<(string | number)[], number>(
+				TAKE_PLACE,
+				[places, `${PREFIX}:warned:${visitor}`],
+				[Date.now(), WINDOW_MS, UNKNOWN_CODES, code],
+			),
+		)
+		if (place < 1) {
+			if (place < 0)
+				void log.warn('coupon.unknown_code_limit_reached', {
+					unknownCodes: UNKNOWN_CODES,
+					windowMinutes: WINDOW_MS / 60_000,
+				})
+			return true
+		}
+		let keep = false
+		try {
+			keep = !(await couponExists(key))
+		} finally {
+			if (!keep) await withinBudget(redis.zrem(places, code))
+		}
 	} catch (error) {
 		void log.error('coupon.unknown_code_limit_failed', {
 			reason:

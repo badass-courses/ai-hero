@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,7 +20,9 @@ const mocks = vi.hoisted(() => {
 	const read = async (key?: string) => (key === known.id ? known : null)
 	return {
 		known,
+		/** Digests of the codes Redis has no place for. */
 		refused: new Set<unknown>(),
+		taken: vi.fn(),
 		adapter: {
 			getUserByEmail: vi.fn(async () => null),
 			getUserById: vi.fn(async () => ({ id: 'u', email: 'a@example.test' })),
@@ -44,12 +47,25 @@ const mocks = vi.hoisted(() => {
 	}
 })
 const nextHeaders = vi.hoisted(() => () => ({
-	headers: async () => new Headers(),
+	headers: async () => new Headers({ 'x-real-ip': '203.0.113.10' }),
 	cookies: async () => ({ get: () => undefined }),
 }))
 
-vi.mock('@/lib/coupon-tries', () => ({
-	couponTryRefused: async (key: unknown) => mocks.refused.has(key),
+vi.mock('@/server/redis-client', () => ({
+	redis: {
+		eval: async (_script: string, _keys: string[], args: unknown[]) => {
+			mocks.taken()
+			return mocks.refused.has(args[3]) ? 0 : 1
+		},
+		zrem: async () => 1,
+	},
+}))
+vi.mock('@/db/client', () => ({
+	db: {
+		select: () => ({
+			from: () => ({ where: () => ({ limit: async () => [{}] }) }),
+		}),
+	},
 }))
 vi.mock('@/db', () => ({
 	db: {},
@@ -68,9 +84,13 @@ vi.mock('next/headers', nextHeaders)
 vi.mock('next/headers.js', nextHeaders)
 
 import { protectCourseBuilderRequest } from '@/coursebuilder/coursebuilder-request-authorization'
+import { BROWSER_COMP_CLAIM } from '@/lib/coupon-batches/namespace'
 import { getCouponForCode, propsForCommerce } from '@/lib/coupon-display'
 
 import { POST } from './route'
+
+const refuse = (code: string) =>
+	mocks.refused.add(createHash('sha256').update(code).digest('hex'))
 
 const base = 'https://example.test/api/coursebuilder'
 const post = (path: string, body: unknown) =>
@@ -85,7 +105,7 @@ async function bothAnswers(run: (code: string) => Promise<unknown>) {
 	const answer = async (code: string) =>
 		JSON.stringify((await run(code)) ?? null).replaceAll(code, '<code>')
 	const allowed = await answer(mocks.known.id)
-	mocks.refused.add(mocks.known.id)
+	refuse(mocks.known.id)
 	return {
 		allowed,
 		refused: await answer(mocks.known.id),
@@ -118,6 +138,28 @@ describe('redeem', () => {
 			expect(refused).toBe(unknown)
 		},
 	)
+
+	const redeem = (couponId: unknown) =>
+		POST(
+			post('redeem/coupon', {
+				email: 'seat@example.test',
+				couponId,
+				productIds: ['product-test'],
+				sendEmail: false,
+			}),
+		)
+
+	it('does not read a code sent inside a list', async () => {
+		const response = await redeem([mocks.known.id])
+		expect(response.status).toBe(400)
+		for (const [input] of mocks.adapter.redeemFullPriceCoupon.mock.calls)
+			expect(input.couponId).toEqual(expect.stringMatching(/^coupon_[0-9a-z]{16}$/))
+	})
+
+	it('does not count the private claim marker', async () => {
+		await redeem(BROWSER_COMP_CLAIM)
+		expect(mocks.taken).not.toHaveBeenCalled()
+	})
 })
 
 const protect = async (request: NextRequest) => {
@@ -138,7 +180,7 @@ describe('pricing and checkout', () => {
 					[key]: mocks.known.id,
 				})
 			expect(await (await protect(request())).json()).toHaveProperty(key)
-			mocks.refused.add(mocks.known.id)
+			refuse(mocks.known.id)
 			vi.clearAllMocks()
 			expect(await (await protect(request())).json()).toEqual({
 				productId: 'product-test',
@@ -148,8 +190,34 @@ describe('pricing and checkout', () => {
 		},
 	)
 
+	it('does not read a refused ?code= on the prices route', async () => {
+		const request = () =>
+			post(`prices-formatted?code=${mocks.known.id}`, {
+				productId: 'product-test',
+				quantity: 1,
+			})
+		await protect(request())
+		expect(mocks.adapter.getCoupon).toHaveBeenCalledWith(mocks.known.id)
+		refuse(mocks.known.id)
+		mocks.adapter.getCoupon.mockClear()
+		await protect(request())
+		expect(mocks.adapter.getCoupon).not.toHaveBeenCalled()
+	})
+
+	it.each(['couponId', 'code'])('drops a %s sent inside a list', async (key) => {
+		const result = await protect(
+			post('prices-formatted', {
+				productId: 'product-test',
+				quantity: 1,
+				[key]: [mocks.known.id],
+			}),
+		)
+		expect(await result.json()).not.toHaveProperty(key)
+		expect(mocks.adapter.getCoupon).not.toHaveBeenCalled()
+	})
+
 	it('checks a second code sent beside a good one', async () => {
-		mocks.refused.add('coupon_second')
+		refuse('coupon_second')
 		const result = await protect(
 			post('prices-formatted', {
 				productId: 'product-test',
@@ -173,7 +241,7 @@ describe('pricing and checkout', () => {
 				)
 			const allowed = await protect(request())
 			expect(allowed.nextUrl.searchParams.get(key)).toBe(mocks.known.id)
-			mocks.refused.add(mocks.known.id)
+			refuse(mocks.known.id)
 			vi.clearAllMocks()
 			const refused = await protect(request())
 			expect(refused.nextUrl.searchParams.has(key)).toBe(false)
@@ -190,6 +258,27 @@ describe('pages', () => {
 		expect(allowed).toContain('isRedeemable')
 		expect(refused).toBe(unknown)
 	})
+
+	it.each([[['coupon_known']], [{ id: 'coupon_known' }], [7]])(
+		'answers nothing for %j',
+		async (code) => {
+			// Browsers call this directly, so it stops before touching the adapter.
+			const untouchable = new Proxy(mocks.adapter, {
+				get: () => expect.unreachable(),
+				ownKeys: () => expect.unreachable(),
+				getPrototypeOf: () => expect.unreachable(),
+			})
+			expect(
+				await getCouponForCode(code as never, [], untouchable as never),
+			).toBeUndefined()
+			const props = await propsForCommerce(
+				{ query: { code: code as never }, userId: undefined, products: [] },
+				mocks.adapter as never,
+			)
+			expect(props).not.toHaveProperty('couponFromCode')
+			expect(mocks.adapter.getCoupon).not.toHaveBeenCalled()
+		},
+	)
 
 	it.each(['code', 'coupon'])('covers ?%s=', async (param) => {
 		const { allowed, refused, unknown } = await bothAnswers((code) =>

@@ -226,6 +226,9 @@ vi.mock('@coursebuilder/commerce/checkout-attribution', () => ({
 	buildCheckoutAttribution: vi.fn(() => ({})),
 }))
 
+const couponTryRefused = vi.hoisted(() => vi.fn(async (_code: unknown) => false))
+vi.mock('@/lib/coupon-tries', () => ({ couponTryRefused }))
+
 import { courseBuilderAdapter } from '@/db'
 import { hashCheckoutLoginBrowserSession } from '@/lib/checkout-login-browser-session'
 import { createCheckoutLoginHandoff } from '@/lib/checkout-login-handoff'
@@ -378,6 +381,29 @@ describe('logged-in checkout coupon authorization', () => {
 		} finally {
 			mocks.coupon.fields = fields
 		}
+	})
+
+	it('does not read a refused coupon', async () => {
+		mocks.getEntitlementsForUser.mockResolvedValue([mocks.entitlement])
+		const read = vi.mocked(courseBuilderAdapter.getCoupon)
+		await LoginPage({ searchParams: Promise.resolve(searchParams) })
+		expect(mocks.createCheckoutSession).toHaveBeenLastCalledWith(
+			expect.objectContaining({ usedCouponId: mocks.coupon.id }),
+			expect.anything(),
+			expect.anything(),
+		)
+
+		mocks.getEntitlementsForUser.mockResolvedValue([])
+		read.mockClear()
+		couponTryRefused.mockResolvedValueOnce(true)
+		await LoginPage({ searchParams: Promise.resolve(searchParams) })
+		expect(couponTryRefused).toHaveBeenLastCalledWith(mocks.coupon.id)
+		expect(read).not.toHaveBeenCalled()
+		expect(mocks.createCheckoutSession).toHaveBeenLastCalledWith(
+			expect.objectContaining({ usedCouponId: undefined }),
+			expect.anything(),
+			expect.anything(),
+		)
 	})
 
 	it.each([

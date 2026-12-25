@@ -107,6 +107,8 @@ describe('createCoupon is admin-only and bounded (sec-049)', () => {
 		const codes = await createCoupon(valid)
 		expect(codes).toHaveLength(2)
 		expect(mocks.inserted).toHaveLength(2)
+		for (const { id } of mocks.inserted)
+			expect(id).toMatch(/^coupon_[0-9a-z]{16}$/)
 	})
 
 	it.each([
