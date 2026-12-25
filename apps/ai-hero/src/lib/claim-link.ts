@@ -18,12 +18,17 @@ export const isInactiveClaimLink = (coupon: LinkCoupon | null | undefined) =>
  */
 export function deadClaimLink(
 	coupon:
-		| (LinkCoupon & { maxUses: number; usedCount: number })
+		| (LinkCoupon & {
+				maxUses: number
+				usedCount: number
+				isExpired?: boolean
+		  })
 		| null
 		| undefined,
 ): 'inactive' | 'used' | 'full' | null {
 	if (!isClaimLink(coupon)) return null
 	if (isInactiveClaimLink(coupon)) return 'inactive'
-	if (coupon.maxUses <= 0 || coupon.usedCount < coupon.maxUses) return null
-	return coupon.maxUses === 1 ? 'used' : 'full'
+	if (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses)
+		return coupon.maxUses === 1 ? 'used' : 'full'
+	return coupon.isExpired ? 'inactive' : null
 }

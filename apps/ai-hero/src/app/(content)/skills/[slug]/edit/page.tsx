@@ -5,6 +5,7 @@ import { courseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
 import { getSkillChangelogForEdit } from '@/lib/skill-changelog-query'
 import { getServerAuthSession } from '@/server/auth'
+import { dropQueryValues } from '@/server/drop-query-values'
 import { subject } from '@casl/ability'
 
 import { EditSkillChangelogClient } from './edit-skill-changelog-client'
@@ -65,7 +66,7 @@ export default async function SkillChangelogEditPage(props: Props) {
 				videoResourceRef.id,
 			)
 		} catch (error) {
-			console.error('Error loading video resource:', error)
+			console.error('Error loading video resource:', dropQueryValues(error))
 		}
 	}
 

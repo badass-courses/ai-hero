@@ -127,10 +127,23 @@ export type SessionCallbackDependencies = {
 	now?: () => number
 }
 
-type SessionCallbackInput<TSession> = {
-	session: TSession
-	user: { id: string; role?: string | null }
+type SessionCallbackInput<TExpires> = {
+	session: { expires: TExpires; sessionToken?: unknown }
+	user: {
+		id: string
+		name?: string | null
+		email?: string | null
+		image?: string | null
+		role?: string | null
+	}
 }
+
+const sessionRole = ({ id, name, description, active }: SessionAccessRole) => ({
+	id,
+	name,
+	description,
+	active,
+})
 
 export function createSessionCallback({
 	loadAccess,
@@ -154,9 +167,14 @@ export function createSessionCallback({
 		return access
 	}
 
-	return async function session<
-		TSession extends { user?: object; sessionToken?: unknown },
-	>({ session, user }: SessionCallbackInput<TSession>) {
+	/**
+	 * The browser gets this answer, from `/api/auth/session` and in page props.
+	 * Name every field and never spread: `session` holds the session token.
+	 */
+	return async function session<TExpires>({
+		session,
+		user,
+	}: SessionCallbackInput<TExpires>) {
 		const sessionToken =
 			typeof session.sessionToken === 'string' ? session.sessionToken : undefined
 		const access = await loadCachedAccess(sessionToken, user.id)
@@ -179,13 +197,18 @@ export function createSessionCallback({
 			: []
 
 		return {
-			...session,
+			expires: session.expires,
 			user: {
-				...session.user,
 				id: user.id,
+				name: user.name,
+				email: user.email,
+				image: user.image,
 				role: user.role || 'user',
-				roles: access.roles,
-				organizationRoles: access.organizationRoles,
+				roles: access.roles.map(sessionRole),
+				organizationRoles: access.organizationRoles.map((role) => ({
+					...sessionRole(role),
+					organizationId: role.organizationId,
+				})),
 				entitlements: activeEntitlements.map((e) => ({
 					type: e.entitlementType,
 					expires: e.expiresAt,

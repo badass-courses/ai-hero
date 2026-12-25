@@ -99,7 +99,7 @@ describe('redeemed seat thanks', () => {
 		async (status, email) => {
 			await withStatus(status!)
 			const html = await render(email)
-			expect(html).toContain('This seat is not active')
+			expect(html).toMatch(/<h1[^>]*>This seat is not active<\/h1>/)
 			expect(html).toContain('Synthetic course')
 			expect(html).toContain('href="mailto:support@example.test"')
 			expect(html).toContain('href="/login"')
@@ -117,6 +117,18 @@ describe('redeemed seat thanks', () => {
 			expect(html).not.toContain('Your seat is saved')
 		},
 	)
+
+	it('shows the address the way a claim writes it', async () => {
+		mocks.getPurchaseWithUser.mockResolvedValue({
+			id: 'purchase-1',
+			productId: 'product-1',
+			status: 'Valid',
+			user: { id: 'user-1', email: 'Teammate@Example.test' },
+		})
+		const html = await render()
+		expect(html).toContain('teammate@example.test')
+		expect(html).not.toContain('Teammate@')
+	})
 
 	it('reads the email off the purchase, without a second user lookup', async () => {
 		await render()

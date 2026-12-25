@@ -18,6 +18,7 @@ import {
 	isSkillsWorkflowCertificateResource,
 } from '@/lib/subscriber-marketing/value-path-certificates'
 import { getPublicSkillsWorkflowCertificateShare } from '@/lib/subscriber-marketing/value-path-certificate-shares'
+import { dropQueryValues } from '@/server/drop-query-values'
 import { format } from 'date-fns'
 import { and, eq, or, sql } from 'drizzle-orm'
 
@@ -254,7 +255,7 @@ export async function GET(request: Request) {
 			},
 		)
 	} catch (e: any) {
-		console.error('Certificate generation error:', e)
+		console.error('Certificate generation error:', dropQueryValues(e))
 		return new Response(
 			JSON.stringify({ error: 'Failed to generate certificate' }),
 			{

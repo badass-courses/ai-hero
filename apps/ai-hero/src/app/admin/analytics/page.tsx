@@ -25,7 +25,6 @@ export default async function AnalyticsPage({
 	if (!canManage && !canViewAnalytics) {
 		await log.warn('admin.analytics.access-denied', {
 			userId: session?.user?.id ?? null,
-			email: (session?.user as any)?.email ?? null,
 			roles: (session?.user as any)?.roles?.map((r: any) => r.name) ?? [],
 			canManage,
 			canViewAnalytics,
@@ -42,7 +41,6 @@ export default async function AnalyticsPage({
 
 	void log.info('admin.analytics.page-load', {
 		userId: session?.user?.id ?? null,
-		email: (session?.user as any)?.email ?? null,
 		roles: (session?.user as any)?.roles?.map((r: any) => r.name) ?? [],
 		range,
 		canManage,

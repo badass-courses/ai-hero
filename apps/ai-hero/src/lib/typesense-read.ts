@@ -3,16 +3,27 @@ import 'server-only'
 import { log } from '@/server/logger'
 import Typesense, { type Client as TypesenseClient } from 'typesense'
 
+/** A key from the settings, without the spaces or newline a paste can add. */
+function keyFrom(name: 'TYPESENSE_READ_API_KEY' | 'TYPESENSE_WRITE_API_KEY') {
+	return process.env[name]?.trim() || undefined
+}
+
 export function isTypesenseReadConfigured() {
 	return Boolean(
 		process.env.NEXT_PUBLIC_TYPESENSE_HOST &&
-		(process.env.TYPESENSE_READ_API_KEY || process.env.TYPESENSE_WRITE_API_KEY),
+		(keyFrom('TYPESENSE_READ_API_KEY') || keyFrom('TYPESENSE_WRITE_API_KEY')),
 	)
 }
 
-function refusedStatus(error: unknown) {
-	const status = (error as { httpStatus?: unknown } | null)?.httpStatus
-	return status === 401 || status === 403 ? status : null
+/** Why the key was turned down, or `null` when something else went wrong. */
+function refusal(error: unknown) {
+	const { httpStatus, code } = (error ?? {}) as {
+		httpStatus?: unknown
+		code?: unknown
+	}
+	if (httpStatus === 401 || httpStatus === 403) return { httpStatus }
+	// Node won't send a key with, say, a curly quote in it.
+	return code === 'ERR_INVALID_CHAR' ? { code } : null
 }
 
 /**
@@ -28,8 +39,8 @@ export async function readFromTypesense<T>(
 	{ connectionTimeoutSeconds = 5 }: { connectionTimeoutSeconds?: number } = {},
 ): Promise<T> {
 	const host = process.env.NEXT_PUBLIC_TYPESENSE_HOST
-	const writeKey = process.env.TYPESENSE_WRITE_API_KEY
-	const firstKey = process.env.TYPESENSE_READ_API_KEY || writeKey
+	const writeKey = keyFrom('TYPESENSE_WRITE_API_KEY')
+	const firstKey = keyFrom('TYPESENSE_READ_API_KEY') ?? writeKey
 	if (!host || !firstKey) throw new Error('Typesense is not configured')
 
 	const clientFor = (apiKey: string) =>
@@ -42,9 +53,9 @@ export async function readFromTypesense<T>(
 	try {
 		return await read(clientFor(firstKey))
 	} catch (error) {
-		const httpStatus = refusedStatus(error)
-		if (!httpStatus || !writeKey || writeKey === firstKey) throw error
-		void log.warn('typesense.read.key-refused', { httpStatus })
+		const refused = refusal(error)
+		if (!refused || !writeKey || writeKey === firstKey) throw error
+		void log.warn('typesense.read.key-refused', refused)
 		return read(clientFor(writeKey))
 	}
 }

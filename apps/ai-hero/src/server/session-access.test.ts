@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { userSchema } from '@coursebuilder/core/schemas'
 
 import { createFakeStore } from './__fixtures__/session-access'
+import { sessionUserSchema } from './session-user'
 import {
 	createSessionAccessLoader,
 	createSessionCallback,
@@ -265,7 +266,39 @@ function harness({
 	return { fixture, run, loadAccess, loadEntitlements, onExpiredDiscordToken, store }
 }
 
-const consumers = (session: Awaited<ReturnType<typeof legacySession>>) => ({
+const roleFields = ({ id, name, description, active }: ReturnType<typeof role>) => ({
+	id,
+	name,
+	description,
+	active,
+})
+
+/** The fields of the former session that something reads. */
+function named(former: Awaited<ReturnType<typeof legacySession>>) {
+	const { id, name, email, image, role: kind, entitlements } = former.user
+	return {
+		expires: former.expires,
+		user: {
+			id,
+			name,
+			email,
+			image,
+			role: kind,
+			roles: former.user.roles.map(roleFields),
+			organizationRoles: former.user.organizationRoles.map((assigned) => ({
+				...roleFields(assigned),
+				organizationId: assigned.organizationId,
+			})),
+			entitlements,
+		},
+	}
+}
+
+type Answer = {
+	expires: unknown
+	user: { roles: { name: string }[]; organizationRoles: object[] }
+}
+const consumers = (session: Answer) => ({
 	proxyAdmin: session.user.roles.some((r) => r.name === 'admin'),
 	proxyOrgAccess: determineOrgAccess(
 		session.user.organizationRoles as never,
@@ -275,24 +308,100 @@ const consumers = (session: Awaited<ReturnType<typeof legacySession>>) => ({
 		session.user.organizationRoles as never,
 		'org-team',
 	),
-	coreUser: userSchema.optional().nullable().parse(session.user),
-	abilityUser: UserSchema.nullish().parse(session.user),
-	clientJson: JSON.parse(JSON.stringify(session)),
+	accepted: [userSchema, UserSchema, sessionUserSchema].map(
+		(accepts) => accepts.safeParse(session.user).success,
+	),
+	can: abilityRules(session),
+})
+
+const abilityRules = (session: Answer) =>
+	getAbility({ user: UserSchema.parse(session.user) }).rules.map(
+		({ action, subject, conditions, inverted }) => ({
+			action,
+			subject,
+			conditions: JSON.stringify(conditions),
+			inverted,
+		}),
+	)
+
+/** Every key path in a JSON answer. Entitlement metadata is free-form. */
+function paths(value: unknown, at = ''): string[] {
+	if (Array.isArray(value)) return value.flatMap((item) => paths(item, `${at}[]`))
+	if (!value || typeof value !== 'object' || at.endsWith('.metadata')) return [at]
+	return Object.entries(value).flatMap(([key, item]) => paths(item, `${at}.${key}`))
+}
+
+const ANSWER = [
+	'.expires',
+	'.user.email',
+	'.user.entitlements[].expires',
+	'.user.entitlements[].metadata',
+	'.user.entitlements[].type',
+	'.user.id',
+	'.user.image',
+	'.user.name',
+	'.user.organizationRoles[].active',
+	'.user.organizationRoles[].description',
+	'.user.organizationRoles[].id',
+	'.user.organizationRoles[].name',
+	'.user.organizationRoles[].organizationId',
+	'.user.role',
+	'.user.roles[].active',
+	'.user.roles[].description',
+	'.user.roles[].id',
+	'.user.roles[].name',
+]
+
+describe('session answer', () => {
+	it('holds the named fields and nothing else', async () => {
+		const { run } = harness({ requestedOrganizationId: 'org-personal' })
+		for (const answer of [await run(), await run()]) {
+			const json = JSON.stringify(answer)
+			expect([...new Set(paths(JSON.parse(json)))].sort()).toEqual(ANSWER)
+			expect(json).not.toContain(TOKEN)
+		}
+	})
+
+	it('leaves out a field that a source starts to carry', async () => {
+		const extra = { surprise: 'must-not-appear' }
+		const callback = createSessionCallback({
+			loadAccess: async () => ({
+				roles: [{ ...role('r', 'user', null), ...extra }],
+				organizationRoles: [{ ...role('o', 'owner', 'org'), ...extra }],
+				memberships: [{ id: 'm', organizationId: 'org', createdAt: null }],
+				discord: null,
+			}),
+			loadEntitlements: async () => [
+				{ entitlementType: 't', expiresAt: null, metadata: {}, ...extra },
+			],
+			getRequestedOrganizationId: async () => 'org',
+			cache: createSessionAccessCache({ getStore: async () => null, ttlSeconds: 60 }),
+			onExpiredDiscordToken: async () => {},
+		})
+		const session = {
+			...adapterSession(),
+			...extra,
+			user: { ...adapterUser, ...extra },
+		}
+		const answer = await callback({ session, user: session.user })
+		expect(JSON.stringify(answer)).not.toContain('must-not-appear')
+		expect([...new Set(paths(JSON.parse(JSON.stringify(answer))))].sort()).toEqual(ANSWER)
+	})
 })
 
 describe('session callback parity', () => {
 	for (const requestedOrganizationId of [null, 'org-team', 'org-personal', 'org-stranger']) {
-		it(`matches the former session for requested org ${requestedOrganizationId}`, async () => {
+		it(`keeps the former session's named fields and decisions for requested org ${requestedOrganizationId}`, async () => {
 			const { fixture, run } = harness({ requestedOrganizationId })
 			const expected = await legacySession(fixture, requestedOrganizationId)
 
 			const miss = await run()
 			const hit = await run()
 
-			expect(miss).toEqual(expected)
-			expect(hit).toEqual(expected)
-			expect(consumers(miss as never)).toEqual(consumers(expected))
-			expect(consumers(hit as never)).toEqual(consumers(expected))
+			expect(miss).toEqual(named(expected))
+			expect(hit).toEqual(named(expected))
+			expect(consumers(miss)).toEqual(consumers(expected))
+			expect(consumers(hit)).toEqual(consumers(expected))
 		})
 	}
 
@@ -401,7 +510,7 @@ describe('session callback cache', () => {
 		expect(after.user.organizationRoles.map((r) => r.id)).not.toContain(
 			'role-team-learner',
 		)
-		expect(after).toEqual(await legacySession(fixture, null))
+		expect(after).toEqual(named(await legacySession(fixture, null)))
 	})
 
 	it('anchors the cache deadline before the database load', async () => {
@@ -461,8 +570,8 @@ describe('session callback cache', () => {
 			cache,
 			requestedOrganizationId: 'org-team',
 		})
-		expect(await run()).toEqual(await legacySession(fixture, 'org-team'))
-		expect(await run()).toEqual(await legacySession(fixture, 'org-team'))
+		expect(await run()).toEqual(named(await legacySession(fixture, 'org-team')))
+		expect(await run()).toEqual(named(await legacySession(fixture, 'org-team')))
 		expect(loadAccess).toHaveBeenCalledTimes(2)
 	})
 

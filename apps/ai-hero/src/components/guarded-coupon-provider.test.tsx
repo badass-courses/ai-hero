@@ -16,8 +16,9 @@ vi.mock('next/navigation', () => ({
 	usePathname: () => '/',
 	useSearchParams: () => new URLSearchParams(),
 }))
+const session = vi.hoisted(() => ({ status: 'unauthenticated' }))
 vi.mock('next-auth/react', () => ({
-	useSession: () => ({ data: null }),
+	useSession: () => session,
 	SessionProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
 
@@ -47,6 +48,7 @@ describe('opening a link with a code', () => {
 		root = createRoot(document.body.appendChild(document.createElement('div')))
 	})
 	afterEach(async () => {
+		session.status = 'unauthenticated'
 		await act(async () => root.unmount())
 		document.body.innerHTML = ''
 		vi.unstubAllGlobals()
@@ -84,26 +86,67 @@ describe('opening a link with a code', () => {
 		}
 	}
 
-	it('offers the claim when the code is active', async () => {
-		expect(await open(free)).toEqual({ ...nothing, claim: true })
-	})
+	it.each([0, 4])(
+		'offers the claim with %s of five seats gone',
+		async (usedCount) => {
+			expect(await open({ ...free, usedCount })).toEqual({
+				...nothing,
+				claim: true,
+			})
+		},
+	)
 
+	const ONE = 'It was good for one person. If that was you, '
+	const TEAM = 'If one of them is yours, '
 	it.each([
-		['one place', 'used', { maxUses: 1, usedCount: 1 }],
+		['one place', 'used', ONE, { maxUses: 1, usedCount: 1 }],
+		['one place, used twice', 'used', ONE, { maxUses: 1, usedCount: 2 }],
 		[
 			'one place, and has expired',
 			'used',
+			ONE,
 			{ maxUses: 1, usedCount: 1, expires: PAST },
 		],
-		['five seats', 'full', { usedCount: 5 }],
-	])('says so when the code is used up: %s', async (_name, notice, change) => {
-		expect(await open({ ...free, ...change })).toEqual({
-			...nothing,
-			[notice]: true,
-		})
-		expect(document.body.textContent).toMatch(/contact support/i)
-		const signIn = document.querySelector('[role=dialog] a[href="/login"]')
-		expect(signIn?.textContent).toBe('Sign in')
+		['five seats', 'full', TEAM, { usedCount: 5 }],
+		['five seats, used six times', 'full', TEAM, { usedCount: 6 }],
+	])(
+		'says so when the code is used up: %s',
+		async (_name, notice, start, change) => {
+			for (const [status, find, href, button] of [
+				[
+					'unauthenticated',
+					'sign in with the email address you used. If not,',
+					'/login',
+					'Sign in',
+				],
+				[
+					'authenticated',
+					"you'll find it in your courses. If not,",
+					'/profile#my-courses',
+					'My courses',
+				],
+			] as const) {
+				session.status = status
+				await act(async () => root.render(null))
+				expect(await open({ ...free, ...change })).toEqual({
+					...nothing,
+					[notice]: true,
+				})
+				const dialog = document.querySelector('[role=dialog]')!
+				expect(dialog.textContent).toContain(start + find)
+				expect(dialog.textContent).toMatch(/contact support/i)
+				const links = [...dialog.querySelectorAll('a[href^="/"]')]
+				expect(
+					links.map((link) => [link.getAttribute('href'), link.textContent]),
+				).toEqual([[href, button]])
+			}
+		},
+	)
+
+	it('offers to sign in until it knows who is there', async () => {
+		session.status = 'loading'
+		await open({ ...free, usedCount: 5 })
+		expect(document.querySelector('[role=dialog] a[href="/login"]')).toBeTruthy()
 	})
 
 	it.each([
@@ -111,6 +154,8 @@ describe('opening a link with a code', () => {
 		['any status but 1', { status: 2 }],
 		['inactive with every seat taken', { status: 0, usedCount: 5 }],
 		['inactive and expired', { status: 0, expires: PAST }],
+		['expired and unused', { expires: PAST }],
+		['expired with seats left', { usedCount: 4, expires: PAST }],
 	])('says the link no longer works when it is %s', async (_name, change) => {
 		expect(await open({ ...free, ...change })).toEqual({
 			...nothing,
@@ -135,6 +180,11 @@ describe('opening a link with a code', () => {
 
 	it.each([
 		['an unknown code', null],
+		[
+			'an expired discount',
+			{ ...free, expires: PAST, percentageDiscount: 0.4 },
+		],
+		['an expired sale', { ...free, expires: PAST, default: true }],
 		['a used-up discount', { ...free, usedCount: 5, percentageDiscount: 0.4 }],
 		['a used-up sale', { ...free, usedCount: 5, default: true }],
 		['an inactive discount', { ...free, status: 0, percentageDiscount: 0.4 }],

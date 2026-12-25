@@ -69,9 +69,27 @@ describe('addTeamSeatsByEmailAction', () => {
 			status: 'error',
 			message: 'You do not have permission to manage this team.',
 			results: [],
+			emails: 'a@example.com',
 		})
 		expect(dataSource.redeemFullPriceCoupon).not.toHaveBeenCalled()
 		expect(mocks.revalidate).not.toHaveBeenCalled()
+	})
+
+	it('hands back a list that is too long', async () => {
+		const { dataSource } = createFakeSeatDataSource({ seats: 60 })
+		mocks.dataSource.current = dataSource
+		const emails = Array.from(
+			{ length: 51 },
+			(_, i) => `seat-${i}@example.com`,
+		).join('\n')
+
+		expect(await addTeamSeatsByEmailAction(idle, form(emails))).toEqual({
+			status: 'error',
+			message: 'Add up to 50 addresses at a time.',
+			results: [],
+			emails,
+		})
+		expect(dataSource.redeemFullPriceCoupon).not.toHaveBeenCalled()
 	})
 
 	it('refuses an anonymous request', async () => {

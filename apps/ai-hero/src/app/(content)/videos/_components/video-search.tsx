@@ -9,6 +9,7 @@ import {
 	NEWEST_SORT_VALUE,
 	RELEVANCE_SORT_VALUE,
 } from '@/app/(search)/q/_components/instantsearch/sort-options'
+import { EndFailedServerSearch } from '@/components/end-failed-server-search'
 import { TYPE } from '@/components/landing/type'
 import {
 	buildVideoSearchFilter,
@@ -151,6 +152,7 @@ function VideoSearchState() {
 			initialUiState={initialUiState}
 			future={{ preserveSharedStateOnUnmount: true }}
 		>
+			<EndFailedServerSearch />
 			<VideoSearchContent
 				filters={filters}
 				access={access}

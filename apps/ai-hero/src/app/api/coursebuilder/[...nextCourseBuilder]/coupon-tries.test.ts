@@ -83,9 +83,10 @@ vi.mock('@/db', () => ({
 	rawCourseBuilderAdapter: mocks.adapter,
 }))
 vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: vi.fn() } }))
+const signedIn = vi.hoisted(() => ({ session: null as object | null }))
 vi.mock('@/server/auth', () => ({
 	authOptions: {},
-	getServerAuthSession: async () => ({ session: null, ability: null }),
+	getServerAuthSession: async () => ({ ...signedIn, ability: null }),
 }))
 vi.mock('@/server/with-skill', () => ({
 	withSkill: (handler: unknown) => handler,
@@ -174,6 +175,24 @@ describe('redeem', () => {
 			})
 		},
 	)
+
+	it.each([
+		['somebody signed in', { user: { id: 'me', email: 'me@example.test' } }],
+		['nobody signed in', null],
+	])('tells the claim who is asking: %s', async (_name, session) => {
+		signedIn.session = session
+		try {
+			await redeem(mocks.known.id)
+		} finally {
+			signedIn.session = null
+		}
+		expect(mocks.adapter.redeemFullPriceCoupon).toHaveBeenCalledWith(
+			expect.objectContaining({
+				email: 'seat@example.test',
+				currentUserId: session?.user.id,
+			}),
+		)
+	})
 
 	it('does not read a code sent inside a list', async () => {
 		const response = await redeem([mocks.known.id])

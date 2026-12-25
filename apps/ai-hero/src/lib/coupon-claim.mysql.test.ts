@@ -838,7 +838,12 @@ suite('claiming a free place, real MySQL', () => {
 
 		it('emails the person it is for when somebody else is signed in', async () => {
 			postmark.mockResolvedValue(Response.json({}))
-			const { answer } = await claimAs(async () => ({ id: 'someone-else' }))
+			const other = await adapter.createUser!({
+				id: `other-${run}`,
+				email: email('other'),
+				emailVerified: null,
+			} as never)
+			const { answer } = await claimAs(async () => other as { id: string })
 			expect(answer).toMatchObject({
 				redeemingForCurrentUser: false,
 				emailSent: true,

@@ -2,6 +2,7 @@
 
 import React from 'react'
 import Link from 'next/link'
+import { EndFailedServerSearch } from '@/components/end-failed-server-search'
 import { PostsGraph } from '@/components/posts-graph/posts-graph'
 import type { PostsGraph as PostsGraphData } from '@/lib/posts-graph'
 import {
@@ -308,6 +309,7 @@ function Search({ graph }: { graph?: PostsGraphData }) {
 			initialUiState={initialUiState}
 			future={{ preserveSharedStateOnUnmount: true }}
 		>
+			<EndFailedServerSearch />
 			<SearchContent graph={graph} view={view} setView={setView} />
 		</InstantSearchNext>
 	)

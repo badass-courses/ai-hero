@@ -88,6 +88,11 @@ describe('/api/memory', () => {
 		const res = await recall()
 		expect(res.status).toBe(200)
 		expect(mocks.search).toHaveBeenCalledTimes(1)
+		expect(mocks.search).toHaveBeenCalledWith(
+			expect.objectContaining({
+				filter_by: 'write_verdict:=allow && stale:=false',
+			}),
+		)
 	})
 
 	it('sends no wildcard CORS header', async () => {

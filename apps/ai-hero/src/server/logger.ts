@@ -16,6 +16,7 @@
 import { AsyncLocalStorage } from 'async_hooks'
 import { env } from '@/env.mjs'
 
+import { dropQueryValues } from './drop-query-values'
 import type { LogContext, LogEntry, LogLevel } from './logger-types'
 import { serializeError } from './logger-utils'
 
@@ -215,12 +216,15 @@ async function write(
 	const context = contextStorage.getStore()
 
 	// Build log entry
+	const fields = dropQueryValues(data)
 	const entry: LogEntry = {
 		_time: new Date().toISOString(),
 		level,
 		event,
 		...(context && { context }),
-		...data,
+		...(typeof fields === 'string'
+			? { data: fields }
+			: (fields as Record<string, unknown>)),
 	}
 
 	// Vercel already ships structured console logs to the vercel dataset.

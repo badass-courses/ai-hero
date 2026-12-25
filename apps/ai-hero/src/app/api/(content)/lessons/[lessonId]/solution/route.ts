@@ -46,7 +46,7 @@ const getLessonSolutionHandler = async (
 		await log.info('api.lessons.get.success', {
 			userId: user?.id,
 			lessonId,
-			result,
+			solutionId: result.id,
 		})
 
 		return NextResponse.json(sanitizeResourcePayload(result), { headers: corsHeaders })
@@ -125,7 +125,7 @@ const updateLessonSolutionHandler = async (
 		await log.info('api.lessons.solution.put.success', {
 			userId: user?.id,
 			lessonId,
-			result,
+			solutionId: result.id,
 		})
 
 		return NextResponse.json(sanitizeResourcePayload(result), { headers: corsHeaders })
