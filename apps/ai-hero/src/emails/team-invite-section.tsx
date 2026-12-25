@@ -36,12 +36,14 @@ export default function TeamInviteSection({
 					</Text>
 				)}
 				<Text style={textStyle}>
-					{buyerHasPlace ? null : (
+					{buyerHasPlace ? (
+						'Send this link to the person it is for, so they can claim the seat:'
+					) : (
 						<>
-							<strong>For someone else?</strong>{' '}
+							<strong>For someone else?</strong> Send them this link so they can
+							claim the seat:
 						</>
 					)}
-					Send them this link. They sign in through it to claim the seat:
 				</Text>
 				<Text style={textStyle}>
 					<Link href={inviteUrl} style={linkStyle}>

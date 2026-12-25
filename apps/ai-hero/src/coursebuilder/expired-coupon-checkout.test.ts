@@ -799,13 +799,22 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		])('leave the credit alone for one team seat (%s)', async (_, fields) => {
 			noSale()
 			state.entitlementCoupon = { maxUses: -1, fields }
-			const page = await post('/api/coursebuilder/prices-formatted', {
-				productId: PRODUCT_ID,
-				quantity: 1,
-				bulk: true,
-				autoApplyPPP: false,
-			})
-			expect((await page.json()).calculatedPrice).toBe(299)
+			for (const named of [
+				{},
+				{
+					merchantCoupon: { id: ENTITLEMENT_MERCHANT_COUPON_ID },
+					couponId: ENTITLEMENT_SITE_COUPON_ID,
+				},
+			]) {
+				const page = await post('/api/coursebuilder/prices-formatted', {
+					productId: PRODUCT_ID,
+					quantity: 1,
+					bulk: true,
+					autoApplyPPP: false,
+					...named,
+				})
+				expect((await page.json()).calculatedPrice).toBe(299)
+			}
 			for (const coupons of [
 				{},
 				{

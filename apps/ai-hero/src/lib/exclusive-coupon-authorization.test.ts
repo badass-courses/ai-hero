@@ -121,22 +121,29 @@ const createAdapter = ({
 		entitlements.filter((entitlement) => entitlement.userId === userId),
 })
 
-it('preserves an independently entitled credit when the linked coupon is spent', async () => {
-	expect(
-		await authorizeExclusiveCouponSelection({
-			adapter: createAdapter({ entitlements: [activeEntitlement] }),
-			verifiedUserId: activeEntitlement.userId,
-			productId: protectedCoupon.restrictedToProductId,
-			quantity: 1,
-			requestedSiteCouponId: exhaustedPublicCoupon.id,
-			requestedMerchantCouponId: publicMerchantCoupon.id,
-		}),
-	).toMatchObject({
-		paidCouponUsedUp: true,
-		authorized: true,
-		entitlementCouponId: protectedCoupon.id,
-	})
-})
+it.each([
+	[false, true],
+	[true, false],
+])(
+	'when the linked coupon is spent (team: %s), the credit is used: %s',
+	async (team, authorized) => {
+		expect(
+			await authorizeExclusiveCouponSelection({
+				team,
+				adapter: createAdapter({ entitlements: [activeEntitlement] }),
+				verifiedUserId: activeEntitlement.userId,
+				productId: protectedCoupon.restrictedToProductId,
+				quantity: 1,
+				requestedSiteCouponId: exhaustedPublicCoupon.id,
+				requestedMerchantCouponId: publicMerchantCoupon.id,
+			}),
+		).toMatchObject({
+			paidCouponUsedUp: true,
+			authorized,
+			...(authorized && { entitlementCouponId: protectedCoupon.id }),
+		})
+	},
+)
 
 const decide = (
 	overrides: Partial<

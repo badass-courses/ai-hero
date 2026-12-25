@@ -258,7 +258,7 @@ const Welcome = async (props: {
 
 		return (
 			<PostPurchaseShell
-				step="ready"
+				step={ownSeatOffer ? 'claim' : 'ready'}
 				paymentConfirmed
 				handover={Boolean(searchParams.buyPathId)}
 				landmark="section"
@@ -273,7 +273,9 @@ const Welcome = async (props: {
 						<PurchaseHeading
 							artwork={purchaseArtwork(product)}
 							badge={
-								<PostPurchaseIconBadge kind="ready" size="sm" />
+								ownSeatOffer ? undefined : (
+									<PostPurchaseIconBadge kind="ready" size="sm" />
+								)
 							}
 							eyebrow={eyebrow}
 							title={productName}

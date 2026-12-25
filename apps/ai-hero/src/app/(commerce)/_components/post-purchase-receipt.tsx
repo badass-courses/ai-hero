@@ -184,7 +184,7 @@ export function PurchaseInviteTeam({
 				}
 			>
 				{oneSeat ? (
-					<p>Send them this link. They sign in through it to claim the seat.</p>
+					<p>Send them this link so they can claim it.</p>
 				) : (
 					<>
 						<InviteTeam.SeatsAvailable className="[&_span]:text-foreground [&_span]:font-semibold" />

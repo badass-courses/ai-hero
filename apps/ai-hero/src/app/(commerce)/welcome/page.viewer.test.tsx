@@ -70,7 +70,13 @@ vi.mock(
 	}),
 )
 vi.mock('../_components/post-purchase-shell', () => ({
-	PostPurchaseShell: ({ children }: { children: ReactNode }) => children,
+	PostPurchaseShell: ({
+		step,
+		children,
+	}: {
+		step: string
+		children: ReactNode
+	}) => <main data-step={step}>{children}</main>,
 }))
 vi.mock('../_components/claim-own-seat', () => ({
 	ClaimOwnSeat: (props: object) => <p data-claim="">{JSON.stringify(props)}</p>,
@@ -208,11 +214,13 @@ describe('welcome page for a buyer of team seats', () => {
 			html.indexOf('data-claim'),
 		)
 		expect(html).toContain('Your team seat for')
+		expect(html).toContain('data-step="claim"')
 		// Discord is for people in the course.
 		expect(html).not.toContain('data-discord')
 	})
 
 	it.each([
+		['somebody else has the seat', { maxUses: 1, usedCount: 1 }, null, false],
 		[
 			'the seat is claimed',
 			{ maxUses: 1, usedCount: 1 },
@@ -229,6 +237,7 @@ describe('welcome page for a buyer of team seats', () => {
 	])('does not once %s', async (_, coupon, existing, invite) => {
 		const html = await renderTeam(coupon, existing)
 		expect(html).not.toContain('data-claim')
+		expect(html).toContain('data-step="ready"')
 		expect(html.includes('data-invite')).toBe(invite)
 		expect(html).toContain('data-discord')
 	})

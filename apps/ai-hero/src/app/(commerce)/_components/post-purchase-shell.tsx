@@ -72,6 +72,7 @@ export function PostPurchaseShell({
 			slow: 'Taking longer than usual. We are still waiting for your purchase to finish processing.',
 			opening: 'Payment confirmed. Opening your purchase.',
 			ready: 'Ready. Your access is set up.',
+			claim: 'One last step. Claim the seat, or give it to someone else.',
 			email: 'One last step. Check your email for your login link.',
 			failed:
 				'We could not finish checking your access. Please check your email for a login link or contact support. Do not pay again.',

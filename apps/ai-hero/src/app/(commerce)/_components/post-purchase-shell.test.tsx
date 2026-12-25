@@ -21,6 +21,14 @@ describe('post-purchase shell', () => {
 		expect(html).toContain('data-play="once"')
 	})
 
+	it('does not say access is set up while the one seat is unclaimed', () => {
+		const html = renderToStaticMarkup(<PostPurchaseShell step="claim" />)
+		expect(html).toContain('Claim the seat')
+		expect(html).toContain('Payment confirmed')
+		expect(html).not.toMatch(/access/i)
+		expect(html).not.toContain('data-purchase-icon="ready"')
+	})
+
 	it('shows mail beside the login-link address, not another checkmark', () => {
 		const html = renderToStaticMarkup(
 			<PostPurchaseShell step="email">

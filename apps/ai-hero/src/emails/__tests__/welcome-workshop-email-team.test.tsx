@@ -92,7 +92,7 @@ describe('WelcomeWorkshopEmailForTeam', () => {
 			async (_, email) => {
 				const html = await render(email({ buyerHasPlace: true }))
 				expect(html).not.toContain('Claim it for yourself')
-				expect(html).toContain('Send them this link')
+				expect(html).toContain('Send this link to the person it is for')
 				expect(html).toContain(`href="${inviteUrl}"`)
 			},
 		)
