@@ -3,31 +3,19 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from '@sentry/nextjs'
-import { discardCompReplayEvent, scrubCouponTelemetry } from './src/lib/coupon-batches/telemetry'
+import { scrubCouponTelemetry } from './src/lib/coupon-batches/telemetry'
+import { dropBreadcrumbQueries, trimError } from './src/lib/sentry-send-less'
 
 Sentry.init({
 	dsn: 'https://936f0f7cc2484582b9a4ed2b8381248d@o1184810.ingest.sentry.io/6763299',
 
-	// Adjust this value in production, or use tracesSampler for greater control
-	tracesSampleRate: 1,
-	beforeSend: (event) => scrubCouponTelemetry(event),
+	tracesSampleRate: 0,
+	// The sampler has the last word, whatever a request asks for.
+	tracesSampler: () => 0,
+	beforeSend: (event) => scrubCouponTelemetry(trimError(event)),
+	beforeBreadcrumb: dropBreadcrumbQueries,
 	beforeSendTransaction: (event) => scrubCouponTelemetry(event),
 
 	// Setting this option to true will print useful information to the console while you're setting up Sentry.
 	debug: false,
-	replaysOnErrorSampleRate: 1.0,
-
-	// This sets the sample rate to be 10%. You may want this to be 100% while
-	// in development and sample at a lower rate in production
-	replaysSessionSampleRate: 0.1,
-
-	// You can remove this option if you're not planning to use the Sentry Session Replay feature:
-	integrations: [
-		Sentry.replayIntegration({
-			beforeAddRecordingEvent: discardCompReplayEvent,
-			// Additional Replay configuration goes in here, for example:
-			maskAllText: true,
-			blockAllMedia: true,
-		}),
-	],
 })
