@@ -1,8 +1,8 @@
 diff --git a/dist/pricing/redeem-dialog.js b/dist/pricing/redeem-dialog.js
-index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..2ecb87b8ec97691665f35f6bf2dd94b1f3a52fbf 100644
+index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..52a8bd66e6a15b8c620b39ada5a50404ea345199 100644
 --- a/dist/pricing/redeem-dialog.js
 +++ b/dist/pricing/redeem-dialog.js
-@@ -26,14 +26,18 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
+@@ -26,26 +26,32 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
          validationSchema,
          onSubmit: async ({ email }) => {
              setLoading(true);
@@ -26,15 +26,23 @@ index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..2ecb87b8ec97691665f35f6bf2dd94b1
                      router.push(`/welcome?purchaseId=${purchase?.id}`);
                  }
                  else {
-@@ -42,7 +46,7 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
+-                    router.push(`/thanks/redeem?purchaseId=${purchase?.id}`);
++                    router.push(`/thanks/redeem?purchaseId=${purchase?.id}${result.emailSent === false ? '&email=unsent' : ''}`);
+                 }
                  return setOpen(false);
              }
              else {
 -                if (error.message.startsWith('already-purchased-')) {
-+                if (typeof reason === 'string' && reason.startsWith('already-purchased-')) {
++                if (typeof reason === 'string' &&
++                    (reason.startsWith('already-purchased-') ||
++                        reason === 'team-seat-redemption-already-claimed')) {
                      const message = {
                          title: `We were unable to redeem a seat for ${email}.`,
-                         description: 'This email address already has access to this product.',
+-                        description: 'This email address already has access to this product.',
++                        description: 'This email address already has access to this product. Sign in with it to start.',
+                     };
+                     setErrorMessage(message);
+                     toast(message);
 diff --git a/dist/utils/redeem-full-price-coupon.js b/dist/utils/redeem-full-price-coupon.js
 index 014fa96e947a613414b3ea40748d71c8cdcc5adc..c017b1ffef337c613ef6d5e59bca4e50dbaa6047 100644
 --- a/dist/utils/redeem-full-price-coupon.js
@@ -76,10 +84,10 @@ index 014fa96e947a613414b3ea40748d71c8cdcc5adc..c017b1ffef337c613ef6d5e59bca4e50
      })
          .then((response) => {
 diff --git a/src/pricing/redeem-dialog.tsx b/src/pricing/redeem-dialog.tsx
-index 69d389835fe0e9df2920da59ab3420eb755c2ee7..04b6f6ea425437d4514c4eafac5eb291a83fd4f3 100644
+index 69d389835fe0e9df2920da59ab3420eb755c2ee7..afca941f7ac5f505a4980e7427512f6ea3fe1158 100644
 --- a/src/pricing/redeem-dialog.tsx
 +++ b/src/pricing/redeem-dialog.tsx
-@@ -59,23 +59,29 @@ const RedeemDialog = ({
+@@ -59,27 +59,36 @@ const RedeemDialog = ({
  		validationSchema,
  		onSubmit: async ({ email }) => {
  			setLoading(true)
@@ -107,15 +115,24 @@ index 69d389835fe0e9df2920da59ab3420eb755c2ee7..04b6f6ea425437d4514c4eafac5eb291
 +					await fetch('/api/auth/session?update').catch(() => null)
  					router.push(`/welcome?purchaseId=${purchase?.id}`)
  				} else {
- 					router.push(`/thanks/redeem?purchaseId=${purchase?.id}`)
+-					router.push(`/thanks/redeem?purchaseId=${purchase?.id}`)
++					router.push(
++						`/thanks/redeem?purchaseId=${purchase?.id}${result.emailSent === false ? '&email=unsent' : ''}`,
++					)
  				}
  				return setOpen(false)
  			} else {
 -				if (error.message.startsWith('already-purchased-')) {
 +				if (
 +					typeof reason === 'string' &&
-+					reason.startsWith('already-purchased-')
++					(reason.startsWith('already-purchased-') ||
++						reason === 'team-seat-redemption-already-claimed')
 +				) {
  					const message = {
  						title: `We were unable to redeem a seat for ${email}.`,
  						description:
+-							'This email address already has access to this product.',
++							'This email address already has access to this product. Sign in with it to start.',
+ 					}
+ 
+ 					setErrorMessage(message)
