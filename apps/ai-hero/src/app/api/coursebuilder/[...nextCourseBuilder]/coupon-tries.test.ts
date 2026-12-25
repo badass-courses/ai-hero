@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => {
 	const read = async (key?: string) => (key === known.id ? known : null)
 	return {
 		known,
+		/** The database query for a seat the person already has. */
+		heldSeat: vi.fn(async (): Promise<object[]> => []),
 		/** Digests of the codes Redis has no place for. */
 		refused: new Set<unknown>(),
 		taken: vi.fn(),
@@ -68,7 +70,15 @@ vi.mock('@/db/client', () => ({
 	},
 }))
 vi.mock('@/db', () => ({
-	db: {},
+	db: {
+		select: () => {
+			const query: object = new Proxy(
+				{},
+				{ get: (_, key) => (key === 'limit' ? mocks.heldSeat : () => query) },
+			)
+			return query
+		},
+	},
 	courseBuilderAdapter: mocks.adapter,
 	rawCourseBuilderAdapter: mocks.adapter,
 }))
@@ -148,6 +158,22 @@ describe('redeem', () => {
 				sendEmail: false,
 			}),
 		)
+
+	it.each([
+		['access', { access: 'row' }, 'team-seat-redemption-already-claimed'],
+		['no access yet', { access: null }, 'team-seat-access-not-ready'],
+	])(
+		'tells someone who holds a seat on a full code: %s',
+		async (_name, seat, message) => {
+			mocks.adapter.redeemFullPriceCoupon.mockResolvedValueOnce(null)
+			mocks.heldSeat.mockResolvedValueOnce([seat])
+			const response = await redeem(mocks.known.id)
+			expect(await response.json()).toMatchObject({
+				purchase: null,
+				error: { message },
+			})
+		},
+	)
 
 	it('does not read a code sent inside a list', async () => {
 		const response = await redeem([mocks.known.id])

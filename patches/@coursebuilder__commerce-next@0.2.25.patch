@@ -1,8 +1,8 @@
 diff --git a/dist/pricing/redeem-dialog.js b/dist/pricing/redeem-dialog.js
-index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..52a8bd66e6a15b8c620b39ada5a50404ea345199 100644
+index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..5fe95cf3933b710e85d69153f888493fb79bbbd6 100644
 --- a/dist/pricing/redeem-dialog.js
 +++ b/dist/pricing/redeem-dialog.js
-@@ -26,26 +26,32 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
+@@ -26,26 +26,40 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
          validationSchema,
          onSubmit: async ({ email }) => {
              setLoading(true);
@@ -40,6 +40,14 @@ index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..52a8bd66e6a15b8c620b39ada5a50404
                          title: `We were unable to redeem a seat for ${email}.`,
 -                        description: 'This email address already has access to this product.',
 +                        description: 'This email address already has access to this product. Sign in with it to start.',
++                    };
++                    setErrorMessage(message);
++                    toast(message);
++                }
++                else if (reason === 'team-seat-access-not-ready') {
++                    const message = {
++                        title: `Your seat is saved for ${email}.`,
++                        description: `This email address already has a seat, but we can't see its access yet. If signing in doesn't show the course in a few minutes, please contact support at ${process.env.NEXT_PUBLIC_SUPPORT_EMAIL}.`,
                      };
                      setErrorMessage(message);
                      toast(message);
@@ -90,10 +98,10 @@ index 014fa96e947a613414b3ea40748d71c8cdcc5adc..b78cfe0449147324c233fd7150f095d1
      })
          .then((response) => {
 diff --git a/src/pricing/redeem-dialog.tsx b/src/pricing/redeem-dialog.tsx
-index 69d389835fe0e9df2920da59ab3420eb755c2ee7..afca941f7ac5f505a4980e7427512f6ea3fe1158 100644
+index 69d389835fe0e9df2920da59ab3420eb755c2ee7..154bf85ce78e081e3c4320a41f9ed365221f6972 100644
 --- a/src/pricing/redeem-dialog.tsx
 +++ b/src/pricing/redeem-dialog.tsx
-@@ -59,27 +59,36 @@ const RedeemDialog = ({
+@@ -59,27 +59,44 @@ const RedeemDialog = ({
  		validationSchema,
  		onSubmit: async ({ email }) => {
  			setLoading(true)
@@ -139,6 +147,14 @@ index 69d389835fe0e9df2920da59ab3420eb755c2ee7..afca941f7ac5f505a4980e7427512f6e
  						description:
 -							'This email address already has access to this product.',
 +							'This email address already has access to this product. Sign in with it to start.',
++					}
++
++					setErrorMessage(message)
++					toast(message)
++				} else if (reason === 'team-seat-access-not-ready') {
++					const message = {
++						title: `Your seat is saved for ${email}.`,
++						description: `This email address already has a seat, but we can't see its access yet. If signing in doesn't show the course in a few minutes, please contact support at ${process.env.NEXT_PUBLIC_SUPPORT_EMAIL}.`,
  					}
  
  					setErrorMessage(message)
