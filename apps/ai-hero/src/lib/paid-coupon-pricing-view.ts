@@ -29,14 +29,16 @@ export function couponDisplayView<T extends CouponReader>(adapter: T): T {
 }
 
 /** Legacy formatting does not validate implicit entitlement coupons. Omit
- * exhausted or expired coupons from its pricing input, without changing the
- * stored row. */
+ * switched-off, exhausted or expired coupons from its pricing input, without
+ * changing the stored row. */
 export function paidCouponPricingView<T extends CouponReader>(adapter: T): T {
 	return Object.assign(cloneAdapter(adapter), {
 		getCoupon: async (key: string) => {
 			if (isPrivateCompReference(key)) return null
 			const row = await readCouponForDisplay(adapter, key)
 			if (!row) return null
+			// A site-wide sale is already read by status, and pricing needs its row.
+			if (row.status !== 1 && !row.default) return null
 			if ('paidCouponUsedUp' in row && row.paidCouponUsedUp) return null
 			if (row.expires && new Date(row.expires).getTime() <= Date.now()) {
 				return null
