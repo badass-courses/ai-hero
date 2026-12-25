@@ -170,6 +170,7 @@ export const sendLiveEventWelcomeEmail = inngest.createFunction(
 				ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 				From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 				type: 'transactional',
+				logAs: { message: 'live-event-welcome', userId: purchase.userId },
 			})
 		})
 	},

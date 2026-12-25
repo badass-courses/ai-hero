@@ -103,6 +103,7 @@ export async function sendTeamInquiry(input: TeamInquiryFormValues) {
 			To: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 			ReplyTo: contact.email,
 			type: 'transactional',
+			logAs: { message: 'team-inquiry', userId: null },
 		})
 		if (mail?.ErrorCode) throw new Error('Inquiry mail delivery failed')
 

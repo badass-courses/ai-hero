@@ -469,6 +469,7 @@ export async function sendBuyerPurchaseBenefitWelcomeEmail(input: {
 			ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 			From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 			type: 'transactional',
+			logAs: { message: 'purchase-benefit-welcome', userId: user.id },
 		})
 	} catch (error) {
 		await markPurchaseFields(purchase.id, claimedFields, {
@@ -658,6 +659,7 @@ export async function sendTeamSeatRedemptionWelcomeEmail(input: {
 				ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 				From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 				type: 'transactional',
+				logAs: { message: 'team-seat-welcome', userId: user.id },
 			})
 		} else {
 			const welcomeDetails = await getCohortWelcomeDetails(
@@ -683,6 +685,7 @@ export async function sendTeamSeatRedemptionWelcomeEmail(input: {
 				ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 				From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 				type: 'transactional',
+				logAs: { message: 'team-seat-welcome', userId: user.id },
 			})
 		}
 	} catch (error) {
