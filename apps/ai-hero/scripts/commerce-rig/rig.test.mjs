@@ -398,6 +398,22 @@ test('lifecycle has no implicit retry from a failure', () => {
   actor.stop()
 })
 
+test('the app\'s searches find nothing instead of failing', () => {
+  const { NEXT_PUBLIC_TYPESENSE_PORT: port } = cleanEnv({ key: 'sk_test_synthetic', state: temp, home: temp })
+  const search = `
+    const request = require('node:https').request({ hostname: 'test', port: '${port}', path: '/multi_search', method: 'POST' }, async response => {
+      let body = ''
+      for await (const chunk of response) body += chunk
+      console.log(body)
+    })
+    request.setTimeout(5000)
+    request.end(JSON.stringify({ searches: [{ q: 'a' }, { q: 'b' }] }))`
+  const { stdout, stderr } = spawnSync(process.execPath, ['--require', join(import.meta.dirname, 'network-guard.cjs'), '-e', search], { encoding: 'utf8', env: { PATH: process.env.PATH }, timeout: 20000 })
+  assert.ok(stdout, stderr)
+  const { results } = JSON.parse(stdout)
+  assert.deepEqual(results.map(({ found, hits, request_params }) => [found, hits, request_params.q]), [[0, [], 'a'], [0, [], 'b']])
+})
+
 test('front-desk stub serves only its private data, behind each route\'s own token', async () => {
   const { frontDeskHandler, readFrontDeskData } = await import('./front-desk-stub.mjs')
   await assert.rejects(readFrontDeskData('relative/front-desk.json'), /absolute/)

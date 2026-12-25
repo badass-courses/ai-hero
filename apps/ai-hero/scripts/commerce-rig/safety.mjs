@@ -67,7 +67,7 @@ export function cleanEnv({ key = NO_KEY, webhook = 'whsec_rig_placeholder', stat
     NEXT_PUBLIC_APP_NAME: 'Commerce Rig', NEXT_PUBLIC_SITE_TITLE: 'Commerce Rig',
     NEXT_PUBLIC_SUPPORT_EMAIL: 'support@example.test',
     NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: 'disabled', NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET: 'disabled',
-    // Without a port the search client builds an address that hangs the posts page.
+    // search-stub.cjs answers here. Without a port the app builds a broken address.
     NEXT_PUBLIC_TYPESENSE_PORT: '9',
     COMMERCE_RIG_STATE: state, NEXT_TELEMETRY_DISABLED: '1',
   }
