@@ -107,6 +107,20 @@ describe.each(nodeBuilds)('a failed request from %s', (_name, client) => {
 		expectNothingPrivate(everyPrint(error))
 	})
 
+	it('prints no request for text that has no address form', async () => {
+		const error = await caught(
+			client.get(origin, {
+				headers: { 'X-Api-Key': KEY },
+				params: { q: 'half a character \ud800', key: KEY },
+			}),
+		)
+
+		expect(error.message).toBe('URI malformed')
+		expect(error.config.headers['X-Api-Key']).toBe(KEY)
+		expect(error.url).toBe(origin)
+		expectNothingPrivate(everyPrint(error))
+	})
+
 	it('still gives code the status, the answer and the request', async () => {
 		const error = await caught(
 			client.get(origin, { headers: { 'X-Api-Key': KEY } }),
@@ -117,6 +131,9 @@ describe.each(nodeBuilds)('a failed request from %s', (_name, client) => {
 		expect(error.response.data).toEqual({ message: 'upstream said no' })
 		expect(error.config.url).toBe(origin)
 		expect(error.request).toBeDefined()
+		// Interceptors replace these, so they have to stay writable.
+		error.config = { url: 'replaced' }
+		expect(error.config.url).toBe('replaced')
 	})
 })
 
