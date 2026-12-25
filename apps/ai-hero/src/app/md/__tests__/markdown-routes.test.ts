@@ -42,7 +42,7 @@ vi.mock('@/lib/tutorials-query', () => ({
 	getTutorial: getTutorialMock,
 }))
 
-vi.mock('@/lib/workshops-query', () => ({
+vi.mock('@/lib/workshop-read.server', () => ({
 	getWorkshop: getWorkshopMock,
 }))
 

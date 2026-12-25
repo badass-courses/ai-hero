@@ -24,7 +24,7 @@ import {
 } from '@/lib/entitlements'
 import { createResourceEntitlements } from '@/lib/entitlements-query'
 import { revokeLegendIfBelowThreshold } from '@/lib/revoke-legend-discord-role'
-import { getWorkshop } from '@/lib/workshops-query'
+import { getWorkshop } from '@/lib/workshop-read.server'
 import {
 	hasIncludedProductEntitlements,
 	transferIncludedProductEntitlements,

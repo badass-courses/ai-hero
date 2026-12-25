@@ -8,7 +8,7 @@ import { getUserWorkshopEntitlements } from '@/lib/cohort-workshop-entitlements-
 import { getAllWorkshopsInCohort } from '@/lib/cohorts-query'
 import { groupWorkshopsByStartTime } from '@/lib/group-workshops-by-start-time'
 import type { Workshop } from '@/lib/workshops'
-import { getWorkshop } from '@/lib/workshops-query'
+import { getWorkshop } from '@/lib/workshop-read.server'
 import { assertPostmarkAccepted } from '@/lib/postmark-accepted'
 import { log } from '@/server/logger'
 import { sendAnEmail } from '@/coursebuilder/send-email'

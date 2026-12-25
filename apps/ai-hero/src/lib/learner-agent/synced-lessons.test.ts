@@ -39,8 +39,10 @@ vi.mock('@/lib/entitlements-query', () => ({
 vi.mock('@/lib/library-query', () => ({
 	getPurchasedResources: mocks.getPurchasedResources,
 }))
-vi.mock('@/lib/workshops-query', () => ({
+vi.mock('@/lib/workshop-read.server', () => ({
 	getWorkshop: mocks.getWorkshop,
+}))
+vi.mock('@/lib/workshops-query', () => ({
 	getWorkshopAccessTree: mocks.getWorkshopAccessTree,
 	getCachedMinimalWorkshop: mocks.getWorkshop,
 	getCachedWorkshopNavigation: mocks.getNavigation,
