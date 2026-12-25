@@ -44,42 +44,48 @@ index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..52a8bd66e6a15b8c620b39ada5a50404
                      setErrorMessage(message);
                      toast(message);
 diff --git a/dist/utils/redeem-full-price-coupon.js b/dist/utils/redeem-full-price-coupon.js
-index 014fa96e947a613414b3ea40748d71c8cdcc5adc..c017b1ffef337c613ef6d5e59bca4e50dbaa6047 100644
+index 014fa96e947a613414b3ea40748d71c8cdcc5adc..b78cfe0449147324c233fd7150f095d1f17519dd 100644
 --- a/dist/utils/redeem-full-price-coupon.js
 +++ b/dist/utils/redeem-full-price-coupon.js
-@@ -1,5 +1,27 @@
+@@ -1,5 +1,33 @@
  'use server';
 +import { createHmac } from 'node:crypto';
  import { revalidatePath } from 'next/cache';
 +import { headers } from 'next/headers';
-+// This request leaves from the app's own server. Pass on the visitor's address,
-+// signed, so the app counts the visitor and not the server. The app verifies it
-+// in src/lib/redeem-visitor.ts; keep the two formats the same.
-+async function visitorHeader() {
++// This request leaves from the app's own server. Pass on the visitor's cookies,
++// so the route can see who is signed in, and their address, signed, so the app
++// counts the visitor and not the server. The app verifies the address in
++// src/lib/redeem-visitor.ts; keep the two formats the same.
++async function visitorHeaders() {
++    const visitor = {};
 +    try {
++        const from = await headers();
++        const cookie = from.get('cookie');
++        if (cookie)
++            visitor.cookie = cookie;
 +        const secret = process.env.NEXTAUTH_SECRET;
 +        if (!secret)
-+            return {};
-+        const from = await headers();
++            return visitor;
 +        const address = from.get('x-real-ip') ?? from.get('x-forwarded-for')?.split(',')[0]?.trim() ?? '';
 +        const expires = Date.now() + 5 * 60 * 1000;
 +        const signature = createHmac('sha256', secret)
 +            .update(`redeem-visitor:v1:${expires}:${address}`)
 +            .digest('hex');
-+        return { 'x-aih-redeem-visitor': `${expires}.${signature}.${address}` };
++        visitor['x-aih-redeem-visitor'] = `${expires}.${signature}.${address}`;
++        return visitor;
 +    }
 +    catch {
-+        return {};
++        return visitor;
 +    }
 +}
  export async function redeemFullPriceCoupon({ email, couponId, productIds, sendEmail = true, }) {
      return await fetch(`${process.env.NEXT_PUBLIC_URL}/api/coursebuilder/redeem/coupon`, {
          method: 'post',
-@@ -11,6 +33,7 @@ export async function redeemFullPriceCoupon({ email, couponId, productIds, sendE
+@@ -11,6 +39,7 @@ export async function redeemFullPriceCoupon({ email, couponId, productIds, sendE
          }),
          headers: {
              'Content-Type': 'application/json',
-+            ...(await visitorHeader()),
++            ...(await visitorHeaders()),
          },
      })
          .then((response) => {

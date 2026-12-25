@@ -90,7 +90,11 @@ const SEAT_RESULT_COPY: Record<
 	string
 > = {
 	added: 'Added',
-	'added-email-failed': "Added, but the welcome email didn't send. Contact support.",
+	'added-emailed': 'Added. We emailed them a login link.',
+	'added-email-failed':
+		"Added, but we couldn't confirm their login email was sent. Ask them to sign in with this address.",
+	'added-access-failed':
+		"Added, but we couldn't finish setting up their access. Contact support.",
 	'already-had-access': 'Already had access',
 	'no-seats-left': 'No seats left',
 	invalid: 'Not a valid email address',
@@ -129,14 +133,15 @@ function AddSeatsByEmailForm({ purchaseId }: { purchaseId: string }) {
 					{state.results.map((result) => (
 						<li
 							key={result.email}
-							className="flex flex-col justify-between gap-1 py-2 sm:flex-row"
+							className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2"
 						>
 							<span className="break-all">{result.email}</span>
 							<span
 								className={cn(
 									'text-muted-foreground',
 									(result.status === 'failed' ||
-										result.status === 'added-email-failed') &&
+										result.status === 'added-email-failed' ||
+										result.status === 'added-access-failed') &&
 										'text-destructive',
 								)}
 							>

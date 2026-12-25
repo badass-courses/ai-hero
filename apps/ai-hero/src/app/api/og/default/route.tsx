@@ -4,6 +4,7 @@ import { ImageResponse } from 'next/og'
 import { db } from '@/db'
 import { coupon } from '@/db/schema'
 import { readCapacityPurchaseCount } from '@/lib/purchase-count'
+import { dropQueryValues } from '@/server/drop-query-values'
 import { and, eq, gte, isNull, or } from 'drizzle-orm'
 
 // Cache headers are set dynamically based on coupon expiry — see below
@@ -86,7 +87,7 @@ export async function GET(request: Request) {
 			}
 		} catch (error) {
 			// Fallback - if coupon query fails, continue without discount
-			console.error('Failed to fetch coupon:', error)
+			console.error('Failed to fetch coupon:', dropQueryValues(error))
 		}
 
 		// Title priority: ?title= param > sale product name > generic fallback

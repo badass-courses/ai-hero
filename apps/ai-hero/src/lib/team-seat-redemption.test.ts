@@ -103,8 +103,8 @@ describe('addTeamSeatsByEmail', () => {
 			dataSource,
 		)
 		expect(results).toEqual([
-			{ email: 'a@example.com', status: 'added' },
-			{ email: 'b@example.com', status: 'added' },
+			{ email: 'a@example.com', status: 'added-emailed' },
+			{ email: 'b@example.com', status: 'added-emailed' },
 			{ email: 'c@example.com', status: 'no-seats-left' },
 			{ email: 'd@example.com', status: 'no-seats-left' },
 		])
@@ -119,7 +119,9 @@ describe('addTeamSeatsByEmail', () => {
 			'a@example.com, A@EXAMPLE.COM\na@example.com',
 			dataSource,
 		)
-		expect(results).toEqual([{ email: 'a@example.com', status: 'added' }])
+		expect(results).toEqual([
+			{ email: 'a@example.com', status: 'added-emailed' },
+		])
 		expect(coupon.usedCount).toBe(1)
 	})
 
@@ -134,10 +136,11 @@ describe('addTeamSeatsByEmail', () => {
 		)
 		expect(results).toEqual([
 			{ email: 'owner@example.com', status: 'already-had-access' },
-			{ email: 'new@example.com', status: 'added' },
+			{ email: 'new@example.com', status: 'added-emailed' },
 		])
 		expect(coupon.usedCount).toBe(1)
 		expect(dataSource.redeemFullPriceCoupon).toHaveBeenCalledTimes(1)
+		expect(dataSource.sendLoginEmail).toHaveBeenCalledTimes(1)
 	})
 
 	it('maps an adapter duplicate-seat refusal to already had access', async () => {
@@ -182,8 +185,8 @@ describe('addTeamSeatsByEmail', () => {
 			dataSource,
 		)
 		expect(results).toEqual([
-			{ email: 'a@example.com', status: 'added' },
-			{ email: 'b@example.com', status: 'added' },
+			{ email: 'a@example.com', status: 'added-emailed' },
+			{ email: 'b@example.com', status: 'added-emailed' },
 			{ email: 'c@example.com', status: 'no-seats-left' },
 		])
 		expect(dataSource.redeemFullPriceCoupon).toHaveBeenCalledTimes(3)
@@ -193,38 +196,68 @@ describe('addTeamSeatsByEmail', () => {
 	it('sends the seat follow-up for each added learner and reports a failed one', async () => {
 		const { dataSource } = createFakeSeatDataSource({
 			seats: 5,
-			failFollowUpFor: ['b@example.com'],
+			failLoginEmailFor: ['b@example.com'],
+			failEventsFor: ['c@example.com'],
 		})
 		const { results, addedCount } = await add(
-			'a@example.com b@example.com',
+			'a@example.com b@example.com c@example.com',
 			dataSource,
 		)
-		expect(dataSource.afterSeatRedeemed).toHaveBeenCalledTimes(2)
-		expect(results[1]).toEqual({
-			email: 'b@example.com',
-			status: 'added-email-failed',
-		})
-		expect(addedCount).toBe(2)
+		expect(dataSource.afterSeatRedeemed).toHaveBeenCalledTimes(3)
+		expect(results).toEqual([
+			{ email: 'a@example.com', status: 'added-emailed' },
+			{ email: 'b@example.com', status: 'added-email-failed' },
+			{ email: 'c@example.com', status: 'added-access-failed' },
+		])
+		expect(addedCount).toBe(3)
 	})
 
-	it('passes an existing account as the current user, as Course Builder redeem does', async () => {
-		const { dataSource } = createFakeSeatDataSource({ seats: 5 })
-		vi.mocked(dataSource.findUserIdByEmail).mockResolvedValueOnce('user-known')
-		await add('known@example.com', dataSource)
+	it('takes every seat before waiting for a slow login email', async () => {
+		const { dataSource, coupon } = createFakeSeatDataSource({ seats: 5 })
+		let answer = () => {}
+		vi.mocked(dataSource.sendLoginEmail).mockImplementationOnce(
+			() => new Promise((resolve) => (answer = resolve)),
+		)
+		const adding = add('a@example.com b@example.com', dataSource)
+		await vi.waitFor(() => expect(coupon.usedCount).toBe(2))
+		answer()
+		expect((await adding).results.map(({ status }) => status)).toEqual([
+			'added-emailed',
+			'added-emailed',
+		])
+	})
+
+	it('emails someone who already has an account, and not the manager adding themselves', async () => {
+		const { dataSource } = createFakeSeatDataSource({
+			seats: 5,
+			accounts: {
+				'known@example.com': 'user-known',
+				'owner@example.com': 'user-owner',
+			},
+		})
+		const { results } = await add(
+			'known@example.com owner@example.com',
+			dataSource,
+		)
 		expect(dataSource.redeemFullPriceCoupon).toHaveBeenCalledWith({
 			email: 'known@example.com',
 			couponId,
 			productIds: [productId],
-			currentUserId: 'user-known',
+			currentUserId: 'user-owner',
 			redeemingProductId: productId,
 		})
+		expect(results).toEqual([
+			{ email: 'known@example.com', status: 'added-emailed' },
+			{ email: 'owner@example.com', status: 'added' },
+		])
+		expect(dataSource.sendLoginEmail).toHaveBeenCalledTimes(1)
 	})
 
 	it('reports invalid entries after the processed addresses', async () => {
 		const { dataSource } = createFakeSeatDataSource({ seats: 5 })
 		const { results } = await add('not-an-email a@example.com', dataSource)
 		expect(results).toEqual([
-			{ email: 'a@example.com', status: 'added' },
+			{ email: 'a@example.com', status: 'added-emailed' },
 			{ email: 'not-an-email', status: 'invalid' },
 		])
 	})

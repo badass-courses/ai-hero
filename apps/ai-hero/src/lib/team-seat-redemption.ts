@@ -11,9 +11,16 @@ const REDEEMABLE_PURCHASE_STATES = new Set(['Valid', 'Restricted'])
 
 export type SeatEmailResult = {
 	email: string
+	/**
+	 * `added` is the manager's own seat: they are signed in, so no login email.
+	 * `added-access-failed` took the seat, but the events that give access
+	 * weren't sent.
+	 */
 	status:
 		| 'added'
+		| 'added-emailed'
 		| 'added-email-failed'
+		| 'added-access-failed'
 		| 'already-had-access'
 		| 'no-seats-left'
 		| 'invalid'
@@ -61,9 +68,13 @@ export type TeamSeatRedemptionDataSource = {
 		currentUserId?: string | null
 		redeemingProductId: string
 	}): Promise<TeamSeatRedemption>
-	/** The events and login email Course Builder's `redeem` action sends. */
+	/** The events Course Builder's `redeem` action sends. */
 	afterSeatRedeemed(input: {
 		email: string
+		redemption: NonNullable<TeamSeatRedemption>
+	}): Promise<void>
+	/** The login email `redeem` sends. Rejects unless it is known to have gone out. */
+	sendLoginEmail(input: {
 		redemption: NonNullable<TeamSeatRedemption>
 	}): Promise<void>
 }
@@ -169,6 +180,7 @@ export async function addTeamSeatsByEmail(
 			: 0
 
 	const results: SeatEmailResult[] = []
+	const loginEmails: Promise<void>[] = []
 	for (const email of emails) {
 		if (seatsLeft <= 0) {
 			results.push({ email, status: 'no-seats-left' })
@@ -190,7 +202,8 @@ export async function addTeamSeatsByEmail(
 				email,
 				couponId: purchase.bulkCouponId,
 				productIds: [purchase.productId],
-				currentUserId: existingUserId,
+				// The manager is the one signed in, not the person they add.
+				currentUserId: input.actorUserId,
 				redeemingProductId: purchase.productId,
 			})
 		} catch {
@@ -215,21 +228,34 @@ export async function addTeamSeatsByEmail(
 		}
 
 		seatsLeft -= 1
+		const result: SeatEmailResult = { email, status: 'added' }
+		results.push(result)
 		try {
 			await dataSource.afterSeatRedeemed({ email, redemption })
-			results.push({ email, status: 'added' })
 		} catch {
-			// The seat is taken; only the follow-up email or event failed.
-			results.push({ email, status: 'added-email-failed' })
+			result.status = 'added-access-failed'
+			continue
 		}
+		if (redemption.redeemingForCurrentUser) continue
+		// Don't wait here: one slow email must not hold up the next seat.
+		loginEmails.push(
+			dataSource.sendLoginEmail({ redemption }).then(
+				() => {
+					result.status = 'added-emailed'
+				},
+				() => {
+					result.status = 'added-email-failed'
+				},
+			),
+		)
 	}
+	await Promise.all(loginEmails)
 
 	for (const token of invalid) results.push({ email: token, status: 'invalid' })
 
 	return {
 		results,
-		addedCount: results.filter(
-			({ status }) => status === 'added' || status === 'added-email-failed',
-		).length,
+		addedCount: results.filter(({ status }) => status.startsWith('added'))
+			.length,
 	}
 }

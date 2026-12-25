@@ -4,7 +4,7 @@
 
 import * as Sentry from '@sentry/nextjs'
 import { scrubCouponTelemetry } from './src/lib/coupon-batches/telemetry'
-import { trimError } from './src/lib/sentry-send-less'
+import { NO_REQUEST_DETAILS, trimError } from './src/lib/sentry-send-less'
 
 Sentry.init({
 	dsn: 'https://936f0f7cc2484582b9a4ed2b8381248d@o1184810.ingest.sentry.io/6763299',
@@ -13,8 +13,9 @@ Sentry.init({
 	// The sampler has the last word, whatever a request asks for.
 	tracesSampler: () => 0,
 	maxBreadcrumbs: 0,
-	beforeSend: (event) => scrubCouponTelemetry(trimError(event)),
+	beforeSend: trimError,
 	beforeSendTransaction: (event) => scrubCouponTelemetry(event),
+	integrations: [Sentry.requestDataIntegration(NO_REQUEST_DETAILS)],
 
 	// Setting this option to true will print useful information to the console while you're setting up Sentry.
 	debug: false,

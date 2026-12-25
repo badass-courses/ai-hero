@@ -148,6 +148,19 @@ async function checkoutKey() {
   if (stripeMode() === 'none') throw new Error(CHECKOUT_OFF)
   return runtimeKey()
 }
+// A database that was replaced or emptied since answers, but no longer holds the run.
+async function assertHoldsRun(run) {
+  process.env.DATABASE_URL = assertDatabase(databaseUrl)
+  const { db, close } = await connect()
+  try {
+    // A named buyer: checkouts and claims add users of their own.
+    const buyer = await db.query.users.findFirst({ where: eq(tables.users.id, fixtures[0].userId) }).catch(error => {
+      if ((error.cause ?? error).code === 'ER_NO_SUCH_TABLE') return null
+      throw error
+    })
+    if (buyer?.fields?.commerceRig !== run) throw new Error('Database does not match the saved run; run rig reset')
+  } finally { await close() }
+}
 function sayReady(run) {
   console.log(`ok rig ready: ${origin}; run ${run}`)
   if (stripeMode() === 'none') console.log(`note: ${CHECKOUT_OFF}`)
@@ -159,6 +172,7 @@ async function up() {
   const saved = await json(join(state, 'config.json'))
   if (saved) assertSameMode(saved.stripeMode)
   if (await healthy()) {
+    await assertHoldsRun(saved.run)
     if (stripeMode() === 'named') await step('renew-test-key-lease', () => sandbox(state))
     console.log('ok already running')
     sayReady(saved.run)
@@ -186,13 +200,7 @@ async function up() {
     if (priorSeed?.generation === config.run && priorSeed.stripeSeeded === (stripeMode() !== 'none')) {
       const { catalog: wanted } = await seedCatalog()
       if (JSON.stringify(wanted.map(p => [p.key, p.cents])) !== JSON.stringify((priorSeed.catalog ?? []).map(p => [p.key, p.cents]))) throw new Error('Catalog amounts changed since the seeded run; reset required')
-      const { db, close } = await connect()
-      try {
-        // A named buyer: checkouts and claims add users of their own.
-        const buyer = await db.query.users.findFirst({ where: eq(tables.users.id, fixtures[0].userId) })
-        if (buyer?.fields?.commerceRig !== config.run) throw new Error('Database does not match the saved run; reset required')
-      } finally { await close() }
-      return
+      return assertHoldsRun(config.run)
     }
     await seed(state, config.run)
   })

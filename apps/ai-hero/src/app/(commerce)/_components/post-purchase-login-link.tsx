@@ -11,32 +11,24 @@ import { PurchaseNextStep } from './post-purchase-parts'
 export function PostPurchaseLoginLink({
 	email,
 	supportEmail = process.env.NEXT_PUBLIC_SUPPORT_EMAIL,
-	unsent = false,
-	startPath,
+	signInTo,
 }: {
 	email?: string | null
 	supportEmail?: string
-	/** The email failed or was slow, so send them to get a new link instead. */
-	unsent?: boolean
-	/** Where to start once signed in. Leave it out when the seat no longer stands. */
-	startPath?: string
+	/**
+	 * Set when the email failed or was slow: they sign in to get a new link, and
+	 * land here after.
+	 */
+	signInTo?: string
 }) {
-	if (unsent)
+	if (signInTo)
 		return (
 			<PurchaseNextStep
 				icon={<PostPurchaseIconBadge kind="email" />}
-				title={
-					startPath
-						? 'Your seat is saved. Sign in to start'
-						: 'Sign in to your account'
-				}
+				title="Your seat is saved. Sign in to start"
 				action={
 					<Link
-						href={
-							startPath
-								? `/login?callbackUrl=${encodeURIComponent(startPath)}`
-								: '/login'
-						}
+						href={`/login?callbackUrl=${encodeURIComponent(signInTo)}`}
 						className="font-semibold underline"
 					>
 						Sign in

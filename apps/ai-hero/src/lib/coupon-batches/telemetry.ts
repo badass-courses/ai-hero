@@ -77,7 +77,8 @@ export function scrubCouponTelemetry<T>(value: T, privateRequest = false): T {
 			return list
 		}
 		const proto = Object.getPrototypeOf(node)
-		if (proto !== Object.prototype && proto !== null)
+		// The shape and not the class: Edge has an `Object` of its own.
+		if (proto && Object.getPrototypeOf(proto))
 			return '[non-plain telemetry value]'
 		const source = Object.entries(node)
 		const strip =

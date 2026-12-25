@@ -10,7 +10,9 @@ import RedeemDialog from '@coursebuilder/commerce-next/pricing/redeem-dialog'
 // The package's real dialog and its real request. Only the network is made up.
 const router = vi.hoisted(() => ({ push: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
-vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
+vi.mock('next/headers', () => ({
+	headers: async () => new Headers({ cookie: 'session=synthetic' }),
+}))
 vi.mock('next/navigation', () => ({
 	useRouter: () => router,
 	usePathname: () => '/',
@@ -117,6 +119,14 @@ describe('claim dialog', () => {
 		await press()
 		expect(router.push).toHaveBeenCalledWith(page)
 		expect(button()).toBeNull()
+	})
+
+	it("passes on the visitor's cookies, so the route sees who is signed in", async () => {
+		request.mockResolvedValueOnce(claimed())
+		await press()
+		const [url, init] = request.mock.calls[0] as [string, RequestInit]
+		expect(url).toMatch(/\/api\/coursebuilder\/redeem\/coupon$/)
+		expect(new Headers(init.headers).get('cookie')).toBe('session=synthetic')
 	})
 
 	it('can be closed after a failed claim', async () => {

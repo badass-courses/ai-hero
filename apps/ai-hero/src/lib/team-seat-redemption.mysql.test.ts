@@ -110,7 +110,9 @@ suite('add team seats by email against real MySQL', () => {
 
 	const usedCount = async () =>
 		(
-			await db.query.coupon.findFirst({ where: eq(schema.coupon.id, ids.coupon) })
+			await db.query.coupon.findFirst({
+				where: eq(schema.coupon.id, ids.coupon),
+			})
 		)?.usedCount
 
 	beforeAll(async () => {
@@ -246,9 +248,9 @@ suite('add team seats by email against real MySQL', () => {
 		expect(result.status).toBe('success')
 		expect(result.results).toEqual([
 			{ email: email('already-owns'), status: 'already-had-access' },
-			{ email: email('new-a'), status: 'added' },
-			{ email: email('existing'), status: 'added' },
-			{ email: email('new-b'), status: 'added' },
+			{ email: email('new-a'), status: 'added-emailed' },
+			{ email: email('existing'), status: 'added-emailed' },
+			{ email: email('new-b'), status: 'added-emailed' },
 			{ email: email('new-c'), status: 'no-seats-left' },
 		])
 		expect(await usedCount()).toBe(SEATS)
@@ -274,8 +276,8 @@ suite('add team seats by email against real MySQL', () => {
 		})
 		expect(ownerPurchases.map(({ id }) => id)).toEqual([ids.ownedPurchase])
 
-		// Course Builder's redeem follow-up: a team-seat event per seat, and a
-		// login email only for the accounts the redemption created.
+		// A team-seat event and a login email per seat, whether or not the person
+		// had an account. Someone who already owned the course gets neither.
 		const seatEvents = state.send.mock.calls.filter(
 			([event]) => event.name === TEAM_SEAT_REDEMPTION_CREATED_EVENT,
 		)
@@ -288,7 +290,13 @@ suite('add team seats by email against real MySQL', () => {
 		).toEqual(seats.map(({ id }) => id).sort())
 		expect(
 			state.sendServerEmail.mock.calls.map(([options]) => options.email).sort(),
-		).toEqual([email('new-a'), email('new-b')].sort())
+		).toEqual([email('existing'), email('new-a'), email('new-b')].sort())
+		const existing = seats.find(({ userId }) => userId === ids.existing)
+		expect(
+			state.sendServerEmail.mock.calls.find(
+				([options]) => options.email === email('existing'),
+			)?.[0].callbackUrl,
+		).toBe(`https://example.test/welcome?purchaseId=${existing!.id}`)
 	})
 
 	it('reports a second submission as already had access without a second seat', async () => {
@@ -303,6 +311,8 @@ suite('add team seats by email against real MySQL', () => {
 			{ email: email('new-a'), status: 'already-had-access' },
 		])
 		expect(await usedCount()).toBe(SEATS)
+		expect(state.sendServerEmail).not.toHaveBeenCalled()
+		expect(state.send).not.toHaveBeenCalled()
 		const newA = await db.query.users.findFirst({
 			where: eq(schema.users.email, email('new-a')),
 		})
@@ -320,9 +330,7 @@ suite('add team seats by email against real MySQL', () => {
 
 		const result = await addTeamSeatsByEmailAction(idle, form(email('owner')))
 
-		expect(result.results).toEqual([
-			{ email: email('owner'), status: 'added' },
-		])
+		expect(result.results).toEqual([{ email: email('owner'), status: 'added' }])
 		expect(await usedCount()).toBe(SEATS + 1)
 		const ownerSeat = await db.query.purchases.findFirst({
 			where: and(
@@ -331,5 +339,59 @@ suite('add team seats by email against real MySQL', () => {
 			),
 		})
 		expect(ownerSeat?.status).toBe('Valid')
+		// They are signed in as that address already.
+		expect(state.sendServerEmail).not.toHaveBeenCalled()
+		expect(
+			state.send.mock.calls.filter(
+				([event]) => event.name === FULL_PRICE_COUPON_REDEEMED_EVENT,
+			),
+		).toHaveLength(1)
+	})
+
+	it('gives one seat and one email when the form is sent twice at once', async () => {
+		await db
+			.update(schema.coupon)
+			.set({ maxUses: SEATS + 5 })
+			.where(eq(schema.coupon.id, ids.coupon))
+		const before = await usedCount()
+		const submit = () => addTeamSeatsByEmailAction(idle, form(email('learner')))
+		const answers = await Promise.all([submit(), submit()])
+		expect(
+			answers
+				.flatMap(({ results }) => results.map(({ status }) => status))
+				.sort(),
+		).toEqual(['added-emailed', 'already-had-access'])
+		expect(await usedCount()).toBe(before! + 1)
+		expect(state.sendServerEmail).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		['fails', () => Promise.reject(new Error(`refused ${email('mail')}`))],
+		['never answers', () => new Promise(() => {})],
+	])('keeps the seat when the email %s', async (how, answer) => {
+		const who = email(how.replaceAll(' ', '-'))
+		state.sendServerEmail.mockImplementationOnce(answer)
+		const real = setTimeout
+		const waits: unknown[] = []
+		const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+			run: () => void,
+			ms?: number,
+		) => {
+			waits.push(ms)
+			return real(run, how === 'never answers' && ms === 8_000 ? 0 : ms)
+		}) as typeof setTimeout)
+		const before = await usedCount()
+		try {
+			const { results } = await addTeamSeatsByEmailAction(idle, form(who))
+			expect(results).toEqual([{ email: who, status: 'added-email-failed' }])
+		} finally {
+			timer.mockRestore()
+		}
+		expect(waits).toContain(8_000)
+		expect(await usedCount()).toBe(before! + 1)
+		expect(state.log.error).toHaveBeenCalledWith(
+			'team.seats.login-email-failed',
+			expect.objectContaining({ error: expect.not.stringContaining('@') }),
+		)
 	})
 })
