@@ -1,5 +1,4 @@
 import { resolveServerComputedCheckoutCoupon } from '@/coursebuilder/server-computed-checkout-coupon'
-import { CC_PRODUCT } from '@/lib/cc-credit/domain'
 import { hashCheckoutLoginBrowserSession } from '@/lib/checkout-login-browser-session'
 import {
 	hashCheckoutLoginHandoffNonce,
@@ -157,8 +156,8 @@ export async function resolveLoggedInCheckoutPricing({
 		? checkoutHandoff.payload.country
 		: trustedCountry
 	// Like the initial checkout route, don't start a regional purchase just
-	// because a Crash Course buyer signs in from a PPP country.
-	if (checkoutParams.productId === CC_PRODUCT && !couponAuthorization.requestedPPP) {
+	// because the buyer signs in from a PPP country.
+	if (!couponAuthorization.requestedPPP) {
 		const upgrade = checkoutParams.upgradeFromPurchaseId
 			? await adapter.getPurchase(checkoutParams.upgradeFromPurchaseId)
 			: null

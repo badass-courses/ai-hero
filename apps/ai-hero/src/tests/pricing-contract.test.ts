@@ -899,6 +899,98 @@ describe('AI Hero single-seat pricing contract', () => {
 		expect(payload?.metadata?.usedEntitlementCouponIds).toBeUndefined()
 	})
 
+	describe.each([PRODUCT_ID, 'product-another-course'])(
+		'signing in at checkout for %s',
+		(productId) => {
+			const now = new Date('2026-08-19T20:00:00.000Z')
+			const secret = 'test-checkout-handoff-secret'
+			async function signIn({
+				ticked,
+				getPurchase = async () => null,
+				upgradeFromPurchaseId,
+			}: {
+				ticked: boolean
+				getPurchase?: CommerceAdapter['getPurchase']
+				upgradeFromPurchaseId?: string
+			}) {
+				const appAdapter: CommerceAdapter = {
+					...createAppAdapter(),
+					getDefaultCoupon: async () => null,
+					getPurchase,
+				}
+				const pricing = await resolveLoggedInCheckoutPricing({
+					adapter: appAdapter,
+					handoffStore: {
+						issue: async () => undefined,
+						claim: async ({ nonceHash, userId }) => ({
+							kind: 'acquired',
+							claim: { nonceHash, claimId: 'claim-contract', userId },
+						}),
+						complete: async () => true,
+						failRetryable: async () => true,
+						failTerminal: async () => true,
+					},
+					verifiedUserId: USER_ID,
+					checkoutParams: {
+						productId,
+						quantity: 1,
+						country: 'TR',
+						upgradeFromPurchaseId,
+						...(ticked && { couponId: pppCoupons.get(0.7)!.id }),
+					},
+					checkoutHandoffToken: createCheckoutLoginHandoff({
+						secret,
+						country: 'TR',
+						pppSelected: ticked,
+						productId,
+						quantity: 1,
+						nonce: 'nonce-pricing-contract',
+						now,
+					}),
+					browserSession: 'browser-contract',
+					trustedCountry: 'TR',
+					handoffSecret: secret,
+					now,
+				})
+				if (pricing.kind !== 'ready') throw new Error('expected ready pricing')
+				return { pricing, appAdapter }
+			}
+
+			it.each([
+				{ ticked: false, total: '29900', candidate: 'base' },
+				{ ticked: true, total: '8970', candidate: 'ppp' },
+			])(
+				'charges $total cents in Turkey when the regional price box is ticked: $ticked',
+				async ({ ticked, total, candidate }) => {
+					const { pricing, appAdapter } = await signIn({ ticked })
+					const { payload } = await checkout({
+						country: pricing.country,
+						couponId: pricing.couponId,
+						appAdapter,
+					})
+					expect(payload?.metadata).toMatchObject({
+						expectedTotalCents: total,
+						pricingCandidate: candidate,
+					})
+				},
+			)
+
+			it.each([
+				['their own regional purchase', USER_ID, 'Restricted', 'TR'],
+				['their own full purchase', USER_ID, 'Valid', 'US'],
+				["somebody else's regional purchase", 'user_other', 'Restricted', 'US'],
+			])('upgrading %s', async (_, userId, status, country) => {
+				const { pricing } = await signIn({
+					ticked: false,
+					upgradeFromPurchaseId: 'purchase_prior',
+					getPurchase: async (id) =>
+						(id === 'purchase_prior' ? { id, userId, status } : null) as never,
+				})
+				expect(pricing.country).toBe(country)
+			})
+		},
+	)
+
 	it('uses the current $99 alumni policy instead of Thailand PPP at $104.65', async () => {
 		const { payload } = await checkout({
 			country: 'TH',
