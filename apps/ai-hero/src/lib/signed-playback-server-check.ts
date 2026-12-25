@@ -1,7 +1,11 @@
 import { createPrivateKey, createPublicKey, verify } from 'node:crypto'
 import { z } from 'zod'
 
-import { mintPlaybackTokens, signWithMuxKey } from './signed-playback'
+import {
+	mintPlaybackTokens,
+	signWithMuxKey,
+	type PlaybackTokens,
+} from './signed-playback'
 
 /**
  * Lets the operator script test the key the live server really holds.
@@ -22,7 +26,13 @@ const questionSchema = z.object({
 	exp: z.number(),
 	playbackIds: z.array(z.string().min(1).max(128)).min(1).max(MAX_CHECK_IDS),
 })
-const answerSchema = z.object({ passes: z.array(z.string()) })
+const passesSchema: z.ZodType<PlaybackTokens> = z.object({
+	playback: z.string(),
+	playbackAllowing480p: z.string(),
+	thumbnail: z.string(),
+	storyboard: z.string(),
+})
+const answerSchema = z.object({ passes: z.array(passesSchema) })
 
 export function askServerCheck(
 	playbackIds: string[],
@@ -35,7 +45,7 @@ export function askServerCheck(
 	})
 }
 
-/** A pass for each id, made with this server's key, or null if not asked properly. */
+/** The passes for each id, made with this server's key, or null if not asked properly. */
 export function answerServerCheck(
 	question: string,
 	key: Partial<SigningKey>,
@@ -65,9 +75,8 @@ export function answerServerCheck(
 		const { exp, playbackIds } = questionSchema.parse(decode(claims))
 		if (exp <= now || exp > now + 2 * QUESTION_SECONDS) return null
 		return {
-			passes: playbackIds.map(
-				(playbackId) =>
-					mintPlaybackTokens({ playbackId, keyId, privateKey, now }).playback,
+			passes: playbackIds.map((playbackId) =>
+				mintPlaybackTokens({ playbackId, keyId, privateKey, now }),
 			),
 		}
 	} catch {
@@ -87,7 +96,7 @@ export async function fetchServerPasses({
 	server: string
 	playbackIds: string[]
 }) {
-	const passes: string[] = []
+	const passes: PlaybackTokens[] = []
 	for (let i = 0; i < playbackIds.length; i += MAX_CHECK_IDS) {
 		const some = playbackIds.slice(i, i + MAX_CHECK_IDS)
 		const response = await fetch(new URL(SERVER_CHECK_PATH, server), {

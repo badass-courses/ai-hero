@@ -6,7 +6,10 @@ import type {
 	LessonPlayback,
 	SignedPlaybackDetails,
 } from '@/lib/signed-playback'
-import { reportSignedPlayback } from '@/lib/signed-playback-events'
+import {
+	reportSignedPlayback,
+	type SignedPlaybackEvent,
+} from '@/lib/signed-playback-events'
 import { api } from '@/trpc/react'
 import type { MuxPlayerRefAttributes } from '@mux/mux-player-react'
 
@@ -59,6 +62,7 @@ export function useSignedPlayback({
 	signed,
 	allow480p,
 	reloading,
+	pausedByError,
 	onSwap,
 }: {
 	playerRef: React.RefObject<MuxPlayerRefAttributes | null>
@@ -72,6 +76,8 @@ export function useSignedPlayback({
 	allow480p: boolean
 	/** A reload that has not finished, and whether it will play when it has. */
 	reloading: React.RefObject<{ play: boolean } | null>
+	/** The player paused itself when it broke. The viewer did not. */
+	pausedByError: React.RefObject<boolean>
 	/** The same video is about to reload. Remember where it was. */
 	onSwap: () => void
 }): PlayerPlayback {
@@ -110,6 +116,23 @@ export function useSignedPlayback({
 		if (!active.signed || !signed || !moduleSlug || !player) return
 		const { assetId, lessonSlug, isSolution } = signed
 
+		// A video that stays down fails over and over. Say each thing once until
+		// it has played again.
+		const told = new Set<string>()
+		const report = (event: SignedPlaybackEvent) => {
+			const what = JSON.stringify(event)
+			if (told.has(what)) return
+			told.add(what)
+			reportSignedPlayback(event)
+		}
+		const onPlaying = () => told.clear()
+		const needsVideo = () =>
+			(!player.paused && !player.ended) ||
+			pausedByError.current ||
+			Boolean(reloading.current?.play) ||
+			// `<mux-player>` has no `seeking` of its own.
+			Boolean(player.media?.seeking)
+
 		const keeper = createSignedPassKeeper({
 			initial: active,
 			renew: (reason) =>
@@ -119,11 +142,7 @@ export function useSignedPlayback({
 					isSolution,
 					reason,
 				}),
-			needsVideo: () =>
-				(!player.paused && !player.ended) ||
-				Boolean(reloading.current?.play) ||
-				// `<mux-player>` has no `seeking` of its own.
-				Boolean(player.media?.seeking),
+			needsVideo,
 			hasPicture: () => player.readyState >= 2,
 			apply: (playback, again) => {
 				onSwap()
@@ -140,7 +159,7 @@ export function useSignedPlayback({
 				router.refresh()
 			},
 			gaveUp: (reason) =>
-				reportSignedPlayback({
+				report({
 					event: 'fallback',
 					assetId,
 					reason,
@@ -150,6 +169,11 @@ export function useSignedPlayback({
 		keeperRef.current = keeper
 
 		const check = () => keeper.check()
+		/** The tab or the connection is back. */
+		const onBack = () => {
+			if (needsVideo() && document.visibilityState !== 'hidden') keeper.hurry()
+			else keeper.check()
+		}
 		const onPlay = () => {
 			if (keeper.isRefused()) {
 				player.pause()
@@ -183,7 +207,7 @@ export function useSignedPlayback({
 			}, RECONNECT_GRACE_MS)
 		}
 		const onOnline = () => {
-			keeper.hurry()
+			onBack()
 			afterReconnecting()
 		}
 		let unexplained: ReturnType<typeof setTimeout> | undefined
@@ -205,7 +229,7 @@ export function useSignedPlayback({
 			const recovering = keeper.failed({
 				refusal: REFUSALS.has(status) || isTokenError(error?.muxCode),
 			})
-			reportSignedPlayback({
+			report({
 				event: 'player_error',
 				assetId,
 				code: error?.code ?? 0,
@@ -218,10 +242,13 @@ export function useSignedPlayback({
 		}
 		player.addEventListener('play', onPlay)
 		player.addEventListener('mediaplayrequest', onPlayButton)
+		const onLoaded = () => keeper.loaded()
+		player.addEventListener('loadeddata', onLoaded)
+		player.addEventListener('playing', onPlaying)
 		player.addEventListener('seeking', check)
 		player.addEventListener('error', onError, { capture: true })
-		document.addEventListener('visibilitychange', check)
-		window.addEventListener('pageshow', check)
+		document.addEventListener('visibilitychange', onBack)
+		window.addEventListener('pageshow', onBack)
 		window.addEventListener('online', onOnline)
 		window.addEventListener('offline', onOffline)
 		return () => {
@@ -231,10 +258,12 @@ export function useSignedPlayback({
 			clearTimeout(unexplained)
 			player.removeEventListener('play', onPlay)
 			player.removeEventListener('mediaplayrequest', onPlayButton)
+			player.removeEventListener('loadeddata', onLoaded)
+			player.removeEventListener('playing', onPlaying)
 			player.removeEventListener('seeking', check)
 			player.removeEventListener('error', onError, { capture: true })
-			document.removeEventListener('visibilitychange', check)
-			window.removeEventListener('pageshow', check)
+			document.removeEventListener('visibilitychange', onBack)
+			window.removeEventListener('pageshow', onBack)
 			window.removeEventListener('online', onOnline)
 			window.removeEventListener('offline', onOffline)
 		}
