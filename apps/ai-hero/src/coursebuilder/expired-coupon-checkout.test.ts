@@ -792,6 +792,33 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			},
 		)
 
+		it.each([
+			['stackable', { stackable: true }],
+			['exclusive', { exclusive: true }],
+			['link-only', {}],
+		])('leave the credit alone for one team seat (%s)', async (_, fields) => {
+			noSale()
+			state.entitlementCoupon = { maxUses: -1, fields }
+			const page = await post('/api/coursebuilder/prices-formatted', {
+				productId: PRODUCT_ID,
+				quantity: 1,
+				bulk: true,
+				autoApplyPPP: false,
+			})
+			expect((await page.json()).calculatedPrice).toBe(299)
+			for (const coupons of [
+				{},
+				{
+					couponId: ENTITLEMENT_MERCHANT_COUPON_ID,
+					usedCouponId: ENTITLEMENT_SITE_COUPON_ID,
+				},
+			]) {
+				const session = await charge({ bulk: 'true', ...coupons })
+				expect(session.expectedTotalCents).toBe('29900')
+				expect(session.usedEntitlementCouponIds).toBeFalsy()
+			}
+		})
+
 		it('take off a held credit that only works from its link', async () => {
 			noSale()
 			state.entitlementCoupon = { maxUses: -1, fields: {} }

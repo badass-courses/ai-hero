@@ -27,7 +27,7 @@ import {
 	hasIncludedProductEntitlements,
 } from '@/lib/included-product-entitlements'
 import { INCLUDED_PRODUCT_ENTITLEMENTS_RETRY_EVENT } from '@/inngest/events/included-product-entitlements'
-import { reportAlreadyOwnedSale } from '@/lib/owned-places'
+import { loadOwnedPlaces, reportAlreadyOwnedSale } from '@/lib/owned-places'
 import { log } from '@/server/logger'
 import { getTeamInviteUrlForPurchase } from '@/lib/team-invite-url'
 import { verifyPurchase } from '@/lib/buy-path/verify-purchase'
@@ -610,8 +610,23 @@ export const postPurchaseWorkflow = inngest.createFunction(
 				env.NEXT_PUBLIC_URL,
 			)
 
+			const seats = bulkCoupon?.maxUses || 1
+			// Nobody has claimed the seat yet, so there is no course to start.
+			const oneSeat =
+				seats === 1
+					? await step.run('see whether the buyer has a place', async () => ({
+							buyerHasPlace: (
+								await loadOwnedPlaces(user.id, product.id)
+							).some(({ bulk }) => !bulk),
+						}))
+					: null
+
+			// The buyer can claim the seat before this runs. The email that goes
+			// with a claimed seat covers them, and there is no seat left to offer.
+			const seatIsClaimed = Boolean(oneSeat && bulkCoupon?.usedCount)
+
 			// Send welcome email for each resource context
-			for (const context of resourceContexts) {
+			for (const context of seatIsClaimed ? [] : resourceContexts) {
 				const resourceData = resourceDataMap[context.resourceId]
 				if (!resourceData) continue
 
@@ -644,16 +659,19 @@ export const postPurchaseWorkflow = inngest.createFunction(
 									availableNow:
 										context.workshopAvailability?.availableNow || [],
 									upcoming: context.workshopAvailability?.upcoming || [],
-									quantity: bulkCoupon?.maxUses || 1,
+									quantity: seats,
+									...oneSeat,
 									userFirstName: user.name?.split(' ')[0],
 								},
 								Subject: welcomeDetails
 									? cohortWelcomeSubject(
 											welcomeDetails,
 											'team',
-											bulkCoupon?.maxUses || 1,
+											seats,
 										)
-									: `Welcome to ${parsedResource.fields?.title || config.defaultTitle}!`,
+									: oneSeat
+										? `Your team seat for ${parsedResource.fields?.title || config.defaultTitle}`
+										: `Welcome to ${parsedResource.fields?.title || config.defaultTitle}!`,
 								To: user.email,
 								ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
@@ -667,10 +685,13 @@ export const postPurchaseWorkflow = inngest.createFunction(
 										parsedResource.fields?.title || parsedResource.fields?.slug,
 									url: contentUrl,
 									inviteUrl,
-									quantity: bulkCoupon?.maxUses || 1,
+									quantity: seats,
+									...oneSeat,
 									userFirstName: user.name?.split(' ')[0],
 								},
-								Subject: `Welcome to ${parsedResource.fields?.title || config.defaultTitle}!`,
+								Subject: oneSeat
+									? `Your team seat for ${parsedResource.fields?.title || config.defaultTitle}`
+									: `Welcome to ${parsedResource.fields?.title || config.defaultTitle}!`,
 								To: user.email,
 								ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								From: env.NEXT_PUBLIC_SUPPORT_EMAIL,

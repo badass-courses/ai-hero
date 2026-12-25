@@ -109,6 +109,11 @@ jobs:
           src/coursebuilder/protect-commerce-request.test.ts
           src/coursebuilder/coursebuilder-request-authorization.test.ts
           subscribe/
+          src/tests/pricing-contract.test.ts
+          claim-own-seat
+          thanks/purchase/
+          welcome/page.viewer
+          src/emails/__tests__/
 
       # Every PR, no path filter: every drovr, subscriber-marketing and
       # evergreen unit suite. Filters, not a file list: vitest matches each

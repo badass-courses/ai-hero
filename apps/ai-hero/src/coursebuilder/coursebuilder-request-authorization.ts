@@ -193,6 +193,7 @@ const protectPricesFormattedRequest = async (
 		verifiedUserId,
 		productId,
 		quantity: numberValue(body.quantity),
+		team: body.bulk === true,
 		requestedMerchantCouponId: stringValue(merchantCoupon?.id),
 		requestedSiteCouponId:
 			stringValue(body.couponId) ??
@@ -268,9 +269,9 @@ const protectCheckoutRequest = async (
 	const productId = stringValue(url.searchParams.get('productId'))
 	if (!productId) return requestWithUrl(request, url)
 	const quantity = numberValue(url.searchParams.get('quantity') ?? 1)
+	const team = quantity >= 2 || isTeamCheckout(url.searchParams.get('bulk'))
 	// Seats for other people never replace a purchase of the buyer's own.
-	if (quantity >= 2 || isTeamCheckout(url.searchParams.get('bulk')))
-		url.searchParams.delete('upgradeFromPurchaseId')
+	if (team) url.searchParams.delete('upgradeFromPurchaseId')
 
 	if (authoritativeProductIds?.has(productId)) {
 		// The hook re-prices server-side from the trusted country. Only the PPP
@@ -282,6 +283,8 @@ const protectCheckoutRequest = async (
 		// No upgrade path: the credit replaces the upgrade discount, and Course
 		// Builder refuses an authoritative upgrade outright.
 		url.searchParams.delete('upgradeFromPurchaseId')
+		// These teams start at two seats. One seat is priced as the buyer's own.
+		if (quantity < 2) url.searchParams.delete('bulk')
 		return requestWithUrl(request, url)
 	}
 
@@ -295,6 +298,7 @@ const protectCheckoutRequest = async (
 		verifiedUserId,
 		productId,
 		quantity,
+		team,
 		requestedMerchantCouponId: stringValue(url.searchParams.get('couponId')),
 		requestedSiteCouponId:
 			stringValue(url.searchParams.get('usedCouponId')) ??

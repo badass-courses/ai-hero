@@ -46,7 +46,7 @@ vi.mock('@/lib/users', () => ({
 	githubAccountsForCurrentUser: vi.fn(),
 }))
 vi.mock('@/lib/buy-path/read-context', () => ({
-	purchaseBuyPathContext: vi.fn(),
+	purchaseBuyPathContext: vi.fn(async () => null),
 }))
 vi.mock('@/purchase-transfer/purchase-transfer-actions', () => ({
 	cancelPurchaseTransfer: vi.fn(),
@@ -70,7 +70,10 @@ vi.mock(
 	}),
 )
 vi.mock('../_components/post-purchase-shell', () => ({
-	PostPurchaseShell: () => null,
+	PostPurchaseShell: ({ children }: { children: ReactNode }) => children,
+}))
+vi.mock('../_components/claim-own-seat', () => ({
+	ClaimOwnSeat: (props: object) => <p data-claim="">{JSON.stringify(props)}</p>,
 }))
 vi.mock('../_components/post-purchase-arrival', () => ({
 	PostPurchaseArrival: () => null,
@@ -80,19 +83,19 @@ vi.mock('../_components/post-purchase-icon', () => ({
 }))
 vi.mock('../_components/post-purchase-parts', () => ({
 	PURCHASE_PRIMARY_BUTTON: '',
-	PurchaseCard: () => null,
-	PurchaseCardSection: () => null,
-	PurchaseHeading: () => null,
+	PurchaseCard: ({ children }: { children: ReactNode }) => children,
+	PurchaseCardSection: ({ children }: { children: ReactNode }) => children,
+	PurchaseHeading: ({ eyebrow }: { eyebrow: string }) => <h1>{eyebrow}</h1>,
 	PurchaseRows: () => null,
 }))
 vi.mock('../_components/post-purchase-receipt', () => ({
-	PurchaseInviteTeam: () => null,
+	PurchaseInviteTeam: () => <p data-invite="" />,
 	PurchaseInvoiceRow: () => null,
 	PurchaseShareRow: () => null,
 	PurchaseTransferRow: () => null,
 }))
 vi.mock('./welcome-discord-entry', () => ({
-	PostPurchaseDiscordAccess: () => null,
+	PostPurchaseDiscordAccess: () => <p data-discord="" />,
 }))
 vi.mock('./welcome-start', () => ({
 	productPagePath: vi.fn(),
@@ -167,5 +170,66 @@ describe('welcome page viewers', () => {
 			'purchase-1',
 			'owner-1',
 		)
+	})
+})
+
+describe('welcome page for a buyer of team seats', () => {
+	async function renderTeam(
+		bulkCoupon: { maxUses: number; usedCount: number },
+		existingPurchase: object | null = null,
+	) {
+		const user = { id: 'owner-1', email: 'owner@example.test' }
+		const purchase = {
+			id: 'purchase-1',
+			userId: user.id,
+			user,
+			productId: 'course',
+			product: { name: 'Course' },
+			bulkCoupon: { id: 'team', ...bulkCoupon },
+		}
+		mocks.getServerAuthSession.mockResolvedValue({ session: { user } })
+		mocks.getPurchaseWithUser.mockResolvedValue(purchase)
+		mocks.getPurchaseDetails.mockResolvedValue({
+			purchase,
+			existingPurchase,
+			availableUpgrades: [],
+		})
+		mocks.getProduct.mockResolvedValue({ id: 'course', fields: {} })
+		mocks.getProductResources.mockResolvedValue([])
+		return render()
+	}
+
+	it('offers the one seat to the buyer first', async () => {
+		const html = await renderTeam({ maxUses: 1, usedCount: 0 })
+		expect(html).toContain('owner@example.test')
+		expect(html).toContain('team')
+		expect(html.indexOf('data-claim')).toBeGreaterThan(0)
+		expect(html.indexOf('data-invite')).toBeGreaterThan(
+			html.indexOf('data-claim'),
+		)
+		expect(html).toContain('Your team seat for')
+		// Discord is for people in the course.
+		expect(html).not.toContain('data-discord')
+	})
+
+	it.each([
+		[
+			'the seat is claimed',
+			{ maxUses: 1, usedCount: 1 },
+			{ id: 'mine' },
+			false,
+		],
+		[
+			'the buyer has a place',
+			{ maxUses: 1, usedCount: 0 },
+			{ id: 'mine' },
+			true,
+		],
+		['there are more seats', { maxUses: 5, usedCount: 0 }, null, true],
+	])('does not once %s', async (_, coupon, existing, invite) => {
+		const html = await renderTeam(coupon, existing)
+		expect(html).not.toContain('data-claim')
+		expect(html.includes('data-invite')).toBe(invite)
+		expect(html).toContain('data-discord')
 	})
 })

@@ -602,9 +602,9 @@ describe('protectCourseBuilderRequest', () => {
 		)
 	})
 
-	it('strips an exclusive credit from a team checkout', async () => {
+	it.each(['quantity=2', 'quantity=1&bulk=true'])('strips an exclusive credit from a team checkout (%s)', async (seats) => {
 		const request = new NextRequest(
-			`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=product-crash-course&quantity=2&cancelUrl=%2F&couponId=${protectedMerchantCoupon.id}&usedCouponId=${protectedCoupon.id}`,
+			`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=product-crash-course&${seats}&cancelUrl=%2F&couponId=${protectedMerchantCoupon.id}&usedCouponId=${protectedCoupon.id}`,
 			{ method: 'POST' },
 		)
 
@@ -935,6 +935,19 @@ describe('protectCourseBuilderRequest', () => {
 				quantity: 1,
 				userId: 'user-entitled',
 			})
+		})
+
+		it.each([
+			[1, null],
+			[2, 'true'],
+		])('sells %i seat(s) with the team choice as bulk=%s', async (quantity, bulk) => {
+			const { nextUrl } = await protectC5(
+				new NextRequest(
+					`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=${C5}&quantity=${quantity}&bulk=true`,
+					{ method: 'POST' },
+				),
+			)
+			expect(nextUrl.searchParams.get('bulk')).toBe(bulk)
 		})
 
 		it('keeps only the PPP consent at checkout and attaches no server coupon', async () => {

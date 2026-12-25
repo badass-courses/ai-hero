@@ -82,6 +82,7 @@ export default async function VerifyLoginPage({
 		verifiedUserId: user?.id,
 		productId: parsedCheckoutParams.data.productId,
 		quantity: checkoutQuantity,
+		team: parsedCheckoutParams.data.bulk,
 		requestedMerchantCouponId: parsedCheckoutParams.data.couponId,
 		requestedSiteCouponId: (await couponTryRefused(usedCouponId))
 			? undefined

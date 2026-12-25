@@ -259,7 +259,7 @@ sequenceDiagram
     participant DB
     participant Email
 
-    Buyer->>Stripe: Purchase with quantity > 1
+    Buyer->>Stripe: Purchase with quantity > 1,<br/>or one seat with the team choice (bulk = true)
     Stripe->>Webhook: checkout.session.completed
 
     Webhook->>DB: Create purchase with bulkCouponId
@@ -267,7 +267,7 @@ sequenceDiagram
     Note over DB: - maxUses = quantity<br/>- restrictedToProductId<br/>- 100% discount
 
     Webhook->>Email: Send team purchaser email
-    Note over Email: Includes:<br/>- Coupon code<br/>- Quantity purchased<br/>- Redemption instructions
+    Note over Email: Includes:<br/>- Coupon code<br/>- Quantity purchased<br/>- Redemption instructions<br/>One seat asks first if it is for the buyer
 
     Note over Buyer: Share coupon code with team
 
@@ -285,6 +285,11 @@ sequenceDiagram
     DB->>DB: Set invitedById = original purchaser
     DB->>Email: Send redeemer welcome email
 ```
+
+A team order takes no upgrade, regional price or credit of the buyer's own. An
+open one-seat checkout that was already priced with one of those is saved as the
+buyer's own place. The buyer of one seat can claim it in one click on `/welcome`.
+One-seat C5 orders are always the buyer's own: those teams start at two.
 
 ---
 

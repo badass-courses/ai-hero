@@ -194,6 +194,20 @@ describe('authorizeExclusiveCouponSelection', () => {
 		expect(result.authorized).toBe(false)
 	})
 
+	it("does not spend the buyer's credit on one team seat", async () => {
+		expect(
+			await authorizeExclusiveCouponSelection({
+				adapter: createAdapter({ entitlements: [activeEntitlement] }),
+				verifiedUserId: activeEntitlement.userId,
+				productId: protectedCoupon.restrictedToProductId,
+				quantity: 1,
+				team: true,
+				requestedMerchantCouponId: protectedMerchantCoupon.id,
+				requestedSiteCouponId: protectedCoupon.id,
+			}),
+		).toMatchObject({ authorized: false })
+	})
+
 	it('rejects an exclusive site coupon without its entitlement', async () => {
 		const result = await decide({
 			requestedMerchantCouponId: undefined,
