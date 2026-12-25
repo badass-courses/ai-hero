@@ -3,9 +3,10 @@ import type { ReadableSpan } from '@opentelemetry/sdk-trace-node'
 
 // A key, token or person's address in a URL: `api_key=…`, `x-api-key=…`,
 // `access_token=…`. A URL inside another URL writes `=` as `%3D` and `&` as `%26`.
+// Short names count only in an address, so "exit code=1" stays readable.
 // The name is bounded so long text with no address in it stays cheap to scan.
 const ADDRESS_SECRET =
-	/\b((?:[\w-]{0,30}?(?:api[_-]?key|secret|token|password|signature)|key|sig|code|email)(?:=|%3D))(?:(?!%26|%23)[^&#\s"'<>])+/gi
+	/((?:\b[\w-]{0,30}?(?:api[_-]?key|secret|token|password|signature)|(?:^|[?&]|%3F|%26)(?:key|sig|code|email))(?:=|%3D))(?:(?!%26|%23)[^&#\s"'<>])+/gi
 
 export function dropAddressSecrets(text: string): string {
 	return text.replace(ADDRESS_SECRET, '$1[removed]')

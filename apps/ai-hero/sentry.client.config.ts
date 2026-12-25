@@ -11,10 +11,8 @@ Sentry.init({
 
 	// Adjust this value in production, or use tracesSampler for greater control
 	tracesSampleRate: 1,
-	beforeSend: (event) =>
-		scrubCouponTelemetry(dropTelemetrySecrets(event)),
-	beforeSendTransaction: (event) =>
-		scrubCouponTelemetry(dropTelemetrySecrets(event)),
+	beforeSend: (event) => scrubCouponTelemetry(dropTelemetrySecrets(event)),
+	beforeSendTransaction: (event) => scrubCouponTelemetry(dropTelemetrySecrets(event)),
 
 	// Setting this option to true will print useful information to the console while you're setting up Sentry.
 	debug: false,

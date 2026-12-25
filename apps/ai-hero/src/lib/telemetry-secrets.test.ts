@@ -42,6 +42,11 @@ describe('dropAddressSecrets', () => {
 			'/login?callbackUrl=%2Fwelcome%3Ftoken%3D[removed]%26page%3D2',
 		],
 		['/a?email=reader%40example.test&b=1', '/a?email=[removed]&b=1'],
+		[`code=${KEY}&state=1&key=${KEY}`, 'code=[removed]&state=1&key=[removed]'],
+		[
+			`/login?next=%2Fa%3Fcode%3D${KEY}%26email%3D${KEY}`,
+			'/login?next=%2Fa%3Fcode%3D[removed]%26email%3D[removed]',
+		],
 	])('takes the value out of %s', (text, expected) => {
 		expect(dropAddressSecrets(text)).toBe(expected)
 	})
@@ -50,6 +55,7 @@ describe('dropAddressSecrets', () => {
 		'https://example.test/posts?q=api%20keys&page=2',
 		'https://example.test/tokens/what-is-a-token',
 		'/api/search?type=post&sort=newest',
+		'the worker stopped with exit code=1',
 	])('keeps %s as it is', (text) => {
 		expect(dropAddressSecrets(text)).toBe(text)
 	})
