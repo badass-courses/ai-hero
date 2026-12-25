@@ -2,6 +2,7 @@ import 'server-only'
 
 import { cookies } from 'next/headers'
 import { acquireDatabaseConnection } from '@/db'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import type { RowDataPacket } from 'mysql2/promise'
 
 import {
@@ -27,6 +28,7 @@ export async function presentedEarlyBirdCode(): Promise<EarlyBirdCodeRow> {
 	}
 	const couponId = earlyBirdCouponId(value)
 	if (!couponId) return { couponId: null }
+	if (await couponTryRefused(couponId)) return { couponId, row: null }
 	const connection = await acquireDatabaseConnection()
 	try {
 		const [rows] = await connection.query<RowDataPacket[]>(

@@ -3,6 +3,7 @@ import { env } from '@/env.mjs'
 import { resolveCheckoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { resolveCheckoutOrganization } from '@/lib/checkout-organization.server'
 import { isPrivateCompReference } from '@/lib/coupon-batches/namespace'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import {
 	authorizeExclusiveCouponSelection,
 	type ExclusiveCouponAuthorizationAdapter,
@@ -177,6 +178,11 @@ const protectPricesFormattedRequest = async (
 		return requestWithJsonBody(request, body)
 	}
 
+	for (const key of ['couponId', 'code']) {
+		if (await couponTryRefused(body[key])) delete body[key]
+	}
+	const urlCode = stringValue(request.nextUrl.searchParams.get('code'))
+
 	const merchantCoupon = isRecord(body.merchantCoupon)
 		? body.merchantCoupon
 		: undefined
@@ -189,7 +195,7 @@ const protectPricesFormattedRequest = async (
 		requestedSiteCouponId:
 			stringValue(body.couponId) ??
 			stringValue(body.code) ??
-			stringValue(request.nextUrl.searchParams.get('code')),
+			((await couponTryRefused(urlCode)) ? undefined : urlCode),
 	})
 
 	if (decision.paidCouponUsedUp) {
@@ -272,6 +278,11 @@ const protectCheckoutRequest = async (
 		// Builder refuses an authoritative upgrade outright.
 		url.searchParams.delete('upgradeFromPurchaseId')
 		return requestWithUrl(request, url)
+	}
+
+	for (const key of ['usedCouponId', 'code']) {
+		if (await couponTryRefused(url.searchParams.get(key)))
+			url.searchParams.delete(key)
 	}
 
 	const decision = await authorizeExclusiveCouponSelection({

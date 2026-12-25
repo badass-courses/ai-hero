@@ -13,6 +13,7 @@ import {
 	users,
 	verificationTokens,
 } from '@/db/schema'
+import { newCouponId } from '@/lib/coupon-id'
 import {
 	acceptBillingAdminInvitations,
 	inviteBillingAdmin,
@@ -52,7 +53,7 @@ async function run() {
 	const inviteeUserId = guid()
 	const organizationId = guid()
 	const ownerMembershipId = guid()
-	const couponId = guid()
+	const couponId = newCouponId()
 	const purchaseId = guid()
 	const ownerEmail = `billing-admin-proof-owner-${suffix}@example.invalid`
 	const inviteeEmail = `billing-admin-proof-invitee-${suffix}@example.invalid`

@@ -10,6 +10,7 @@ import LayoutClient from '@/components/layout-client'
 import config from '@/config'
 import { courseBuilderAdapter, db } from '@/db'
 import { products } from '@/db/schema'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import { getCachedDefaultCoupon } from '@/lib/default-coupon'
 import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-count'
 import { env } from '@/env.mjs'
@@ -132,8 +133,10 @@ export default async function EventPage(props: {
 			couponIdFromCoupon: commerceProps.couponIdFromCoupon,
 			couponFromCode: commerceProps.couponFromCode,
 			defaultCoupon: defaultCouponFromAdapter,
-			lookupCouponById: (couponId) =>
-				courseBuilderAdapter.couponForIdOrCode({ couponId }),
+			lookupCouponById: async (couponId) =>
+				(await couponTryRefused(couponId))
+					? null
+					: courseBuilderAdapter.couponForIdOrCode({ couponId }),
 		})
 
 		// Create pricing data loader with coupon information

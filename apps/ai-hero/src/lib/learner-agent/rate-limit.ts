@@ -38,7 +38,7 @@ function developmentLimit(key: string, limit: number) {
 	return { success: current.count <= limit, reset: current.until }
 }
 
-export function requestIp(request: Request) {
+export function requestIp(request: Pick<Request, 'headers'>) {
 	return (
 		request.headers.get('x-real-ip') ??
 		request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??

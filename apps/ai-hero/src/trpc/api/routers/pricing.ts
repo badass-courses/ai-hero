@@ -2,6 +2,7 @@ import { headers } from 'next/headers'
 import { courseBuilderAdapter, db } from '@/db'
 import { entitlementTypes } from '@/db/schema'
 import { AUTHORITATIVE_PRODUCT_IDS } from '@/lib/c5-pricing/decision'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import { authorizeExclusiveCouponSelection } from '@/lib/exclusive-coupon-authorization'
 import { paidCouponPricingView } from '@/lib/paid-coupon-pricing-view'
 import { getServerAuthSession } from '@/server/auth'
@@ -312,7 +313,6 @@ export const pricingRouter = createTRPCRouter({
 			const {
 				productId,
 				quantity,
-				couponId,
 				merchantCoupon,
 				upgradeFromPurchaseId: _upgradeFromPurchaseId,
 				autoApplyPPP,
@@ -326,6 +326,9 @@ export const pricingRouter = createTRPCRouter({
 				throw new TRPCError({ code: 'NOT_FOUND' })
 			}
 
+			const couponId = (await couponTryRefused(input.couponId))
+				? undefined
+				: input.couponId
 			const couponAuthorization = await authorizeExclusiveCouponSelection({
 				adapter: courseBuilderAdapter,
 				verifiedUserId,

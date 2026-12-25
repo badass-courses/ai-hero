@@ -1,0 +1,40 @@
+diff --git a/dist/utils/redeem-full-price-coupon.js b/dist/utils/redeem-full-price-coupon.js
+index 014fa96e947a613414b3ea40748d71c8cdcc5adc..c017b1ffef337c613ef6d5e59bca4e50dbaa6047 100644
+--- a/dist/utils/redeem-full-price-coupon.js
++++ b/dist/utils/redeem-full-price-coupon.js
+@@ -1,5 +1,27 @@
+ 'use server';
++import { createHmac } from 'node:crypto';
+ import { revalidatePath } from 'next/cache';
++import { headers } from 'next/headers';
++// This request leaves from the app's own server. Pass on the visitor's address,
++// signed, so the app counts the visitor and not the server. The app verifies it
++// in src/lib/redeem-visitor.ts; keep the two formats the same.
++async function visitorHeader() {
++    try {
++        const secret = process.env.NEXTAUTH_SECRET;
++        if (!secret)
++            return {};
++        const from = await headers();
++        const address = from.get('x-real-ip') ?? from.get('x-forwarded-for')?.split(',')[0]?.trim() ?? '';
++        const expires = Date.now() + 5 * 60 * 1000;
++        const signature = createHmac('sha256', secret)
++            .update(`redeem-visitor:v1:${expires}:${address}`)
++            .digest('hex');
++        return { 'x-aih-redeem-visitor': `${expires}.${signature}.${address}` };
++    }
++    catch {
++        return {};
++    }
++}
+ export async function redeemFullPriceCoupon({ email, couponId, productIds, sendEmail = true, }) {
+     return await fetch(`${process.env.NEXT_PUBLIC_URL}/api/coursebuilder/redeem/coupon`, {
+         method: 'post',
+@@ -11,6 +33,7 @@ export async function redeemFullPriceCoupon({ email, couponId, productIds, sendE
+         }),
+         headers: {
+             'Content-Type': 'application/json',
++            ...(await visitorHeader()),
+         },
+     })
+         .then((response) => {

@@ -1,6 +1,7 @@
 import 'server-only'
 import type { DbExecutor } from '@/db/client'
 import { coupon, couponBatchControl, purchases } from '@/db/schema'
+import { couponTryRefused } from '@/lib/coupon-tries'
 import { log } from '@/server/logger'
 import type { PurchasePort } from '@coursebuilder/core/ports'
 import { createPersonalOrganizationService } from '@coursebuilder/organizations'
@@ -76,7 +77,8 @@ export async function c5CompAvailable(db: BatchCouponDb, code: string) {
 	const digest = selectorDigest(code)
 	if (!digest) return false
 	try {
-		if (!(await claimsEnabled(db))) return false
+		if (!(await claimsEnabled(db)) || (await couponTryRefused(code)))
+			return false
 		const [row] = await lookup(db, digest)
 		return Boolean(isComp(row))
 	} catch {
@@ -113,6 +115,7 @@ export async function redeemPrivateComp(
 	if (!digest) return invalid()
 	try {
 		if (process.env.AIH_COUPON_BATCH_ENABLED !== 'true') return invalid()
+		if (await couponTryRefused(digest)) return invalid()
 		return await db.transaction(async (tx) => {
 			if (!(await claimsEnabled(tx, true))) return invalid()
 			const [row] = await lookup(tx, digest).for('update')

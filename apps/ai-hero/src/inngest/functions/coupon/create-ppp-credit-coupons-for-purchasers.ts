@@ -12,7 +12,7 @@ import { inngest } from '@/inngest/inngest.server'
 import { EntitlementSourceType } from '@/lib/entitlements'
 import { log } from '@/server/logger'
 import { personalOrganizations } from '@/server/personal-organizations'
-import { guid } from '@coursebuilder/utils/guid'
+import { newCouponId } from '@/lib/coupon-id'
 import { and, eq, gt, inArray, isNull } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -357,7 +357,7 @@ export const createPPPCreditCouponsForPurchasers = inngest.createFunction(
 						)
 					} else {
 						// Create new coupon for this amount
-						const couponId = `coupon_${guid()}`
+						const couponId = newCouponId()
 
 						await db.insert(coupon).values({
 							id: couponId,
