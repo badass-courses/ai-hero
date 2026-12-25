@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	create: vi.fn(),
+	customer: vi.fn(),
 	schedule: vi.fn(),
 	gift: vi.fn(),
 }))
@@ -24,6 +25,9 @@ vi.mock('@coursebuilder/commerce/stripe-provider', () => ({
 		constructor(_config: unknown) {}
 		createCheckoutSession(params: unknown, options: unknown) {
 			return mocks.create(params, options)
+		}
+		createCustomer(params: unknown, options: unknown) {
+			return mocks.customer(params, options)
 		}
 	},
 }))
@@ -55,4 +59,48 @@ it('does not report a refused or failed checkout', async () => {
 		stripeProvider.options.paymentsAdapter!.createCheckoutSession({}),
 	).rejects.toThrow('synthetic refusal')
 	expect(mocks.schedule).not.toHaveBeenCalled()
+})
+
+const refusal = (code: string) => Object.assign(new Error(code), { code })
+const customer = {
+	email: 'first last@example.test',
+	metadata: { userId: 'user-test' },
+}
+
+it('creates the customer without an address Stripe refuses', async () => {
+	mocks.customer
+		.mockRejectedValueOnce(refusal('email_invalid'))
+		.mockResolvedValueOnce('cus_test')
+	await expect(
+		stripeProvider.options.paymentsAdapter!.createCustomer(customer, {
+			idempotencyKey: 'checkout-1:customer',
+		}),
+	).resolves.toBe('cus_test')
+	expect(mocks.customer.mock.calls).toEqual([
+		[customer, { idempotencyKey: 'checkout-1:customer' }],
+		[
+			{ metadata: { userId: 'user-test' } },
+			{ idempotencyKey: 'checkout-1:customer:no-email' },
+		],
+	])
+})
+
+it('keeps the address when Stripe accepts it', async () => {
+	mocks.customer.mockResolvedValueOnce('cus_test')
+	await stripeProvider.options.paymentsAdapter!.createCustomer(customer)
+	expect(mocks.customer).toHaveBeenCalledOnce()
+})
+
+it('does not retry another refusal', async () => {
+	mocks.customer.mockRejectedValue(refusal('rate_limit'))
+	await expect(
+		stripeProvider.options.paymentsAdapter!.createCustomer(customer),
+	).rejects.toThrow('rate_limit')
+	expect(mocks.customer).toHaveBeenCalledOnce()
+})
+
+it('sends a buyer whose checkout failed to the page that says so', () => {
+	expect(stripeProvider.options.errorRedirectUrl).toBe(
+		'https://example.test/subscribe/error?reason=checkout-unavailable',
+	)
 })

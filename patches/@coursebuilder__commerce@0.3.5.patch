@@ -31,7 +31,7 @@ index c03b99b30557b3546451b6053e5fad789ed94d64..15c69e0ab70f45edffc35b3d9f7c1248
      return totalInDollars;
    }
 diff --git a/dist/chunk-BI7GIPR4.js b/dist/chunk-BI7GIPR4.js
-index cb3a838ac749715d981a95fc82ca2efce03bd3cc..450af3f49dbdfab4472fa427d00aec874ea811ad 100644
+index cb3a838ac749715d981a95fc82ca2efce03bd3cc..797053fbb728973d393e28bf6626bf11b0e3b04d 100644
 --- a/dist/chunk-BI7GIPR4.js
 +++ b/dist/chunk-BI7GIPR4.js
 @@ -6,6 +6,20 @@ import {
@@ -55,7 +55,15 @@ index cb3a838ac749715d981a95fc82ca2efce03bd3cc..450af3f49dbdfab4472fa427d00aec87
  async function redeem(request, cookies, options) {
    if (!options.adapter)
      throw new Error("Adapter not found");
-@@ -22,7 +36,14 @@ async function redeem(request, cookies, options) {
+@@ -15,14 +29,25 @@ async function redeem(request, cookies, options) {
+     sendEmail = true,
+     productIds
+   } = z.object({
+-    email: z.string().email(),
++    email: z.string(),
+     couponId: z.string().optional(),
+     sendEmail: z.boolean().optional().default(true),
+     productIds: z.array(z.string()).optional()
    }).parse(request.body);
    if (!baseEmail)
      throw new Error(`invalid-email-${baseEmail}`);
@@ -68,10 +76,14 @@ index cb3a838ac749715d981a95fc82ca2efce03bd3cc..450af3f49dbdfab4472fa427d00aec87
 +    });
 +    return null;
 +  });
++  // Some old accounts have an address this check refuses. A signed-in person may
++  // still claim with the one on their own account.
++  if (baseEmail !== currentUser?.email)
++    z.string().email().parse(baseEmail);
    const createdPurchase = await options.adapter.redeemFullPriceCoupon({
      email: baseEmail,
      couponId,
-@@ -32,22 +53,33 @@ async function redeem(request, cookies, options) {
+@@ -32,22 +57,33 @@ async function redeem(request, cookies, options) {
    });
    if (createdPurchase) {
      const { purchase, redeemingForCurrentUser, error } = createdPurchase;
@@ -117,7 +129,7 @@ index cb3a838ac749715d981a95fc82ca2efce03bd3cc..450af3f49dbdfab4472fa427d00aec87
      }
      if (redeemingForCurrentUser) {
        if (purchase) {
-@@ -77,7 +109,7 @@ async function redeem(request, cookies, options) {
+@@ -77,7 +113,7 @@ async function redeem(request, cookies, options) {
            }
          }
        }
@@ -126,7 +138,7 @@ index cb3a838ac749715d981a95fc82ca2efce03bd3cc..450af3f49dbdfab4472fa427d00aec87
        const user = await options.adapter.getUserById(purchase.userId);
        if (!user)
          throw new Error(`unable-to-find-user-with-id-${purchase.id}`);
-@@ -104,27 +136,38 @@ async function redeem(request, cookies, options) {
+@@ -104,27 +140,38 @@ async function redeem(request, cookies, options) {
            throw new Error("unable-to-send-inngest-event");
          }
        }
@@ -576,7 +588,7 @@ index a25faa30c6860ba4e8b25fc38e8c9e4f43339ba6..222edf5ceca080475f08aba6e22be22a
  			const checkoutSession = stripeEvent.data.object
  			logStripeWebhookInfo(event, {
 diff --git a/src/redeem.ts b/src/redeem.ts
-index b2f22e9186122da8f5c2b8223d777f33a53e8ad5..35485ffd51f1d97d6e36492925bd82fba2f62b4b 100644
+index b2f22e9186122da8f5c2b8223d777f33a53e8ad5..7d560217cca1abe5dffbdad9c4b47200ad4933f3 100644
 --- a/src/redeem.ts
 +++ b/src/redeem.ts
 @@ -14,6 +14,25 @@ import type { Cookie } from '@coursebuilder/core/types'
@@ -605,7 +617,16 @@ index b2f22e9186122da8f5c2b8223d777f33a53e8ad5..35485ffd51f1d97d6e36492925bd82fb
  export async function redeem(
  	request: RequestInternal,
  	cookies: Cookie[],
-@@ -37,7 +56,14 @@ export async function redeem(
+@@ -28,7 +47,7 @@ export async function redeem(
+ 		productIds,
+ 	} = z
+ 		.object({
+-			email: z.string().email(),
++			email: z.string(),
+ 			couponId: z.string().optional(),
+ 			sendEmail: z.boolean().optional().default(true),
+ 			productIds: z.array(z.string()).optional(),
+@@ -37,7 +56,18 @@ export async function redeem(
  
  	if (!baseEmail) throw new Error(`invalid-email-${baseEmail}`)
  
@@ -618,10 +639,14 @@ index b2f22e9186122da8f5c2b8223d777f33a53e8ad5..35485ffd51f1d97d6e36492925bd82fb
 +		})
 +		return null
 +	})
++
++	// Some old accounts have an address this check refuses. A signed-in person may
++	// still claim with the one on their own account.
++	if (baseEmail !== currentUser?.email) z.string().email().parse(baseEmail)
  
  	const createdPurchase = await options.adapter.redeemFullPriceCoupon({
  		email: baseEmail,
-@@ -49,23 +75,34 @@ export async function redeem(
+@@ -49,23 +79,34 @@ export async function redeem(
  
  	if (createdPurchase) {
  		const { purchase, redeemingForCurrentUser, error } = createdPurchase
@@ -668,7 +693,7 @@ index b2f22e9186122da8f5c2b8223d777f33a53e8ad5..35485ffd51f1d97d6e36492925bd82fb
  		}
  
  		// if it's redeemed for the current user we don't need to send a login email
-@@ -99,7 +136,7 @@ export async function redeem(
+@@ -99,7 +140,7 @@ export async function redeem(
  					}
  				}
  			}
@@ -677,7 +702,7 @@ index b2f22e9186122da8f5c2b8223d777f33a53e8ad5..35485ffd51f1d97d6e36492925bd82fb
  			const user = await options.adapter.getUserById(purchase.userId)
  			if (!user) throw new Error(`unable-to-find-user-with-id-${purchase.id}`)
  			const emailProvider = options.providers.find((p) => p.type === 'email')
-@@ -125,25 +162,32 @@ export async function redeem(
+@@ -125,25 +166,32 @@ export async function redeem(
  					throw new Error('unable-to-send-inngest-event')
  				}
  			}
@@ -729,7 +754,7 @@ index b2f22e9186122da8f5c2b8223d777f33a53e8ad5..35485ffd51f1d97d6e36492925bd82fb
  			}
  		}
  
-@@ -159,7 +203,13 @@ export async function redeem(
+@@ -159,7 +207,13 @@ export async function redeem(
  		// }
  
  		return {
