@@ -73,9 +73,10 @@ export async function getAllRelatedPurchases(originalPurchase: any) {
 }
 
 /**
- * While a coupon's cap is 1, Course Builder records a claimed seat under
- * couponId instead of redeemedBulkCouponId. Such a seat costs nothing; a paid
- * purchase is never a claim. couponId has no index, so never lock this read.
+ * Course Builder used to record a seat claimed while the coupon's cap was 1
+ * under couponId instead of redeemedBulkCouponId. Such a seat costs nothing; a
+ * paid purchase is never a claim. couponId has no index, so never lock this
+ * read.
  */
 async function findSingleSeatClaims(parent: {
 	bulkCouponId: string
@@ -178,7 +179,7 @@ async function releaseSharedCouponSeats(
 	if ('hold' in quantity) return held(quantity.hold)
 
 	// Found without locks here, then locked by primary key below. No new ones
-	// can appear: this coupon's cap is above 1 until the release commits.
+	// can appear: a team's seats are now all recorded under redeemedBulkCouponId.
 	const singleSeatClaims = await findSingleSeatClaims({
 		bulkCouponId: couponId,
 		productId: refunded.productId,

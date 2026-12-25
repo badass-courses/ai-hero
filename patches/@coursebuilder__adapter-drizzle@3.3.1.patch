@@ -1,8 +1,8 @@
 diff --git a/dist/chunk-6WHKVXPL.js b/dist/chunk-6WHKVXPL.js
-index c282141c5a72ab3abd959767f098f6c54d27b9da..e2abf353a5affc1905a48950a44e689c4d92c7e4 100644
+index c282141c5a72ab3abd959767f098f6c54d27b9da..294ad75a6412634130b70a06ff81a71656e6f791 100644
 --- a/dist/chunk-6WHKVXPL.js
 +++ b/dist/chunk-6WHKVXPL.js
-@@ -3,99 +3,155 @@ import {
+@@ -3,99 +3,156 @@ import {
  } from "./chunk-H736K5TN.js";
  
  // src/lib/mysql/workflows/redeem-full-price-coupon.ts
@@ -48,6 +48,7 @@ index c282141c5a72ab3abd959767f098f6c54d27b9da..e2abf353a5affc1905a48950a44e689c
          throw new Error(`unable-to-find-any-product-id`);
        const couponValidation = validateCoupon(coupon, productIds);
        if (coupon && couponValidation.isRedeemable) {
+-        const bulkCouponRedemption = Boolean(coupon.maxUses > 1);
 +        const teamPurchases = coupon.bulkPurchases ?? [];
 +        if (teamPurchases.length > 0) {
 +          const hasActiveTeamPurchase = teamPurchases.some((purchase) => purchase.status === "Valid" || purchase.status === "Restricted");
@@ -66,7 +67,8 @@ index c282141c5a72ab3abd959767f098f6c54d27b9da..e2abf353a5affc1905a48950a44e689c
 +            };
 +          }
 +        }
-         const bulkCouponRedemption = Boolean(coupon.maxUses > 1);
++        // A team can own a code for a single seat.
++        const bulkCouponRedemption = coupon.maxUses > 1 || teamPurchases.length > 0;
          const { user } = await operations.findOrCreateUser(email);
          if (!user)
            throw new Error(`unable-to-create-user-${email}`);
@@ -289,7 +291,7 @@ index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..77a4167825d3597c3c3fa2502d786efe
                    organizationId
                  } : {}
 diff --git a/dist/lib/mysql/index.cjs b/dist/lib/mysql/index.cjs
-index 59418f44f9a20e8bd86694737b4d60e545bf8013..24e6b04e93163dfcb6f24865fe1c5cb10828edc6 100644
+index 59418f44f9a20e8bd86694737b4d60e545bf8013..44a618d29dd7a0dd1d762c0f7c82e403220b22c4 100644
 --- a/dist/lib/mysql/index.cjs
 +++ b/dist/lib/mysql/index.cjs
 @@ -6522,10 +6522,11 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
@@ -342,7 +344,7 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..24e6b04e93163dfcb6f24865fe1c5cb1
                  ...organizationId ? {
                    organizationId
                  } : {}
-@@ -6992,95 +7005,150 @@ var import_drizzle_orm63 = require("drizzle-orm");
+@@ -6992,95 +7005,151 @@ var import_drizzle_orm63 = require("drizzle-orm");
  var import_uuid8 = require("uuid");
  var import_logger15 = require("@coursebuilder/utils/logger");
  var import_validate_coupon = require("@coursebuilder/commerce/validate-coupon");
@@ -382,6 +384,7 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..24e6b04e93163dfcb6f24865fe1c5cb1
          throw new Error(`unable-to-find-any-product-id`);
        const couponValidation = (0, import_validate_coupon.validateCoupon)(coupon, productIds);
        if (coupon && couponValidation.isRedeemable) {
+-        const bulkCouponRedemption = Boolean(coupon.maxUses > 1);
 +        const teamPurchases = coupon.bulkPurchases ?? [];
 +        if (teamPurchases.length > 0) {
 +          const hasActiveTeamPurchase = teamPurchases.some((purchase) => purchase.status === "Valid" || purchase.status === "Restricted");
@@ -400,7 +403,8 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..24e6b04e93163dfcb6f24865fe1c5cb1
 +            };
 +          }
 +        }
-         const bulkCouponRedemption = Boolean(coupon.maxUses > 1);
++        // A team can own a code for a single seat.
++        const bulkCouponRedemption = coupon.maxUses > 1 || teamPurchases.length > 0;
          const { user } = await operations.findOrCreateUser(email);
          if (!user)
            throw new Error(`unable-to-create-user-${email}`);
@@ -548,7 +552,7 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..24e6b04e93163dfcb6f24865fe1c5cb1
        }
        return null;
      }
-@@ -7404,14 +7472,9 @@ function mySqlDrizzleAdapter(client, tableFn = import_mysql_core52.mysqlTable, p
+@@ -7404,14 +7473,9 @@ function mySqlDrizzleAdapter(client, tableFn = import_mysql_core52.mysqlTable, p
    });
    const redeemFullPriceCouponWorkflow = createRedeemFullPriceCouponWorkflow(context, {
      getCouponWithBulkPurchases: couponPort.getCouponWithBulkPurchases,
@@ -619,10 +623,10 @@ index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..1a22f4082f5f444324fb7cbeba978386
                    organizationId
                  } : {}
 diff --git a/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs b/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
-index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..bfbbdf98f582608144e8ad0356030df6d90ff44c 100644
+index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..066a630515b525a6df87378d2d5b3a45430533f2 100644
 --- a/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
 +++ b/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
-@@ -28,95 +28,150 @@ var import_drizzle_orm = require("drizzle-orm");
+@@ -28,95 +28,151 @@ var import_drizzle_orm = require("drizzle-orm");
  var import_uuid = require("uuid");
  var import_logger = require("@coursebuilder/utils/logger");
  var import_validate_coupon = require("@coursebuilder/commerce/validate-coupon");
@@ -662,6 +666,7 @@ index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..bfbbdf98f582608144e8ad0356030df6
          throw new Error(`unable-to-find-any-product-id`);
        const couponValidation = (0, import_validate_coupon.validateCoupon)(coupon, productIds);
        if (coupon && couponValidation.isRedeemable) {
+-        const bulkCouponRedemption = Boolean(coupon.maxUses > 1);
 +        const teamPurchases = coupon.bulkPurchases ?? [];
 +        if (teamPurchases.length > 0) {
 +          const hasActiveTeamPurchase = teamPurchases.some((purchase) => purchase.status === "Valid" || purchase.status === "Restricted");
@@ -680,7 +685,8 @@ index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..bfbbdf98f582608144e8ad0356030df6
 +            };
 +          }
 +        }
-         const bulkCouponRedemption = Boolean(coupon.maxUses > 1);
++        // A team can own a code for a single seat.
++        const bulkCouponRedemption = coupon.maxUses > 1 || teamPurchases.length > 0;
          const { user } = await operations.findOrCreateUser(email);
          if (!user)
            throw new Error(`unable-to-create-user-${email}`);
@@ -951,7 +957,7 @@ index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..121ac199c7cc2b3186d85ea03401be1c
  									),
  									...(organizationId ? { organizationId } : {}),
 diff --git a/src/lib/mysql/workflows/redeem-full-price-coupon.ts b/src/lib/mysql/workflows/redeem-full-price-coupon.ts
-index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..70d395379c6beacdac479fc9993c6e04006477e3 100644
+index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..82aeba0665cf9eaa511147c9771fc6ef7cff028c 100644
 --- a/src/lib/mysql/workflows/redeem-full-price-coupon.ts
 +++ b/src/lib/mysql/workflows/redeem-full-price-coupon.ts
 @@ -1,4 +1,4 @@
@@ -1021,7 +1027,18 @@ index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..70d395379c6beacdac479fc9993c6e04
  
  			const productId =
  				(coupon && (coupon.restrictedToProductId as string)) ||
-@@ -83,63 +96,6 @@ export function createRedeemFullPriceCouponWorkflow(
+@@ -71,7 +84,9 @@ export function createRedeemFullPriceCouponWorkflow(
+ 			if (coupon && couponValidation.isRedeemable) {
+ 				// if the Coupon is the Bulk Coupon of a Bulk Purchase,
+ 				// then a bulk coupon is being redeemed
+-				const bulkCouponRedemption = Boolean(coupon.maxUses > 1)
++				// A team can own a code for a single seat.
++				const bulkCouponRedemption =
++					coupon.maxUses > 1 || (coupon.bulkPurchases ?? []).length > 0
+ 
+ 				const { user } = await operations.findOrCreateUser(email)
+ 
+@@ -83,63 +98,6 @@ export function createRedeemFullPriceCouponWorkflow(
  
  				const redeemingForCurrentUser = currentUser?.id === user.id
  
@@ -1085,7 +1102,7 @@ index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..70d395379c6beacdac479fc9993c6e04
  				const purchaseId = `purchase-${v4()}`
  				const userMemberships = await operations.getMembershipsForUser(user.id)
  				const organizationId =
-@@ -147,30 +103,107 @@ export function createRedeemFullPriceCouponWorkflow(
+@@ -147,30 +105,107 @@ export function createRedeemFullPriceCouponWorkflow(
  					userMemberships.find((m) => m.organization.name?.includes(user.email))
  						?.organizationId // safer way to make sure we are using personal organization
  
