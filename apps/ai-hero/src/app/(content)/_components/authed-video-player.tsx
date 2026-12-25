@@ -344,6 +344,10 @@ export function AuthedVideoPlayer({
 	// source starts clean: no card from the last one, no save state.
 	React.useLayoutEffect(() => {
 		sourceReadyRef.current = false
+		// `onLoadStart` may have given the player the old source's place, and the
+		// browser keeps that for whatever loads next.
+		if (carryOnRef.current && playerRef.current)
+			playerRef.current.currentTime = 0
 		carryOnRef.current = null
 		pausedByErrorRef.current = false
 		lastPositionRef.current = null

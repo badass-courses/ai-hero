@@ -133,6 +133,7 @@ export function useSignedPlayback({
 			// `<mux-player>` has no `seeking` of its own.
 			Boolean(player.media?.seeking)
 
+		let unexplained: ReturnType<typeof setTimeout> | undefined
 		const keeper = createSignedPassKeeper({
 			initial: active,
 			renew: (reason) =>
@@ -145,6 +146,7 @@ export function useSignedPlayback({
 			needsVideo,
 			hasPicture: () => player.readyState >= 2,
 			apply: (playback, again) => {
+				clearTimeout(unexplained)
 				onSwap()
 				setPlaying((was) => ({
 					key,
@@ -183,11 +185,20 @@ export function useSignedPlayback({
 			keeper.hurry()
 			afterReconnecting()
 		}
-		// The play button asks before the video plays, and a stopped video may
-		// never get to play.
-		const onPlayButton = () => {
+		// A broken video may never get to `play`, so listen to the wish for it:
+		// the player's own button sends an event, and ours, the keys, the end card
+		// and the transcript call `play()`.
+		const onWantsPlay = () => {
 			if (reloading.current) reloading.current.play = true
-			keeper.hurry()
+			// A first load that failed has no reload yet to remember this.
+			else if (player.media?.error) pausedByError.current = true
+			if (keeper.isRefused()) router.refresh()
+			else keeper.hurry()
+		}
+		const play = player.play
+		player.play = () => {
+			if (player.media?.error) onWantsPlay()
+			return play.call(player)
 		}
 		// A video that ran dry offline is given up on without an error event.
 		let wentOffline = false
@@ -210,7 +221,7 @@ export function useSignedPlayback({
 			onBack()
 			afterReconnecting()
 		}
-		let unexplained: ReturnType<typeof setTimeout> | undefined
+		let last: { error: PlayerError; recovering: boolean } | undefined
 		const onError = (event: Event) => {
 			// Mux's error object, which the player's types leave out.
 			const { error } = player.media as unknown as {
@@ -225,15 +236,22 @@ export function useSignedPlayback({
 				}, EXPLAIN_MS)
 				return
 			}
-			const status = error?.data?.response?.code ?? error?.data?.status ?? 0
+			// The built-in player reports one failure twice, and by the second time
+			// the next pass may be in.
+			if (last?.error === error) {
+				if (last.recovering) event.stopImmediatePropagation()
+				return
+			}
+			const status = error.data?.response?.code ?? error.data?.status ?? 0
 			const recovering = keeper.failed({
-				refusal: REFUSALS.has(status) || isTokenError(error?.muxCode),
+				refusal: REFUSALS.has(status) || isTokenError(error.muxCode),
 			})
+			last = { error, recovering }
 			report({
 				event: 'player_error',
 				assetId,
-				code: error?.code ?? 0,
-				muxCode: error?.muxCode ?? 0,
+				code: error.code ?? 0,
+				muxCode: error.muxCode ?? 0,
 				status,
 			})
 			// Capture phase, so this runs before Mux Player opens its error dialog
@@ -241,7 +259,7 @@ export function useSignedPlayback({
 			if (recovering) event.stopImmediatePropagation()
 		}
 		player.addEventListener('play', onPlay)
-		player.addEventListener('mediaplayrequest', onPlayButton)
+		player.addEventListener('mediaplayrequest', onWantsPlay)
 		const onLoaded = () => keeper.loaded()
 		player.addEventListener('loadeddata', onLoaded)
 		player.addEventListener('playing', onPlaying)
@@ -257,7 +275,8 @@ export function useSignedPlayback({
 			clearTimeout(grace)
 			clearTimeout(unexplained)
 			player.removeEventListener('play', onPlay)
-			player.removeEventListener('mediaplayrequest', onPlayButton)
+			player.removeEventListener('mediaplayrequest', onWantsPlay)
+			player.play = play
 			player.removeEventListener('loadeddata', onLoaded)
 			player.removeEventListener('playing', onPlaying)
 			player.removeEventListener('seeking', check)

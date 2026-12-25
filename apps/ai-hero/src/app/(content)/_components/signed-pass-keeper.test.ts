@@ -220,6 +220,33 @@ describe('keeping a signed video playable', () => {
 		expect(s.gaveUp).not.toHaveBeenCalled()
 	})
 
+	it('plays again when the page says yes after all, even with the same pass', async () => {
+		const same = mint('same')
+		const s = open(same)
+		s.renew.mockResolvedValue({ status: 'refused' })
+		s.keeper.failed({ refusal: true })
+		await pass(MINUTE)
+		s.keeper.failed({ refusal: true })
+		await pass(MINUTE)
+		expect(s.keeper.isRefused()).toBe(true)
+		s.apply.mockClear()
+		s.keeper.offer(same)
+		expect(s.keeper.isRefused()).toBe(false)
+		s.keeper.hurry()
+		expect(s.applied()).toEqual(['same'])
+	})
+
+	it('knows its own pass when the page renders it again on a slow clock', async () => {
+		// By that clock the pass always seems to have its whole life left.
+		const same = mint('same')
+		same.signed!.expiresAt += 12 * 3600
+		const s = open(same)
+		await pass(HOUR)
+		s.keeper.offer(same)
+		await pass(5 * HOUR)
+		expect(s.applied()).toEqual(['pass-1'])
+	})
+
 	it("holds a page render's new pass instead of reloading a playing video", async () => {
 		const s = open()
 		await pass(HOUR)

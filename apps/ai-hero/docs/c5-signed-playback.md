@@ -30,7 +30,7 @@ This is signed playback, not DRM. A copied token works until its six-hour expiry
 
 | The server says | The player |
 | --- | --- |
-| No, twice in a row | Stops, and the page shows what the lesson page shows. It never uses the public ID. |
+| No, twice in a row | Stops, and the page shows what the lesson page shows. It never uses the public ID. If the page then plays the video after all, so does the player. |
 | Yes | Loads the new pass. If two passes in a row have failed, it loads the public ID. |
 | Nothing, or an error, twice in a row | Loads the public ID. Once is enough if two passes have already failed. After a "no" it stops instead. |
 

@@ -368,8 +368,12 @@ export function createSignedPassKeeper({
 		},
 		/** The page rendered again and brought its own playback for this video. */
 		offer(playback: LessonPlayback) {
-			if (disposed || isSame(playback, current.playback)) return
-			if (held && isSame(playback, held.playback)) return
+			if (disposed) return
+			// After a refusal the same playback is news too: it is a yes.
+			const known = [current, held].some(
+				(pass) => pass && isSame(playback, pass.playback),
+			)
+			if (known && !refused) return
 			const pass = toPass(playback, now(), false)
 			if (!refused && pass.expiresAt <= (held ?? current).expiresAt) return
 			// The page has just checked that this viewer may watch.
