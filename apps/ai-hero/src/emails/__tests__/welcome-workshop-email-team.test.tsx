@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { render } from '@react-email/render'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import WelcomeCohortEmailForTeam from '../welcome-cohort-email-team'
 import WelcomeWorkshopEmailForTeam from '../welcome-workshop-email-team'
@@ -33,6 +33,13 @@ describe('WelcomeWorkshopEmailForTeam', () => {
 	})
 
 	describe('one seat', () => {
+		beforeEach(() => {
+			vi.stubEnv('NEXT_PUBLIC_SUPPORT_EMAIL', 'seats@example.test')
+		})
+		afterEach(() => {
+			vi.unstubAllEnvs()
+		})
+
 		const inviteUrl = 'https://www.aihero.dev?code=one'
 		const props = {
 			url: 'https://www.aihero.dev/start',
@@ -96,6 +103,20 @@ describe('WelcomeWorkshopEmailForTeam', () => {
 				expect(html).toContain(`href="${inviteUrl}"`)
 			},
 		)
+
+		it.each(emails)('says who moves a claimed seat (%s)', async (_, email) => {
+			for (const buyerHasPlace of [false, true]) {
+				const html = await render(email({ buyerHasPlace }))
+				const words = html
+					.replace(/<!--.*?-->/g, '')
+					.replace(/<[^>]+>/g, '')
+					.replace(/&#x27;/g, "'")
+				expect(words).toContain(
+					"The seat is for one person. If it needs to move after it's claimed, write to seats@example.test. You can see whether it has been claimed at ",
+				)
+				expect(html).toContain('href="mailto:seats@example.test"')
+			}
+		})
 	})
 
 	it('gives the seat claimer no invite link', async () => {

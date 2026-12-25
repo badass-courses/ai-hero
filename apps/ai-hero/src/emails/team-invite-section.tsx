@@ -23,6 +23,7 @@ export default function TeamInviteSection({
 	linkStyle?: React.CSSProperties
 }) {
 	const teamUrlLabel = teamUrl.replace(/^https?:\/\//, '')
+	const supportEmail = process.env.NEXT_PUBLIC_SUPPORT_EMAIL
 	if (quantity === 1 && inviteUrl)
 		return (
 			<>
@@ -51,8 +52,12 @@ export default function TeamInviteSection({
 					</Link>
 				</Text>
 				<Text style={textStyle}>
-					The seat is for one person and can't be moved to someone else once
-					it's claimed. You can see whether it has been claimed at{' '}
+					The seat is for one person. If it needs to move after it's claimed,
+					write to{' '}
+					<Link href={`mailto:${supportEmail}`} style={linkStyle}>
+						{supportEmail}
+					</Link>
+					. You can see whether it has been claimed at{' '}
 					<Link href={teamUrl} style={linkStyle}>
 						{teamUrlLabel}
 					</Link>
