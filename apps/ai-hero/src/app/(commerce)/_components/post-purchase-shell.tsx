@@ -40,6 +40,7 @@ import {
 export function PostPurchaseShell({
 	step = 'processing',
 	paymentConfirmed = false,
+	teamSeat,
 	handover = false,
 	title,
 	image,
@@ -51,6 +52,7 @@ export function PostPurchaseShell({
 }: {
 	step?: PurchaseStep
 	paymentConfirmed?: boolean
+	teamSeat?: boolean
 	handover?: boolean
 	title?: string
 	image?: string | null
@@ -103,7 +105,11 @@ export function PostPurchaseShell({
 				<style>{CROSS_DOCUMENT_FADE}</style>
 				<PurchaseColumn>
 					<div className="flex flex-col">
-						<PostPurchaseProgress step={step} paymentConfirmed={paymentConfirmed} />
+						<PostPurchaseProgress
+							step={step}
+							paymentConfirmed={paymentConfirmed}
+							teamSeat={teamSeat}
+						/>
 						<p
 							role="status"
 							aria-live="polite"

@@ -244,6 +244,8 @@ describe('thanks page viewers', () => {
 			expect(
 				html.indexOf('data-login-link') < html.indexOf('data-invite'),
 			).toBe(first)
+			expect(html.includes('Team seat ready')).toBe(first)
+			expect(html.includes('Access set up')).toBe(!first)
 		},
 	)
 

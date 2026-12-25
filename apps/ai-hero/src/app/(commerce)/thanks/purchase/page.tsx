@@ -301,6 +301,7 @@ async function PurchaseThanksPageLoaded({
 	return (
 		<PostPurchaseShell
 			step={withLoginLink ? 'email' : 'ready'}
+			teamSeat={oneSeat}
 			paymentConfirmed
 			handover
 		>

@@ -33,9 +33,12 @@ export type PurchaseStep =
 export function PostPurchaseProgress({
 	step,
 	paymentConfirmed = false,
+	teamSeat = false,
 }: {
 	step: PurchaseStep
 	paymentConfirmed?: boolean
+	/** One team seat, not claimed yet. */
+	teamSeat?: boolean
 }) {
 	const accessReady =
 		step === 'opening' ||
@@ -48,7 +51,7 @@ export function PostPurchaseProgress({
 		paid ? 'Payment confirmed' : 'Confirming payment',
 		step === 'failed'
 			? 'Needs a hand'
-			: step === 'claim'
+			: step === 'claim' || (teamSeat && step === 'email')
 				? 'Team seat ready'
 				: accessReady
 					? 'Access set up'

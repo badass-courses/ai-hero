@@ -29,6 +29,15 @@ describe('post-purchase shell', () => {
 		expect(html).not.toContain('data-purchase-icon="ready"')
 	})
 
+	it('says so before the buyer of one seat has signed in, too', () => {
+		const html = renderToStaticMarkup(
+			<PostPurchaseShell step="email" teamSeat />,
+		)
+		expect(html).toContain('Team seat ready')
+		expect(html).toContain('Check your email')
+		expect(html).not.toContain('Access set up')
+	})
+
 	it('shows mail beside the login-link address, not another checkmark', () => {
 		const html = renderToStaticMarkup(
 			<PostPurchaseShell step="email">
