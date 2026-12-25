@@ -59,7 +59,7 @@ it('installs and builds on Vercel with the pinned pnpm', () => {
 	expect(packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/)
 	expect(JSON.parse(readFileSync('vercel.json', 'utf8'))).toMatchObject({
 		buildCommand: `npx -y ${packageManager} exec turbo run build`,
-		installCommand: `npx -y ${packageManager} install --frozen-lockfile`,
+		installCommand: `npx -y ${packageManager} install --frozen-lockfile && node ../../scripts/check-patches.mjs --repair`,
 	})
 })
 
