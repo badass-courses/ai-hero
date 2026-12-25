@@ -87,7 +87,6 @@ export const existingReadActions = {
 	'lib/workshops-query.ts#getMinimalWorkshop': 'Existing lightweight workshop lookup.',
 	'lib/workshops-query.ts#getCachedLatestSelfPacedWorkshop': 'Cached latest self-paced workshop.',
 	'lib/workshops-query.ts#getLatestSelfPacedWorkshop': 'Existing latest self-paced workshop lookup.',
-	'lib/workshops-query.ts#getWorkshop': 'Existing workshop lookup.',
 	'lib/workshops-query.ts#getWorkshopAccessTree': 'Existing workshop access tree lookup.',
 	'lib/workshops-query.ts#getAllWorkshops': 'Existing workshop inventory.',
 	'lib/workshops-query.ts#getCachedPublicWorkshops': 'Cached public workshop listing.',

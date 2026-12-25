@@ -55,7 +55,7 @@ vi.mock('@/lib/resources/resource-creation-effects.server', () => ({
 	executeResourceCreationSideEffects: mocks.executeResourceCreationSideEffects,
 }))
 
-vi.mock('@/lib/workshops-query', () => ({
+vi.mock('@/lib/workshop-read.server', () => ({
 	getWorkshop: mocks.getWorkshop,
 }))
 

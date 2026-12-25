@@ -13,7 +13,7 @@ import {
 } from '@/lib/posts-query'
 import { createResource } from '@/lib/resources/create-resources'
 import { executeResourceCreationSideEffects } from '@/lib/resources/resource-creation-effects.server'
-import { getWorkshop } from '@/lib/workshops-query'
+import { getWorkshop } from '@/lib/workshop-read.server'
 import { getServerAuthSession } from '@/server/auth'
 
 import type { ContentsItem, ContentsTier } from '@coursebuilder/ui/cms/manifest'

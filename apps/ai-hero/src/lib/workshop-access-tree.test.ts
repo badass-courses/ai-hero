@@ -4,7 +4,8 @@ import {
 	UserSchema,
 } from '@/ability'
 import { LessonSchema } from '@/lib/lessons'
-import { getWorkshop, getWorkshopAccessTree } from '@/lib/workshops-query'
+import { getWorkshop } from '@/lib/workshop-read.server'
+import { getWorkshopAccessTree } from '@/lib/workshops-query'
 import { getResourceSection } from '@/utils/get-resource-section'
 import { getWorkshopResourceIds } from '@/utils/get-workshop-resource-ids'
 import { subject } from '@casl/ability'

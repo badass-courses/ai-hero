@@ -26,6 +26,7 @@ import {
 } from '@/lib/workshops'
 import { requireContentUpdate } from '@/lib/content-edit-guard'
 import type { WorkshopAccessTree } from '@/lib/workshop-access-tree'
+import { getWorkshop } from '@/lib/workshop-read.server'
 import { getServerAuthSession } from '@/server/auth'
 import { log } from '@/server/logger'
 import { measureIfSlow } from '@/server/perf'
@@ -328,86 +329,6 @@ export async function getLatestSelfPacedWorkshop() {
 		return null
 	}
 	return parsed.data
-}
-
-export async function getWorkshop(moduleSlugOrId: string) {
-	return measureIfSlow({
-		event: 'perf.workshop.fetch.slow',
-		spanName: 'workshop.fetch',
-		thresholdMs: 150,
-		data: { moduleSlugOrId },
-		operation: async () => {
-			const { ability } = await getServerAuthSession()
-
-			const visibility: ('public' | 'private' | 'unlisted')[] = ability.can(
-				'update',
-				'Content',
-			)
-				? ['public', 'private', 'unlisted']
-				: ['public', 'unlisted']
-
-			const workshop = await db.query.contentResource.findFirst({
-				where: and(
-					or(
-						eq(
-							sql`JSON_EXTRACT (${contentResource.fields}, "$.slug")`,
-							moduleSlugOrId,
-						),
-						eq(contentResource.id, moduleSlugOrId),
-					),
-					eq(contentResource.type, 'workshop'),
-					inArray(
-						sql`JSON_EXTRACT (${contentResource.fields}, "$.visibility")`,
-						visibility,
-					),
-				),
-				with: {
-					resources: {
-						// sections and stand-alone top level resource join
-						with: {
-							resource: {
-								// section or resource
-								with: {
-									resources: {
-										// lessons in section join
-										with: {
-											resource: true, //lesson, no need for more (videos etc)
-										},
-										orderBy: asc(contentResourceResource.position),
-									},
-								},
-							},
-						},
-						orderBy: asc(contentResourceResource.position),
-					},
-					resourceProducts: {
-						with: {
-							product: {
-								with: {
-									price: true,
-								},
-							},
-						},
-					},
-				},
-			})
-
-			if (!workshop) return null
-
-			const parsedWorkshop = WorkshopSchema.safeParse(workshop)
-			if (!parsedWorkshop.success) {
-				void log.error('workshop.parse.error', {
-					scope: 'single',
-					moduleSlugOrId,
-					workshopId: workshop?.id,
-					error: parsedWorkshop.error.message,
-				})
-				return null
-			}
-
-			return parsedWorkshop.data
-		},
-	})
 }
 
 /** Fresh membership read for the lesson ability check. Do not cache. */
