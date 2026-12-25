@@ -67,15 +67,17 @@ setInterval(async () => {
 const base = cleanEnv({ key, state, home: join(state, 'home') })
 await mkdir(base.HOME, { recursive: true, mode: 0o700 })
 let webhook
+// Without a key there is nothing to listen for: checkout is off.
+const listening = config.stripeMode !== 'none'
 const stripeEnv = { PATH: base.PATH, HOME: base.HOME, LANG: base.LANG, STRIPE_API_KEY: key }
 // Explicit auth and isolated config: never inherit a logged-in Stripe CLI profile.
-child('stripe', 'npx', [...stripeCli, '--config', join(state, 'listener.toml'), '--api-key', key, 'listen', '--events', 'checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,invoice.payment_succeeded,charge.refunded,charge.dispute.created,charge.dispute.closed,payment_intent.succeeded', '--forward-to', `${origin}/api/coursebuilder/webhook/stripe`], stripeEnv, line => {
+if (listening) child('stripe', 'npx', [...stripeCli, '--config', join(state, 'listener.toml'), '--api-key', key, 'listen', '--events', 'checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,invoice.payment_succeeded,charge.refunded,charge.dispute.created,charge.dispute.closed,payment_intent.succeeded', '--forward-to', `${origin}/api/coursebuilder/webhook/stripe`], stripeEnv, line => {
   const match = line.match(/\bwhsec_[A-Za-z0-9]+\b/)
   if (match) webhook = match[0]
 })
 const deadline = Date.now() + 180000
-while (!webhook && !ending && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 250))
-if (!webhook || ending) { if (!ending) await fail('stripe-listener'); } else {
+while (listening && !webhook && !ending && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 250))
+if ((listening && !webhook) || ending) { if (!ending) await fail('stripe-listener'); } else {
   const env = cleanEnv({ key, webhook, state, home: base.HOME })
   env.COMMERCE_RIG_OWNER = config.owner
   env.COMMERCE_RIG_RUN = config.run

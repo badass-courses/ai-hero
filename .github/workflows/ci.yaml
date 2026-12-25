@@ -43,6 +43,9 @@ jobs:
       - name: Typecheck
         run: pnpm turbo typecheck
 
+      - name: Commerce rig tooling
+        run: pnpm --filter ai-hero exec node --test scripts/commerce-rig/rig.test.mjs
+
       - name: Capability projections and analytics compatibility
         run: |
           pnpm --filter @rat-stack/capability test
@@ -85,6 +88,7 @@ jobs:
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts
           src/lib/failed-request-logging.test.ts
           src/lib/typesense-read.test.ts
+          src/lib/sentry-send-less.test.ts
           src/uploadthing/
 
       # Every PR, no path filter: a coupon or checkout policy change must meet

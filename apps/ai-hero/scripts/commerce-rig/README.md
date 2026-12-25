@@ -6,7 +6,7 @@ A local MySQL 8 database, synthetic buyers, a Stripe test catalog, the real app 
 
 ## For agents
 
-Requirements: Node 24+, installed workspace dependencies (`pnpm install --frozen-lockfile` from the repo root), `rsync`, Docker Compose v2 with socket access, the `secrets` CLI and a local agent-secrets daemon. Stripe CLI 1.53.1 and Inngest CLI 1.46.0 are invoked through pinned `npx` packages. No Stripe login is needed or permitted.
+Requirements: Node 24+, installed workspace dependencies (`pnpm install --frozen-lockfile` from the repo root), `rsync`, Docker Compose v2 with socket access (or see [Without Docker](#without-docker)), the `secrets` CLI and a local agent-secrets daemon. Stripe CLI 1.53.1 and Inngest CLI 1.46.0 are invoked through pinned `npx` packages. No Stripe login is needed or permitted.
 
 From the development checkout:
 
@@ -32,6 +32,19 @@ Run startup, reset and paid checkout in an owned terminal pane or background job
 
 A crash can leave `command.lock`. Inspect its PID and owner before removing it; the rig refuses concurrent commands rather than guessing a stale lock is safe. The supervisor uses PID, process environment (`/proc` on Linux, `ps eww` on macOS) and exact script/state-path ownership checks. It never kills by process name.
 
+## Without Docker
+
+On a host where you cannot use Docker, serve the database with `fleet-mysql` instead. Leave the first command running in its own terminal, and set `RIG_DB=local` on every rig command. Use the same `RIG_SLOT` for both.
+
+```sh
+fleet-mysql run --version 8.0 -- node scripts/commerce-rig/local-db.mjs
+RIG_DB=local ./scripts/commerce-rig/rig up
+```
+
+This database is thrown away when the first command stops. After that, start it again and run `reset`, not `up`.
+
+The database records which clone and slot made it. `up` and `reset` refuse any other clone's database and name its owner; pick another `RIG_SLOT`.
+
 ## Stripe key source
 
 ```sh
@@ -48,7 +61,7 @@ RIG_STRIPE_KEY_SOURCE=file:/absolute/private/stripe.env ./scripts/commerce-rig/r
 RIG_SLOT=1 RIG_STRIPE=ephemeral ./scripts/commerce-rig/rig up
 ```
 
-There is no default key source. Named mode requires `RIG_STRIPE_KEY_SOURCE` set to `agent-secrets:<name>`, `file:<absolute path>` or `anonymous`, and refuses to start when it is unset. Keep the secret name in your private operator setup, not in this repo. `RIG_STRIPE_KEY_FILE` is an alias for the file source; setting both is refused. Both routes passed a checked-key/private-runtime-file probe. A file must be mode 0600, regular, and contain either a raw test key or `AIH_RIG_STRIPE_SECRET_KEY=<test key>` / `STRIPE_SECRET_TOKEN=<test key>`. Values are never printed. Ambient Stripe keys and CLI profiles are not used.
+With no key source set, the rig starts with checkout off: no Stripe catalog, no listener, and `checkout` and `prices` refuse and say why. Everything else works, including sign-in, claims and pages. To turn checkout on, set the source and run `reset`. `RIG_STRIPE_KEY_SOURCE` is `agent-secrets:<name>`, `file:<absolute path>` or `anonymous`. A source that is set but can't be read still stops the rig. Keep the secret name in your private operator setup, not in this repo. `RIG_STRIPE_KEY_FILE` is an alias for the file source; setting both is refused. Both routes passed a checked-key/private-runtime-file probe. A file must be mode 0600, regular, and contain either a raw test key or `AIH_RIG_STRIPE_SECRET_KEY=<test key>` / `STRIPE_SECRET_TOKEN=<test key>`. Values are never printed. Ambient Stripe keys and CLI profiles are not used.
 
 The named sandbox's expiry is operator-owned; `sandbox.json` records the lease times, not an invented sandbox expiration. Ephemeral provisioning records the returned account ID and expiry. It runs in a fresh private CLI home with a synthetic email. A one-shot proxy permits the anonymous provisioning host and package-download hosts, but blocks the CLI's account-login fallback. Unexpected key prefixes fail closed; `sandbox.json` records only the structural prefix alongside the candidate ID/expiry so a later policy decision can use evidence without exposing the key. Do not weaken that guard to make the command green.
 

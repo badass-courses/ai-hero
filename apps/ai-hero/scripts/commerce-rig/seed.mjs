@@ -9,7 +9,7 @@ import { getBulkDiscountPercent } from '@coursebuilder/commerce/bulk-coupon'
 import Stripe from 'stripe'
 import { applyCatalogOverlay, catalog as baseCatalog, fixtures } from './fixtures.mjs'
 import { remember } from './stripe-state.mjs'
-import { assertDatabase, assertTestKey, assertTestObject, origin, privateWrite, readCatalogOverlay } from './safety.mjs'
+import { NO_KEY, assertDatabase, assertTestKey, assertTestObject, origin, privateWrite, readCatalogOverlay } from './safety.mjs'
 import { payHostedCheckout } from './checkout.mjs'
 
 export const tables = getCourseBuilderSchema(mysqlTableCreator(name => `AI_${name}`))
@@ -21,6 +21,9 @@ const date = new Date('2026-01-01T00:00:00Z')
 // Course Builder treats status 0 as inactive; seeded commerce rows are live, like production.
 const resourceId = key => key === 'cc' ? 'workshop-2ozd9' : `rig-resource-${key}`
 // Pure row builders, so a test can assert on exactly what the seeder writes.
+// Self-paced products own workshop resources; post-purchase fulfillment ignores a 'workshop' product type.
+// Checkout sells only published products.
+export const productRow = product => ({ id: product.id, status: 1, name: product.name, type: product.type === 'workshop' ? 'self-paced' : product.type, fields: { slug: `rig-${product.key}`, state: 'published', visibility: 'public', defaultPriceId: `rig_price_${product.key}`, stripeLivemode: false }, createdAt: date })
 export const purchaseCouponId = (fixture, purchase, index) => purchase.bulk || purchase.redeemed || purchase.ppp ? `rig_coupon_${fixture.key}_${index}` : null
 export const couponRow = ({ couponId, purchase, catalog, generation }) => ({ id: couponId, status: 1, code: couponId, restrictedToProductId: catalog.find(p => p.key === purchase.product).id, maxUses: purchase.seats ?? 1, fields: { commerceRig: generation, pppOrigin: Boolean(purchase.ppp) }, createdAt: date })
 export const purchaseRow = ({ id, fixture, purchase, org, member, catalog, chargeId, sessionId, couponId, generation }) => ({ id, userId: fixture.userId, organizationId: org, purchasedByorganizationMembershipId: member, productId: catalog.find(p => p.key === purchase.product).id, totalAmount: (purchase.cents / 100).toFixed(2), status: purchase.status ?? 'Valid', merchantChargeId: chargeId, merchantSessionId: sessionId, bulkCouponId: purchase.bulk ? couponId : null, redeemedBulkCouponId: purchase.redeemed ? couponId : null, couponId: purchase.ppp ? couponId : null, fields: { commerceRig: generation, ...(purchase.seats ? { seats: purchase.seats } : {}) }, createdAt: date })
@@ -33,7 +36,7 @@ export async function seed(state, generation) {
   const { catalog, catalogOverlay } = await seedCatalog()
   const { db, close } = await connect()
   const key = process.env.STRIPE_SECRET_TOKEN
-  const stripe = key === 'sk_test_RigPlaceholder' ? null : new Stripe(assertTestKey(key))
+  const stripe = key === NO_KEY ? null : new Stripe(assertTestKey(key))
   const mappings = {}
   const metadata = { rig_run: generation, rig: 'aihero-commerce' }
   const account = stripe ? await stripe.accounts.retrieve() : null
@@ -51,8 +54,7 @@ export async function seed(state, generation) {
       const providerPrice = stripe && assertTestObject(await stripe.prices.create({ product: providerProduct.id, unit_amount: product.cents, currency: 'usd', metadata }, { idempotencyKey: `rig-${generation}-${product.key}-price` }))
       if (providerPrice) await remember(state, generation, 'price', providerPrice.id)
       mappings[product.key] = { product: providerProduct?.id ?? null, price: providerPrice?.id ?? null }
-      // Self-paced products own workshop resources; post-purchase fulfillment ignores a 'workshop' product type.
-      await db.insert(tables.products).values({ id: product.id, status: 1, name: product.name, type: product.type === 'workshop' ? 'self-paced' : product.type, fields: { slug: `rig-${product.key}`, defaultPriceId: `rig_price_${product.key}`, stripeLivemode: false }, createdAt: date })
+      await db.insert(tables.products).values(productRow(product))
       await db.insert(tables.prices).values({ id: `rig_price_${product.key}`, status: 1, productId: product.id, unitAmount: (product.cents / 100).toFixed(2), fields: { offer: { offered: true, position: 0 } }, createdAt: date })
       await db.insert(tables.merchantProduct).values({ id: `rig_mp_${product.key}`, status: 1, merchantAccountId: 'rig_stripe', productId: product.id, identifier: providerProduct?.id ?? null, createdAt: date })
       await db.insert(tables.merchantPrice).values({ id: `rig_mprice_${product.key}`, status: 1, merchantAccountId: 'rig_stripe', merchantProductId: `rig_mp_${product.key}`, priceId: `rig_price_${product.key}`, identifier: providerPrice?.id ?? null, createdAt: date })

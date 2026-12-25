@@ -1,10 +1,13 @@
 // @ts-nocheck: untyped Node operator tooling, covered by rig.test.mjs; not app code.
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { chmod, lstat, readFile, rename, writeFile } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 
 export const slot = Number(process.env.RIG_SLOT ?? 0)
 if (!Number.isInteger(slot) || slot < 0 || slot > 9) throw new Error('RIG_SLOT must be an integer from 0 to 9')
+// One owner per clone and slot: its processes, Docker project and database.
+export const clone = resolve(import.meta.dirname, '../../../..')
+export const owner = createHash('sha256').update(import.meta.dirname + ':' + slot).digest('hex').slice(0, 16)
 // Inngest's default 8288 is often taken by a real Inngest server; the rig never shares it.
 export const ports = { db: 13316 + slot * 10, app: 3310 + slot * 10, frontDesk: 3311 + slot * 10, jobs: 18288 + slot * 10, worker: 18289 + slot * 10, gatewayGrpc: 18290 + slot * 10, executorGrpc: 18291 + slot * 10 }
 export const databaseUrl = `mysql://rig:rig-local-only@127.0.0.1:${ports.db}/commerce_rig`
@@ -13,6 +16,8 @@ export function assertDatabase(value) {
   if (value !== databaseUrl) throw new Error('Refusing a database other than the rig loopback database')
   return value
 }
+// Stands in for a Stripe key when a run has none. It can't reach any account.
+export const NO_KEY = 'sk_test_RigPlaceholder'
 export function assertTestKey(value) {
   if (!/^(sk_test_|rk_test_)[A-Za-z0-9]+$/.test(value ?? '')) throw new Error('Only Stripe test-mode secret/restricted keys are allowed')
   return value
@@ -45,13 +50,14 @@ export async function readPrivateKey(path) {
   const assignment = text.match(/^(?:AIH_RIG_STRIPE_SECRET_KEY|STRIPE_SECRET_TOKEN)=(.+)$/m)
   return assertTestKey((assignment?.[1] ?? text).trim())
 }
-export function cleanEnv({ key = 'sk_test_RigPlaceholder', webhook = 'whsec_rig_placeholder', state, home, path = process.env.PATH }) {
+export function cleanEnv({ key = NO_KEY, webhook = 'whsec_rig_placeholder', state, home, path = process.env.PATH }) {
   assertTestKey(key)
   const env = {
     PATH: path, HOME: home, LANG: 'C.UTF-8', NODE_ENV: 'development',
     DATABASE_URL: assertDatabase(databaseUrl), DATABASE_POOL_SIZE: '4',
     NEXTAUTH_URL: origin, COURSEBUILDER_URL: origin, NEXT_PUBLIC_URL: origin,
     NEXTAUTH_SECRET: 'commerce-rig-local-auth-secret-not-for-deployment',
+    AI_HERO_VALUE_PATH_TOKEN_SECRET: 'commerce-rig-local-value-path-secret-not-for-deployment',
     PERSONAL_ACCESS_TOKEN_SECRET: 'commerce-rig-local-pat-secret-not-for-deployment',
     STRIPE_SECRET_TOKEN: key, STRIPE_WEBHOOK_SECRET: webhook,
     INNGEST_DEV: `http://127.0.0.1:${ports.jobs}`, INNGEST_BASE_URL: `http://127.0.0.1:${ports.jobs}`, RIG_SLOT: String(slot),
