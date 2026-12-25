@@ -509,6 +509,7 @@ export const postPurchaseWorkflow = inngest.createFunction(
 						ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 						From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 						type: 'transactional',
+						logAs: { message: 'archive-welcome', userId: user.id },
 					})
 
 					await log.info('archive_purchase.welcome_email_sent', {
@@ -676,6 +677,7 @@ export const postPurchaseWorkflow = inngest.createFunction(
 								ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								type: 'transactional',
+								logAs: { message: 'cohort-team-welcome', userId: user.id },
 							})
 						} else {
 							await sendAnEmail({
@@ -696,6 +698,7 @@ export const postPurchaseWorkflow = inngest.createFunction(
 								ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								type: 'transactional',
+								logAs: { message: 'workshop-team-welcome', userId: user.id },
 							})
 						}
 

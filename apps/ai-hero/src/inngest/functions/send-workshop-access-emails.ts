@@ -242,6 +242,7 @@ export const sendWorkshopAccessEmails = inngest.createFunction(
 									To: user.email,
 									Subject: subject,
 									From: `${process.env.NEXT_PUBLIC_SITE_TITLE} <${process.env.NEXT_PUBLIC_SUPPORT_EMAIL}>`,
+									logAs: { message: 'workshop-access', userId: user.id },
 								})
 								assertPostmarkAccepted(response)
 

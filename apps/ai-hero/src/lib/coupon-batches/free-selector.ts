@@ -100,7 +100,10 @@ export async function redeemPrivateComp(
 		typeof createPersonalOrganizationService
 	>[0]['organizations'] &
 		Pick<PurchasePort, 'redeemFullPriceCoupon'> &
-		Pick<import('@coursebuilder/core/ports').IdentityPort, 'findOrCreateUser'>,
+		Pick<
+			import('@coursebuilder/core/ports').IdentityPort,
+			'findOrCreateUser' | 'getUserById'
+		>,
 ) {
 	if (
 		input.couponId !== INTERNAL_COMP_CLAIM ||
@@ -119,7 +122,15 @@ export async function redeemPrivateComp(
 			if (!row || !isComp(row)) return invalid()
 			const txAdapter = adapterFor(tx)
 			// Provision atomically: a losing or rolled-back claim creates no user or org.
-			const { user, isNewUser } = await txAdapter.findOrCreateUser(input.email)
+			// Someone claiming with their own address is that account, however the
+			// address is spelled.
+			const me = input.currentUserId
+				? await txAdapter.getUserById?.(input.currentUserId)
+				: null
+			const { user, isNewUser } =
+				me && me.email === input.email
+					? { user: me, isNewUser: false }
+					: await txAdapter.findOrCreateUser(input.email)
 			const alreadyOwned = {
 				purchase: null,
 				redeemingForCurrentUser: input.currentUserId === user.id,

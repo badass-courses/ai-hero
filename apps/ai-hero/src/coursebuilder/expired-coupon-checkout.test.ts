@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
 	entitlementCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	entitlementCoupon: {} as Record<string, unknown>,
 	saleCents: 15_000,
+	/** A share of the price, for a percentage sale. */
+	salePercent: 0,
 	creditCents: 10_000,
 	country: undefined as string | undefined,
 	verifiedUserId: undefined as string | undefined,
@@ -96,7 +98,9 @@ const fakeDbAdapter = vi.hoisted(() => {
 			merchantAccountId: 'ma-stripe-1',
 			type: 'special',
 			status: 1,
-			percentageDiscount: 0,
+			get percentageDiscount() {
+				return state.salePercent
+			},
 			get amountDiscount() {
 				return state.saleCents
 			},
@@ -161,7 +165,7 @@ const fakeDbAdapter = vi.hoisted(() => {
 			expires: state.saleCouponExpires,
 			maxUses: -1,
 			usedCount: 0,
-			percentageDiscount: 0,
+			percentageDiscount: state.salePercent,
 			amountDiscount: state.saleCents,
 			fields: {},
 			createdAt: new Date('2026-12-01T00:00:00.000Z'),
@@ -435,6 +439,7 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		state.bypassCoupon = {}
 		state.entitlementCoupon = {}
 		state.saleCents = 15_000
+		state.salePercent = 0
 		state.creditCents = 10_000
 		state.country = undefined
 		state.seatsTaken.mockResolvedValue(0)
@@ -789,6 +794,11 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				// The bigger sale still wins over the credit the link names.
 				state.saleCents = 15_000
 				expect((await charge(coupons)).expectedTotalCents).toBe('14900')
+
+				// A percentage sale comes off first, then the credit.
+				state.saleCents = 0
+				state.salePercent = 0.1
+				expect((await charge(coupons)).expectedTotalCents).toBe('16910')
 			},
 		)
 

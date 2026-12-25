@@ -176,6 +176,7 @@ async function dailyCeiling(
 			Subject: `Team invoice ceiling reached: ${kind}`,
 			To: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 			type: 'transactional',
+			logAs: { message: 'team-invoice-ceiling', userId: null },
 		}).catch(() => undefined)
 	}
 	return false
@@ -221,6 +222,7 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
 				Subject: 'Confirm your AI Hero team invoice',
 				To: to,
 				type: 'transactional',
+				logAs: { message: 'team-invoice-confirm', userId: null },
 			})
 		},
 		rateLimit: async ({ ip, email }) => {
@@ -271,6 +273,7 @@ export function teamInvoiceServerDeps(): TeamInvoiceDeps {
 				To: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 				ReplyTo: request.billingEmail,
 				type: 'transactional',
+				logAs: { message: 'team-invoice-request', userId: null },
 			})
 		},
 		log: (event, data) => event === 'team_invoice.lock_rejected' || event === 'team_invoice.reconcile_required' ? log.warn(event, data) : log.info(event, data),
