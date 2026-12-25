@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { createAppCommerceAdapter } from '@/db/commerce-adapter'
+import { mysqlTable } from '@/db/mysql-table'
 import * as schema from '@/db/schema'
 import { eq } from 'drizzle-orm'
 import type { MySqlDatabase } from 'drizzle-orm/mysql-core'
@@ -48,6 +50,7 @@ const COURSE = `product-${randomUUID().slice(0, 8)}`
 const INACTIVE = 'adapter.coupon.redeem.inactive'
 const ON = 1
 const OFF = 0
+const OTHER = 2
 
 suite('claiming a free place, real MySQL', () => {
 	let pool: Pool
@@ -179,10 +182,10 @@ suite('claiming a free place, real MySQL', () => {
 		logger.info.mock.calls.filter(([event]) => event === INACTIVE)
 
 	/** Switch a code off after the claim has read it and before it takes a place. */
-	async function switchedOffMidClaim(
+	async function switchedOffMidClaim<T>(
 		id: string,
 		waitsOn: string,
-		start: () => ReturnType<typeof claim>,
+		start: () => Promise<T>,
 	) {
 		const other = await pool.getConnection()
 		try {
@@ -206,8 +209,11 @@ suite('claiming a free place, real MySQL', () => {
 		expect(inactiveLines()).toEqual([])
 	})
 
-	it('answers an inactive code like one that does not exist', async () => {
-		const id = await code(OFF)
+	it.each([
+		[OFF, 'an inactive code'],
+		[OTHER, 'a code with any other status'],
+	])('status %i: answers %s like one that does not exist', async (status) => {
+		const id = await code(status)
 		const refused = await claim(id, 'stranger')
 		expect(refused).toEqual(await claim(randomUUID(), 'stranger'))
 		expect(refused.purchase).toBeNull()
@@ -325,6 +331,35 @@ suite('claiming a free place, real MySQL', () => {
 		expect((await claim(id, 'gift')).purchase).toBeNull()
 		expect(await used(id)).toBe(0)
 		expect(await account('gift')).toBeUndefined()
+	})
+
+	it('checks both times in the CommonJS build too', async () => {
+		const { mySqlDrizzleAdapter } = createRequire(import.meta.url)(
+			'@coursebuilder/adapter-drizzle/mysql',
+		) as typeof import('@coursebuilder/adapter-drizzle/mysql')
+		const commonjs = mySqlDrizzleAdapter(db as never, mysqlTable)
+		const take = (couponId: string, who: string) =>
+			commonjs.redeemFullPriceCoupon({
+				couponId,
+				email: email(who),
+				productIds: [COURSE],
+				redeemingProductId: COURSE,
+			})
+
+		const on = await code(ON)
+		expect((await take(on, 'friend'))?.purchase).toMatchObject({ couponId: on })
+
+		const off = await code(OFF)
+		expect(await take(off, 'stranger')).toBeNull()
+		expect(await account('stranger')).toBeUndefined()
+
+		const late = await code(ON)
+		expect(
+			await switchedOffMidClaim(late, 'update `AI_Coupon`', () =>
+				take(late, 'late'),
+			),
+		).toBeNull()
+		expect(await used(late)).toBe(0)
 	})
 
 	describe('private free codes', () => {

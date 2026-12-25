@@ -1,3 +1,40 @@
+diff --git a/dist/pricing/redeem-dialog.js b/dist/pricing/redeem-dialog.js
+index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..2ecb87b8ec97691665f35f6bf2dd94b1f3a52fbf 100644
+--- a/dist/pricing/redeem-dialog.js
++++ b/dist/pricing/redeem-dialog.js
+@@ -26,14 +26,18 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
+         validationSchema,
+         onSubmit: async ({ email }) => {
+             setLoading(true);
+-            const { purchase, redeemingForCurrentUser, error } = await redeemFullPriceCoupon({
++            // A refusal can be null, a plain string or no answer at all. Whatever it is,
++            // the button must come back and the raw text must not be shown.
++            const result = await redeemFullPriceCoupon({
+                 email,
+                 couponId,
+                 productIds,
+-            });
+-            if (purchase && !error) {
+-                if (redeemingForCurrentUser) {
+-                    await fetch('/api/auth/session?update');
++            }).catch(() => null);
++            const purchase = result?.purchase;
++            const reason = result?.error?.message;
++            if (purchase && !result.error) {
++                if (result.redeemingForCurrentUser) {
++                    await fetch('/api/auth/session?update').catch(() => null);
+                     router.push(`/welcome?purchaseId=${purchase?.id}`);
+                 }
+                 else {
+@@ -42,7 +46,7 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
+                 return setOpen(false);
+             }
+             else {
+-                if (error.message.startsWith('already-purchased-')) {
++                if (typeof reason === 'string' && reason.startsWith('already-purchased-')) {
+                     const message = {
+                         title: `We were unable to redeem a seat for ${email}.`,
+                         description: 'This email address already has access to this product.',
 diff --git a/dist/utils/redeem-full-price-coupon.js b/dist/utils/redeem-full-price-coupon.js
 index 014fa96e947a613414b3ea40748d71c8cdcc5adc..c017b1ffef337c613ef6d5e59bca4e50dbaa6047 100644
 --- a/dist/utils/redeem-full-price-coupon.js
@@ -38,3 +75,47 @@ index 014fa96e947a613414b3ea40748d71c8cdcc5adc..c017b1ffef337c613ef6d5e59bca4e50
          },
      })
          .then((response) => {
+diff --git a/src/pricing/redeem-dialog.tsx b/src/pricing/redeem-dialog.tsx
+index 69d389835fe0e9df2920da59ab3420eb755c2ee7..04b6f6ea425437d4514c4eafac5eb291a83fd4f3 100644
+--- a/src/pricing/redeem-dialog.tsx
++++ b/src/pricing/redeem-dialog.tsx
+@@ -59,23 +59,29 @@ const RedeemDialog = ({
+ 		validationSchema,
+ 		onSubmit: async ({ email }) => {
+ 			setLoading(true)
+-			const { purchase, redeemingForCurrentUser, error } =
+-				await redeemFullPriceCoupon({
+-					email,
+-					couponId,
+-					productIds,
+-				})
++			// A refusal can be null, a plain string or no answer at all. Whatever it is,
++			// the button must come back and the raw text must not be shown.
++			const result = await redeemFullPriceCoupon({
++				email,
++				couponId,
++				productIds,
++			}).catch(() => null)
++			const purchase = result?.purchase
++			const reason: unknown = result?.error?.message
+ 
+-			if (purchase && !error) {
+-				if (redeemingForCurrentUser) {
+-					await fetch('/api/auth/session?update')
++			if (purchase && !result.error) {
++				if (result.redeemingForCurrentUser) {
++					await fetch('/api/auth/session?update').catch(() => null)
+ 					router.push(`/welcome?purchaseId=${purchase?.id}`)
+ 				} else {
+ 					router.push(`/thanks/redeem?purchaseId=${purchase?.id}`)
+ 				}
+ 				return setOpen(false)
+ 			} else {
+-				if (error.message.startsWith('already-purchased-')) {
++				if (
++					typeof reason === 'string' &&
++					reason.startsWith('already-purchased-')
++				) {
+ 					const message = {
+ 						title: `We were unable to redeem a seat for ${email}.`,
+ 						description:

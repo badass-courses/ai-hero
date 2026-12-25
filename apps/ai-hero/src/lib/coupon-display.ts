@@ -3,6 +3,7 @@ import {
 	propsForCommerce as corePropsForCommerce,
 } from '@coursebuilder/commerce/props-for-commerce'
 
+import { isInactiveClaimLink } from './claim-link'
 import { inRowNamespace } from './coupon-batches/namespace'
 import { couponTryRefused } from './coupon-tries'
 import { couponDisplayView } from './paid-coupon-pricing-view'
@@ -25,10 +26,18 @@ export const getCouponForCode: typeof coreGetCouponForCode = async (
 	code: unknown,
 	products,
 	adapter,
-) =>
-	typeof code === 'string'
-		? coreGetCouponForCode(code, products, selectorDisplay(adapter))
-		: undefined
+) => {
+	if (typeof code !== 'string') return undefined
+	const coupon = await coreGetCouponForCode(
+		code,
+		products,
+		selectorDisplay(adapter),
+	)
+	// The package doesn't look at the status, and a claim would be refused.
+	return coupon && isInactiveClaimLink(coupon)
+		? { ...coupon, isValid: false, isRedeemable: false }
+		: coupon
+}
 
 export const propsForCommerce: typeof corePropsForCommerce = (input, adapter) =>
 	corePropsForCommerce(input, selectorDisplay(adapter))

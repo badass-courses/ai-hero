@@ -1,0 +1,140 @@
+// @vitest-environment happy-dom
+
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import RedeemDialog from '@coursebuilder/commerce-next/pricing/redeem-dialog'
+
+// The package's real dialog and its real request. Only the network is made up.
+const router = vi.hoisted(() => ({ push: vi.fn() }))
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }))
+vi.mock('next/navigation', () => ({
+	useRouter: () => router,
+	usePathname: () => '/',
+	useSearchParams: () => new URLSearchParams(),
+}))
+vi.mock('next-auth/react', () => ({
+	useSession: () => ({ data: { user: { email: 'friend@example.test' } } }),
+}))
+
+const CODE = 'synthetic-code'
+const json = (body: unknown, status = 200) => Response.json(body, { status })
+const claimed = (redeemingForCurrentUser = false) =>
+	json({ purchase: { id: 'purchase-1' }, redeemingForCurrentUser })
+
+describe('claim dialog', () => {
+	const request = vi.fn<unknown[], Promise<Response>>()
+	let root: Root
+
+	beforeEach(async () => {
+		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+		vi.stubGlobal('fetch', request)
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const element = document.body.appendChild(document.createElement('div'))
+		root = createRoot(element)
+		await act(async () =>
+			root.render(
+				<RedeemDialog
+					open
+					couponId={CODE}
+					product={{ id: 'product-1', name: 'Course', fields: {} } as never}
+				/>,
+			),
+		)
+	})
+	afterEach(async () => {
+		await act(async () => root.unmount())
+		document.body.innerHTML = ''
+		request.mockReset()
+		router.push.mockReset()
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
+	})
+
+	const button = () =>
+		document.querySelector<HTMLButtonElement>('[data-submit]')!
+	const alert = () => document.querySelector('[role=alert]')?.textContent
+	async function press() {
+		const before = request.mock.calls.length
+		await act(async () => {
+			button()
+				.closest('form')!
+				.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+			await vi.waitFor(() =>
+				expect(request.mock.calls.length).toBeGreaterThan(before),
+			)
+			await new Promise((resolve) => setTimeout(resolve, 20))
+		})
+	}
+
+	it.each<[string, () => Response | Promise<never>]>([
+		['a plain string', () => json(`something broke: ${CODE}`, 400)],
+		['null, when the last place just went', () => json(null)],
+		[
+			'an error with a message',
+			() => json({ purchase: null, error: { message: `refused-${CODE}` } }),
+		],
+		['an error with no message', () => json({ purchase: null, error: {} })],
+		['neither a purchase nor an error', () => json({})],
+		['an empty body', () => new Response('', { status: 500 })],
+		[
+			'a page instead of JSON',
+			() => new Response(`<html>${CODE}</html>`, { status: 502 }),
+		],
+		['a dropped connection', () => Promise.reject(new Error(`lost ${CODE}`))],
+	])('can be pressed again after %s', async (_name, answer) => {
+		request.mockImplementationOnce(async () => answer())
+		await press()
+
+		expect(alert()).toContain(
+			'We were unable to redeem a seat for this account. If the issue persists, please reach out to support.',
+		)
+		expect(alert()).toContain('friend@example.test')
+		expect(document.body.textContent).not.toMatch(
+			new RegExp(`${CODE}|something broke|refused|undefined|<html>`),
+		)
+		expect(button().disabled).toBe(false)
+		expect(button().textContent).toBe('Yes, Claim License')
+
+		request.mockResolvedValueOnce(claimed())
+		await press()
+		expect(router.push).toHaveBeenCalledWith(
+			'/thanks/redeem?purchaseId=purchase-1',
+		)
+		expect(button()).toBeNull()
+	})
+
+	it('can be closed after a failed claim', async () => {
+		request.mockResolvedValueOnce(json('something broke', 400))
+		await press()
+		await act(async () =>
+			document.querySelector<HTMLButtonElement>('[data-cancel]')!.click(),
+		)
+		expect(button()).toBeNull()
+	})
+
+	it('says when the person already has access', async () => {
+		request.mockResolvedValueOnce(
+			json({
+				purchase: null,
+				error: { message: 'already-purchased-friend@example.test' },
+			}),
+		)
+		await press()
+		expect(alert()).toContain(
+			'This email address already has access to this product.',
+		)
+	})
+
+	it('finishes the claim when refreshing the session fails', async () => {
+		request
+			.mockResolvedValueOnce(claimed(true))
+			.mockRejectedValueOnce(new Error('offline'))
+		await press()
+		expect(router.push).toHaveBeenCalledWith('/welcome?purchaseId=purchase-1')
+		expect(button()).toBeNull()
+	})
+})
