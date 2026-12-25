@@ -25,6 +25,7 @@ const CREDIT_TOTAL_CENTS = 19_900
 const state = vi.hoisted(() => ({
 	saleCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	entitlementCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
+	entitlementCoupon: {} as Record<string, unknown>,
 	verifiedUserId: undefined as string | undefined,
 	/** Overrides on the fixture product: type, limit and enrollment dates. */
 	product: {} as Record<string, unknown>,
@@ -149,6 +150,7 @@ const fakeDbAdapter = vi.hoisted(() => {
 			amountDiscount: 10_000,
 			fields: { exclusive: true },
 			createdAt: new Date('2026-12-01T00:00:00.000Z'),
+			...state.entitlementCoupon,
 		},
 	})
 
@@ -377,6 +379,7 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		state.product = {}
 		state.productFields = {}
 		state.bypassCoupon = {}
+		state.entitlementCoupon = {}
 		state.seatsTaken.mockResolvedValue(0)
 		state.saleCouponExpires = new Date('2026-12-21T08:00:00.000Z')
 		state.entitlementCouponExpires = new Date('2026-12-21T08:00:00.000Z')
@@ -570,6 +573,52 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		)
 		expect(sessionParams.metadata.pricingCandidate).toBe('base')
 		expect(sessionParams.metadata.usedCouponId).toBeUndefined()
+	})
+
+	describe('a credit the buyer holds, with no coupon in the request', () => {
+		const NOW = new Date('2026-12-21T07:00:00.000Z')
+		const STACKABLE = { fields: { stackable: true } }
+		const OFF = { status: 0 }
+
+		it.each([
+			['an exclusive credit', {}, false, CREDIT_TOTAL_CENTS],
+			['a stackable credit', STACKABLE, false, CREDIT_TOTAL_CENTS],
+			[
+				'no exclusive credit once it is switched off',
+				OFF,
+				false,
+				UNIT_AMOUNT_CENTS,
+			],
+			[
+				'no stackable credit once it is switched off',
+				{ ...STACKABLE, ...OFF },
+				false,
+				UNIT_AMOUNT_CENTS,
+			],
+			[
+				'only the sale once a stackable credit is switched off',
+				{ ...STACKABLE, ...OFF },
+				true,
+				SALE_TOTAL_CENTS,
+			],
+		])('takes off %s', async (_, credit, sale, totalCents) => {
+			vi.setSystemTime(NOW)
+			state.verifiedUserId = 'user-buyer-1'
+			state.entitlementCoupon = credit
+			if (!sale) state.saleCouponExpires = new Date('2026-12-20T00:00:00.000Z')
+
+			const response = await postCheckoutThroughProductionWiring(
+				new NextRequest(
+					`https://www.aihero.dev/api/coursebuilder/checkout/stripe?productId=${PRODUCT_ID}&priceId=${PRICE_ID}&quantity=1&bulk=false&cancelUrl=https%3A%2F%2Fwww.aihero.dev%2F`,
+					{ method: 'POST' },
+				),
+			)
+
+			expect(response.status).toBe(302)
+			expect(stripeFakes.createCheckoutSession).toHaveBeenCalledOnce()
+			const session = stripeFakes.createCheckoutSession.mock.calls[0]![0]
+			expect(session.metadata.expectedTotalCents).toBe(String(totalCents))
+		})
 	})
 
 	describe('enrollment window and seats', () => {
