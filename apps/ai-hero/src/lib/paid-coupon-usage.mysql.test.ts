@@ -396,12 +396,24 @@ describe.skipIf(!uri)(
 				'couponForIdOrCode',
 				'getDefaultCoupon',
 				'createMerchantChargeAndPurchase',
-				'redeemFullPriceCoupon',
 			] as const) {
 				expect(courseBuilderConfig.adapter[method]).toBe(
 					runtime.rawCourseBuilderAdapter[method],
 				)
 			}
+			// Redeeming checks the visitor's tries, then goes to the raw adapter
+			// unchanged.
+			const redeem = vi
+				.spyOn(runtime.rawCourseBuilderAdapter, 'redeemFullPriceCoupon')
+				.mockResolvedValue(null)
+			const input = {
+				email: 'seat@example.test',
+				couponId: id,
+				redeemingProductId: productId,
+			}
+			await courseBuilderConfig.adapter.redeemFullPriceCoupon(input)
+			expect(redeem.mock.calls).toEqual([[input]])
+			redeem.mockRestore()
 		})
 
 		it.each([

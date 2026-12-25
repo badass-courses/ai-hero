@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import { headers } from 'next/headers'
 import { unstable_rethrow } from 'next/navigation'
-import { db } from '@/db/client'
 import { coupon } from '@/db/schema'
 import { selectorDigest } from '@/lib/coupon-batches/selector'
 import { requestIp } from '@/lib/learner-agent/rate-limit'
@@ -39,8 +38,13 @@ async function visitorAddress() {
 	return isIP(address) ? address : null
 }
 
+// The client reads DATABASE_URL as it loads, so load it on first use, once.
+let client: Promise<typeof import('@/db/client')> | undefined
+const loadClient = () => (client ??= import('@/db/client'))
+
 /** Whether any row answers to this key, including expired and used-up ones. */
 async function couponExists(key: string) {
+	const { db } = await loadClient()
 	const [row] = await db
 		.select({ id: coupon.id })
 		.from(coupon)
