@@ -6,6 +6,7 @@ import { mysqlTableCreator } from 'drizzle-orm/mysql-core'
 import { eq } from 'drizzle-orm'
 import { getCourseBuilderSchema } from '@coursebuilder/adapter-drizzle/mysql'
 import { getBulkDiscountPercent } from '@coursebuilder/commerce/bulk-coupon'
+import { getPPPDiscountPercent } from '@coursebuilder/commerce/parity-coupon'
 import Stripe from 'stripe'
 import { applyCatalogOverlay, catalog as baseCatalog, fixtures } from './fixtures.mjs'
 import { remember } from './stripe-state.mjs'
@@ -24,6 +25,15 @@ const resourceId = key => key === 'cc' ? 'workshop-2ozd9' : `rig-resource-${key}
 // Self-paced products own workshop resources; post-purchase fulfillment ignores a 'workshop' product type.
 // Checkout sells only published products.
 export const productRow = product => ({ id: product.id, status: 1, name: product.name, type: product.type === 'workshop' ? 'self-paced' : product.type, fields: { slug: `rig-${product.key}`, state: 'published', visibility: 'public', defaultPriceId: `rig_price_${product.key}`, stripeLivemode: false }, createdAt: date })
+// Buying gives access only to a resource the app can read, and that needs a visibility.
+export const resourceFields = (title, slug) => ({ title, slug, state: 'published', visibility: 'public' })
+const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
+const countries = letters.flatMap(first => letters.map(second => first + second))
+// Every discount Course Builder can look up, from the installed package.
+export const discountTiers = {
+  bulk: [...new Set(Array.from({ length: 100 }, (_, index) => getBulkDiscountPercent(index + 1)))].filter(percent => percent > 0),
+  ppp: [...new Set(countries.map(getPPPDiscountPercent))].filter(percent => percent > 0).sort(),
+}
 export const purchaseCouponId = (fixture, purchase, index) => purchase.bulk || purchase.redeemed || purchase.ppp ? `rig_coupon_${fixture.key}_${index}` : null
 export const couponRow = ({ couponId, purchase, catalog, generation }) => ({ id: couponId, status: 1, code: couponId, restrictedToProductId: catalog.find(p => p.key === purchase.product).id, maxUses: purchase.seats ?? 1, fields: { commerceRig: generation, pppOrigin: Boolean(purchase.ppp) }, createdAt: date })
 export const purchaseRow = ({ id, fixture, purchase, org, member, catalog, chargeId, sessionId, couponId, generation }) => ({ id, userId: fixture.userId, organizationId: org, purchasedByorganizationMembershipId: member, productId: catalog.find(p => p.key === purchase.product).id, totalAmount: (purchase.cents / 100).toFixed(2), status: purchase.status ?? 'Valid', merchantChargeId: chargeId, merchantSessionId: sessionId, bulkCouponId: purchase.bulk ? couponId : null, redeemedBulkCouponId: purchase.redeemed ? couponId : null, couponId: purchase.ppp ? couponId : null, fields: { commerceRig: generation, ...(purchase.seats ? { seats: purchase.seats } : {}) }, createdAt: date })
@@ -59,14 +69,12 @@ export async function seed(state, generation) {
       await db.insert(tables.merchantProduct).values({ id: `rig_mp_${product.key}`, status: 1, merchantAccountId: 'rig_stripe', productId: product.id, identifier: providerProduct?.id ?? null, createdAt: date })
       await db.insert(tables.merchantPrice).values({ id: `rig_mprice_${product.key}`, status: 1, merchantAccountId: 'rig_stripe', merchantProductId: `rig_mp_${product.key}`, priceId: `rig_price_${product.key}`, identifier: providerPrice?.id ?? null, createdAt: date })
     }
-    // Course Builder looks bulk coupons up by type and its own tier percentages.
-    // Tiers come from the installed package, so the rig mirrors that generic setup.
-    const bulkTiers = [...new Set(Array.from({ length: 100 }, (_, index) => getBulkDiscountPercent(index + 1)))].filter(percent => percent > 0)
-    for (const percent of bulkTiers) {
+    // Course Builder looks bulk and regional coupons up by type and its own tier percentages.
+    for (const type of ['bulk', 'ppp']) for (const percent of discountTiers[type]) {
       const label = String(Math.round(percent * 100))
-      const providerCoupon = stripe && assertTestObject(await stripe.coupons.create({ percent_off: Math.round(percent * 100), duration: 'once', name: `Rig bulk ${label}`, metadata }, { idempotencyKey: `rig-${generation}-bulk-${label}` }))
+      const providerCoupon = stripe && assertTestObject(await stripe.coupons.create({ percent_off: Math.round(percent * 100), duration: 'once', name: `Rig ${type} ${label}`, metadata }, { idempotencyKey: `rig-${generation}-${type}-${label}` }))
       if (providerCoupon) await remember(state, generation, 'coupon', providerCoupon.id)
-      await db.insert(tables.merchantCoupon).values({ id: `rig_bulk_${label}`, identifier: providerCoupon?.id ?? null, status: 1, merchantAccountId: 'rig_stripe', percentageDiscount: percent.toFixed(2), type: 'bulk' })
+      await db.insert(tables.merchantCoupon).values({ id: `rig_${type}_${label}`, identifier: providerCoupon?.id ?? null, status: 1, merchantAccountId: 'rig_stripe', percentageDiscount: percent.toFixed(2), type })
     }
     for (const fixture of fixtures) {
       await db.insert(tables.users).values({ id: fixture.userId, name: `Rig ${fixture.key}`, email: fixture.email, emailVerified: date, createdAt: date, fields: { commerceRig: generation } })
@@ -121,15 +129,15 @@ export async function seed(state, generation) {
       }
     }
     for (const product of catalog) {
-      await db.insert(tables.contentResource).values({ id: resourceId(product.key), type: product.type, createdById: 'rig_new-buyer', slug: `rig-${product.key}`, fields: { title: product.name, slug: `rig-${product.key}`, state: 'published', ...(product.type === 'cohort' ? { startsAt: '2027-01-01T00:00:00Z', endsAt: '2027-02-01T00:00:00Z' } : {}) }, createdAt: date, updatedAt: date })
+      await db.insert(tables.contentResource).values({ id: resourceId(product.key), type: product.type, createdById: 'rig_new-buyer', slug: `rig-${product.key}`, fields: { ...resourceFields(product.name, `rig-${product.key}`), ...(product.type === 'cohort' ? { startsAt: '2027-01-01T00:00:00Z', endsAt: '2027-02-01T00:00:00Z' } : {}) }, createdAt: date, updatedAt: date })
       await db.insert(tables.contentResourceProduct).values({ productId: product.id, resourceId: resourceId(product.key), createdAt: date, updatedAt: date })
       if (product.type === 'cohort') {
         const child = `rig-workshop-${product.key}`
-        await db.insert(tables.contentResource).values({ id: child, type: 'workshop', createdById: 'rig_new-buyer', slug: child, fields: { title: `${product.name} Workshop`, slug: child, state: 'published' }, createdAt: date, updatedAt: date })
+        await db.insert(tables.contentResource).values({ id: child, type: 'workshop', createdById: 'rig_new-buyer', slug: child, fields: resourceFields(`${product.name} Workshop`, child), createdAt: date, updatedAt: date })
         await db.insert(tables.contentResourceResource).values({ resourceOfId: resourceId(product.key), resourceId: child, createdAt: date, updatedAt: date })
       }
     }
-    await privateWrite(join(state, 'seed.json'), JSON.stringify({ generation, catalog, catalogOverlay, mappings, fixtures, stripeSeeded: Boolean(stripe), bulkTiers: bulkTiers.length, policy: `${catalogOverlay ? 'Synthetic catalog with private list-price overlay' : 'Synthetic bare catalog'} plus Course Builder generic bulk tiers; no production discount configuration imported` }, null, 2) + '\n')
+    await privateWrite(join(state, 'seed.json'), JSON.stringify({ generation, catalog, catalogOverlay, mappings, fixtures, stripeSeeded: Boolean(stripe), bulkTiers: discountTiers.bulk.length, pppTiers: discountTiers.ppp.length, policy: `${catalogOverlay ? 'Synthetic catalog with private list-price overlay' : 'Synthetic bare catalog'} plus Course Builder generic bulk and regional tiers; no production discount configuration imported` }, null, 2) + '\n')
     return { fixtureCount: fixtures.length, stripeSeeded: Boolean(stripe) }
   } finally { await close() }
 }

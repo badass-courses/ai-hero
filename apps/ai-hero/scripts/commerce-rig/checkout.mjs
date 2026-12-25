@@ -87,7 +87,7 @@ export async function payHostedCheckout(url, state, { until, cookies = [], waitF
     await page.route('**/*', route => {
       const host = new URL(route.request().url()).hostname
       // Hosted Checkout loads its own assets from stripecdn.com.
-      if (host === '127.0.0.1' || ['stripe.com', 'stripe.network', 'stripecdn.com'].some(domain => host === domain || host.endsWith(`.${domain}`))) return route.continue()
+      if (host === new URL(origin).hostname || ['stripe.com', 'stripe.network', 'stripecdn.com'].some(domain => host === domain || host.endsWith(`.${domain}`))) return route.continue()
       return route.abort()
     })
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
