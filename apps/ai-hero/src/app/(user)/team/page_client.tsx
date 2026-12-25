@@ -101,32 +101,49 @@ const SEAT_RESULT_COPY: Record<
 	failed: "Couldn't add. Try again or contact support.",
 }
 
-function AddSeatsByEmailForm({ purchaseId }: { purchaseId: string }) {
+/** Filling the last seat closes the form, but what happened stays on the page. */
+function AddSeatsByEmailForm({
+	purchaseId,
+	seatsLeft,
+}: {
+	purchaseId: string
+	seatsLeft: boolean
+}) {
 	const [state, action, pending] = useActionState(
 		addTeamSeatsByEmailAction,
 		initialAddTeamSeatsActionState,
 	)
 	const fieldId = `seat-emails-${purchaseId}`
+	if (!seatsLeft && state.status === 'idle') return null
 	return (
 		<form action={action} className="flex flex-col gap-3">
-			<input type="hidden" name="purchaseId" value={purchaseId} />
-			<Label htmlFor={fieldId}>Add learners by email</Label>
-			<p id={`${fieldId}-help`} className="text-foreground/70 text-sm">
-				Each seat is for one person and can't be moved to someone else later,
-				so check the addresses before adding. Up to 50 at a time.
-			</p>
-			<Textarea
-				id={fieldId}
-				name="emails"
-				required
-				rows={4}
-				aria-describedby={`${fieldId}-help`}
-				placeholder={'learner@company.com\nanother@company.com'}
-				className="rounded-none"
-			/>
-			<Button type="submit" disabled={pending} className="w-fit rounded-none">
-				{pending ? 'Adding…' : 'Add learners'}
-			</Button>
+			{seatsLeft ? (
+				<>
+					<input type="hidden" name="purchaseId" value={purchaseId} />
+					<Label htmlFor={fieldId}>Add learners by email</Label>
+					<p id={`${fieldId}-help`} className="text-foreground/70 text-sm">
+						Each seat is for one person and can't be moved to someone else
+						later, so check the addresses before adding. Up to 50 at a time.
+					</p>
+					<Textarea
+						id={fieldId}
+						name="emails"
+						required
+						rows={4}
+						defaultValue={state.emails}
+						aria-describedby={`${fieldId}-help`}
+						placeholder={'learner@company.com\nanother@company.com'}
+						className="rounded-none"
+					/>
+					<Button
+						type="submit"
+						disabled={pending}
+						className="w-fit rounded-none"
+					>
+						{pending ? 'Adding…' : 'Add learners'}
+					</Button>
+				</>
+			) : null}
 			<ActionMessage state={state} />
 			{state.results.length > 0 ? (
 				<ul className="border-border divide-border divide-y border-y text-sm">
@@ -359,8 +376,11 @@ function TeamPurchases({
 											</div>
 										</InviteTeamRoot>
 
-										{organizationName && redemptionsLeft ? (
-											<AddSeatsByEmailForm purchaseId={purchase.id} />
+										{organizationName ? (
+											<AddSeatsByEmailForm
+												purchaseId={purchase.id}
+												seatsLeft={redemptionsLeft}
+											/>
 										) : null}
 
 										<ClaimedTeamSeats

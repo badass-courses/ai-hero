@@ -37,6 +37,7 @@ import {
 	TEMPLATE,
 } from './coupon-batches/namespace'
 import { newSelector, selectorDigest } from './coupon-batches/selector'
+import { answerHeldTeamSeat } from './held-team-seat'
 
 // Claiming a free place runs for real, from the HTTP route through the app's
 // guards to MySQL. Only events and logging are stubbed.
@@ -78,6 +79,13 @@ const LOGIN_EMAIL = {
 const ON = 1
 const OFF = 0
 const OTHER = 2
+const refusal = (message: string) => ({
+	purchase: null,
+	redeemingForCurrentUser: false,
+	error: { message },
+})
+const HAS_ACCESS = refusal('team-seat-redemption-already-claimed')
+const NOT_READY = refusal('team-seat-access-not-ready')
 const BONUS = JSON.stringify({ v: 1, b: [['access', 'workshop', 'bonus']] })
 
 suite('claiming a free place, real MySQL', () => {
@@ -223,7 +231,13 @@ suite('claiming a free place, real MySQL', () => {
 				CourseBuilder(request, {
 					baseUrl: 'https://example.test',
 					basePath: '/api/coursebuilder',
-					adapter,
+					adapter: {
+						...adapter,
+						redeemFullPriceCoupon: answerHeldTeamSeat(
+							db as never,
+							adapter.redeemFullPriceCoupon,
+						),
+					},
 					providers,
 					authConfig: {} as never,
 					getCurrentUser: signedIn as never,
@@ -494,10 +508,101 @@ suite('claiming a free place, real MySQL', () => {
 				couponId: null,
 			})
 			await buy('more', 1)
-			expect((await claim(id, 'member')).body).toContain(
-				'team-seat-redemption-already-claimed',
-			)
+			expect((await claim(id, 'member')).answer).toEqual(NOT_READY)
 			expect(await used(id)).toBe(1)
+		})
+
+		describe('claiming again', () => {
+			const DAY = 86_400_000
+			/** What the job after a claim writes, or what is left of it. */
+			const giveAccess = (
+				purchaseId: string,
+				more: Partial<typeof schema.entitlements.$inferInsert> = {},
+			) =>
+				db.insert(schema.entitlements).values({
+					id: randomUUID(),
+					entitlementType: 'type',
+					sourceType: 'PURCHASE',
+					sourceId: purchaseId,
+					...more,
+				})
+			/** One person on a code for `seats`, who then presses again. */
+			async function memberOf(seats: number) {
+				const id = await teamCode(ON, 'Valid', seats)
+				const { purchase } = await claim(id, 'member')
+				return { id, purchaseId: purchase!.id }
+			}
+
+			describe.each([
+				['full', 1],
+				['with seats left', 3],
+			])('on a code that is %s', (_name, seats) => {
+				it('says they have access when they do', async () => {
+					const { id, purchaseId } = await memberOf(seats)
+					await giveAccess(purchaseId, { deletedAt: new Date() })
+					await giveAccess(purchaseId, {
+						expiresAt: new Date(Date.now() + DAY),
+					})
+					expect((await claim(id, 'member')).answer).toEqual(HAS_ACCESS)
+					expect((await claim(id, 'MEMBER')).answer).toEqual(HAS_ACCESS)
+					expect(await used(id)).toBe(1)
+				})
+
+				it.each([
+					['was never set up', null],
+					['was taken away', { deletedAt: new Date() }],
+					['has ended', { expiresAt: new Date(Date.now() - DAY) }],
+					['came from something else', { sourceType: 'MANUAL' }],
+				])('says the seat is saved when access %s', async (_why, left) => {
+					const { id, purchaseId } = await memberOf(seats)
+					if (left) await giveAccess(purchaseId, left)
+					expect((await claim(id, 'member')).answer).toEqual(NOT_READY)
+					expect(await used(id)).toBe(1)
+				})
+			})
+
+			it('tells a Restricted seat the same', async () => {
+				const { id, purchaseId } = await memberOf(1)
+				await db
+					.update(schema.purchases)
+					.set({ status: 'Restricted' })
+					.where(eq(schema.purchases.id, purchaseId))
+				expect((await claim(id, 'member')).answer).toEqual(NOT_READY)
+			})
+
+			it.each<[string, (seat: { id: string; purchaseId: string }) => unknown]>([
+				[
+					'the code is switched off',
+					({ id }) =>
+						db
+							.update(schema.coupon)
+							.set({ status: OFF })
+							.where(eq(schema.coupon.id, id)),
+				],
+				[
+					'the seat was refunded',
+					({ purchaseId }) =>
+						db
+							.update(schema.purchases)
+							.set({ status: 'Refunded' })
+							.where(eq(schema.purchases.id, purchaseId)),
+				],
+			])('answers like an unknown code when %s', async (_why, change) => {
+				const seat = await memberOf(1)
+				await giveAccess(seat.purchaseId)
+				await change(seat)
+				expect(await claim(seat.id, 'member')).toEqual(
+					await claim(randomUUID(), 'member'),
+				)
+			})
+
+			it('answers a stranger on a full code like an unknown code', async () => {
+				const { id, purchaseId } = await memberOf(1)
+				await giveAccess(purchaseId)
+				expect(await claim(id, 'stranger')).toEqual(
+					await claim(randomUUID(), 'stranger'),
+				)
+			})
 		})
 
 		it.each([
@@ -733,7 +838,12 @@ suite('claiming a free place, real MySQL', () => {
 
 		it('emails the person it is for when somebody else is signed in', async () => {
 			postmark.mockResolvedValue(Response.json({}))
-			const { answer } = await claimAs(async () => ({ id: 'someone-else' }))
+			const other = await adapter.createUser!({
+				id: `other-${run}`,
+				email: email('other'),
+				emailVerified: null,
+			} as never)
+			const { answer } = await claimAs(async () => other as { id: string })
 			expect(answer).toMatchObject({
 				redeemingForCurrentUser: false,
 				emailSent: true,
@@ -779,6 +889,28 @@ suite('claiming a free place, real MySQL', () => {
 			)
 		})
 
+		it.each([
+			[TEAM_SEAT_REDEMPTION_CREATED_EVENT, 'redeem.team-seat.inngest-send'],
+			[FULL_PRICE_COUPON_REDEEMED_EVENT, 'redeem.inngest-send'],
+		])('logs a failed %s', async (failing, context) => {
+			sendEvent.mockImplementation(async ({ name }) => {
+				if (name === failing) throw new Error('offline')
+			})
+			const id = await teamCode(ON, 'Valid', 3)
+			const claimed = await claimAs(async () => null, true, id)
+			sendEvent.mockImplementation(async () => {})
+			expect(claimed.body).toContain('unable-to-send-inngest-event')
+			expect(logger.error).toHaveBeenCalledWith(expect.any(Error), {
+				context,
+				purchaseId: expect.any(String),
+				userId: expect.any(String),
+				productId: COURSE,
+			})
+			// The seat is saved, so the next press must not promise access.
+			expect(await used(id)).toBe(1)
+			expect((await claim(id, 'friend')).answer).toEqual(NOT_READY)
+		})
+
 		it('emails once when the button is pressed twice at once', async () => {
 			postmark.mockResolvedValue(Response.json({}))
 			await signUp()
@@ -807,7 +939,7 @@ suite('claiming a free place, real MySQL', () => {
 			// Pressing the button again must not take another seat.
 			const again = await claim(id, 'friend', COURSE, true)
 			expect(again.purchase).toBeNull()
-			expect(again.body).toContain('team-seat-redemption-already-claimed')
+			expect(again.answer).toEqual(NOT_READY)
 			expect(await used(id)).toBe(1)
 			expect(postmark).toHaveBeenCalledTimes(1)
 		})

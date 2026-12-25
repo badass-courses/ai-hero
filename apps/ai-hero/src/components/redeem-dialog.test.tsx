@@ -154,6 +154,22 @@ describe('claim dialog', () => {
 		)
 	})
 
+	it("says the seat is saved when its access isn't there yet", async () => {
+		vi.stubEnv('NEXT_PUBLIC_SUPPORT_EMAIL', 'support@example.test')
+		request.mockResolvedValueOnce(
+			json({
+				purchase: null,
+				error: { message: 'team-seat-access-not-ready' },
+			}),
+		)
+		await press()
+		expect(alert()).toContain('Your seat is saved for friend@example.test.')
+		expect(alert()).toContain('please contact support at support@example.test.')
+		expect(alert()).not.toMatch(/already has access|unable to redeem/)
+		expect(button().disabled).toBe(false)
+		vi.unstubAllEnvs()
+	})
+
 	it('finishes the claim when refreshing the session fails', async () => {
 		request
 			.mockResolvedValueOnce(claimed(true))
