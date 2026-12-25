@@ -22,9 +22,12 @@ import {
  *
  * Two reads: the purchase with its user, and the product for its name and
  * artwork.
+ *
+ * `email=unsent` means the claim worked but its login email failed or was slow,
+ * so the page can't promise one.
  */
 const ThanksRedeem = async (props: {
-	searchParams: Promise<{ purchaseId: string }>
+	searchParams: Promise<{ purchaseId: string; email?: string }>
 }) => {
 	const searchParams = await props.searchParams
 	await headers()
@@ -56,6 +59,12 @@ const ThanksRedeem = async (props: {
 							<PostPurchaseLoginLink
 								email={purchase.user.email}
 								supportEmail={env.NEXT_PUBLIC_SUPPORT_EMAIL}
+								unsent={searchParams.email === 'unsent'}
+								startPath={
+									['Valid', 'Restricted'].includes(purchase.status)
+										? `/welcome?purchaseId=${encodeURIComponent(purchase.id)}`
+										: undefined
+								}
 							/>
 						</PurchaseCardSection>
 					</PurchaseCard>

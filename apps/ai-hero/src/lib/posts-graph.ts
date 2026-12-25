@@ -1,8 +1,12 @@
 'use server'
 
+import {
+	isTypesenseReadConfigured,
+	readFromTypesense,
+} from '@/lib/typesense-read'
 import { log } from '@/server/logger'
 import { unstable_cache } from 'next/cache'
-import Typesense from 'typesense'
+import type { Client as TypesenseClient } from 'typesense'
 import type { MultiSearchRequestSchema } from 'typesense/lib/Typesense/MultiSearch'
 
 import { getTypesenseCollectionName } from '@coursebuilder/utils/typesense-adapter'
@@ -59,24 +63,8 @@ function edgeKey(a: string, b: string) {
 	return a < b ? `${a}|${b}` : `${b}|${a}`
 }
 
-function createTypesenseClient() {
-	if (
-		!process.env.TYPESENSE_WRITE_API_KEY ||
-		!process.env.NEXT_PUBLIC_TYPESENSE_HOST
-	) {
-		return null
-	}
-	return new Typesense.Client({
-		nodes: [
-			{
-				host: process.env.NEXT_PUBLIC_TYPESENSE_HOST!,
-				port: 443,
-				protocol: 'https',
-			},
-		],
-		apiKey: process.env.TYPESENSE_WRITE_API_KEY!,
-		connectionTimeoutSeconds: 10,
-	})
+function readGraph<T>(read: (client: TypesenseClient) => Promise<T>) {
+	return readFromTypesense(read, { connectionTimeoutSeconds: 10 })
 }
 
 function toNode(doc: any): PostsGraphNode {
@@ -115,8 +103,7 @@ export async function buildPostsGraph({
 	k = 6,
 	distanceThreshold = 0.35,
 }: GraphBuildOptions = {}): Promise<PostsGraph> {
-	const client = createTypesenseClient()
-	if (!client) {
+	if (!isTypesenseReadConfigured()) {
 		void log.warn('posts-graph.config-missing', {})
 		return { nodes: [], edges: [], generatedAt: Date.now() }
 	}
@@ -125,10 +112,12 @@ export async function buildPostsGraph({
 	//    Excluding nothing here because we need the vectors to query neighbors.
 	let docs: any[] = []
 	try {
-		const jsonl = await client
-			.collections(TYPESENSE_COLLECTION_NAME)
-			.documents()
-			.export({ filter_by: GRAPH_FILTER })
+		const jsonl = await readGraph((client) =>
+			client
+				.collections(TYPESENSE_COLLECTION_NAME)
+				.documents()
+				.export({ filter_by: GRAPH_FILTER }),
+		)
 
 		docs = jsonl
 			.split('\n')
@@ -169,7 +158,9 @@ export async function buildPostsGraph({
 		}
 
 		try {
-			const { results } = await client.multiSearch.perform(searchRequests, {})
+			const { results } = await readGraph((client) =>
+				client.multiSearch.perform(searchRequests, {}),
+			)
 			results.forEach((result: any, idx: number) => {
 				const sourceId = batch[idx]?.id
 				if (!sourceId) return
@@ -221,18 +212,19 @@ export async function buildLocalPostGraph(
 	documentId: string,
 	{ k = 8, distanceThreshold = 0.4 }: GraphBuildOptions = {},
 ): Promise<PostsGraph> {
-	const client = createTypesenseClient()
-	if (!client) {
+	if (!isTypesenseReadConfigured()) {
 		void log.warn('posts-graph.local.config-missing', { documentId })
 		return { nodes: [], edges: [], generatedAt: Date.now() }
 	}
 
 	let center: any
 	try {
-		center = await client
-			.collections(TYPESENSE_COLLECTION_NAME)
-			.documents(documentId)
-			.retrieve()
+		center = await readGraph((client) =>
+			client
+				.collections(TYPESENSE_COLLECTION_NAME)
+				.documents(documentId)
+				.retrieve(),
+		)
 	} catch (e) {
 		void log.error('posts-graph.local.center-not-found', {
 			documentId,
@@ -253,19 +245,21 @@ export async function buildLocalPostGraph(
 	// 1. center → k neighbors (keep embeddings so we can find inter-neighbor edges)
 	let neighbors: any[] = []
 	try {
-		const { results } = await client.multiSearch.perform(
-			{
-				searches: [
-					{
-						collection: TYPESENSE_COLLECTION_NAME,
-						q: '*',
-						vector_query: `embedding:([${center.embedding.join(', ')}], k:${k + 1}, distance_threshold: ${distanceThreshold})`,
-						filter_by: `${GRAPH_FILTER} && id:!=${documentId}`,
-						per_page: k + 1,
-					} as MultiSearchRequestSchema,
-				],
-			},
-			{},
+		const { results } = await readGraph((client) =>
+			client.multiSearch.perform(
+				{
+					searches: [
+						{
+							collection: TYPESENSE_COLLECTION_NAME,
+							q: '*',
+							vector_query: `embedding:([${center.embedding.join(', ')}], k:${k + 1}, distance_threshold: ${distanceThreshold})`,
+							filter_by: `${GRAPH_FILTER} && id:!=${documentId}`,
+							per_page: k + 1,
+						} as MultiSearchRequestSchema,
+					],
+				},
+				{},
+			),
 		)
 		neighbors = (results?.[0] as any)?.hits ?? []
 	} catch (e) {
@@ -300,22 +294,24 @@ export async function buildLocalPostGraph(
 	)
 	if (withEmbeddings.length > 0) {
 		try {
-			const { results } = await client.multiSearch.perform(
-				{
-					searches: withEmbeddings.map(
-						(d) =>
-							({
-								collection: TYPESENSE_COLLECTION_NAME,
-								q: '*',
-								vector_query: `embedding:([${d.embedding.join(', ')}], k:5, distance_threshold: ${distanceThreshold})`,
-								exclude_fields: 'embedding',
-								include_fields: 'id',
-								filter_by: `${GRAPH_FILTER} && id:!=${d.id}`,
-								per_page: 5,
-							}) as MultiSearchRequestSchema,
-					),
-				},
-				{},
+			const { results } = await readGraph((client) =>
+				client.multiSearch.perform(
+					{
+						searches: withEmbeddings.map(
+							(d) =>
+								({
+									collection: TYPESENSE_COLLECTION_NAME,
+									q: '*',
+									vector_query: `embedding:([${d.embedding.join(', ')}], k:5, distance_threshold: ${distanceThreshold})`,
+									exclude_fields: 'embedding',
+									include_fields: 'id',
+									filter_by: `${GRAPH_FILTER} && id:!=${d.id}`,
+									per_page: 5,
+								}) as MultiSearchRequestSchema,
+						),
+					},
+					{},
+				),
 			)
 			results.forEach((result: any, idx: number) => {
 				const sourceId = withEmbeddings[idx]?.id

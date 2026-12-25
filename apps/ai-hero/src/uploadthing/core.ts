@@ -48,8 +48,11 @@ export const ourFileRouter = {
 			}
 		})
 		.onUploadComplete(async (opts) => {
-			console.debug('Upload complete for userId:', opts.metadata.userId)
-			console.debug('file url', opts)
+			// The upload object also holds the request and the signed-in user.
+			console.debug('Upload complete', {
+				userId: opts.metadata.userId,
+				fileKey: opts.file.key,
+			})
 			await inngest.send({
 				name: VIDEO_UPLOADED_EVENT,
 				data: {

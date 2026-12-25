@@ -20,6 +20,10 @@ import {
 } from 'vitest'
 
 import { getCourseBuilderSchema } from '@coursebuilder/adapter-drizzle/mysql'
+import {
+	FULL_PRICE_COUPON_REDEEMED_EVENT,
+	TEAM_SEAT_REDEMPTION_CREATED_EVENT,
+} from '@coursebuilder/core/events/commerce'
 import { CourseBuilder } from '@coursebuilder/server/http'
 
 import { withPrivateCompClaim } from './coupon-batches/free-claim-request'
@@ -66,6 +70,11 @@ function assertLoopbackTestDatabase(raw: string) {
 
 const COURSE = `product-${randomUUID().slice(0, 8)}`
 const INACTIVE = 'adapter.coupon.redeem.inactive'
+const LOGIN_EMAIL = {
+	id: 'postmark',
+	type: 'email',
+	options: { from: 'support@example.test' },
+} as never
 const ON = 1
 const OFF = 0
 const OTHER = 2
@@ -76,6 +85,7 @@ suite('claiming a free place, real MySQL', () => {
 	let db: MySqlDatabase<any, any, typeof schema>
 	let adapter: ReturnType<typeof createAppCommerceAdapter>
 	let run: string
+	const sendEvent = vi.fn(async (_event: { name: string; data: object }) => {})
 	const email = (name: string) => `${name}-${run}@example.test`
 
 	beforeAll(async () => {
@@ -190,7 +200,13 @@ suite('claiming a free place, real MySQL', () => {
 	}
 
 	/** The visitor's route, as the claim dialog calls it. */
-	async function claim(couponId: string, who: string, product = COURSE) {
+	async function claim(
+		couponId: string,
+		who: string,
+		product = COURSE,
+		sendEmail = false,
+		providers = sendEmail ? [LOGIN_EMAIL] : [],
+	) {
 		const response = await withPrivateCompClaim(
 			new Request('https://example.test/api/coursebuilder/redeem/coupon', {
 				method: 'POST',
@@ -199,7 +215,7 @@ suite('claiming a free place, real MySQL', () => {
 					couponId,
 					email: email(who),
 					productIds: [product],
-					sendEmail: false,
+					sendEmail,
 				}),
 			}),
 			(request) =>
@@ -207,10 +223,10 @@ suite('claiming a free place, real MySQL', () => {
 					baseUrl: 'https://example.test',
 					basePath: '/api/coursebuilder',
 					adapter,
-					providers: [],
+					providers,
 					authConfig: {} as never,
 					getCurrentUser: async () => null,
-					inngest: { send: vi.fn() } as never,
+					inngest: { send: sendEvent } as never,
 					logger,
 				}),
 		)
@@ -221,6 +237,7 @@ suite('claiming a free place, real MySQL', () => {
 			purchase: text.startsWith('{')
 				? (JSON.parse(text).purchase ?? null)
 				: null,
+			emailSent: text.startsWith('{') ? JSON.parse(text).emailSent : undefined,
 		}
 	}
 	const load = createRequire(import.meta.url)
@@ -560,6 +577,144 @@ suite('claiming a free place, real MySQL', () => {
 			),
 		).toBeNull()
 		expect(await used(late)).toBe(0)
+	})
+
+	describe('the login email after a claim', () => {
+		const postmark = vi.fn<Parameters<typeof fetch>, Promise<Response>>()
+		const EMAIL_WAIT_MS = 8_000
+		/** Records the wait a claim asks for. `skip` lets it pass at once. */
+		function watchTheWait(skip: boolean) {
+			const real = setTimeout
+			const waits: unknown[] = []
+			vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+				run: () => void,
+				ms?: number,
+				...rest: []
+			) => {
+				waits.push(ms)
+				return real(run, skip && ms === EMAIL_WAIT_MS ? 0 : ms, ...rest)
+			}) as typeof setTimeout)
+			return waits
+		}
+		beforeEach(() => {
+			vi.stubEnv('POSTMARK_API_KEY', 'synthetic')
+			vi.stubEnv('SKIP_EMAIL', '')
+			vi.stubGlobal('fetch', postmark)
+			vi.spyOn(console, 'error').mockImplementation(() => {})
+		})
+		afterEach(() => {
+			postmark.mockReset()
+			vi.unstubAllGlobals()
+			vi.restoreAllMocks()
+		})
+
+		it('says the email went out', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			const id = await code(ON)
+			const claimed = await claim(id, 'friend', COURSE, true)
+			expect(claimed).toMatchObject({ status: 200, emailSent: true })
+			expect(claimed.purchase).toMatchObject({ couponId: id })
+			expect(postmark).toHaveBeenCalledTimes(1)
+
+			// The link signs them in on the page where their course starts.
+			const mail = JSON.parse(String(postmark.mock.calls[0]![1]!.body))
+			expect(mail.To).toBe(email('friend'))
+			expect(decodeURIComponent(decodeURIComponent(mail.TextBody))).toContain(
+				`https://example.test/welcome?purchaseId=${claimed.purchase.id}`,
+			)
+		})
+
+		it('cannot say so without an email provider', async () => {
+			const id = await code(ON)
+			const claimed = await claim(id, 'friend', COURSE, true, [])
+			expect(claimed).toMatchObject({ status: 200, emailSent: false })
+			expect(claimed.purchase).not.toBeNull()
+			expect(postmark).not.toHaveBeenCalled()
+		})
+
+		const people: [string, () => Promise<unknown>, string][] = [
+			['a new person', async () => {}, 'redeem.inngest-send'],
+			[
+				'someone with an account',
+				() => adapter.createUser!({ email: email('friend') } as never),
+				'redeem.current-user.inngest-send',
+			],
+		]
+		it.each(people)('asks for access for %s', async (_who, before) => {
+			await before()
+			postmark.mockResolvedValue(Response.json({}))
+			const claimed = await claim(
+				await teamCode(ON, 'Valid', 3),
+				'friend',
+				COURSE,
+				true,
+			)
+			const purchaseId = claimed.purchase.id
+			expect(sendEvent.mock.calls.map(([event]) => event)).toEqual([
+				expect.objectContaining({
+					name: TEAM_SEAT_REDEMPTION_CREATED_EVENT,
+					data: expect.objectContaining({ redeemedPurchaseId: purchaseId }),
+				}),
+				expect.objectContaining({
+					name: FULL_PRICE_COUPON_REDEEMED_EVENT,
+					data: expect.objectContaining({ purchaseId }),
+				}),
+			])
+		})
+
+		it.each(people)(
+			'reports a failed request for access for %s',
+			async (_who, before, context) => {
+				await before()
+				sendEvent.mockRejectedValueOnce(new Error('offline'))
+				const claimed = await claim(await code(ON), 'friend', COURSE, true)
+				expect(claimed.purchase).toBeNull()
+				expect(claimed.body).toContain('unable-to-send-inngest-event')
+				expect(logger.error).toHaveBeenCalledWith(
+					expect.any(Error),
+					expect.objectContaining({ context }),
+				)
+				expect(postmark).not.toHaveBeenCalled()
+			},
+		)
+
+		it.each<[string, () => Promise<Response>]>([
+			['fails', () => Promise.reject(new Error('offline'))],
+			['is refused', async () => new Response('{}', { status: 500 })],
+			['never answers', () => new Promise(() => {})],
+		])('keeps the seat when the email %s', async (how, answer) => {
+			postmark.mockImplementation(answer)
+			const waits = watchTheWait(how === 'never answers')
+			const id = await teamCode(ON, 'Valid', 3)
+			const claimed = await claim(id, 'friend', COURSE, true)
+			expect(waits).toContain(EMAIL_WAIT_MS)
+			expect(claimed).toMatchObject({ status: 200, emailSent: false })
+			expect(claimed.purchase).toMatchObject({ redeemedBulkCouponId: id })
+			expect(await used(id)).toBe(1)
+
+			// Pressing the button again must not take another seat.
+			const again = await claim(id, 'friend', COURSE, true)
+			expect(again.purchase).toBeNull()
+			expect(again.body).toContain('team-seat-redemption-already-claimed')
+			expect(await used(id)).toBe(1)
+			expect(postmark).toHaveBeenCalledTimes(1)
+		})
+
+		it('keeps a private free place when the email fails', async () => {
+			postmark.mockRejectedValue(new Error('offline'))
+			const { selector, id } = await batchCode(ON)
+			const claimed = await claim(selector, 'guest', C5, true)
+			expect(claimed).toMatchObject({ status: 200, emailSent: false })
+			expect(claimed.purchase).not.toBeNull()
+			expect(await used(id)).toBe(1)
+		})
+
+		it('says nothing about an email when no seat was taken', async () => {
+			const refused = await claim(await code(OFF), 'stranger', COURSE, true)
+			expect(refused.purchase).toBeNull()
+			expect(refused.emailSent).toBeUndefined()
+			expect(postmark).not.toHaveBeenCalled()
+		})
 	})
 
 	describe('private free codes', () => {

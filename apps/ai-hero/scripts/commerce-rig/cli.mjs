@@ -2,27 +2,31 @@
 // @ts-nocheck: untyped Node operator tooling, covered by rig.test.mjs; not app code.
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, symlink, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import net from 'node:net'
 import Stripe from 'stripe'
+import mysql from 'mysql2/promise'
+import { eq } from 'drizzle-orm'
 import { catalog, fixtures } from './fixtures.mjs'
-import { assertDatabase, cleanEnv, databaseUrl, origin, ports, privateWrite, readPrivateKey, slot } from './safety.mjs'
-import { sandbox } from './sandbox.mjs'
+import { assertDatabase, cleanEnv, databaseUrl, origin, owner, ports, privateWrite, readPrivateKey, slot } from './safety.mjs'
+import { assertOwned } from './local-owner.mjs'
+import { CHECKOUT_OFF, assertSameMode, sandbox, stripeMode } from './sandbox.mjs'
 import { archiveRun } from './stripe-state.mjs'
 import { checkout } from './checkout.mjs'
-import { connect, seed, seedCatalog } from './seed.mjs'
+import { connect, seed, seedCatalog, tables } from './seed.mjs'
 import { applySchema } from './schema.mjs'
+import workspacePackages from './workspace-packages.json' with { type: 'json' }
 const exec = promisify(execFile)
 const require = createRequire(import.meta.url)
 const dir = dirname(fileURLToPath(import.meta.url)), app = resolve(dir, '../..')
 const state = join(dir, '.state', `slot-${slot}`), mirror = join(state, 'app')
-const owner = createHash('sha256').update(dir + ':' + slot).digest('hex').slice(0, 16)
 const project = `aihero-rig-${owner}`
 let currentStep = 'preflight'
+const keyStep = () => stripeMode() === 'none' ? 'no-stripe-key' : 'stripe-test-key'
 async function json(path) { return readFile(path, 'utf8').then(JSON.parse).catch(error => { if (error.code !== 'ENOENT') throw error; return null }) }
 async function step(label, run) {
   currentStep = label
@@ -44,6 +48,21 @@ async function compose(args) {
     throw new Error('Docker failed; inspect private docker-error.log (socket access, image, or port conflict)')
   }
 }
+// RIG_DB=local uses the database local-db.mjs is already serving, not a container.
+const localDb = process.env.RIG_DB === 'local'
+// Checks the owner on the same connection, right before the statements run.
+async function localQuery(...statements) {
+  const connection = await mysql.createConnection(assertDatabase(databaseUrl)).catch(error => {
+    throw new Error(`No rig database on 127.0.0.1:${ports.db} (${error.code ?? 'error'}); start local-db.mjs first`)
+  })
+  try {
+    await assertOwned(async sql => (await connection.query(sql))[0])
+    for (const statement of statements) await connection.query(statement)
+  } finally { await connection.end() }
+}
+const startDatabase = () => localDb
+  ? step('local-mysql-owned-by-this-clone', () => localQuery())
+  : step('docker-mysql', () => compose(['up', '-d', '--wait']))
 async function prepareMirror() {
   await privateDirectory(mirror)
   // A real copy: Turbopack does not discover routes through a symlinked src/app.
@@ -120,17 +139,29 @@ async function assertPortsFree() {
   }
 }
 async function runtimeKey() {
-  if ((process.env.RIG_STRIPE ?? 'named') === 'named') return (await sandbox(state)).key
+  if (stripeMode() !== 'ephemeral') return (await sandbox(state)).key
   return readPrivateKey(join(state, 'stripe.env'))
 }
+// Checkout and prices need the key this run was made with.
+async function checkoutKey() {
+  assertSameMode((await json(join(state, 'config.json')))?.stripeMode)
+  if (stripeMode() === 'none') throw new Error(CHECKOUT_OFF)
+  return runtimeKey()
+}
+function sayReady(run) {
+  console.log(`ok rig ready: ${origin}; run ${run}`)
+  if (stripeMode() === 'none') console.log(`note: ${CHECKOUT_OFF}`)
+}
 async function up() {
-  await step('docker-mysql', () => compose(['up', '-d', '--wait']))
+  await startDatabase()
   // Validate the run's Stripe mode before reusing or renewing anything for it.
+  currentStep = 'saved-run'
   const saved = await json(join(state, 'config.json'))
-  if (saved && saved.stripeMode !== (process.env.RIG_STRIPE ?? 'named')) throw new Error('Stripe mode changed; down and reset before changing modes')
+  if (saved) assertSameMode(saved.stripeMode)
   if (await healthy()) {
-    if ((process.env.RIG_STRIPE ?? 'named') === 'named') await step('renew-test-key-lease', () => sandbox(state))
-    console.log('ok schema/fixtures/catalog/listener/inngest/app already running')
+    if (stripeMode() === 'named') await step('renew-test-key-lease', () => sandbox(state))
+    console.log('ok already running')
+    sayReady(saved.run)
     return
   }
   await stop()
@@ -138,11 +169,10 @@ async function up() {
   await step('isolated-app-directory', prepareMirror)
   let config = await json(join(state, 'config.json'))
   if (!config) {
-    config = { run: randomUUID(), owner, slot, stripeMode: process.env.RIG_STRIPE ?? 'named' }
+    config = { run: randomUUID(), owner, slot, stripeMode: stripeMode() }
     await privateWrite(join(state, 'config.json'), JSON.stringify(config, null, 2) + '\n')
   }
-  if (config.stripeMode !== (process.env.RIG_STRIPE ?? 'named')) throw new Error('Stripe mode changed; down and reset before changing modes')
-  const { key } = await step('stripe-test-key', () => sandbox(state))
+  const { key } = await step(keyStep(), () => sandbox(state))
   const env = cleanEnv({ key, state, home: join(state, 'home') })
   await privateDirectory(env.HOME)
   // db:push and Next never read the original checkout's .env files.
@@ -153,12 +183,13 @@ async function up() {
   process.env.STRIPE_SECRET_TOKEN = key
   const priorSeed = await json(join(state, 'seed.json'))
   await step('synthetic-fixtures-and-stripe-catalog', async () => {
-    if (priorSeed?.generation === config.run && priorSeed.stripeSeeded) {
+    if (priorSeed?.generation === config.run && priorSeed.stripeSeeded === (stripeMode() !== 'none')) {
       const { catalog: wanted } = await seedCatalog()
       if (JSON.stringify(wanted.map(p => [p.key, p.cents])) !== JSON.stringify((priorSeed.catalog ?? []).map(p => [p.key, p.cents]))) throw new Error('Catalog amounts changed since the seeded run; reset required')
       const { db, close } = await connect()
       try {
-        const buyer = await db.query.users.findFirst()
+        // A named buyer: checkouts and claims add users of their own.
+        const buyer = await db.query.users.findFirst({ where: eq(tables.users.id, fixtures[0].userId) })
         if (buyer?.fields?.commerceRig !== config.run) throw new Error('Database does not match the saved run; reset required')
       } finally { await close() }
       return
@@ -168,7 +199,7 @@ async function up() {
   // The app's prebuild compiles these workspace packages; their exports point at dist/.
   await step('workspace-packages', async () => {
     try {
-      await exec('pnpm', ['--filter', '@ai-hero/course-sync-schema', '--filter', '@ai-hero/front-desk-support', 'build'], { cwd: resolve(app, '../..'), env: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8' }, timeout: 240000, maxBuffer: 4 * 1024 * 1024 })
+      await exec('pnpm', [...workspacePackages.flatMap(name => ['--filter', name]), 'build'], { cwd: resolve(app, '../..'), env: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8' }, timeout: 240000, maxBuffer: 4 * 1024 * 1024 })
     } catch (error) {
       await privateWrite(join(state, 'workspace-build.log'), `${error.stdout ?? ''}\n${error.stderr ?? ''}`)
       throw new Error('Workspace package build failed; inspect private workspace-build.log')
@@ -193,32 +224,37 @@ async function up() {
     await stop()
     throw new Error('Service startup timed out; no running proof')
   })
-  console.log(`ok rig ready: ${origin}; run ${config.run}`)
+  sayReady(config.run)
 }
 async function reset() {
-  await step('stop-owned-services', stop)
+  // Everything that can refuse comes before anything that can't be undone.
+  await startDatabase()
+  currentStep = 'saved-run'
   const config = await json(join(state, 'config.json'))
-  if (config) {
-    const key = await runtimeKey()
-    await step('archive-old-stripe-catalog-and-expire-sessions', () => archiveRun(new Stripe(key), state, config.run))
-  }
-  await step('docker-mysql', () => compose(['up', '-d', '--wait']))
-  await step('drop-only-rig-database', () => compose(['exec', '-T', '-e', 'MYSQL_PWD=root-local-only', 'db', 'mysql', '-uroot', '-e', 'DROP DATABASE IF EXISTS commerce_rig; CREATE DATABASE commerce_rig; GRANT ALL ON commerce_rig.* TO \'rig\'@\'%\';']))
+  if (config && (config.owner !== owner || config.slot !== slot || !config.run)) throw new Error('The saved run belongs to another clone or slot; inspect private config.json')
+  const archive = config && config.stripeMode !== 'none'
+  if (archive && stripeMode() === 'none') throw new Error('The saved run has Stripe test objects to archive; set RIG_STRIPE_KEY_SOURCE for this reset')
+  // A first ephemeral run has no key yet; up() makes its sandbox.
+  const key = archive || stripeMode() !== 'ephemeral' ? await step(keyStep(), runtimeKey) : null
+  await step('stop-owned-services', stop)
+  await step('ports-free', assertPortsFree)
+  if (archive) await step('archive-old-stripe-catalog-and-expire-sessions', () => archiveRun(new Stripe(key), state, config.run))
+  await step('drop-only-rig-database', () => localDb ? localQuery('DROP DATABASE IF EXISTS commerce_rig', 'CREATE DATABASE commerce_rig') : compose(['exec', '-T', '-e', 'MYSQL_PWD=root-local-only', 'db', 'mysql', '-uroot', '-e', 'DROP DATABASE IF EXISTS commerce_rig; CREATE DATABASE commerce_rig; GRANT ALL ON commerce_rig.* TO \'rig\'@\'%\';']))
   // Preserve the old receipts and journal before starting the next run.
   if (config) {
-    const archive = join(state, 'runs', config.run)
-    await privateDirectory(archive)
+    const kept = join(state, 'runs', config.run)
+    await privateDirectory(kept)
     for (const name of await readdir(state)) {
       if (name.endsWith('.json') || name.startsWith('checkout-')) {
         const source = join(state, name)
-        if ((await lstat(source)).isFile()) await copyFile(source, join(archive, name))
+        if ((await lstat(source)).isFile()) await copyFile(source, join(kept, name))
       }
     }
   }
   for (const name of ['config.json', 'seed.json', 'artifacts.json', 'failure.json', 'status.json']) {
     await unlink(join(state, name)).catch(error => { if (error.code !== 'ENOENT') throw error })
   }
-  if ((process.env.RIG_STRIPE ?? 'named') === 'ephemeral') {
+  if (stripeMode() === 'ephemeral') {
     await unlink(join(state, 'sandbox.json')).catch(error => { if (error.code !== 'ENOENT') throw error })
   }
   await up()
@@ -226,7 +262,7 @@ async function reset() {
 async function prices() {
   if (!await healthy()) throw new Error('Rig is not running; run rig up first')
   process.env.DATABASE_URL = databaseUrl
-  const key = await runtimeKey()
+  const key = await checkoutKey()
   const rows = []
   for (const fixture of fixtures) {
     try {
@@ -252,11 +288,11 @@ try {
   switch (command) {
     case 'up': await up(); break
     case 'reset': await reset(); break
-    case 'down': await step('stop-owned-services', stop); await step('docker-down-preserve-volume', () => compose(['down'])); break
+    case 'down': await step('stop-owned-services', stop); if (!localDb) await step('docker-down-preserve-volume', () => compose(['down'])); break
     case 'checkout': {
       if (!await healthy()) throw new Error('Rig is not running; run rig up first')
       process.env.DATABASE_URL = databaseUrl
-      await checkout(state, await runtimeKey(), process.argv[3], process.argv.includes('--complete'))
+      await checkout(state, await checkoutKey(), process.argv[3], process.argv.includes('--complete'))
       break
     }
     case 'prices': await prices(); break

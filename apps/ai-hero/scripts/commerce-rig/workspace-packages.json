@@ -1,0 +1,7 @@
+[
+  "@ai-hero/course-sync-schema",
+  "@ai-hero/front-desk-support",
+  "@ai-hero/learner-agent",
+  "@ai-hero/team-telemetry",
+  "@rat-stack/capability"
+]
