@@ -340,6 +340,7 @@ export const createPPPCreditCouponsForPurchasers = inngest.createFunction(
 							eq(coupon.merchantCouponId, merchantCouponId),
 							eq(coupon.restrictedToProductId, restrictedToProductId),
 							eq(coupon.amountDiscount, amountInCents),
+							eq(coupon.status, 1),
 						),
 					})
 

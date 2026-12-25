@@ -1,12 +1,40 @@
 import { env } from '@/env.mjs'
 import { requireLiveEffect } from '@/lib/preview-effects'
+import { CHECKOUT_UNAVAILABLE_PATH } from '@/lib/purchase-guardrails'
 import { scheduleCheckoutProductEvents } from '@/lib/subscriber-marketing/product-events-live'
 
 import StripeProvider, {
 	StripePaymentAdapter,
 } from '@coursebuilder/commerce/stripe-provider'
 
+const isRefusedEmail = (error: unknown) =>
+	typeof error === 'object' &&
+	error !== null &&
+	'code' in error &&
+	error.code === 'email_invalid'
+
 class GiftPaymentAdapter extends StripePaymentAdapter {
+	/**
+	 * Some old accounts have an address Stripe refuses. Without one, Checkout
+	 * asks the buyer for it, and the purchase still goes to the account that
+	 * started the checkout.
+	 */
+	async createCustomer(...[params, options]: Parameters<StripePaymentAdapter['createCustomer']>) {
+		try {
+			return await super.createCustomer(params, options)
+		} catch (error) {
+			if (!params.email || !isRefusedEmail(error)) throw error
+			const { email: _refused, ...withoutEmail } = params
+			return await super.createCustomer(
+				withoutEmail,
+				// Stripe refuses a key it has seen with other details.
+				options?.idempotencyKey
+					? { ...options, idempotencyKey: `${options.idempotencyKey}:no-email` }
+					: options,
+			)
+		}
+	}
+
 	async createCheckoutSession(...[params, options]: Parameters<StripePaymentAdapter['createCheckoutSession']>) {
 		requireLiveEffect('checkout')
 		const { createGiftCheckout } = await import('@/lib/c5-pricing/gift-checkout')
@@ -43,7 +71,8 @@ class GiftPaymentAdapter extends StripePaymentAdapter {
 }
 
 export const stripeProvider = StripeProvider({
-	errorRedirectUrl: `${env.COURSEBUILDER_URL}`,
+	// Where a buyer lands when checkout could not start.
+	errorRedirectUrl: `${env.COURSEBUILDER_URL}${CHECKOUT_UNAVAILABLE_PATH}`,
 	baseSuccessUrl: `${env.COURSEBUILDER_URL}`,
 	cancelUrl: `${env.COURSEBUILDER_URL}`,
 	paymentsAdapter: new GiftPaymentAdapter({

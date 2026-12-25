@@ -1,5 +1,5 @@
 diff --git a/dist/chunk-6WHKVXPL.js b/dist/chunk-6WHKVXPL.js
-index c282141c5a72ab3abd959767f098f6c54d27b9da..294ad75a6412634130b70a06ff81a71656e6f791 100644
+index c282141c5a72ab3abd959767f098f6c54d27b9da..e46fb1e7415684600f676df374b4f73cc5d0c751 100644
 --- a/dist/chunk-6WHKVXPL.js
 +++ b/dist/chunk-6WHKVXPL.js
 @@ -3,99 +3,156 @@ import {
@@ -49,6 +49,7 @@ index c282141c5a72ab3abd959767f098f6c54d27b9da..294ad75a6412634130b70a06ff81a716
        const couponValidation = validateCoupon(coupon, productIds);
        if (coupon && couponValidation.isRedeemable) {
 -        const bulkCouponRedemption = Boolean(coupon.maxUses > 1);
+-        const { user } = await operations.findOrCreateUser(email);
 +        const teamPurchases = coupon.bulkPurchases ?? [];
 +        if (teamPurchases.length > 0) {
 +          const hasActiveTeamPurchase = teamPurchases.some((purchase) => purchase.status === "Valid" || purchase.status === "Restricted");
@@ -69,10 +70,11 @@ index c282141c5a72ab3abd959767f098f6c54d27b9da..294ad75a6412634130b70a06ff81a716
 +        }
 +        // A team can own a code for a single seat.
 +        const bulkCouponRedemption = coupon.maxUses > 1 || teamPurchases.length > 0;
-         const { user } = await operations.findOrCreateUser(email);
++        const currentUser = currentUserId ? await operations.getUserById(currentUserId) : null;
++        const { user } = currentUser?.email === baseEmail ? { user: currentUser } : await operations.findOrCreateUser(email);
          if (!user)
            throw new Error(`unable-to-create-user-${email}`);
-         const currentUser = currentUserId ? await operations.getUserById(currentUserId) : null;
+-        const currentUser = currentUserId ? await operations.getUserById(currentUserId) : null;
          const redeemingForCurrentUser = currentUser?.id === user.id;
 -        if (bulkCouponRedemption) {
 -          const existingValidRedemption = await client.query.purchases.findFirst({
@@ -116,13 +118,13 @@ index c282141c5a72ab3abd959767f098f6c54d27b9da..294ad75a6412634130b70a06ff81a716
 +          const purchasePort = createPurchasePort({
 +            client: tx,
 +            tables
-+          });
-+          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
-+            userId: user.id,
-+            productId
            });
 -          if (existingValidRedemption) {
 -            logger.info("adapter.coupon.redeem.duplicate_team_seat", {
++          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
++            userId: user.id,
++            productId
++          });
 +          if (existingPurchases.length > 0) {
 +            logger.info("adapter.coupon.redeem.already_purchased", {
                couponId: coupon.id,
@@ -291,7 +293,7 @@ index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..77a4167825d3597c3c3fa2502d786efe
                    organizationId
                  } : {}
 diff --git a/dist/lib/mysql/index.cjs b/dist/lib/mysql/index.cjs
-index 59418f44f9a20e8bd86694737b4d60e545bf8013..44a618d29dd7a0dd1d762c0f7c82e403220b22c4 100644
+index 59418f44f9a20e8bd86694737b4d60e545bf8013..8b3713fd2becfb3e12f93f7b7f1193b8617e6b6b 100644
 --- a/dist/lib/mysql/index.cjs
 +++ b/dist/lib/mysql/index.cjs
 @@ -6522,10 +6522,11 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
@@ -385,6 +387,7 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..44a618d29dd7a0dd1d762c0f7c82e403
        const couponValidation = (0, import_validate_coupon.validateCoupon)(coupon, productIds);
        if (coupon && couponValidation.isRedeemable) {
 -        const bulkCouponRedemption = Boolean(coupon.maxUses > 1);
+-        const { user } = await operations.findOrCreateUser(email);
 +        const teamPurchases = coupon.bulkPurchases ?? [];
 +        if (teamPurchases.length > 0) {
 +          const hasActiveTeamPurchase = teamPurchases.some((purchase) => purchase.status === "Valid" || purchase.status === "Restricted");
@@ -405,10 +408,11 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..44a618d29dd7a0dd1d762c0f7c82e403
 +        }
 +        // A team can own a code for a single seat.
 +        const bulkCouponRedemption = coupon.maxUses > 1 || teamPurchases.length > 0;
-         const { user } = await operations.findOrCreateUser(email);
++        const currentUser = currentUserId ? await operations.getUserById(currentUserId) : null;
++        const { user } = currentUser?.email === baseEmail ? { user: currentUser } : await operations.findOrCreateUser(email);
          if (!user)
            throw new Error(`unable-to-create-user-${email}`);
-         const currentUser = currentUserId ? await operations.getUserById(currentUserId) : null;
+-        const currentUser = currentUserId ? await operations.getUserById(currentUserId) : null;
          const redeemingForCurrentUser = currentUser?.id === user.id;
 -        if (bulkCouponRedemption) {
 -          const existingValidRedemption = await client.query.purchases.findFirst({
@@ -623,7 +627,7 @@ index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..1a22f4082f5f444324fb7cbeba978386
                    organizationId
                  } : {}
 diff --git a/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs b/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
-index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..066a630515b525a6df87378d2d5b3a45430533f2 100644
+index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..a0173197fb6e1ba2e7dd32525df214a95356bdd9 100644
 --- a/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
 +++ b/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
 @@ -28,95 +28,151 @@ var import_drizzle_orm = require("drizzle-orm");
@@ -667,6 +671,7 @@ index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..066a630515b525a6df87378d2d5b3a45
        const couponValidation = (0, import_validate_coupon.validateCoupon)(coupon, productIds);
        if (coupon && couponValidation.isRedeemable) {
 -        const bulkCouponRedemption = Boolean(coupon.maxUses > 1);
+-        const { user } = await operations.findOrCreateUser(email);
 +        const teamPurchases = coupon.bulkPurchases ?? [];
 +        if (teamPurchases.length > 0) {
 +          const hasActiveTeamPurchase = teamPurchases.some((purchase) => purchase.status === "Valid" || purchase.status === "Restricted");
@@ -687,10 +692,11 @@ index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..066a630515b525a6df87378d2d5b3a45
 +        }
 +        // A team can own a code for a single seat.
 +        const bulkCouponRedemption = coupon.maxUses > 1 || teamPurchases.length > 0;
-         const { user } = await operations.findOrCreateUser(email);
++        const currentUser = currentUserId ? await operations.getUserById(currentUserId) : null;
++        const { user } = currentUser?.email === baseEmail ? { user: currentUser } : await operations.findOrCreateUser(email);
          if (!user)
            throw new Error(`unable-to-create-user-${email}`);
-         const currentUser = currentUserId ? await operations.getUserById(currentUserId) : null;
+-        const currentUser = currentUserId ? await operations.getUserById(currentUserId) : null;
          const redeemingForCurrentUser = currentUser?.id === user.id;
 -        if (bulkCouponRedemption) {
 -          const existingValidRedemption = await client.query.purchases.findFirst({
@@ -734,13 +740,13 @@ index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..066a630515b525a6df87378d2d5b3a45
 +          const purchasePort = require("../ports/purchase.cjs").createPurchasePort({
 +            client: tx,
 +            tables
-+          });
-+          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
-+            userId: user.id,
-+            productId
            });
 -          if (existingValidRedemption) {
 -            import_logger.logger.info("adapter.coupon.redeem.duplicate_team_seat", {
++          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
++            userId: user.id,
++            productId
++          });
 +          if (existingPurchases.length > 0) {
 +            import_logger.logger.info("adapter.coupon.redeem.already_purchased", {
                couponId: coupon.id,
@@ -957,7 +963,7 @@ index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..121ac199c7cc2b3186d85ea03401be1c
  									),
  									...(organizationId ? { organizationId } : {}),
 diff --git a/src/lib/mysql/workflows/redeem-full-price-coupon.ts b/src/lib/mysql/workflows/redeem-full-price-coupon.ts
-index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..82aeba0665cf9eaa511147c9771fc6ef7cff028c 100644
+index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..5207a6c7205b71caa8fd12c54bc77a4eb3123ae1 100644
 --- a/src/lib/mysql/workflows/redeem-full-price-coupon.ts
 +++ b/src/lib/mysql/workflows/redeem-full-price-coupon.ts
 @@ -1,4 +1,4 @@
@@ -1027,21 +1033,25 @@ index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..82aeba0665cf9eaa511147c9771fc6ef
  
  			const productId =
  				(coupon && (coupon.restrictedToProductId as string)) ||
-@@ -71,7 +84,9 @@ export function createRedeemFullPriceCouponWorkflow(
+@@ -71,74 +84,23 @@ export function createRedeemFullPriceCouponWorkflow(
  			if (coupon && couponValidation.isRedeemable) {
  				// if the Coupon is the Bulk Coupon of a Bulk Purchase,
  				// then a bulk coupon is being redeemed
 -				const bulkCouponRedemption = Boolean(coupon.maxUses > 1)
+-
+-				const { user } = await operations.findOrCreateUser(email)
+-
+-				if (!user) throw new Error(`unable-to-create-user-${email}`)
 +				// A team can own a code for a single seat.
 +				const bulkCouponRedemption =
 +					coupon.maxUses > 1 || (coupon.bulkPurchases ?? []).length > 0
  
- 				const { user } = await operations.findOrCreateUser(email)
+ 				const currentUser = currentUserId
+ 					? await operations.getUserById(currentUserId)
+ 					: null
  
-@@ -83,63 +98,6 @@ export function createRedeemFullPriceCouponWorkflow(
- 
- 				const redeemingForCurrentUser = currentUser?.id === user.id
- 
+-				const redeemingForCurrentUser = currentUser?.id === user.id
+-
 -				if (bulkCouponRedemption) {
 -					const existingValidRedemption =
 -						await client.query.purchases.findFirst({
@@ -1051,7 +1061,12 @@ index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..82aeba0665cf9eaa511147c9771fc6ef
 -								eq(purchaseTable.status, 'Valid'),
 -							),
 -						})
--
++				// Normalizing an older address can turn it into somebody else's.
++				const { user } =
++					currentUser?.email === baseEmail
++						? { user: currentUser }
++						: await operations.findOrCreateUser(email)
+ 
 -					if (existingValidRedemption) {
 -						logger.info('adapter.coupon.redeem.duplicate_team_seat', {
 -							couponId: coupon.id,
@@ -1079,7 +1094,8 @@ index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..82aeba0665cf9eaa511147c9771fc6ef
 -						userId: user.id,
 -						productId,
 -					})
--
++				if (!user) throw new Error(`unable-to-create-user-${email}`)
+ 
 -				if (existingPurchases.length > 0) {
 -					const errorMessage = `already-purchased-${email}`
 -					logger.info('adapter.coupon.redeem.already_purchased', {
@@ -1098,11 +1114,11 @@ index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..82aeba0665cf9eaa511147c9771fc6ef
 -					}
 -					throw new Error(errorMessage)
 -				}
--
++				const redeemingForCurrentUser = currentUser?.id === user.id
+ 
  				const purchaseId = `purchase-${v4()}`
  				const userMemberships = await operations.getMembershipsForUser(user.id)
- 				const organizationId =
-@@ -147,30 +105,107 @@ export function createRedeemFullPriceCouponWorkflow(
+@@ -147,30 +109,107 @@ export function createRedeemFullPriceCouponWorkflow(
  					userMemberships.find((m) => m.organization.name?.includes(user.email))
  						?.organizationId // safer way to make sure we are using personal organization
  
