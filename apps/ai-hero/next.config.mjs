@@ -184,7 +184,26 @@ const config = {
 					{ key: 'Referrer-Policy', value: 'no-referrer' },
 				],
 			},
+			// Only our own pages may frame ours.
+			{
+				source: '/(.*)',
+				headers: [{ key: 'X-Frame-Options', value: 'SAMEORIGIN' }],
+			},
+			// A header set here replaces the one a route sends itself. These two routes
+			// send a full policy of their own, with frame-ancestors 'none'; leave it.
+			{
+				source:
+					'/((?!api/analytics/youtube-auth(?:/|$)|team-quote/print(?:/|$)).*)',
+				headers: [
+					{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
+				],
+			},
+			{
+				source: '/:page(api/analytics/youtube-auth|team-quote/print)',
+				headers: [{ key: 'X-Frame-Options', value: 'DENY' }],
+			},
 			// The OAuth consent page must never render in a frame (clickjacking).
+			// Later rules win, so this stays after the general one.
 			{
 				source: '/oauth/authorize/:path*',
 				headers: [
