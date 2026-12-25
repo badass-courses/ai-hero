@@ -43,6 +43,18 @@ export function provesAccess(fixture, session, result) {
   const purchases = result.purchases.filter(p => p.userId === fixture.userId && p.productId === c5 && p.status === 'Valid' && amountMatches(p))
   return session.paymentStatus === 'paid' && result.webhooks.length > 0 && purchases.some(p => result.access.some(a => a.sourceId === p.id && a.entitlementType === 'cohort_content_access' && a.metadata?.contentIds?.includes(c5WorkshopId)))
 }
+const isConfirm = request => request.method() === 'POST' && /^\/v1\/payment_pages\/[^/]+\/confirm$/.test(new URL(request.url()).pathname)
+// The form can move under the pointer and swallow the click. Press again only while
+// no payment request has left the page; a session can be paid only once anyway.
+export async function pressUntilSent(page, button, { presses = 3, wait = 10000 } = {}) {
+  for (let press = 1; press <= presses; press++) {
+    const sent = page.waitForRequest(isConfirm, { timeout: wait }).catch(() => null)
+    // Only the first press must work: later the button may be gone because the page moved on.
+    await button.click({ timeout: press === 1 ? 30000 : wait }).catch(error => { if (press === 1) throw error })
+    if (await sent) return press
+  }
+  return null
+}
 // Pays a hosted test Checkout Session with the test card. By default it waits for the
 // redirect back to the app; `until` instead polls Stripe, for sessions paid while
 // the app is down (seeding).
@@ -114,7 +126,7 @@ export async function payHostedCheckout(url, state, { until, cookies = [], waitF
       const saveInfo = await inFrames('#enableStripePass, #payment-linkOptInInput')
       if (saveInfo && await saveInfo.isChecked()) await saveInfo.uncheck({ force: true })
       const submit = await inFrames('[data-testid="hosted-payment-submit-button"], [data-testid="payment-form-submit-button"]')
-      await (submit ?? page.getByRole('button', { name: /pay|subscribe/i }).last()).click({ timeout: 30000 })
+      await pressUntilSent(page, submit ?? page.getByRole('button', { name: /pay|subscribe/i }).last())
       if (!until) {
         await page.waitForURL(`${origin}/**`, { timeout: 90000 })
         if (destinationResponse && !await destinationResponse) throw new Error('Returned destination telemetry was not accepted')
@@ -126,12 +138,13 @@ export async function payHostedCheckout(url, state, { until, cookies = [], waitF
           await page.waitForTimeout(2000)
         }
       }
-    } catch {
+    } catch (failure) {
       await privateWrite(join(state, 'checkout-telemetry.json'), JSON.stringify({ telemetry, cookieNames: (await context.cookies(origin)).map(cookie => cookie.name) }, null, 2) + '\n')
       await privateWrite(join(state, 'checkout-failure.png'), await page.screenshot({ fullPage: true }))
       // Control names only, never values, so selector drift can be fixed from the receipt.
-      const controls = await page.locator('input, button, [role=radio]').evaluateAll(nodes => nodes.map(node => ({ tag: node.tagName, type: node.getAttribute('type'), name: node.getAttribute('name'), id: node.id, role: node.getAttribute('role'), label: node.getAttribute('aria-label'), testid: node.getAttribute('data-testid'), checked: node.checked ?? null }))).catch(() => [])
-      await privateWrite(join(state, 'checkout-failure-controls.json'), JSON.stringify(controls, null, 2) + '\n')
+      // Stripe's form sits in an inner frame, so read every frame.
+      const controls = (await Promise.all(page.frames().map(frame => frame.locator('input, button, [role=radio]').evaluateAll(nodes => nodes.map(node => ({ host: location.hostname, tag: node.tagName, type: node.getAttribute('type'), name: node.getAttribute('name'), id: node.id, role: node.getAttribute('role'), label: node.getAttribute('aria-label'), testid: node.getAttribute('data-testid'), checked: node.checked ?? null, filled: Boolean(node.value), invalid: node.getAttribute('aria-invalid'), disabled: node.disabled ?? null, width: Math.round(node.getBoundingClientRect().width) }))).catch(() => [])))).flat()
+      await privateWrite(join(state, 'checkout-failure-controls.json'), JSON.stringify({ reason: String(failure?.message).split('\n')[0].replace(/https?:\S+/g, '<url>'), controls }, null, 2) + '\n')
       throw new Error('Test-card automation failed; no payment proof claimed')
     }
   } finally { await browser.close() }

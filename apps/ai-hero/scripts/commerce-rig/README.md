@@ -6,7 +6,7 @@ A local MySQL 8 database, synthetic buyers, a Stripe test catalog, the real app 
 
 ## For agents
 
-Requirements: Node 24+, installed workspace dependencies (`pnpm install --frozen-lockfile` from the repo root), `rsync`, Docker Compose v2 with socket access, the `secrets` CLI and a local agent-secrets daemon. Stripe CLI 1.53.1 and Inngest CLI 1.46.0 are invoked through pinned `npx` packages. No Stripe login is needed or permitted.
+Requirements: Node 24+, installed workspace dependencies (`pnpm install --frozen-lockfile` from the repo root), `rsync`, Docker Compose v2 with socket access (or see [Without Docker](#without-docker)), the `secrets` CLI and a local agent-secrets daemon. Stripe CLI 1.53.1 and Inngest CLI 1.46.0 are invoked through pinned `npx` packages. No Stripe login is needed or permitted.
 
 From the development checkout:
 
@@ -31,6 +31,17 @@ Run startup, reset and paid checkout in an owned terminal pane or background job
 **Schema.** `drizzle-kit push` reported success while MySQL 8 rejected `timestamp(3) ... ON UPDATE CURRENT_TIMESTAMP`. The rig therefore runs `drizzle-kit generate` against the app's own schema into private state, applies a rig-only overlay (`ON UPDATE CURRENT_TIMESTAMP(3)` for fractional timestamps), executes each statement with errors fatal, and then requires every table and column in drizzle's snapshot to exist in `information_schema`. A missing table or column fails `up`. On an already populated database it only verifies; a partial apply needs `reset`. The app's source schema and migrations are unchanged. `down` stops owned services and Docker containers but preserves the database volume, Stripe artifacts and receipts. Use `reset` before `down` when provider cleanup is wanted. A failed seed requires `reset`, not hand-edited DB rows.
 
 A crash can leave `command.lock`. Inspect its PID and owner before removing it; the rig refuses concurrent commands rather than guessing a stale lock is safe. The supervisor uses PID, process environment (`/proc` on Linux, `ps eww` on macOS) and exact script/state-path ownership checks. It never kills by process name.
+
+## Without Docker
+
+On a host where you cannot use Docker, serve the database with `fleet-mysql` instead. Leave the first command running in its own terminal, and set `RIG_DB=local` on every rig command. Use the same `RIG_SLOT` for both.
+
+```sh
+fleet-mysql run --version 8.0 -- node scripts/commerce-rig/local-db.mjs
+RIG_DB=local ./scripts/commerce-rig/rig up
+```
+
+This database is thrown away when the first command stops. After that, start it again and run `reset`, not `up`.
 
 ## Stripe key source
 

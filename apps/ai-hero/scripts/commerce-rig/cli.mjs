@@ -9,12 +9,14 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import net from 'node:net'
 import Stripe from 'stripe'
+import mysql from 'mysql2/promise'
+import { eq } from 'drizzle-orm'
 import { catalog, fixtures } from './fixtures.mjs'
 import { assertDatabase, cleanEnv, databaseUrl, origin, ports, privateWrite, readPrivateKey, slot } from './safety.mjs'
 import { sandbox } from './sandbox.mjs'
 import { archiveRun } from './stripe-state.mjs'
 import { checkout } from './checkout.mjs'
-import { connect, seed, seedCatalog } from './seed.mjs'
+import { connect, seed, seedCatalog, tables } from './seed.mjs'
 import { applySchema } from './schema.mjs'
 const exec = promisify(execFile)
 const require = createRequire(import.meta.url)
@@ -44,6 +46,17 @@ async function compose(args) {
     throw new Error('Docker failed; inspect private docker-error.log (socket access, image, or port conflict)')
   }
 }
+// RIG_DB=local uses the database local-db.mjs is already serving, not a container.
+const localDb = process.env.RIG_DB === 'local'
+async function localQuery(...statements) {
+  const connection = await mysql.createConnection(assertDatabase(databaseUrl)).catch(error => {
+    throw new Error(`No rig database on 127.0.0.1:${ports.db} (${error.code ?? 'error'}); start local-db.mjs first`)
+  })
+  try { for (const statement of statements) await connection.query(statement) } finally { await connection.end() }
+}
+const startDatabase = () => localDb
+  ? step('local-mysql', () => localQuery('SELECT 1'))
+  : step('docker-mysql', () => compose(['up', '-d', '--wait']))
 async function prepareMirror() {
   await privateDirectory(mirror)
   // A real copy: Turbopack does not discover routes through a symlinked src/app.
@@ -124,7 +137,7 @@ async function runtimeKey() {
   return readPrivateKey(join(state, 'stripe.env'))
 }
 async function up() {
-  await step('docker-mysql', () => compose(['up', '-d', '--wait']))
+  await startDatabase()
   // Validate the run's Stripe mode before reusing or renewing anything for it.
   const saved = await json(join(state, 'config.json'))
   if (saved && saved.stripeMode !== (process.env.RIG_STRIPE ?? 'named')) throw new Error('Stripe mode changed; down and reset before changing modes')
@@ -158,7 +171,8 @@ async function up() {
       if (JSON.stringify(wanted.map(p => [p.key, p.cents])) !== JSON.stringify((priorSeed.catalog ?? []).map(p => [p.key, p.cents]))) throw new Error('Catalog amounts changed since the seeded run; reset required')
       const { db, close } = await connect()
       try {
-        const buyer = await db.query.users.findFirst()
+        // A named buyer: checkouts and claims add users of their own.
+        const buyer = await db.query.users.findFirst({ where: eq(tables.users.id, fixtures[0].userId) })
         if (buyer?.fields?.commerceRig !== config.run) throw new Error('Database does not match the saved run; reset required')
       } finally { await close() }
       return
@@ -202,8 +216,8 @@ async function reset() {
     const key = await runtimeKey()
     await step('archive-old-stripe-catalog-and-expire-sessions', () => archiveRun(new Stripe(key), state, config.run))
   }
-  await step('docker-mysql', () => compose(['up', '-d', '--wait']))
-  await step('drop-only-rig-database', () => compose(['exec', '-T', '-e', 'MYSQL_PWD=root-local-only', 'db', 'mysql', '-uroot', '-e', 'DROP DATABASE IF EXISTS commerce_rig; CREATE DATABASE commerce_rig; GRANT ALL ON commerce_rig.* TO \'rig\'@\'%\';']))
+  await startDatabase()
+  await step('drop-only-rig-database', () => localDb ? localQuery('DROP DATABASE IF EXISTS commerce_rig', 'CREATE DATABASE commerce_rig') : compose(['exec', '-T', '-e', 'MYSQL_PWD=root-local-only', 'db', 'mysql', '-uroot', '-e', 'DROP DATABASE IF EXISTS commerce_rig; CREATE DATABASE commerce_rig; GRANT ALL ON commerce_rig.* TO \'rig\'@\'%\';']))
   // Preserve the old receipts and journal before starting the next run.
   if (config) {
     const archive = join(state, 'runs', config.run)
@@ -252,7 +266,7 @@ try {
   switch (command) {
     case 'up': await up(); break
     case 'reset': await reset(); break
-    case 'down': await step('stop-owned-services', stop); await step('docker-down-preserve-volume', () => compose(['down'])); break
+    case 'down': await step('stop-owned-services', stop); if (!localDb) await step('docker-down-preserve-volume', () => compose(['down'])); break
     case 'checkout': {
       if (!await healthy()) throw new Error('Rig is not running; run rig up first')
       process.env.DATABASE_URL = databaseUrl

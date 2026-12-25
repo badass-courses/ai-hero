@@ -52,6 +52,7 @@ export function cleanEnv({ key = 'sk_test_RigPlaceholder', webhook = 'whsec_rig_
     DATABASE_URL: assertDatabase(databaseUrl), DATABASE_POOL_SIZE: '4',
     NEXTAUTH_URL: origin, COURSEBUILDER_URL: origin, NEXT_PUBLIC_URL: origin,
     NEXTAUTH_SECRET: 'commerce-rig-local-auth-secret-not-for-deployment',
+    AI_HERO_VALUE_PATH_TOKEN_SECRET: 'commerce-rig-local-value-path-secret-not-for-deployment',
     PERSONAL_ACCESS_TOKEN_SECRET: 'commerce-rig-local-pat-secret-not-for-deployment',
     STRIPE_SECRET_TOKEN: key, STRIPE_WEBHOOK_SECRET: webhook,
     INNGEST_DEV: `http://127.0.0.1:${ports.jobs}`, INNGEST_BASE_URL: `http://127.0.0.1:${ports.jobs}`, RIG_SLOT: String(slot),
