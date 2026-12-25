@@ -18,7 +18,8 @@ export function installBuyPathLegacyAliases() {
 				!(
 					event === 'stripe.webhook.checkout.session.completed' ||
 					event.startsWith('purchase.flow.') ||
-					event === 'purchase.completed'
+					event === 'purchase.completed' ||
+					event === 'adapter.coupon.redeem.inactive'
 				)
 			)
 				return

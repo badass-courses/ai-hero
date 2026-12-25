@@ -1,5 +1,6 @@
+import { mysqlTable } from '@/db/mysql-table'
 import * as schema from '@/db/schema'
-import { getTableConfig } from 'drizzle-orm/mysql-core'
+import { getTableConfig, type MySqlDatabase } from 'drizzle-orm/mysql-core'
 import { drizzle } from 'drizzle-orm/mysql2'
 import mysql, { type Pool } from 'mysql2/promise'
 import type Stripe from 'stripe'
@@ -19,6 +20,8 @@ vi.mock('@/db', () => ({
 		return state.database
 	},
 }))
+
+import { DrizzleAdapter } from '@coursebuilder/adapter-drizzle'
 
 import { linkEarlyAccessPayment } from './early-access-payment'
 import {
@@ -165,6 +168,30 @@ suite('early access when the payer is not the attendee', () => {
 			'SELECT COUNT(*) n FROM AI_MerchantCustomer',
 		)
 		expect(Number(customers[0].n)).toBe(1)
+	})
+
+	it('gives a team seats that can be claimed before payment', async () => {
+		const team = invoice('in_team')
+		team.lines.data[0]!.quantity = 2
+		await createEarlyAccessPurchase(
+			database as never,
+			team,
+			'2026-11-10T12:01:36.000Z',
+			findUser,
+		)
+		const [[coupon]] = await pool.query<any[]>('SELECT id FROM AI_Coupon')
+		const claimed = await DrizzleAdapter<MySqlDatabase<any, any, any>>(
+			database as never,
+			mysqlTable,
+		).redeemFullPriceCoupon({
+			couponId: coupon.id,
+			email: payer.email,
+			productIds: ['product-fixture'],
+			redeemingProductId: 'product-fixture',
+		})
+		expect(claimed?.purchase).toMatchObject({
+			redeemedBulkCouponId: coupon.id,
+		})
 	})
 
 	it('creates the customer row for the attendee when none exists', async () => {

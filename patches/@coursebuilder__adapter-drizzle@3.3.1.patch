@@ -1,8 +1,8 @@
 diff --git a/dist/chunk-6WHKVXPL.js b/dist/chunk-6WHKVXPL.js
-index c282141..3b2c405 100644
+index c282141c5a72ab3abd959767f098f6c54d27b9da..e2abf353a5affc1905a48950a44e689c4d92c7e4 100644
 --- a/dist/chunk-6WHKVXPL.js
 +++ b/dist/chunk-6WHKVXPL.js
-@@ -3,13 +3,28 @@ import {
+@@ -3,99 +3,155 @@ import {
  } from "./chunk-H736K5TN.js";
  
  // src/lib/mysql/workflows/redeem-full-price-coupon.ts
@@ -33,7 +33,18 @@ index c282141..3b2c405 100644
    return {
      async redeemFullPriceCoupon(options) {
        const { email: baseEmail, couponId, productIds, currentUserId, redeemingProductId } = options;
-@@ -20,82 +35,111 @@ function createRedeemFullPriceCouponWorkflow({ client, tables }, operations) {
+       const email = normalizeLearnerEmail(String(baseEmail));
+-      const coupon = await operations.getCouponWithBulkPurchases(couponId);
++      const storedCoupon = await operations.getCouponWithBulkPurchases(couponId);
++      const refuseInactive = () => logger.info("adapter.coupon.redeem.inactive", {
++        productId: storedCoupon?.restrictedToProductId || redeemingProductId
++      });
++      if (storedCoupon && storedCoupon.status !== 1)
++        refuseInactive();
++      // An inactive coupon gets the answer for one that doesn't exist.
++      const coupon = storedCoupon?.status === 1 ? storedCoupon : null;
+       const productId = coupon && coupon.restrictedToProductId || redeemingProductId;
+       if (!productId)
          throw new Error(`unable-to-find-any-product-id`);
        const couponValidation = validateCoupon(coupon, productIds);
        if (coupon && couponValidation.isRedeemable) {
@@ -72,11 +83,16 @@ index c282141..3b2c405 100644
 +            usedCount: sql`${couponTable.usedCount} + 1`
 +          }).where(and(
 +            eq(couponTable.id, coupon.id),
++            eq(couponTable.status, 1),
 +            // validateCoupon treats nonpositive limits as unlimited.
 +            or(lte(couponTable.maxUses, 0), lt(couponTable.usedCount, couponTable.maxUses))
 +          )));
-+          if (claimed === 0)
++          if (claimed === 0) {
++            const [current] = await tx.select({ status: couponTable.status }).from(couponTable).where(eq(couponTable.id, coupon.id)).for("share");
++            if (current && current.status !== 1)
++              refuseInactive();
 +            return null;
++          }
 +          if (claimed !== 1)
 +            throw new Error("coupon-claim-row-count-invalid");
 +          if (bulkCouponRedemption) {
@@ -98,13 +114,13 @@ index c282141..3b2c405 100644
 +          const purchasePort = createPurchasePort({
 +            client: tx,
 +            tables
-           });
--          if (existingValidRedemption) {
--            logger.info("adapter.coupon.redeem.duplicate_team_seat", {
++          });
 +          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
 +            userId: user.id,
 +            productId
-+          });
+           });
+-          if (existingValidRedemption) {
+-            logger.info("adapter.coupon.redeem.duplicate_team_seat", {
 +          if (existingPurchases.length > 0) {
 +            logger.info("adapter.coupon.redeem.already_purchased", {
                couponId: coupon.id,
@@ -183,14 +199,14 @@ index c282141..3b2c405 100644
 -          metadata: {
 -            couponUsedId: bulkCouponRedemption ? null : coupon.id
 -          }
-         });
+-        });
 -        const newPurchase = await operations.getPurchase(purchaseId);
 -        await operations.incrementCouponUsedCount(coupon.id);
 -        await operations.createPurchaseTransfer({
 -          sourceUserId: user.id,
 -          purchaseId,
 -          expiresAt: new Date(Date.now() + 1e3 * 60 * 60 * 24 * 7)
--        });
+         });
 -        return {
 -          purchase: newPurchase,
 -          redeemingForCurrentUser
@@ -199,7 +215,7 @@ index c282141..3b2c405 100644
        return null;
      }
 diff --git a/dist/chunk-TGWYGQGB.js b/dist/chunk-TGWYGQGB.js
-index f3b230c..9e9dba4 100644
+index f3b230c1b65fff8a83d15f788af02934621ddbe4..9e9dba48bce9f2469f68f45c0031ded050c3846a 100644
 --- a/dist/chunk-TGWYGQGB.js
 +++ b/dist/chunk-TGWYGQGB.js
 @@ -80,14 +80,9 @@ function mySqlDrizzleAdapter(client, tableFn = defaultMySqlTableFn, paymentProvi
@@ -219,10 +235,10 @@ index f3b230c..9e9dba4 100644
    const createEventWorkflowOperations = createEventWorkflow(context, {
      getEvent: contentResourcePort.getEvent,
 diff --git a/dist/lib/mysql/index.cjs b/dist/lib/mysql/index.cjs
-index 59418f4..47b927d 100644
+index 59418f44f9a20e8bd86694737b4d60e545bf8013..fe457ebdb7e40f147737c3f9164530f3af2104e2 100644
 --- a/dist/lib/mysql/index.cjs
 +++ b/dist/lib/mysql/index.cjs
-@@ -6992,9 +6992,23 @@ var import_drizzle_orm63 = require("drizzle-orm");
+@@ -6992,95 +6992,150 @@ var import_drizzle_orm63 = require("drizzle-orm");
  var import_uuid8 = require("uuid");
  var import_logger15 = require("@coursebuilder/utils/logger");
  var import_validate_coupon = require("@coursebuilder/commerce/validate-coupon");
@@ -247,7 +263,18 @@ index 59418f4..47b927d 100644
    return {
      async redeemFullPriceCoupon(options) {
        const { email: baseEmail, couponId, productIds, currentUserId, redeemingProductId } = options;
-@@ -7005,82 +7019,111 @@ function createRedeemFullPriceCouponWorkflow({ client, tables }, operations) {
+       const email = normalizeLearnerEmail(String(baseEmail));
+-      const coupon = await operations.getCouponWithBulkPurchases(couponId);
++      const storedCoupon = await operations.getCouponWithBulkPurchases(couponId);
++      const refuseInactive = () => import_logger15.logger.info("adapter.coupon.redeem.inactive", {
++        productId: storedCoupon?.restrictedToProductId || redeemingProductId
++      });
++      if (storedCoupon && storedCoupon.status !== 1)
++        refuseInactive();
++      // An inactive coupon gets the answer for one that doesn't exist.
++      const coupon = storedCoupon?.status === 1 ? storedCoupon : null;
+       const productId = coupon && coupon.restrictedToProductId || redeemingProductId;
+       if (!productId)
          throw new Error(`unable-to-find-any-product-id`);
        const couponValidation = (0, import_validate_coupon.validateCoupon)(coupon, productIds);
        if (coupon && couponValidation.isRedeemable) {
@@ -286,11 +313,16 @@ index 59418f4..47b927d 100644
 +            usedCount: (0, import_drizzle_orm63.sql)`${couponTable.usedCount} + 1`
 +          }).where((0, import_drizzle_orm63.and)(
 +            (0, import_drizzle_orm63.eq)(couponTable.id, coupon.id),
++            (0, import_drizzle_orm63.eq)(couponTable.status, 1),
 +            // validateCoupon treats nonpositive limits as unlimited.
 +            (0, import_drizzle_orm63.or)((0, import_drizzle_orm63.lte)(couponTable.maxUses, 0), (0, import_drizzle_orm63.lt)(couponTable.usedCount, couponTable.maxUses))
 +          )));
-+          if (claimed === 0)
++          if (claimed === 0) {
++            const [current] = await tx.select({ status: couponTable.status }).from(couponTable).where((0, import_drizzle_orm63.eq)(couponTable.id, coupon.id)).for("share");
++            if (current && current.status !== 1)
++              refuseInactive();
 +            return null;
++          }
 +          if (claimed !== 1)
 +            throw new Error("coupon-claim-row-count-invalid");
 +          if (bulkCouponRedemption) {
@@ -312,13 +344,13 @@ index 59418f4..47b927d 100644
 +          const purchasePort = createPurchasePort({
 +            client: tx,
 +            tables
-           });
--          if (existingValidRedemption) {
--            import_logger15.logger.info("adapter.coupon.redeem.duplicate_team_seat", {
++          });
 +          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
 +            userId: user.id,
 +            productId
-+          });
+           });
+-          if (existingValidRedemption) {
+-            import_logger15.logger.info("adapter.coupon.redeem.duplicate_team_seat", {
 +          if (existingPurchases.length > 0) {
 +            import_logger15.logger.info("adapter.coupon.redeem.already_purchased", {
                couponId: coupon.id,
@@ -397,14 +429,14 @@ index 59418f4..47b927d 100644
 -          metadata: {
 -            couponUsedId: bulkCouponRedemption ? null : coupon.id
 -          }
-         });
+-        });
 -        const newPurchase = await operations.getPurchase(purchaseId);
 -        await operations.incrementCouponUsedCount(coupon.id);
 -        await operations.createPurchaseTransfer({
 -          sourceUserId: user.id,
 -          purchaseId,
 -          expiresAt: new Date(Date.now() + 1e3 * 60 * 60 * 24 * 7)
--        });
+         });
 -        return {
 -          purchase: newPurchase,
 -          redeemingForCurrentUser
@@ -412,7 +444,7 @@ index 59418f4..47b927d 100644
        }
        return null;
      }
-@@ -7404,14 +7447,9 @@ function mySqlDrizzleAdapter(client, tableFn = import_mysql_core52.mysqlTable, p
+@@ -7404,14 +7459,9 @@ function mySqlDrizzleAdapter(client, tableFn = import_mysql_core52.mysqlTable, p
    });
    const redeemFullPriceCouponWorkflow = createRedeemFullPriceCouponWorkflow(context, {
      getCouponWithBulkPurchases: couponPort.getCouponWithBulkPurchases,
@@ -429,10 +461,10 @@ index 59418f4..47b927d 100644
    const createEventWorkflowOperations = createEventWorkflow(context, {
      getEvent: contentResourcePort.getEvent,
 diff --git a/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs b/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
-index 8ecf145..7c69dda 100644
+index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..bfbbdf98f582608144e8ad0356030df6d90ff44c 100644
 --- a/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
 +++ b/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
-@@ -28,9 +28,23 @@ var import_drizzle_orm = require("drizzle-orm");
+@@ -28,95 +28,150 @@ var import_drizzle_orm = require("drizzle-orm");
  var import_uuid = require("uuid");
  var import_logger = require("@coursebuilder/utils/logger");
  var import_validate_coupon = require("@coursebuilder/commerce/validate-coupon");
@@ -457,7 +489,18 @@ index 8ecf145..7c69dda 100644
    return {
      async redeemFullPriceCoupon(options) {
        const { email: baseEmail, couponId, productIds, currentUserId, redeemingProductId } = options;
-@@ -41,82 +55,111 @@ function createRedeemFullPriceCouponWorkflow({ client, tables }, operations) {
+       const email = normalizeLearnerEmail(String(baseEmail));
+-      const coupon = await operations.getCouponWithBulkPurchases(couponId);
++      const storedCoupon = await operations.getCouponWithBulkPurchases(couponId);
++      const refuseInactive = () => import_logger.logger.info("adapter.coupon.redeem.inactive", {
++        productId: storedCoupon?.restrictedToProductId || redeemingProductId
++      });
++      if (storedCoupon && storedCoupon.status !== 1)
++        refuseInactive();
++      // An inactive coupon gets the answer for one that doesn't exist.
++      const coupon = storedCoupon?.status === 1 ? storedCoupon : null;
+       const productId = coupon && coupon.restrictedToProductId || redeemingProductId;
+       if (!productId)
          throw new Error(`unable-to-find-any-product-id`);
        const couponValidation = (0, import_validate_coupon.validateCoupon)(coupon, productIds);
        if (coupon && couponValidation.isRedeemable) {
@@ -496,11 +539,16 @@ index 8ecf145..7c69dda 100644
 +            usedCount: (0, import_drizzle_orm.sql)`${couponTable.usedCount} + 1`
 +          }).where((0, import_drizzle_orm.and)(
 +            (0, import_drizzle_orm.eq)(couponTable.id, coupon.id),
++            (0, import_drizzle_orm.eq)(couponTable.status, 1),
 +            // validateCoupon treats nonpositive limits as unlimited.
 +            (0, import_drizzle_orm.or)((0, import_drizzle_orm.lte)(couponTable.maxUses, 0), (0, import_drizzle_orm.lt)(couponTable.usedCount, couponTable.maxUses))
 +          )));
-+          if (claimed === 0)
++          if (claimed === 0) {
++            const [current] = await tx.select({ status: couponTable.status }).from(couponTable).where((0, import_drizzle_orm.eq)(couponTable.id, coupon.id)).for("share");
++            if (current && current.status !== 1)
++              refuseInactive();
 +            return null;
++          }
 +          if (claimed !== 1)
 +            throw new Error("coupon-claim-row-count-invalid");
 +          if (bulkCouponRedemption) {
@@ -522,13 +570,13 @@ index 8ecf145..7c69dda 100644
 +          const purchasePort = require("../ports/purchase.cjs").createPurchasePort({
 +            client: tx,
 +            tables
-           });
--          if (existingValidRedemption) {
--            import_logger.logger.info("adapter.coupon.redeem.duplicate_team_seat", {
++          });
 +          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
 +            userId: user.id,
 +            productId
-+          });
+           });
+-          if (existingValidRedemption) {
+-            import_logger.logger.info("adapter.coupon.redeem.duplicate_team_seat", {
 +          if (existingPurchases.length > 0) {
 +            import_logger.logger.info("adapter.coupon.redeem.already_purchased", {
                couponId: coupon.id,
@@ -607,14 +655,14 @@ index 8ecf145..7c69dda 100644
 -          metadata: {
 -            couponUsedId: bulkCouponRedemption ? null : coupon.id
 -          }
-         });
+-        });
 -        const newPurchase = await operations.getPurchase(purchaseId);
 -        await operations.incrementCouponUsedCount(coupon.id);
 -        await operations.createPurchaseTransfer({
 -          sourceUserId: user.id,
 -          purchaseId,
 -          expiresAt: new Date(Date.now() + 1e3 * 60 * 60 * 24 * 7)
--        });
+         });
 -        return {
 -          purchase: newPurchase,
 -          redeemingForCurrentUser
@@ -623,7 +671,7 @@ index 8ecf145..7c69dda 100644
        return null;
      }
 diff --git a/src/lib/mysql/index.ts b/src/lib/mysql/index.ts
-index f6fbb85..c3447f9 100644
+index f6fbb8572fc12267641bf680521103de63b1ae45..c3447f97be930df85d59056c37f00826ff6bb92d 100644
 --- a/src/lib/mysql/index.ts
 +++ b/src/lib/mysql/index.ts
 @@ -79,15 +79,9 @@ export function mySqlDrizzleAdapter(
@@ -643,7 +691,7 @@ index f6fbb85..c3447f9 100644
  	)
  	const createEventWorkflowOperations = createEventWorkflow(context, {
 diff --git a/src/lib/mysql/workflows/redeem-full-price-coupon.ts b/src/lib/mysql/workflows/redeem-full-price-coupon.ts
-index 379485a..e1bf021 100644
+index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..70d395379c6beacdac479fc9993c6e04006477e3 100644
 --- a/src/lib/mysql/workflows/redeem-full-price-coupon.ts
 +++ b/src/lib/mysql/workflows/redeem-full-price-coupon.ts
 @@ -1,4 +1,4 @@
@@ -696,7 +744,24 @@ index 379485a..e1bf021 100644
  
  	return {
  		async redeemFullPriceCoupon(options) {
-@@ -83,63 +88,6 @@ export function createRedeemFullPriceCouponWorkflow(
+@@ -58,7 +63,15 @@ export function createRedeemFullPriceCouponWorkflow(
+ 			} = options
+ 			const email = normalizeLearnerEmail(String(baseEmail))
+ 
+-			const coupon = await operations.getCouponWithBulkPurchases(couponId)
++			const storedCoupon = await operations.getCouponWithBulkPurchases(couponId)
++			const refuseInactive = () =>
++				logger.info('adapter.coupon.redeem.inactive', {
++					productId:
++						storedCoupon?.restrictedToProductId || redeemingProductId,
++				})
++			if (storedCoupon && storedCoupon.status !== 1) refuseInactive()
++			// An inactive coupon gets the answer for one that doesn't exist.
++			const coupon = storedCoupon?.status === 1 ? storedCoupon : null
+ 
+ 			const productId =
+ 				(coupon && (coupon.restrictedToProductId as string)) ||
+@@ -83,63 +96,6 @@ export function createRedeemFullPriceCouponWorkflow(
  
  				const redeemingForCurrentUser = currentUser?.id === user.id
  
@@ -760,7 +825,7 @@ index 379485a..e1bf021 100644
  				const purchaseId = `purchase-${v4()}`
  				const userMemberships = await operations.getMembershipsForUser(user.id)
  				const organizationId =
-@@ -147,30 +95,98 @@ export function createRedeemFullPriceCouponWorkflow(
+@@ -147,30 +103,107 @@ export function createRedeemFullPriceCouponWorkflow(
  					userMemberships.find((m) => m.organization.name?.includes(user.email))
  						?.organizationId // safer way to make sure we are using personal organization
  
@@ -776,6 +841,10 @@ index 379485a..e1bf021 100644
 -						couponUsedId: bulkCouponRedemption ? null : coupon.id,
 -					},
 -				})
+-
+-				const newPurchase = await operations.getPurchase(purchaseId)
+-
+-				await operations.incrementCouponUsedCount(coupon.id)
 +				return client
 +					.transaction(async (tx) => {
 +						const claimed = affectedRows(
@@ -785,6 +854,7 @@ index 379485a..e1bf021 100644
 +								.where(
 +									and(
 +										eq(couponTable.id, coupon.id),
++										eq(couponTable.status, 1),
 +										// validateCoupon treats nonpositive limits as unlimited.
 +										or(
 +											lte(couponTable.maxUses, 0),
@@ -794,10 +864,17 @@ index 379485a..e1bf021 100644
 +								),
 +						)
 +						// null is the existing response when validation sees a spent coupon.
-+						if (claimed === 0) return null
++						if (claimed === 0) {
++							const [current] = await tx
++								.select({ status: couponTable.status })
++								.from(couponTable)
++								.where(eq(couponTable.id, coupon.id))
++								.for('share')
++							if (current && current.status !== 1) refuseInactive()
++							return null
++						}
 +						if (claimed !== 1) throw new Error('coupon-claim-row-count-invalid')
- 
--				const newPurchase = await operations.getPurchase(purchaseId)
++
 +						// Read only after taking the coupon row lock so a competing claim
 +						// for this coupon has already committed or rolled back.
 +						if (bulkCouponRedemption) {
@@ -824,7 +901,11 @@ index 379485a..e1bf021 100644
 +							}
 +						}
  
--				await operations.incrementCouponUsedCount(coupon.id)
+-				await operations.createPurchaseTransfer({
+-					sourceUserId: user.id,
+-					purchaseId: purchaseId,
+-					expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7),
+-				})
 +						const purchasePort = createPurchasePort({ client: tx, tables })
 +						const existingPurchases =
 +							await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
@@ -842,12 +923,6 @@ index 379485a..e1bf021 100644
 +							throw new CouponRedemptionConflict(`already-purchased-${email}`)
 +						}
  
--				await operations.createPurchaseTransfer({
--					sourceUserId: user.id,
--					purchaseId: purchaseId,
--					expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7),
--				})
--
 -				return { purchase: newPurchase, redeemingForCurrentUser }
 +						const purchase = await purchasePort.createPurchase({
 +							id: purchaseId,

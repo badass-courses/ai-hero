@@ -1,0 +1,353 @@
+import { randomUUID } from 'node:crypto'
+import { createAppCommerceAdapter } from '@/db/commerce-adapter'
+import * as schema from '@/db/schema'
+import { eq } from 'drizzle-orm'
+import type { MySqlDatabase } from 'drizzle-orm/mysql-core'
+import { drizzle } from 'drizzle-orm/mysql2'
+import type { Pool } from 'mysql2/promise'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { CourseBuilder } from '@coursebuilder/server/http'
+
+import { withPrivateCompClaim } from './coupon-batches/free-claim-request'
+import {
+	createCouponFixturePool,
+	waitForFixtureLock,
+} from './coupon-batches/mysql-fixture'
+import { CLAIM_CONTROL_ID, PRODUCT as C5, TEMPLATE } from './coupon-batches/namespace'
+import { newSelector, selectorDigest } from './coupon-batches/selector'
+
+// Claiming a free place runs for real, from the HTTP route through the app's
+// guards to MySQL. Only events and logging are stubbed.
+const logger = vi.hoisted(() => ({
+	debug: vi.fn(),
+	info: vi.fn(),
+	warn: vi.fn(),
+	error: vi.fn(),
+	flush: vi.fn(),
+}))
+vi.mock('@/server/logger', () => ({
+	log: logger,
+	createRequestContext: () => ({}),
+	withLogContext: (_context: unknown, run: () => unknown) => run(),
+}))
+vi.mock('@coursebuilder/utils/logger', () => ({ logger }))
+vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: vi.fn() } }))
+
+const uri = process.env.AIH_COUPON_CLAIM_MYSQL_URL
+const suite = uri ? describe : describe.skip
+
+function assertLoopbackTestDatabase(raw: string) {
+	const url = new URL(raw)
+	if (url.hostname !== '127.0.0.1' || !/^\/coupon_claim.*test$/.test(url.pathname))
+		throw new Error('unsafe-coupon-claim-mysql-test-url')
+	return raw
+}
+
+const COURSE = `product-${randomUUID().slice(0, 8)}`
+const INACTIVE = 'adapter.coupon.redeem.inactive'
+const ON = 1
+const OFF = 0
+
+suite('claiming a free place, real MySQL', () => {
+	let pool: Pool
+	let db: MySqlDatabase<any, any, typeof schema>
+	let adapter: ReturnType<typeof createAppCommerceAdapter>
+	let run: string
+	const email = (name: string) => `${name}-${run}@example.test`
+
+	beforeAll(async () => {
+		pool = createCouponFixturePool(assertLoopbackTestDatabase(uri!))
+		db = drizzle(pool, { schema, mode: 'planetscale' }) as any
+		adapter = createAppCommerceAdapter(
+			db as never,
+			async () => {},
+			() => pool.getConnection(),
+		)
+		// The private code rows have fixed ids, so a second run finds them there.
+		await db
+			.insert(schema.products)
+			.ignore()
+			.values(
+				[COURSE, C5].map((id) => ({
+					id,
+					name: 'Synthetic Course',
+					type: 'self-paced',
+					status: 1,
+					quantityAvailable: -1,
+					fields: { slug: `slug-${id}`, state: 'published' },
+				})),
+			)
+		await db
+			.insert(schema.couponBatchControl)
+			.ignore()
+			.values({ id: CLAIM_CONTROL_ID, enabled: 0, claimsEnabled: 1 })
+	})
+	afterAll(async () => {
+		await pool?.end()
+	})
+	beforeEach(() => {
+		vi.clearAllMocks()
+		vi.stubEnv('AIH_COUPON_BATCH_ENABLED', 'true')
+		run = randomUUID().slice(0, 8)
+	})
+	afterEach(() => {
+		vi.unstubAllEnvs()
+	})
+
+	type NewCoupon = Partial<typeof schema.coupon.$inferInsert>
+	async function code(status: number, more: NewCoupon = {}) {
+		const id = more.id ?? randomUUID()
+		await db.insert(schema.coupon).values({
+			id,
+			status,
+			maxUses: 1,
+			percentageDiscount: '1.00',
+			restrictedToProductId: COURSE,
+			...more,
+		})
+		return id
+	}
+	/** A team's code: the same row, with the purchase that paid for its seats. */
+	async function teamCode(
+		status: number,
+		purchase: 'Valid' | 'Restricted' | 'Refunded',
+		seats: number,
+	) {
+		const id = await code(status, { maxUses: seats })
+		await db.insert(schema.purchases).values({
+			id: `purch-${id}`,
+			userId: `buyer-${run}`,
+			productId: COURSE,
+			bulkCouponId: id,
+			totalAmount: '100',
+			status: purchase,
+		})
+		return id
+	}
+	/** A private free code: the browser holds the selector, the row its digest. */
+	async function batchCode(status: number) {
+		const selector = newSelector()
+		const id = await code(status, {
+			id: `batch-coupon-${randomUUID()}`,
+			code: selectorDigest(selector),
+			restrictedToProductId: C5,
+			expires: new Date(Date.now() + 86_400_000),
+			fields: { couponBatchTemplate: TEMPLATE },
+		})
+		return { selector, id }
+	}
+
+	/** The visitor's route, as the claim dialog calls it. */
+	async function claim(couponId: string, who: string, product = COURSE) {
+		const response = await withPrivateCompClaim(
+			new Request('https://example.test/api/coursebuilder/redeem/coupon', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					couponId,
+					email: email(who),
+					productIds: [product],
+					sendEmail: false,
+				}),
+			}),
+			(request) =>
+				CourseBuilder(request, {
+					baseUrl: 'https://example.test',
+					basePath: '/api/coursebuilder',
+					adapter,
+					providers: [],
+					authConfig: {} as never,
+					getCurrentUser: async () => null,
+					inngest: { send: vi.fn() } as never,
+					logger,
+				}),
+		)
+		const text = await response.text()
+		return {
+			status: response.status,
+			body: text.replaceAll(couponId, '<code>'),
+			purchase: text.startsWith('{') ? (JSON.parse(text).purchase ?? null) : null,
+		}
+	}
+	const used = async (id: string) =>
+		(await db.query.coupon.findFirst({ where: eq(schema.coupon.id, id) }))
+			?.usedCount
+	const account = (who: string) =>
+		db.query.users.findFirst({ where: eq(schema.users.email, email(who)) })
+	const inactiveLines = () =>
+		logger.info.mock.calls.filter(([event]) => event === INACTIVE)
+
+	/** Switch a code off after the claim has read it and before it takes a place. */
+	async function switchedOffMidClaim(
+		id: string,
+		waitsOn: string,
+		start: () => ReturnType<typeof claim>,
+	) {
+		const other = await pool.getConnection()
+		try {
+			await other.beginTransaction()
+			await other.query('UPDATE AI_Coupon SET status = 0 WHERE id = ?', [id])
+			const claiming = start()
+			await waitForFixtureLock(pool, other.threadId, waitsOn)
+			await other.commit()
+			return await claiming
+		} finally {
+			await other.rollback()
+			other.release()
+		}
+	}
+
+	it('gives a place for an active code', async () => {
+		const id = await code(ON)
+		const claimed = await claim(id, 'friend')
+		expect(claimed.purchase).toMatchObject({ productId: COURSE, couponId: id })
+		expect(await used(id)).toBe(1)
+		expect(inactiveLines()).toEqual([])
+	})
+
+	it('answers an inactive code like one that does not exist', async () => {
+		const id = await code(OFF)
+		const refused = await claim(id, 'stranger')
+		expect(refused).toEqual(await claim(randomUUID(), 'stranger'))
+		expect(refused.purchase).toBeNull()
+		expect(await used(id)).toBe(0)
+		expect(await account('stranger')).toBeUndefined()
+
+		// One line, for the inactive code only, and it doesn't name the code.
+		expect(inactiveLines()).toEqual([[INACTIVE, { productId: COURSE }]])
+	})
+
+	it('answers the same when the request names no product', async () => {
+		const ask = (couponId: string) =>
+			adapter
+				.redeemFullPriceCoupon({ couponId, email: email('direct') } as never)
+				.catch((error: Error) => error.message)
+		expect(await ask(await code(OFF))).toEqual(await ask(randomUUID()))
+	})
+
+	it.each([
+		['one place', () => code(ON)],
+		['team seats', () => teamCode(ON, 'Valid', 3)],
+	])(
+		'refuses a code for %s switched off partway through a claim',
+		async (_name, create) => {
+			const id = await create()
+			const late = await switchedOffMidClaim(id, 'update `AI_Coupon`', () =>
+				claim(id, 'late'),
+			)
+			expect(late).toEqual(await claim(randomUUID(), 'late'))
+			expect(await used(id)).toBe(0)
+			expect(
+				await db.query.purchases.findFirst({
+					where: eq(schema.purchases.redeemedBulkCouponId, id),
+				}),
+			).toBeUndefined()
+			expect(inactiveLines()).toEqual([[INACTIVE, { productId: COURSE }]])
+		},
+	)
+
+	it('does not call a used-up code inactive', async () => {
+		const id = await code(ON)
+		expect((await claim(id, 'first')).purchase).not.toBeNull()
+		expect((await claim(id, 'second')).purchase).toBeNull()
+		expect(inactiveLines()).toEqual([])
+	})
+
+	it('gives one place when two people claim the last one together', async () => {
+		const id = await code(ON)
+		const gate = await pool.getConnection()
+		await gate.beginTransaction()
+		await gate.query('SELECT id FROM AI_Coupon WHERE id = ? FOR UPDATE', [id])
+		const both = Promise.all([claim(id, 'left'), claim(id, 'right')])
+		await waitForFixtureLock(pool, gate.threadId, 'update `AI_Coupon`')
+		await gate.commit()
+		gate.release()
+		expect((await both).filter(({ purchase }) => purchase)).toHaveLength(1)
+		expect(await used(id)).toBe(1)
+		expect(inactiveLines()).toEqual([])
+	})
+
+	describe('team seats', () => {
+		it.each(['Valid', 'Restricted'] as const)(
+			'gives every seat of a %s purchase',
+			async (purchase) => {
+				const id = await teamCode(ON, purchase, 2)
+				for (const who of ['one', 'two'])
+					expect((await claim(id, who)).purchase).toMatchObject({
+						redeemedBulkCouponId: id,
+					})
+				expect(await used(id)).toBe(2)
+			},
+		)
+
+		it.each([
+			['refunded, one seat', OFF, 'Refunded', 1],
+			['refunded, several seats', OFF, 'Refunded', 5],
+			['paid, code inactive', OFF, 'Valid', 5],
+			['refunded, code still active', ON, 'Refunded', 5],
+		] as const)('gives none when %s', async (_name, status, purchase, seats) => {
+			const id = await teamCode(status, purchase, seats)
+			expect((await claim(id, 'member')).purchase).toBeNull()
+			expect(await used(id)).toBe(0)
+			expect(await account('member')).toBeUndefined()
+		})
+
+		it('gives seats bought through checkout, and seats added later', async () => {
+			await db
+				.insert(schema.users)
+				.values({ id: `payer-${run}`, email: email('payer') })
+			const buy = (order: string, quantity: number) =>
+				adapter.createMerchantChargeAndPurchase({
+					userId: `payer-${run}`,
+					productId: COURSE,
+					stripeChargeId: `ch_${order}_${run}`,
+					stripeChargeAmount: quantity * 10_000,
+					quantity,
+					merchantAccountId: 'merchant',
+					merchantProductId: 'merchant-product',
+					merchantCustomerId: 'merchant-customer',
+					checkoutSessionId: `cs_${order}_${run}`,
+					appliedPPPStripeCouponId: undefined,
+					upgradedFromPurchaseId: undefined,
+					usedCouponId: undefined,
+				})
+			const { bulkCouponId } = await buy('team', 2)
+			expect((await buy('more', 1)).bulkCouponId).toBe(bulkCouponId)
+			for (const who of ['one', 'two', 'three'])
+				expect((await claim(bulkCouponId!, who)).purchase).not.toBeNull()
+			expect((await claim(bulkCouponId!, 'four')).purchase).toBeNull()
+		})
+	})
+
+	it.each([ON, OFF])('never gives a place for a gift row (%i)', async (status) => {
+		const id = await code(status, { fields: { purpose: 'legend-gift' } })
+		expect((await claim(id, 'gift')).purchase).toBeNull()
+		expect(await used(id)).toBe(0)
+		expect(await account('gift')).toBeUndefined()
+	})
+
+	describe('private free codes', () => {
+		it('gives a place when active and none when inactive', async () => {
+			const on = await batchCode(ON)
+			expect((await claim(on.selector, 'guest', C5)).purchase).toMatchObject({
+				couponId: on.id,
+			})
+			const off = await batchCode(OFF)
+			const refused = await claim(off.selector, 'other', C5)
+			expect(refused).toEqual(await claim(newSelector(), 'other', C5))
+			expect(refused.purchase).toBeNull()
+			expect(await used(off.id)).toBe(0)
+			expect(await account('other')).toBeUndefined()
+		})
+
+		it('refuses one switched off partway through a claim', async () => {
+			const { selector, id } = await batchCode(ON)
+			const late = await switchedOffMidClaim(id, 'for update', () =>
+				claim(selector, 'late', C5),
+			)
+			expect(late.purchase).toBeNull()
+			expect(await used(id)).toBe(0)
+		})
+	})
+})

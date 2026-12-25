@@ -52,6 +52,12 @@ describe('legacy aliases and request correlation', () => {
 		)
 		logger.info('other.event', { email: 'synthetic@example.test' })
 		expect(mocks.info).toHaveBeenCalledOnce()
+		logger.info('adapter.coupon.redeem.inactive', { productId: 'product_fixture' })
+		expect(mocks.info).toHaveBeenLastCalledWith(
+			'adapter.coupon.redeem.inactive',
+			expect.objectContaining({ productId: 'product_fixture' }),
+		)
+		expect(mocks.emit).toHaveBeenCalledOnce()
 	})
 	it('isolates overlapping authoritative decisions without a global current buyer', async () => {
 		const results = await Promise.all([

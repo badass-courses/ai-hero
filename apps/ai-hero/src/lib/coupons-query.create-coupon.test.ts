@@ -111,6 +111,13 @@ describe('createCoupon is admin-only and bounded (sec-049)', () => {
 			expect(id).toMatch(/^coupon_[0-9a-z]{16}$/)
 	})
 
+	it('makes active codes unless the form says otherwise', async () => {
+		mocks.ability.can.mockImplementation(admin)
+		const { status: _status, ...unsaid } = valid
+		await createCoupon(unsaid as never)
+		for (const { status } of mocks.inserted) expect(status).toBe(1)
+	})
+
 	it.each([
 		['quantity above 1000', { quantity: '1001' }],
 		['quantity of 0', { quantity: '0' }],
