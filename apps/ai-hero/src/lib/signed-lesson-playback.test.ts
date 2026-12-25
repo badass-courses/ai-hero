@@ -190,6 +190,7 @@ describe('server signed lesson playback boundary', () => {
 		it.each([
 			['another user', 'another-user'],
 			['a user whose id only starts the same', `${TESTER}0`],
+			['a user whose id differs in case', TESTER.toUpperCase()],
 			['a signed-out viewer', null],
 			['a session without a user id', ''],
 		])('changes nothing for %s', async (_, id) => {
@@ -237,6 +238,33 @@ describe('server signed lesson playback boundary', () => {
 				PUBLIC,
 			)
 			expect(mocks.session).not.toHaveBeenCalled()
+		})
+
+		it('plays the public id of a replaced video', async () => {
+			const video = { ...input.video, muxAssetId: 'asset-replacement' }
+			expect(await getSignedLessonPlayback({ ...input, video })).toStrictEqual(
+				PUBLIC,
+			)
+			expect(mocks.info).toHaveBeenCalledWith(
+				'video.signed_playback.fallback',
+				{ resourceId: 'video-fixture', reason: 'asset_changed' },
+			)
+		})
+
+		it('logs a pass and a fallback without saying who the viewer is', async () => {
+			await getSignedLessonPlayback(input)
+			vi.stubEnv('MUX_SIGNING_KEY_ID', '')
+			await getSignedLessonPlayback(input)
+			expect(mocks.info.mock.calls).toEqual([
+				[
+					'video.signed_playback.minted',
+					{ resourceId: 'video-fixture', ms: expect.any(Number) },
+				],
+				[
+					'video.signed_playback.fallback',
+					{ resourceId: 'video-fixture', reason: 'missing_keys' },
+				],
+			])
 		})
 
 		it('keeps free lessons public and lessons without access closed', async () => {

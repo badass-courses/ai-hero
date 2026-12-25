@@ -64,6 +64,9 @@ The operator supplies every credential through the secret runner and works from 
    - It stops before creating anything if the key ID is not in that Mux account.
    - It stops before the first database write unless Mux plays a signed ID with a pass from this key and refuses it without one. This catches a private key that doesn't match its ID. One signed ID may already exist on Mux by then; the next run reuses it.
    - It creates the snapshot with mode `0600` and won't overwrite one. It records its intent before each Mux create and the new ID before each database write, so a rerun recovers from a crash at any point. Use a new snapshot path each time, and never run two writers.
+   - **Keep the snapshot from every run,** somewhere that isn't cleaned up. After a crash, the second run's snapshot lists only the videos it did itself, and an undo needs them all.
+   - If someone edits a video while it runs, it can stop with "Signed ID readback failed". Run it again with a new snapshot path.
+   - To stop it, press Ctrl-C and check that it has stopped: `pgrep -af c5-signed-playback-ids` must print nothing. What it finished stays. Running it again does the rest.
    - It asks Mux about every video, including ones that look done. It reuses signed IDs already on the asset, and replaces leftovers and any stored ID that Mux says belongs to another video. It writes `muxSignedPlaybackId` and `muxSignedPlaybackAssetId` together, only while the video is still exactly what it read, then reads both back. Public IDs are never changed, and nothing is deleted from Mux.
 
 4. Check. It needs the same variables, and read-only database access is enough:
@@ -96,6 +99,35 @@ The operator supplies every credential through the secret runner and works from 
 
 After a synced or re-uploaded video, run steps 3 and 4 again. Until then the new video plays from its public ID and logs `asset_changed`.
 
+### What each step writes, and how to undo it
+
+| Step | Writes | Undo |
+| --- | --- | --- |
+| 1. Keys | Two server settings. | Unset them and deploy. If passes were given out, let them run out first: six hours, or two minutes for the test account. |
+| 2. Dry run | Nothing. | |
+| 3. Write | **Mux:** one signed playback ID on each asset that has none.<br>**Database:** `muxSignedPlaybackId` and `muxSignedPlaybackAssetId` in the `fields` of each paid video of the pilot. No lesson, user or purchase.<br>**Operator's machine:** the snapshot. | See below. Often there is no need: with both playback settings empty, nothing plays the signed IDs. |
+| 4. Check | Nothing. It plays the start of every video, so Mux counts a little delivery. | |
+| 5. Hand test | **Server:** one setting.<br>**Database:** what any viewer's watching writes. The test account's place in each video is saved, and a lesson whose video plays to the end gets a tick. | Unset the setting and deploy. The places and ticks belong to the test account and can stay. |
+| 6. Switch on | One server setting. | "Switch off" below. |
+
+Production, Preview and Development share one database, so step 3 shows in all of them.
+
+**Before step 3,** look at the dry run. If `alreadySigned` or `signedForAnotherAsset` is not 0, save the two fields of those videos first, unless an earlier run's snapshot has them. The run may replace them, and its own snapshot doesn't keep the old values.
+
+**To undo step 3,** by hand, in this order. There is no script for it.
+
+1. Unset both playback settings and deploy. Wait six hours if the main setting was on, or two minutes if only the test account was.
+2. Collect the lines of all the snapshots. In the database, for each video with a `stored` or `before_database` line:
+
+   ```sql
+   UPDATE AI_ContentResource
+   SET fields = JSON_REMOVE(fields, '$.muxSignedPlaybackId', '$.muxSignedPlaybackAssetId')
+   WHERE id = '<resourceId>' AND fields->>'$.muxSignedPlaybackId' = '<newSignedId>';
+   ```
+
+   The second condition leaves alone a video that has been signed again since. `0 rows` for a `before_database` line without a `stored` one means the crash came first.
+3. In Mux, only for assets with a `before_mux` line in one of the snapshots: `DELETE /video/v1/assets/<assetId>/playback-ids/<newSignedId>`. The script reuses signed IDs that were there already; those have no `before_mux` line and must stay. If no line holds the new ID, the run stopped right after Mux made it: read it from the asset in Mux.
+
 ## Watch it
 
 Events from the server carry the video `resourceId`. Events from the browser carry its Mux `assetId`; the dry run lists both. Neither says anything about the viewer, and the browser's route takes only Mux-shaped IDs, fixed words and numbers. They are in the Axiom `vercel` dataset.
@@ -123,22 +155,24 @@ A healthy hour has many `minted`, some `renewed`, and almost no `fallback` or `p
 
 ## Hand test in Safari
 
-Our tests play the video in Chromium, with hls.js and with its built-in player. Safari uses its own player, so a person has to check it against real Mux. It takes about 25 minutes on an iPhone and 20 on a Mac. The person testing needs no knowledge of our code.
+Our tests play the video in Chromium, with hls.js and with its built-in player. Safari uses its own player, so a person has to check it against real Mux. It takes about 25 minutes on an iPhone and 20 on a Mac. The person testing needs no knowledge of our code. Setting it up and reading the result need somebody who can change server settings and read our logs.
 
 It runs on the live site with the main setting off. `AIH_SIGNED_PLAYBACK_TEST_USER` holds one user ID, and that account gets signed playback with passes that last two minutes instead of six hours. Mux then refuses an old pass within minutes. Everybody else stays on the public ID.
 
-### Set it up for the tester
+### Set it up (for whoever runs the test)
 
 1. Finish steps 1 to 4 under "Switch on".
 2. Pick a test account that owns the course. Sign in with it and open `/api/auth/session`: `user.id` is its user ID.
 3. Set `AIH_SIGNED_PLAYBACK_TEST_USER` to that ID and deploy. It takes one plain ID. A list, an email address or a stray space means nobody.
-4. Pick **video A**: a paid lesson of at least ten minutes, whose next video is shorter. Pick **the place**: a point in A that is later than the whole length of the next video.
-5. Open video A as the test account. Check that the logs show `video.signed_playback.minted` for it. Without that, the tester would be testing the public ID.
-6. Send the tester everything from "On an iPhone" to "What to write down", with this card filled in:
+4. Pick **video A**: a paid lesson whose next video is shorter. Take one of at least 25 minutes if there is one, and never less than ten: a shorter one can end in the middle of a test. The test account must never have opened the next video, and must have no tick there. Otherwise the next video starts at its saved place, and test 3 looks like a fault.
+5. Pick **the place**: a point in A that is later than the whole length of the next video.
+6. Open video A as the test account, but not the next video. Check that the logs show `video.signed_playback.minted` for it. Without that, the tester would be testing the public ID.
+7. Signing in sends a link to the test account's email address. Agree who gets that email. If it isn't the tester, be there when they sign in, and send them the link.
+8. Send the tester everything from "On an iPhone" to "What to write down", with this card filled in. The rest of this page is not for them.
 
-   > Site and sign-in: … · Video A: … · The place in video A: … · Send your notes to: …
+   > Site: … · Email address to sign in with: … · Who gets the sign-in email: … · Video A: … · The place in video A: … · The next video: … · Send your notes to: …
 
-7. When the notes are in, unset `AIH_SIGNED_PLAYBACK_TEST_USER` and deploy.
+9. When the notes are in, unset `AIH_SIGNED_PLAYBACK_TEST_USER` and deploy.
 
 ### On an iPhone
 
@@ -146,19 +180,27 @@ You are checking that a video keeps playing when it should. Behind the video is 
 
 **Get ready**
 
-1. Open Safari and sign in with the account on your card.
-2. Open video A.
-3. Tap the video. If "Autoplay" in the top left corner is on, turn it off.
+1. In Safari, open the site and sign in with the email address on your card. A sign-in link goes to the person named on your card.
+2. Open that link in Safari on this phone. If your mail app opens it in a window of its own, copy the link and paste it into Safari.
+3. Open video A.
+4. Tap the video. If "Autoplay" in the top left corner is on, turn it off.
 
 If the buttons on the video disappear, tap the video once and they come back. The player shows no time on a phone, so a screenshot is how you remember the place.
+
+**If something else happens,** take a screenshot, note it and carry on like this:
+
+- **The video stays still for more than ten seconds** while the phone is online: press play once. If that doesn't help, reload the page.
+- **Full screen closes by itself:** tap the full screen button again.
+- **The new video in test 3 has a tick, or doesn't start at its beginning:** stop test 3 there and go on with test 4.
 
 **Test 1: watch for five minutes**
 
 1. Open video A and reload the page.
 2. Tap the big play button.
-3. Watch for two and a half minutes.
-4. Tap the full screen button, the four corners in the bottom right of the video.
-5. Watch for another two and a half minutes.
+3. Drag the bar to the start. The page remembers your place, and the video must not end during the test.
+4. Watch for two and a half minutes.
+5. Tap the full screen button, the four corners in the bottom right of the video.
+6. Watch for another two and a half minutes.
 
 You should see: a stop now and then, never longer than about five seconds. Each time the video goes on by itself from the same place. Full screen stays full screen.
 
@@ -178,37 +220,52 @@ You should see: within about ten seconds the video goes on from about where you 
 **Test 3: change video while the player is swapping its pass**
 
 1. Open video A and reload the page.
-2. Tap the big play button.
-3. Drag the bar to the place on your card.
-4. Let it play for five seconds.
-5. Tap the big pause button.
-6. Wait three minutes. The phone may lock itself; unlock it afterwards.
-7. Tap the big play button.
-8. At once, before the picture moves, tap the button under the video on the right. It says "Solution" or "Next lesson".
-9. Look at where the new video is.
-10. Tap the big play button.
-11. After three seconds, tap the big pause button.
-12. Tap "Lessons" in the bottom right corner and find the new video in the list.
+2. Tap "Lessons" in the bottom right corner and find the next video from your card in the list. If it has a tick already, don't do this test, and write that down. Close the list.
+3. Tap the big play button.
+4. Drag the bar to the place on your card.
+5. Let it play for five seconds.
+6. Tap the big pause button.
+7. Wait three minutes. The phone may lock itself; unlock it afterwards.
+8. Tap the big play button.
+9. At once, before the picture moves, tap the button under the video on the right. It says "Solution" or "Next lesson".
+10. Look at where the new video is.
+11. Tap the big play button.
+12. After about two seconds, tap the big pause button. After more than five, the page remembers this place, and the second round can't be judged.
+13. Tap "Lessons" and find the new video in the list.
 
 You should see: the new video starts at its very beginning, and has no tick in the list.
 
-Do test 3 twice. If the picture was already moving when you tapped in step 8, that round doesn't count.
+Do test 3 twice. If the picture was already moving when you tapped in step 9, that round doesn't count.
 
 **Test 4: lose the connection**
 
 1. Open video A and reload the page.
 2. Tap the big play button.
-3. Open Control Center and turn on airplane mode. Check that Wi-Fi is off too.
-4. Go back to the video.
-5. Wait three minutes. The video stops, and may show an error message.
-6. Turn airplane mode off, and Wi-Fi on if you turned it off.
-7. Go back to the video and touch nothing.
+3. Drag the bar to the start.
+4. Open Control Center and turn on airplane mode. Check that Wi-Fi is off too.
+5. Go back to the video.
+6. Wait three minutes. The video stops, and may show an error message.
+7. Turn airplane mode off, and Wi-Fi on if you turned it off.
+8. Go back to the video and touch nothing.
 
 You should see: within about ten seconds of the phone being online, the video goes on by itself.
 
+### On a Mac
+
+The same account in Safari on a Mac. Before each test, reload the page, press play and drag the bar to the start.
+
+| # | Do this | You should see |
+| --- | --- | --- |
+| 5 | Turn captions on and choose 1.5×. After two and a half minutes press `f` for full screen. Watch for another two and a half. | Short stops, as on the phone. Still full screen, with captions, at 1.5×. |
+| 6 | Click picture-in-picture in the player and open another tab. Watch the small window for four minutes, then come back. | The small window goes on after each stop. If it closes, the video in the page must go on. |
+| 7 | Turn Wi-Fi off, wait three minutes, turn it on. | It plays what it had loaded, then goes on within about ten seconds of Wi-Fi coming back. |
+| 8 | Close the lid while it plays, wait three minutes, open it. | It goes on by itself, or on the first press of play. |
+
+**With an Apple TV,** on either device: play from the start, choose the TV from the AirPlay button and watch for four minutes. The TV goes on after each stop. If AirPlay drops, the page must play from the same second.
+
 ### What to write down
 
-First your iPhone model, and the iOS version from Settings → General → About. Then one line for each test: "as described", or:
+First your iPhone model, and the iOS version from Settings → General → About. For the Mac, the macOS version from Apple menu → About This Mac. Then one line for each test: "as described", or:
 
 - the number of the test and the step you were at;
 - the time of day;
@@ -217,22 +274,11 @@ First your iPhone model, and the iOS version from Settings → General → About
 
 Take the screenshot before you touch anything else. A second press of play counts as something to write down, even if all was well after it.
 
-### On a Mac
+### Read the result (for whoever runs the test)
 
-The same account in Safari on a Mac. Reload the page before each test.
+**Don't switch on** if an error stayed on screen while the device was online, if a video played only after reloading the page, or if the new video in test 3 started anywhere but its beginning or got a tick. A tick or a place it had before the test doesn't count: pick another pair of videos and do test 3 again.
 
-| # | Do this | You should see |
-| --- | --- | --- |
-| 5 | Play, turn captions on and choose 1.5×. After two and a half minutes press `f` for full screen. Watch for another two and a half. | Short stops, as on the phone. Still full screen, with captions, at 1.5×. |
-| 6 | Play. Click picture-in-picture in the player and open another tab. Watch the small window for four minutes, then come back. | The small window goes on after each stop. If it closes, the video in the page must go on. |
-| 7 | Play. Turn Wi-Fi off, wait three minutes, turn it on. | It plays what it had loaded, then goes on within about ten seconds of Wi-Fi coming back. |
-| 8 | Play. Close the lid while it plays, wait three minutes, open it. | It goes on by itself, or on the first press of play. |
-
-**With an Apple TV,** on either device: play, choose the TV from the AirPlay button and watch for four minutes. The TV goes on after each stop. If AirPlay drops, the page must play from the same second.
-
-### Read the result
-
-**Don't switch on** if an error stayed on screen while the device was online, if a video played only after reloading the page, or if the new video in test 3 started anywhere but its beginning.
+**Ask a developer first** if a video needed a second press of play, stood still for more than ten seconds, or left full screen by itself. The viewer could still watch, so it isn't a no by itself.
 
 Then look for the tests in the logs, by time of day. Tests 1 and 5 should have a `renewed` with `before_expiry` about once a minute. There should be no `fallback`, except that tests 4 and 7 may have one with `reload_failed`: the player tried the public ID while it had no connection.
 
@@ -248,7 +294,7 @@ This decides how fast the player recovers, not whether it does. If it can read a
 
 ## Switch off
 
-Unset `AIH_SIGNED_PLAYBACK_RESOURCES` and deploy. New page loads use the public ID. An open player keeps its pass, and its next renewal hands it the public ID. Nothing in Mux or the database needs undoing.
+Unset `AIH_SIGNED_PLAYBACK_RESOURCES` and deploy. New page loads use the public ID. An open player keeps its pass, and its next renewal hands it the public ID. Switching off needs no change in Mux or the database. Taking back the signed IDs is a separate job: see "What each step writes, and how to undo it".
 
 `AIH_SIGNED_PLAYBACK_TEST_USER` works by itself. Unset it too, or that one account stays on signed playback.
 
