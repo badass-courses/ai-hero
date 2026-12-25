@@ -104,6 +104,11 @@ jobs:
           src/coursebuilder/server-computed-checkout-coupon.test.ts
           src/lib/subscriber-marketing/drovr-evergreen-coupon.test.ts
           src/trpc/api/routers/pricing.test.ts
+          src/lib/purchase-guardrails.test.ts
+          src/coursebuilder/expired-coupon-checkout.test.ts
+          src/coursebuilder/protect-commerce-request.test.ts
+          src/coursebuilder/coursebuilder-request-authorization.test.ts
+          subscribe/
 
       # Every PR, no path filter: every drovr, subscriber-marketing and
       # evergreen unit suite. Filters, not a file list: vitest matches each

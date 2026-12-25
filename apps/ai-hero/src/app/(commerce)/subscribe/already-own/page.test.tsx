@@ -1,0 +1,51 @@
+import type { ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, it, vi } from 'vitest'
+
+const getProduct = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/product-data.server', () => ({ getProduct }))
+vi.mock('@/components/layout-client', () => ({
+	default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}))
+
+import AlreadyOwnPage from './page'
+
+const page = async (type?: string, resource?: string) => {
+	getProduct.mockResolvedValue(
+		type
+			? {
+					name: 'The Course',
+					type,
+					resources: resource
+						? [{ resource: { type: resource, fields: { slug: 'the-course' } } }]
+						: [],
+				}
+			: null,
+	)
+	return renderToStaticMarkup(
+		await AlreadyOwnPage({ searchParams: Promise.resolve({ product: 'p' }) }),
+	)
+}
+
+it('sends the owner to the course, or to a team seat for someone else', async () => {
+	const html = await page('self-paced', 'workshop')
+	expect(html).toContain('nothing was charged')
+	expect(html).toContain('href="/workshops/the-course"')
+	expect(html).toContain('Go to The Course')
+	expect(html).toContain('href="/workshops/the-course/for-teams"')
+})
+
+it('offers no team seat where there is no team page', async () => {
+	const html = await page('cohort', 'cohort')
+	expect(html).toContain('href="/cohorts/the-course"')
+	expect(html).not.toContain('team seat')
+})
+
+it.each([[undefined], ['self-paced']])(
+	'falls back to their purchases (%s)',
+	async (type) => {
+		const html = await page(type)
+		expect(html).toContain('href="/invoices"')
+		expect(html).not.toContain('team seat')
+	},
+)

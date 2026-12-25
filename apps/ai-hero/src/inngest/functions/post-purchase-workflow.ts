@@ -27,6 +27,7 @@ import {
 	hasIncludedProductEntitlements,
 } from '@/lib/included-product-entitlements'
 import { INCLUDED_PRODUCT_ENTITLEMENTS_RETRY_EVENT } from '@/inngest/events/included-product-entitlements'
+import { reportAlreadyOwnedSale } from '@/lib/owned-places'
 import { log } from '@/server/logger'
 import { getTeamInviteUrlForPurchase } from '@/lib/team-invite-url'
 import { verifyPurchase } from '@/lib/buy-path/verify-purchase'
@@ -264,6 +265,14 @@ export const postPurchaseWorkflow = inngest.createFunction(
 
 		// Note: Shortlink attribution is handled by the dedicated shortlink-attribution
 		// inngest function which runs for ALL purchase types
+
+		await step.run('report a sale of something already owned', () =>
+			reportAlreadyOwnedSale({
+				purchase,
+				productType: product.type,
+				checkoutSessionId: traceBase.checkoutSessionId,
+			}),
+		)
 
 		// Step 5: Paid grants can run now. Seat grants need the membership
 		// created by fulfillment below, not the membership state at redemption.

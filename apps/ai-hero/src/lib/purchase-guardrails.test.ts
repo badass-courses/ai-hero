@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
 	duplicatePurchaseGuard,
+	isTeamCheckout,
 	hasActiveNonBulkPurchaseForProduct,
 	isRegionalCoupon,
 	parseCheckoutQuantity,
@@ -11,11 +12,17 @@ import {
 import { AUTHORITATIVE_PPP_OFFER_ID } from '@coursebuilder/commerce/authoritative-price'
 
 describe('purchase guardrails', () => {
-	it('requires duplicate purchase guardrails for cohort archive products', () => {
-		expect(requiresDuplicateActivePurchaseGuardrail('cohort-archive')).toBe(
-			true,
-		)
-		expect(requiresDuplicateActivePurchaseGuardrail('self-paced')).toBe(false)
+	it('requires duplicate purchase guardrails for everything sold once per person', () => {
+		for (const type of [
+			'self-paced',
+			'cohort',
+			'cohort-archive',
+			'live',
+			'source-code-access',
+		])
+			expect(requiresDuplicateActivePurchaseGuardrail(type)).toBe(true)
+		expect(requiresDuplicateActivePurchaseGuardrail('membership')).toBe(false)
+		expect(requiresDuplicateActivePurchaseGuardrail(null)).toBe(false)
 	})
 
 	it('finds an active owned purchase for the same product', () => {
@@ -99,8 +106,16 @@ const ROWS: Row[] = [
 		'already-own',
 	],
 	[
-		'single seat, unguarded type Valid holder',
+		'single seat, self-paced Valid holder',
 		'self-paced',
+		1,
+		VALID,
+		false,
+		'already-own',
+	],
+	[
+		'single seat, unguarded type Valid holder',
+		'membership',
 		1,
 		VALID,
 		false,
@@ -164,7 +179,7 @@ const ROWS: Row[] = [
 	],
 	[
 		'team of 5, unguarded type, regional coupon',
-		'self-paced',
+		'membership',
 		5,
 		[],
 		true,
@@ -194,6 +209,31 @@ describe('duplicatePurchaseGuard truth table', () => {
 			).toBe(expected)
 		},
 	)
+
+	it('treats one seat for a team as a team order', () => {
+		const order = {
+			productType: 'self-paced',
+			quantity: 1,
+			team: true,
+			existing: VALID,
+		}
+		expect(
+			duplicatePurchaseGuard({ ...order, regionalCouponApplied: false }),
+		).toBe('allow')
+		expect(
+			duplicatePurchaseGuard({ ...order, regionalCouponApplied: true }),
+		).toBe('regional-team-not-allowed')
+	})
+
+	it.each([
+		['true', true],
+		['1', true],
+		['false', false],
+		['', false],
+		[null, false],
+	])('reads bulk=%s as Course Builder does', (raw, expected) => {
+		expect(isTeamCheckout(raw)).toBe(expected)
+	})
 
 	it('legacy predicate wrongly blocks a seat holder buying team seats', () => {
 		expect(legacyBlocks('cohort', VALID)).toBe(true)

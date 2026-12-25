@@ -1,0 +1,25 @@
+diff --git a/dist/chunk-5XKSLVVV.js b/dist/chunk-5XKSLVVV.js
+index 17b07a7e16379535e8088b22078bded30e59b44d..170acf48ee0e1ee852894d3a6d741d6ae3441ca7 100644
+--- a/dist/chunk-5XKSLVVV.js
++++ b/dist/chunk-5XKSLVVV.js
+@@ -182,6 +182,7 @@ async function getPricesFormatted(request, cookies, options) {
+       upgradeFromPurchaseId = restrictedPurchase.id;
+     }
+   }
++  if (request.body?.bulk === true) upgradeFromPurchaseId = void 0;
+   const { activeMerchantCoupon, defaultCoupon, usedCouponId } = await checkForAvailableCoupons({
+     priceId,
+     merchantCoupon,
+diff --git a/src/actions/prices-formatted.ts b/src/actions/prices-formatted.ts
+index ac1774e8302759b641027272f92fe40a830e9a0f..e1f4bdce5728126e27409313c7d626e4f27cfb72 100644
+--- a/src/actions/prices-formatted.ts
++++ b/src/actions/prices-formatted.ts
+@@ -285,6 +285,8 @@ export async function getPricesFormatted(
+ 			upgradeFromPurchaseId = restrictedPurchase.id
+ 		}
+ 	}
++	// Seats for other people never replace a purchase of the buyer's own.
++	if (request.body?.bulk === true) upgradeFromPurchaseId = undefined
+ 
+ 	const { activeMerchantCoupon, defaultCoupon, usedCouponId } =
+ 		await checkForAvailableCoupons({

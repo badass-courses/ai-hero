@@ -77,6 +77,9 @@ vi.mock('@/lib/included-product-entitlements', () => ({
 vi.mock('@/lib/personal-organization-service', () => ({
 	ensurePersonalOrganizationWithLearnerRole: vi.fn(),
 }))
+vi.mock('@/lib/owned-places', () => ({
+	reportAlreadyOwnedSale: vi.fn(),
+}))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 vi.mock('@coursebuilder/utils/resource-paths', () => ({
 	getResourcePath: vi.fn(() => '/workshops/contract'),

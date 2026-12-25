@@ -1,3 +1,15 @@
+diff --git a/dist/chunk-7CNAUJDB.js b/dist/chunk-7CNAUJDB.js
+index a2211b79407c51448b4064da3f2fd48bef98faf3..502f683f51f13e28e3eb227be96131b490118d41 100644
+--- a/dist/chunk-7CNAUJDB.js
++++ b/dist/chunk-7CNAUJDB.js
+@@ -167,6 +167,7 @@ var stripeCheckoutSessionCompletedHandler = async ({
+         merchantCustomerId: merchantCustomer.id,
+         stripeChargeAmount: purchaseInfo.chargeAmount,
+         quantity: purchaseInfo.quantity,
++        bulk: checkoutSession.metadata?.bulk === "true" && !purchaseInfo.metadata?.upgradedFromPurchaseId && !purchaseInfo.metadata?.appliedPPPStripeCouponId && purchaseInfo.metadata?.accessRestriction !== "region",
+         checkoutSessionId: stripeCheckoutSession.id,
+         country: purchaseInfo.metadata?.country,
+         city: location.city,
 diff --git a/dist/chunk-AABZQFMT.js b/dist/chunk-AABZQFMT.js
 index c03b99b30557b3546451b6053e5fad789ed94d64..f27a47f28c463d3a47607fa1632c1fc754bcd008 100644
 --- a/dist/chunk-AABZQFMT.js
@@ -62,6 +74,40 @@ index c03b99b30557b3546451b6053e5fad789ed94d64..f27a47f28c463d3a47607fa1632c1fc7
      throw new PricingError("pricing-total-not-positive");
    }
    const fullPriceWithUpgrade = fullPrice - fixedDiscountForUpgrade;
+diff --git a/dist/chunk-AHCGH63D.js b/dist/chunk-AHCGH63D.js
+index 4db22e646fd19e7dfac1ec52a517bb5d1ba8520f..4a6df5afb1840c5086a1f306eee6da3d33557647 100644
+--- a/dist/chunk-AHCGH63D.js
++++ b/dist/chunk-AHCGH63D.js
+@@ -32,7 +32,8 @@ var pricingMachine = setup({
+           quantity: input.quantity || 1,
+           couponId: input.couponId,
+           merchantCoupon: input.merchantCoupon,
+-          autoApplyPPP: input.autoApplyPPP || false
++          autoApplyPPP: input.autoApplyPPP || false,
++          bulk: input.bulk || false
+         })
+       }).then(async (res) => {
+         if (!res.ok)
+@@ -147,7 +148,8 @@ var pricingMachine = setup({
+               couponId,
+               country,
+               activeMerchantCoupon,
+-              autoApplyPPP
++              autoApplyPPP,
++              isTeamPurchaseActive
+             }
+           }) => ({
+             productId: product.id,
+@@ -155,7 +157,8 @@ var pricingMachine = setup({
+             couponId,
+             country,
+             merchantCoupon: activeMerchantCoupon,
+-            autoApplyPPP
++            autoApplyPPP,
++            bulk: isTeamPurchaseActive
+           }),
+           src: "loadFormattedPrices",
+           onError: { target: "Price Load Failed" },
 diff --git a/dist/chunk-BI7GIPR4.js b/dist/chunk-BI7GIPR4.js
 index cb3a838ac749715d981a95fc82ca2efce03bd3cc..797053fbb728973d393e28bf6626bf11b0e3b04d 100644
 --- a/dist/chunk-BI7GIPR4.js
@@ -754,6 +800,24 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..bf7d1472d66ce2697a20bc7464ebaf60
  		throw new PricingError('pricing-total-not-positive')
  	}
  
+diff --git a/src/functions/stripe/event-checkout-session-completed.ts b/src/functions/stripe/event-checkout-session-completed.ts
+index a0ed05cb4c5241e7946615e1407503617f0b3447..5e7d339455119dd4f646f387d792f83f50f5ae4f 100644
+--- a/src/functions/stripe/event-checkout-session-completed.ts
++++ b/src/functions/stripe/event-checkout-session-completed.ts
+@@ -228,6 +228,13 @@ export const stripeCheckoutSessionCompletedHandler: CommerceWorkflowHandler =
+ 					merchantCustomerId: merchantCustomer.id,
+ 					stripeChargeAmount: purchaseInfo.chargeAmount,
+ 					quantity: purchaseInfo.quantity,
++					// One seat with an upgrade credit or a regional price was paid for
++					// as the buyer's own place.
++					bulk:
++						checkoutSession.metadata?.bulk === 'true' &&
++						!purchaseInfo.metadata?.upgradedFromPurchaseId &&
++						!purchaseInfo.metadata?.appliedPPPStripeCouponId &&
++						purchaseInfo.metadata?.accessRestriction !== 'region',
+ 					checkoutSessionId: stripeCheckoutSession.id,
+ 					country: purchaseInfo.metadata?.country,
+ 					city: location.city,
 diff --git a/src/get-owned-upgrade-purchase.ts b/src/get-owned-upgrade-purchase.ts
 index 37ffc89505d0ce79ae0bd510b99b59817312dbdb..8eab48296fb339b40ff55184d3601d8bbeebff32 100644
 --- a/src/get-owned-upgrade-purchase.ts
@@ -790,6 +854,42 @@ index 37ffc89505d0ce79ae0bd510b99b59817312dbdb..8eab48296fb339b40ff55184d3601d8b
 +		? purchase
 +		: null
  }
+diff --git a/src/pricing-state-machine.ts b/src/pricing-state-machine.ts
+index 517d4b399b6dbba2bb0ef363cc53fb2ec731f730..828506f686d54d5220eb3805bf7fd59d287fb434 100644
+--- a/src/pricing-state-machine.ts
++++ b/src/pricing-state-machine.ts
+@@ -75,6 +75,7 @@ export const pricingMachine = setup({
+ 				couponId?: string
+ 				merchantCoupon?: MerchantCoupon
+ 				autoApplyPPP?: boolean
++				bulk?: boolean
+ 			}
+ 		>(async ({ input }) => {
+ 			if (!input) return Promise.resolve(null)
+@@ -89,6 +90,7 @@ export const pricingMachine = setup({
+ 					couponId: input.couponId,
+ 					merchantCoupon: input.merchantCoupon,
+ 					autoApplyPPP: input.autoApplyPPP || false,
++					bulk: input.bulk || false,
+ 				}),
+ 			}).then(async (res) => {
+ 				if (!res.ok) throw new Error(`Price request failed (${res.status})`)
+@@ -223,6 +225,7 @@ export const pricingMachine = setup({
+ 							country,
+ 							activeMerchantCoupon,
+ 							autoApplyPPP,
++							isTeamPurchaseActive,
+ 						},
+ 					}: any) => ({
+ 						productId: product.id,
+@@ -231,6 +234,7 @@ export const pricingMachine = setup({
+ 						country,
+ 						merchantCoupon: activeMerchantCoupon,
+ 						autoApplyPPP,
++						bulk: isTeamPurchaseActive,
+ 					}),
+ 					src: 'loadFormattedPrices',
+ 					onError: { target: 'Price Load Failed' },
 diff --git a/src/process-stripe-webhook.ts b/src/process-stripe-webhook.ts
 index a25faa30c6860ba4e8b25fc38e8c9e4f43339ba6..222edf5ceca080475f08aba6e22be22a1a83e0ce 100644
 --- a/src/process-stripe-webhook.ts

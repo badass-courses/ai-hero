@@ -491,7 +491,8 @@ describe('protectCourseBuilderRequest', () => {
 		expect(params.get('quantity')).toBe('2')
 		expect(params.get('userId')).toBe(entitlement.userId)
 		expect(params.get('bulk')).toBe('true')
-		expect(params.get('upgradeFromPurchaseId')).toBe('purchase-two')
+		// A team order never upgrades the buyer's own purchase.
+		expect(params.has('upgradeFromPurchaseId')).toBe(false)
 		expect(params.has('couponId')).toBe(false)
 		expect(params.has('usedCouponId')).toBe(false)
 		for (const key of [
@@ -697,6 +698,31 @@ describe('protectCourseBuilderRequest', () => {
 		expect(protectedRequest.nextUrl.searchParams.get('couponId')).toBe(
 			publicMerchantCoupon.id,
 		)
+	})
+
+	it('never sells a lifted region limit at a regional price', async () => {
+		for (const couponId of ['', '&couponId=merchant-ppp']) {
+			const protectedRequest = await protectCourseBuilderRequest(
+				new NextRequest(
+					`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=product-crash-course&quantity=1&cancelUrl=%2F&upgradeFromPurchaseId=purchase-ppp${couponId}`,
+					{ method: 'POST', headers: { 'x-vercel-ip-country': 'CZ' } },
+				),
+				{
+					adapter: {
+						...createAdapter({}),
+						getPurchase: async () => ({
+							userId: 'user-owner',
+							productId: 'product-crash-course',
+							status: 'Restricted',
+						}),
+					} as never,
+					verifiedUserId: 'user-owner',
+				},
+			)
+			expect(protectedRequest.nextUrl.searchParams.getAll('country')).toEqual([
+				'US',
+			])
+		}
 	})
 
 	it('keeps the real country when upgrading an owned restricted purchase', async () => {

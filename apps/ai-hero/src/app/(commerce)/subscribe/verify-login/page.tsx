@@ -4,8 +4,7 @@ import { redirect } from 'next/navigation'
 import { Logo } from '@/components/brand/logo'
 import LayoutClient from '@/components/layout-client'
 import { Login } from '@/components/login'
-import { courseBuilderAdapter, db } from '@/db'
-import { purchases } from '@/db/schema'
+import { courseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
 import { AUTHORITATIVE_PRODUCT_IDS } from '@/lib/c5-pricing/decision'
 import {
@@ -19,9 +18,10 @@ import {
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { couponTryRefused } from '@/lib/coupon-tries'
 import { authorizeExclusiveCouponSelection } from '@/lib/exclusive-coupon-authorization'
+import { loadOwnedPlaces } from '@/lib/owned-places'
 import { getProduct } from '@/lib/product-data.server'
 import {
-	ALREADY_OWN_PATH,
+	alreadyOwnPath,
 	CHECKOUT_LINK_EXPIRED_PATH,
 	CHECKOUT_UNAVAILABLE_PATH,
 	duplicatePurchaseGuard,
@@ -33,7 +33,6 @@ import {
 } from '@/lib/purchase-guardrails'
 import { getSubscriptionStatus } from '@/lib/subscriptions'
 import { getProviders, getServerAuthSession } from '@/server/auth'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { AUTHORITATIVE_PPP_OFFER_ID } from '@coursebuilder/commerce/authoritative-price'
 import { CheckoutParamsSchema } from '@coursebuilder/commerce/stripe-checkout'
@@ -93,27 +92,19 @@ export default async function VerifyLoginPage({
 		requestedPPP: couponAuthorization.requestedPPP,
 	})
 
-	const guardedProductPurchases =
+	const ownedPlaces =
 		user &&
 		product &&
 		requiresDuplicateActivePurchaseGuardrail(product.type)
-			? await db.query.purchases.findMany({
-					where: and(
-						eq(purchases.userId, user.id),
-						eq(purchases.productId, product.id),
-						inArray(purchases.status, ['Valid', 'Restricted']),
-						isNull(purchases.bulkCouponId),
-					),
-				})
+			? await loadOwnedPlaces(user.id, product.id)
 			: []
 	const duplicateDecision = duplicatePurchaseGuard({
 		productType: product?.type,
 		quantity: checkoutQuantity,
-		existing: guardedProductPurchases.map((purchase) => ({
-			status: purchase.status,
-			bulk: Boolean(purchase.bulkCouponId),
-		})),
+		team: parsedCheckoutParams.data.bulk,
+		existing: ownedPlaces,
 		regionalCouponApplied,
+		upgradeFromPurchaseId: parsedCheckoutParams.data.upgradeFromPurchaseId,
 	})
 	// Regional pricing is single-seat only. Refuse, never silently drop the
 	// coupon: that would change the price without the buyer seeing it.
@@ -121,7 +112,7 @@ export default async function VerifyLoginPage({
 		return redirect(REGIONAL_TEAM_NOT_ALLOWED_PATH)
 	}
 	if (duplicateDecision === 'already-own') {
-		return redirect(ALREADY_OWN_PATH)
+		return redirect(alreadyOwnPath(parsedCheckoutParams.data.productId))
 	}
 
 	if (requiresDuplicateActivePurchaseGuardrail(product?.type)) {
