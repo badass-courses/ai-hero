@@ -11,7 +11,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/db', () => ({
 	db: { query: { products: { findFirst: mocks.row } } },
 }))
-vi.mock('@/lib/products-query', () => ({ getProduct: mocks.product }))
+vi.mock('@/lib/product-data.server', () => ({ getProduct: mocks.product }))
 vi.mock('@/server/auth', () => ({
 	getServerAuthSession: async () => ({ ability: { can: mocks.can } }),
 }))

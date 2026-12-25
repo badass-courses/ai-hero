@@ -138,6 +138,8 @@ it('keeps only authorized editor operations on the action boundary', () => {
 	expect(actions('resources/create-resources.ts')).toEqual(['createResource'])
 	expect(actions('products-query.ts')).not.toContain('addResourceToProduct')
 	for (const file of [
+		'claim-product.server.ts',
+		'product-data.server.ts',
 		'product-write.server.ts',
 		'lesson-write.server.ts',
 		'resources/resource-creation-effects.server.ts',

@@ -4,7 +4,7 @@ import { courseBuilderAdapter } from '@/db'
 import { toClientPricingProps } from '@/lib/cohort-client-shape'
 import { isProductForSale } from '@/lib/product-availability'
 import { getPricingData } from '@/lib/pricing-query'
-import { getProduct } from '@/lib/products-query'
+import { getProduct } from '@/lib/product-data.server'
 import { getCachedAllWorkshopProducts } from '@/lib/workshops-query'
 
 import { propsForCommerce } from '@/lib/coupon-display'
