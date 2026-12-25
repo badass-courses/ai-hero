@@ -4,6 +4,11 @@
  * @module logger-utils
  */
 
+import {
+	dropQueryValuesFromText,
+	summarizeDatabaseError,
+} from './drop-query-values'
+
 /**
  * Serialized error representation suitable for JSON logging
  */
@@ -37,9 +42,14 @@ export function redactCredentials(text: string): string {
 		.replace(AUTH_URL_VALUE_PATTERN, '$1[REDACTED]')
 }
 
-/** The message of a caught value with credential text redacted. */
+/** Error text with credentials and database query values taken out. */
+function loggableText(text: string): string {
+	return dropQueryValuesFromText(redactCredentials(text))
+}
+
+/** The message of a caught value, with the same text taken out. */
 export function redactedErrorMessage(error: unknown): string {
-	return redactCredentials(error instanceof Error ? error.message : String(error))
+	return loggableText(error instanceof Error ? error.message : String(error))
 }
 
 /**
@@ -107,10 +117,12 @@ export function serializeError(
 		seen.add(error)
 
 		const serialized: SerializedError = {
-			message: redactCredentials(error.message),
+			message: loggableText(error.message),
 			name: error.name,
-			stack: error.stack === undefined ? undefined : redactCredentials(error.stack),
+			stack: error.stack === undefined ? undefined : loggableText(error.stack),
 		}
+		const table = summarizeDatabaseError(error)?.table
+		if (table) serialized.table = table
 
 		// Handle cause chain recursively
 		if (error.cause !== undefined) {
@@ -166,7 +178,7 @@ export function serializeError(
 
 		const obj = error as Record<string, unknown>
 		const serialized: SerializedError = {
-			message: redactCredentials(
+			message: loggableText(
 				obj.message ? String(obj.message) : JSON.stringify(error),
 			),
 		}
@@ -176,7 +188,7 @@ export function serializeError(
 			serialized.name = obj.name
 		}
 		if ('stack' in obj && typeof obj.stack === 'string') {
-			serialized.stack = redactCredentials(obj.stack)
+			serialized.stack = loggableText(obj.stack)
 		}
 		if ('code' in obj) {
 			serialized.code = obj.code as string | number
@@ -187,6 +199,6 @@ export function serializeError(
 
 	// Handle primitive throws (strings, numbers, etc.)
 	return {
-		message: redactCredentials(String(error)),
+		message: loggableText(String(error)),
 	}
 }
