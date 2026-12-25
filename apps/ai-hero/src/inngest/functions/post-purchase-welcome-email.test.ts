@@ -3,6 +3,15 @@ const mocks = vi.hoisted(() => ({
 	details: vi.fn(),
 	send: vi.fn(),
 	info: vi.fn(),
+	error: vi.fn(),
+	purchase: vi.fn(),
+	mark: vi.fn(),
+}))
+vi.mock('@/db', () => ({
+	db: { query: { purchases: { findFirst: mocks.purchase } } },
+}))
+vi.mock('@/lib/purchase-fields-write', () => ({
+	updatePurchaseFields: mocks.mark,
 }))
 vi.mock('@/config', () => ({ default: { defaultTitle: 'AI Hero' } }))
 vi.mock('@/lib/cohort-welcome-details-query', () => ({
@@ -11,7 +20,9 @@ vi.mock('@/lib/cohort-welcome-details-query', () => ({
 vi.mock('@/env.mjs', () => ({
 	env: { NEXT_PUBLIC_SUPPORT_EMAIL: 'support@aihero.dev' },
 }))
-vi.mock('@/server/logger', () => ({ log: { info: mocks.info } }))
+vi.mock('@/server/logger', () => ({
+	log: { info: mocks.info, error: mocks.error },
+}))
 vi.mock('@coursebuilder/utils/send-an-email', () => ({
 	sendAnEmail: mocks.send,
 }))
@@ -55,6 +66,7 @@ const run = async (resourceId: string, productType = 'cohort') =>
 	})
 beforeEach(() => {
 	vi.resetAllMocks()
+	mocks.mark.mockResolvedValue({ rowsAffected: 1 })
 })
 describe('individual welcome send contract', () => {
 	it('uses send-time details rather than displaying queued workshop summaries', async () => {
@@ -95,6 +107,35 @@ describe('individual welcome send contract', () => {
 		expect(mocks.details).not.toHaveBeenCalled()
 		expect(mocks.send).toHaveBeenCalledWith(
 			expect.objectContaining({ Subject: 'Welcome to Queued title!' }),
+		)
+	})
+	it('sends the welcome for a course once per purchase', async () => {
+		mocks.purchase.mockResolvedValue({ fields: { other: 1 } })
+		await run('workshop~a-b', 'self-paced')
+		expect(mocks.send).toHaveBeenCalledTimes(1)
+		const { purchaseId, patch } = mocks.mark.mock.calls[0]![0]
+		expect(purchaseId).toBe('purchase-fixture')
+		expect(patch).toEqual({
+			welcomeEmailSentAt_workshop_a_b: expect.any(String),
+		})
+		mocks.purchase.mockResolvedValue({ fields: patch })
+		await run('workshop~a-b', 'self-paced')
+		expect(mocks.send).toHaveBeenCalledTimes(1)
+		await run('another-course', 'self-paced')
+		expect(mocks.send).toHaveBeenCalledTimes(2)
+	})
+	it('records nothing when the email fails, so the retry sends it', async () => {
+		mocks.send.mockRejectedValueOnce(new Error('provider down'))
+		await expect(run('course', 'self-paced')).rejects.toThrow('provider down')
+		expect(mocks.mark).not.toHaveBeenCalled()
+	})
+	it('does not fail after the email is out', async () => {
+		mocks.mark.mockRejectedValue(new Error('database down'))
+		await run('course', 'self-paced')
+		expect(mocks.send).toHaveBeenCalledTimes(1)
+		expect(mocks.error).toHaveBeenCalledWith(
+			'post_purchase_welcome_email.mark_failed',
+			expect.objectContaining({ purchaseId: 'purchase-fixture' }),
 		)
 	})
 })

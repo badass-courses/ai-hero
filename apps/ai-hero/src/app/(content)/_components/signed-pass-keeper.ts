@@ -6,18 +6,22 @@ export const RENEW_LEAD_MS = 10 * 60_000
 /** A playing video changes pass this close to the end of the old one. */
 export const SWAP_LEAD_MS = 20_000
 export const RENEW_TIMEOUT_MS = 10_000
-/** Waits after a failure: with the picture stopped, and with it still fine. */
+/** Waits after a failed renewal: with the picture stopped, and still fine. */
 export const BROKEN_RETRY_MS = 1000
 export const IDLE_RETRY_MS = 30_000
 /** The server said no while the pass still works: ask again after this. */
 export const REFUSED_RETRY_MS = 60_000
 /**
- * Two failures to get a working pass inside this window end signing for this
- * viewing. So do two failures to load a pass that Mux had not refused.
+ * A video that ran this long before it failed had recovered. Without that in
+ * between, two passes that Mux refused, or two loads that failed, mean passes
+ * are not working.
  */
-export const FAILURE_WINDOW_MS = 5 * 60_000
-/** Waits between tries at the public id. The last one repeats. */
-export const PUBLIC_RETRY_MS = [1000, 2000, 5000, 10_000, 30_000]
+export const RECOVERED_MS = 5 * 60_000
+/** A stopped video is tried after this wait, and then twice as long each time. */
+export const FIRST_RETRY_MS = 1000
+export const LAST_RETRY_MS = 10 * 60_000
+/** This many waits happen without an error on screen, and while paused too. */
+export const QUIET_RETRIES = 2
 /** A reload that shows nothing for this long has failed. */
 export const LOAD_TIMEOUT_MS = 30_000
 /**
@@ -46,18 +50,29 @@ function toPass(playback: LessonPlayback, now: number, fresh: boolean): Pass {
 	}
 }
 
+const publicIdOf = ({ signed, muxPlaybackId }: LessonPlayback) =>
+	signed?.publicPlaybackId ?? muxPlaybackId
+const isSame = (a: LessonPlayback, b: LessonPlayback) =>
+	a.muxPlaybackId === b.muxPlaybackId &&
+	a.tokens?.playback === b.tokens?.playback
+
 export type SignedPassKeeper = ReturnType<typeof createSignedPassKeeper>
 
 /**
  * Keeps one signed video playable for as long as its page is open.
  *
  * It fetches a new pass early but holds it. Handing Mux Player a new pass
- * reloads the video, so that happens only when Mux refused the old one, or
+ * reloads the video, so that happens only when the old one stopped working, or
  * when a playing video is about to outlive it. A paused video changes pass
  * when it is next played or moved.
  *
- * A reload that fails is tried again with the same pass. When signing cannot be
- * kept going, the public id takes over, and is tried for as long as it takes.
+ * When a video stops, the same pass gets one more try. After that the server is
+ * asked every time before anything is loaded:
+ * - "no", twice in a row: the video stops and the page decides what shows;
+ * - "yes": a new pass, or the public id if passes keep failing;
+ * - no answer, twice in a row: the public id.
+ * The public id gets the same treatment when it fails, so a viewer goes back to
+ * a pass if that is what works.
  */
 export function createSignedPassKeeper({
 	initial,
@@ -87,100 +102,137 @@ export function createSignedPassKeeper({
 	apply: (playback: LessonPlayback, again: boolean) => void
 	/** The server says this viewer may not watch. The page decides what shows. */
 	refused: () => void
+	/** A signed video goes on with the public id. */
 	gaveUp: (reason: GiveUpReason) => void
 	now?: () => number
 	online?: () => boolean
 }) {
 	let current = toPass(initial, now(), false)
+	let currentSince = now()
+	let publicPlaybackId = publicIdOf(initial)
 	let held: Pass | null = null
-	/** Mux refused `current`: the picture has stopped, or never started. */
-	let broken = false
 	let refused = false
-	/** Times in a row the server has said no. */
-	let refusals = 0
 	let disposed = false
-	let renewal: object | null = null
-	let retryAt = 0
-	let passFailures: number[] = []
-	let loadFailures: number[] = []
-	/** `current` failed to load: when to load it again. */
-	let reloadAt = Infinity
-	/** `current` was just handed over: when to call that load a failure. */
-	let loadBy = Infinity
-	let publicTries = 0
-	let publicFailedAt = -Infinity
 	let offlineSince = Infinity
 	let timer: ReturnType<typeof setTimeout> | undefined
 
+	// Asking the server.
+	let asking: object | null = null
+	/** With the picture fine: when to ask again after a failure or a "no". */
+	let askAgainAt = 0
+	/** Times in a row the server has said no, and has not answered. */
+	let refusals = 0
+	let unanswered = 0
+
+	// A stopped video.
+	let stopped = false
+	let tryAt = Infinity
+	/** The next try is the same pass once more, without asking. */
+	let sameAgain = false
+	/** The viewer did something: make the next try even if nothing plays. */
+	let hurried = false
+	/** They did it during a try. If that one fails, the next comes soon. */
+	let hurryNext = false
+	let waits = 0
+	/** One of each can happen to a pass that is fine, so count them apart. */
+	let failures = { refused: 0, load: 0 }
+	/** Why passes are not worth another try right now. */
+	let passesFail: GiveUpReason | null = null
+	/** `current` was handed over and has shown nothing yet. */
+	let loading = false
+	/** When to call that load a failure. Only while someone wants the video. */
+	let loadBy = Infinity
+
 	const signed = () => Boolean(current.playback.signed)
-	const works = () => !broken && now() < current.expiresAt
+	const works = () => !stopped && now() < current.expiresAt
+	/** From here a playing video needs its next pass. */
+	const swapAt = () => current.expiresAt - SWAP_LEAD_MS
 
 	function evaluate(): void {
 		clearTimeout(timer)
 		if (disposed || refused) return
 		const time = now()
-		const stopped = broken || reloadAt < Infinity
 		offlineSince = online() ? Infinity : Math.min(offlineSince, time)
 		const doubtAt = stopped ? offlineSince + OFFLINE_DOUBT_MS : Infinity
 		const reachable = offlineSince === Infinity || time >= doubtAt
 
-		if (time >= loadBy) {
-			loadBy = Infinity
-			if (needsVideo() && !hasPicture()) return loadFailed()
-		}
+		// The old picture stays up until the player starts on the new load, so
+		// only the player's word (`loaded`) or a picture at the end counts.
+		if (time >= loadBy && hasPicture()) loading = false
+		// A paused video may load nothing until it is played, so the time to load
+		// starts, or starts again, when somebody wants it.
+		if (!loading || !needsVideo()) loadBy = Infinity
+		else if (time >= loadBy) return stop(false)
+		else if (loadBy === Infinity) loadBy = time + LOAD_TIMEOUT_MS
 		if (held && held.expiresAt <= time) held = null
-		if (reachable) {
-			if (
-				held &&
-				(broken || (needsVideo() && time >= current.expiresAt - SWAP_LEAD_MS))
-			)
-				return swap(held)
-			if (time >= reloadAt) return hand(true)
-		}
 
-		const due =
-			signed() && (broken || time >= (held ?? current).renewAt) && !renewal
-		if (due && reachable && time >= retryAt) startRenewal(time)
+		// Later tries are for someone who is waiting for the picture.
+		const wanted = waits <= QUIET_RETRIES || hurried || needsVideo()
+		if (stopped) {
+			if (reachable && wanted && time >= tryAt && !asking) {
+				if (held) return hand(held)
+				if (sameAgain) return hand(current)
+				ask(time)
+			}
+		} else if (reachable) {
+			if (held && time >= swapAt() && needsVideo()) return hand(held)
+			if (time >= (held ?? current).renewAt && time >= askAgainAt && !asking)
+				ask(time)
+		}
 
 		// Next time anything could change. Coming back online, a play and the
 		// tab showing again call in by themselves.
 		const next = [
 			loadBy,
-			reloadAt,
 			doubtAt,
-			held ? current.expiresAt - SWAP_LEAD_MS : Infinity,
-			renewal ? Infinity : due ? retryAt : (held ?? current).renewAt,
+			...(stopped
+				? [wanted ? tryAt : Infinity]
+				: [
+						held ? swapAt() : Infinity,
+						Math.max((held ?? current).renewAt, askAgainAt),
+					]),
 		].filter((at) => at > time && at < Infinity)
 		if (next.length) timer = setTimeout(evaluate, Math.min(...next) - time)
 	}
 
-	function startRenewal(time: number) {
-		const mine = (renewal = {})
+	function ask(time: number) {
+		const mine = (asking = {})
 		const settle = (then: () => void) => {
-			if (renewal !== mine || disposed) return
+			if (asking !== mine || disposed || refused) return
 			clearTimeout(timeout)
-			renewal = null
+			asking = null
 			then()
+			evaluate()
 		}
-		const failed = () => settle(() => fail('renewal_failed'))
+		const failed = () => settle(noAnswer)
 		// A request that hangs must not leave a stopped picture waiting on it.
 		const timeout = setTimeout(failed, RENEW_TIMEOUT_MS)
 		renew(
 			time >= current.expiresAt
 				? 'after_sleep'
-				: broken
+				: stopped
 					? 'player_error'
 					: 'before_expiry',
 		).then(
 			(result) =>
-				settle(() => {
-					if (result.status === 'refused') return saidNo()
-					refusals = 0
-					held = toPass(result.playback, now(), true)
-					evaluate()
-				}),
+				settle(() =>
+					result.status === 'refused' ? saidNo() : saidYes(result.playback),
+				),
 			failed,
 		)
+	}
+
+	function saidYes(playback: LessonPlayback) {
+		refusals = 0
+		unanswered = 0
+		publicPlaybackId = publicIdOf(playback)
+		const next = toPass(playback, now(), true)
+		if (!stopped) held = next
+		// Two passes minted in one second are the same string. Mux Player would
+		// not reload, so the failure we already have is the answer.
+		else if (passesFail || isSame(playback, current.playback))
+			playPublicId(passesFail ?? 'pass_refused')
+		else hand(next)
 	}
 
 	/**
@@ -190,87 +242,96 @@ export function createSignedPassKeeper({
 	function saidNo() {
 		const time = now()
 		refusals++
-		if (works()) retryAt = Math.min(time + REFUSED_RETRY_MS, current.expiresAt)
-		else if (refusals < 2) retryAt = time + BROKEN_RETRY_MS
-		else {
-			refused = true
-			return onRefused()
+		unanswered = 0
+		if (works())
+			askAgainAt = Math.min(time + REFUSED_RETRY_MS, current.expiresAt)
+		else if (refusals >= 2) refuse()
+		else askAgainAt = tryAt = time + BROKEN_RETRY_MS
+	}
+
+	function noAnswer() {
+		const time = now()
+		unanswered++
+		const late = time >= swapAt()
+		if (!stopped && !(late && needsVideo())) {
+			askAgainAt = time + IDLE_RETRY_MS * 2 ** Math.min(unanswered - 1, 10)
+			// Whatever the wait, find out before the pass ends.
+			if (!late) askAgainAt = Math.min(askAgainAt, swapAt())
+			return
 		}
-		evaluate()
+		if (passesFail || unanswered >= 2) {
+			if (!refusals) return playPublicId(passesFail ?? 'renewal_failed')
+			// The last clear answer was "no". That is not ours to overrule, and the
+			// page will play the video if it was wrong.
+			if (!works()) return refuse()
+		}
+		askAgainAt = tryAt = time + BROKEN_RETRY_MS
 	}
 
-	/** Give `current` to the player. */
-	function hand(again: boolean) {
-		broken = false
-		reloadAt = Infinity
-		loadBy = now() + LOAD_TIMEOUT_MS
-		apply(current.playback, again)
-		evaluate()
+	function refuse() {
+		refused = true
+		onRefused()
 	}
 
-	function swap(next: Pass) {
-		const samePass =
-			next.playback.muxPlaybackId === current.playback.muxPlaybackId &&
-			next.playback.tokens?.playback === current.playback.tokens?.playback
-		held = null
+	function playPublicId(reason: GiveUpReason) {
+		if (signed()) gaveUp(reason)
+		hand(toPass({ muxPlaybackId: publicPlaybackId }, now(), true))
+	}
+
+	/** Give this to the player. */
+	function hand(next: Pass) {
+		const again = isSame(next.playback, current.playback)
+		if (next === held) held = null
 		current = next
-		// Two passes minted in one second are the same string. Mux Player would
-		// not reload, so the refusal we already have is the answer.
-		if (samePass) return fail('pass_refused')
-		hand(false)
-	}
-
-	const withNow = (times: number[]) => [
-		...times.filter((at) => now() - at < FAILURE_WINDOW_MS),
-		now(),
-	]
-
-	/** There is no working pass to be had, for now. */
-	function fail(reason: 'renewal_failed' | 'pass_refused') {
-		passFailures = withNow(passFailures)
-		retryAt = now() + (broken ? BROKEN_RETRY_MS : IDLE_RETRY_MS)
-		if (passFailures.length >= 2) giveUp(reason)
+		currentSince = now()
+		stopped = false
+		hurried = false
+		passesFail = null
+		tryAt = Infinity
+		askAgainAt = 0
+		loadBy = Infinity
+		apply(next.playback, again)
+		loading = true
 		evaluate()
 	}
 
-	/** Hold the public id. It is used by the same rules as a new pass. */
-	function giveUp(reason: GiveUpReason) {
-		if (!current.playback.signed) return
-		const { publicPlaybackId } = current.playback.signed
-		held = toPass({ muxPlaybackId: publicPlaybackId }, now(), true)
-		gaveUp(reason)
-	}
-
-	/** Mux turned the current pass down, or it has run out. */
-	function passRefused() {
-		if (broken || refused) return
-		broken = true
+	/** `current` has no picture to give. */
+	function stop(refusal: boolean) {
+		if (stopped || refused) return
+		const time = now()
+		stopped = true
+		sameAgain = false
+		loading = false
 		loadBy = Infinity
-		reloadAt = Infinity
-		retryAt = 0
-		// An old pass is meant to be refused. A new one is a failure of ours,
-		// unless its replacement is already here to try.
-		if (held || now() >= current.expiresAt) evaluate()
-		else fail('pass_refused')
-	}
-
-	/** The current playback did not load, and Mux did not say why. */
-	function loadFailed(): void {
-		if (broken || refused || reloadAt < Infinity) return
-		loadBy = Infinity
-		if (!signed()) {
-			if (now() - publicFailedAt > FAILURE_WINDOW_MS) publicTries = 0
-			publicFailedAt = now()
-			reloadAt = now() + PUBLIC_RETRY_MS[publicTries]!
-			publicTries = Math.min(publicTries + 1, PUBLIC_RETRY_MS.length - 1)
-			return evaluate()
+		tryAt = time
+		if (time - currentSince > RECOVERED_MS) {
+			waits = 0
+			failures = { refused: 0, load: 0 }
 		}
-		if (now() >= current.expiresAt) return passRefused()
-		loadFailures = withNow(loadFailures)
-		if (loadFailures.length >= 2) {
-			broken = true
-			giveUp('reload_failed')
-		} else reloadAt = now() + BROKEN_RETRY_MS
+		const slower = () =>
+			time + Math.min(FIRST_RETRY_MS * 2 ** waits++, LAST_RETRY_MS)
+		if (!signed()) {
+			failures = { refused: 0, load: 0 }
+			tryAt = slower()
+		} else if (
+			// An old pass is meant to be refused. A new one is a failure of ours,
+			// unless its replacement is already here to try.
+			time < current.expiresAt &&
+			!(refusal && held)
+		) {
+			if (++failures[refusal ? 'refused' : 'load'] >= 2) {
+				passesFail = refusal ? 'pass_refused' : 'reload_failed'
+				held = null
+			} else {
+				sameAgain = !refusal
+				tryAt = slower()
+			}
+		}
+		if (hurryNext) {
+			hurryNext = false
+			hurried = true
+			tryAt = Math.min(tryAt, time + FIRST_RETRY_MS)
+		}
 		evaluate()
 	}
 
@@ -279,9 +340,19 @@ export function createSignedPassKeeper({
 	return {
 		/** Call when time may have jumped, and on seek. */
 		check: evaluate,
-		/** The viewer pressed play, or the connection is back: do not wait. */
+		/** The viewer pressed play, or is waiting and the connection is back. */
 		hurry() {
-			if (reloadAt < Infinity) reloadAt = now()
+			if (stopped) {
+				hurried = true
+				tryAt = Math.min(tryAt, now())
+			} else hurryNext = loading
+			askAgainAt = 0
+			evaluate()
+		},
+		/** What was handed over has shown its first picture. */
+		loaded() {
+			loading = false
+			hurryNext = false
 			evaluate()
 		},
 		/** The page would not play this for the viewer. */
@@ -292,23 +363,27 @@ export function createSignedPassKeeper({
 		 */
 		failed({ refusal }: { refusal: boolean }) {
 			if (disposed) return false
-			if (refusal && signed()) passRefused()
-			else loadFailed()
-			return signed() || publicTries < 3
+			stop(refusal)
+			return waits <= QUIET_RETRIES
 		},
 		/** The page rendered again and brought its own playback for this video. */
 		offer(playback: LessonPlayback) {
-			if (disposed || !signed()) return
-			if (
-				playback.tokens &&
-				(playback.tokens.playback === current.playback.tokens?.playback ||
-					playback.tokens.playback === held?.playback.tokens?.playback)
+			if (disposed) return
+			// After a refusal the same playback is news too: it is a yes.
+			const known = [current, held].some(
+				(pass) => pass && isSame(playback, pass.playback),
 			)
-				return
-			refused = false
-			refusals = 0
+			if (known && !refused) return
 			const pass = toPass(playback, now(), false)
-			if (pass.expiresAt > (held ?? current).expiresAt) held = pass
+			if (!refused && pass.expiresAt <= (held ?? current).expiresAt) return
+			// The page has just checked that this viewer may watch.
+			if (refused) {
+				refused = false
+				tryAt = now()
+			}
+			refusals = 0
+			publicPlaybackId = publicIdOf(playback)
+			held = pass
 			evaluate()
 		},
 		dispose() {

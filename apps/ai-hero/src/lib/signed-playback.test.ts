@@ -38,11 +38,17 @@ describe('signed playback pilot', () => {
 		// Mux ignores limits in the URL once there is a pass. What the player asks
 		// for on an open video is in here, or it is lost.
 		for (const [kind, expected] of Object.entries({
-			playback: { aud: 'v', min_resolution: '540p', max_resolution: '2160p' },
+			playback: {
+				aud: 'v',
+				min_resolution: '540p',
+				max_resolution: '2160p',
+				redundant_streams: true,
+			},
 			playbackAllowing480p: {
 				aud: 'v',
 				min_resolution: '480p',
 				max_resolution: '2160p',
+				redundant_streams: true,
 			},
 			thumbnail: { aud: 't', time: 42 },
 			storyboard: { aud: 's' },

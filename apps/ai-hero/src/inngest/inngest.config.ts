@@ -2,6 +2,7 @@ import { skipPreviewEffect } from '@/lib/preview-effects'
 import { withSignedMuxSrt } from '@/inngest/functions/add-srt-to-mux-asset'
 import { aiCodingDictionaryIndex } from '@/inngest/functions/ai-coding-dictionary-index'
 import { archivePurchaseReconciliation } from '@/inngest/functions/archive-purchase-reconciliation'
+import { claimAccessRepair } from '@/inngest/functions/claim-access-repair'
 import { c5PurchaseDecision } from '@/inngest/functions/c5-purchase-decision'
 import { generateArtwork } from '@/inngest/functions/artwork/generate-artwork'
 import { notifyOnPostCreated } from '@/inngest/functions/artwork/notify-on-post-created'
@@ -238,6 +239,7 @@ const allFunctions = [
 	newsletterPurchaseExitProof,
 	googleAdsConversionUpload,
 	invoiceShortfallReconciliation,
+	claimAccessRepair,
 	checkoutReconcilerSweep,
 	checkoutReconcileFulfill,
 	checkoutAsyncPaymentFulfill,

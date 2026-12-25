@@ -12,6 +12,7 @@ import { and, eq, sql } from 'drizzle-orm'
 
 import { resourceProgressSchema } from '@coursebuilder/core/schemas'
 
+import { canCompleteLesson } from './lesson-completion-access.server'
 import { getRequiredModuleProgressForUser } from './required-module-progress-query'
 import type { RequiredModuleProgress } from './required-module-progress'
 import {
@@ -50,6 +51,13 @@ async function setResourceProgressForUser({
 			eq(resourceProgress.userId, user.id),
 		),
 	})
+
+	// Clearing a mark is always allowed, and a mark already made stays as it is.
+	if (completedAt && !(await canCompleteLesson(resourceId))) {
+		return existingProgress?.completedAt
+			? resourceProgressSchema.parse(existingProgress)
+			: null
+	}
 
 	if (existingProgress) {
 		await db

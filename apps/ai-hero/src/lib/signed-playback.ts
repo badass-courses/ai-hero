@@ -96,7 +96,13 @@ export function mintPlaybackTokens({
 			privateKey,
 		})
 	const playback = (min_resolution: string) =>
-		token('v', { min_resolution, max_resolution: MUX_MAX_RESOLUTION })
+		token('v', {
+			min_resolution,
+			max_resolution: MUX_MAX_RESOLUTION,
+			// Mux lists each quality on a second network too, so the player can
+			// change over when one is down.
+			redundant_streams: true,
+		})
 	return {
 		playback: playback(MUX_DEFAULT_MIN_RESOLUTION),
 		playbackAllowing480p: playback(MUX_LOW_MIN_RESOLUTION),
