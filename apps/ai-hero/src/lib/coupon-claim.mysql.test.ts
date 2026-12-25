@@ -207,10 +207,10 @@ suite('claiming a free place, real MySQL', () => {
 		return { selector, id }
 	}
 
-	/** The visitor's route, as the claim dialog calls it. */
+	/** The visitor's route, as the claim dialog calls it, for a name or an exact address. */
 	async function claim(
 		couponId: string,
-		who: string,
+		who: string | { address: unknown },
 		product = COURSE,
 		sendEmail = false,
 		providers = sendEmail ? [LOGIN_EMAIL] : [],
@@ -222,7 +222,7 @@ suite('claiming a free place, real MySQL', () => {
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					couponId,
-					email: email(who),
+					email: typeof who === 'string' ? email(who) : who.address,
 					productIds: [product],
 					sendEmail,
 				}),
@@ -1001,6 +1001,165 @@ suite('claiming a free place, real MySQL', () => {
 		})
 	})
 
+	describe('unusual addresses', () => {
+		const unusual = (r: string) => ({
+			dots: `first..last.${r}.@example.test`,
+			'dots and capitals': `First..Last${r}@Example.test`,
+			space: `first last${r}@example.test`,
+			'two spaces': `first  last${r}@example.test`,
+			tab: `first\tlast${r}@example.test`,
+			'leading space': ` lead${r}@example.test`,
+			'trailing space': `trail${r}@example.test `,
+			'trailing tab': `trail-tab${r}@example.test\t`,
+			'line break': `first\r\nlast${r}@example.test`,
+			accent: `jos\u00e9${r}@example.test`,
+			'separate accent': `jose\u0301n${r}@example.test`,
+			'full width letters': `\uff4a\uff4f${r}@example.test`,
+			'dotted capital i': `\u0130o${r}@example.test`,
+			'no top-level domain': `first${r}@example`,
+			comma: `a,b${r}@example.test`,
+			brackets: `<a>${r}@example.test`,
+		})
+		type Kind = keyof ReturnType<typeof unusual>
+		const kinds = Object.keys(unusual('')) as Kind[]
+
+		const person = async (address: string) =>
+			(await adapter.createUser!({
+				id: `person-${randomUUID()}`,
+				email: address,
+				emailVerified: null,
+			} as never)) as { id: string; email: string }
+		const claimAt = (
+			couponId: string,
+			address: unknown,
+			me: unknown = null,
+			product = COURSE,
+		) =>
+			claim(
+				couponId,
+				{ address },
+				product,
+				false,
+				[],
+				async () => me as { id: string } | null,
+			)
+		const people = async () =>
+			(await db.select({ id: schema.users.id }).from(schema.users)).length
+
+		it.each(kinds)(
+			'a personal code reaches its own account: %s',
+			async (kind) => {
+				const me = await person(unusual(run)[kind])
+				const before = await people()
+				const { purchase, answer } = await claimAt(await code(ON), me.email, me)
+				expect(purchase?.userId).toBe(me.id)
+				expect(answer.redeemingForCurrentUser).toBe(true)
+				expect(await people()).toBe(before)
+			},
+		)
+
+		it.each(kinds)(
+			'a team code reaches its own account, and says so again: %s',
+			async (kind) => {
+				const me = await person(unusual(run)[kind])
+				const id = await teamCode(ON, 'Valid', 3)
+				const before = await people()
+				const { purchase, answer } = await claimAt(id, me.email, me)
+				expect(purchase?.userId).toBe(me.id)
+				expect(answer.redeemingForCurrentUser).toBe(true)
+				expect((await claimAt(id, me.email, me)).answer.error).toEqual(
+					NOT_READY.error,
+				)
+				expect(await used(id)).toBe(1)
+				expect(await people()).toBe(before)
+			},
+		)
+
+		it.each(kinds)(
+			'a private free code reaches its own account: %s',
+			async (kind) => {
+				const me = await person(unusual(run)[kind])
+				const { selector, id } = await batchCode(ON)
+				const before = await people()
+				const { purchase } = await claimAt(selector, me.email, me, C5)
+				expect(purchase).toMatchObject({ userId: me.id, couponId: id })
+				expect(await people()).toBe(before)
+			},
+		)
+
+		it.each(kinds)(
+			'nobody else learns whether there is an account: %s',
+			async (kind) => {
+				const address = unusual(run)[kind]
+				const id = await teamCode(ON, 'Valid', 3)
+				const before = await people()
+				const none = await claimAt(id, address)
+				expect(none.purchase).toBeNull()
+				expect(await people()).toBe(before)
+				await person(address)
+				expect(await claimAt(id, address)).toEqual(none)
+				const other = await person(email('other'))
+				expect(await claimAt(id, address, other)).toEqual(none)
+				expect(await used(id)).toBe(0)
+			},
+		)
+
+		it.each([
+			[['a@example.test']],
+			[{ a: 1 }],
+			[5],
+			[null],
+			[true],
+			[''],
+			[undefined],
+		])('refuses %j, whoever is signed in', async (value) => {
+			const id = await teamCode(ON, 'Valid', 3)
+			const before = await people()
+			for (const me of [
+				null,
+				{ id: 'u' },
+				{ id: 'u', email: null },
+				{ id: 'u', email: value },
+			])
+				expect((await claimAt(id, value, me)).purchase).toBeNull()
+			expect(await used(id)).toBe(0)
+			expect(await people()).toBe(before)
+		})
+
+		it('takes only the exact spelling as your own', async () => {
+			const me = await person(`jos\u00e9${run}@example.test`)
+			const id = await teamCode(ON, 'Valid', 9)
+			for (const spelling of [
+				`${me.email} `,
+				` ${me.email}`,
+				`JOS\u00c9${run}@example.test`,
+				`jose\u0301${run}@example.test`,
+				`jose${run}@example.test`,
+			])
+				expect([spelling, (await claimAt(id, spelling, me)).purchase]).toEqual([
+					spelling,
+					null,
+				])
+			expect(await used(id)).toBe(0)
+		})
+
+		it('keeps an account with a space apart from one with a plus', async () => {
+			const plus = await person(email('first+last'))
+			const space = await person(email('first last'))
+			const id = await teamCode(ON, 'Valid', 1)
+			expect((await claimAt(id, plus.email, plus)).purchase?.userId).toBe(
+				plus.id,
+			)
+			expect((await claimAt(id, space.email, space)).body).toBe(
+				(await claimAt(id, email('nobody'))).body,
+			)
+			const another = await teamCode(ON, 'Valid', 1)
+			expect(
+				(await claimAt(another, space.email, space)).purchase?.userId,
+			).toBe(space.id)
+		})
+	})
+
 	describe('private free codes', () => {
 		it('gives a place when active and none when inactive', async () => {
 			const on = await batchCode(ON)
@@ -1013,6 +1172,27 @@ suite('claiming a free place, real MySQL', () => {
 			expect(refused.purchase).toBeNull()
 			expect(await used(off.id)).toBe(0)
 			expect(await account('other')).toBeUndefined()
+		})
+
+		it('goes to a friend when someone who has a place is signed in', async () => {
+			const me = (await adapter.createUser!({
+				id: `owner-${run}`,
+				email: email('owner'),
+				emailVerified: null,
+			} as never)) as { id: string }
+			const claimFor = async (who: string) =>
+				claim(
+					(await batchCode(ON)).selector,
+					who,
+					C5,
+					false,
+					[],
+					async () => me,
+				)
+			expect((await claimFor('owner')).purchase?.userId).toBe(me.id)
+			const { purchase, answer } = await claimFor('friend')
+			expect(purchase?.userId).toBe((await account('friend'))?.id)
+			expect(answer.redeemingForCurrentUser).toBe(false)
 		})
 
 		it('refuses one switched off partway through a claim', async () => {

@@ -35,6 +35,17 @@ afterEach(async () => {
 	vi.unstubAllGlobals()
 })
 
+async function type(value: string) {
+	const input = document.querySelector('input')!
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(
+			HTMLInputElement.prototype,
+			'value',
+		)!.set!.call(input, value)
+		input.dispatchEvent(new Event('input', { bubbles: true }))
+	})
+}
+
 async function submit() {
 	await act(async () => {
 		document
@@ -53,6 +64,33 @@ it.each([
 	)
 	await submit()
 	expect(router.push).toHaveBeenCalledWith(page)
+})
+
+it("leaves only the visitor's own address to the server", async () => {
+	const unchecked = () => document.querySelector('form')!.noValidate
+	expect(unchecked()).toBe(true)
+	await type('someone..else@example.test')
+	expect(unchecked()).toBe(false)
+	await type('claimant@example.test')
+	expect(unchecked()).toBe(true)
+})
+
+it("keeps the browser's check for someone signed out", async () => {
+	await act(async () =>
+		root.render(
+			<PrivateCompOffer
+				key="signed-out"
+				productId="product-s00zs"
+				path="/cohorts/c5-fixture"
+			/>,
+		),
+	)
+	const unchecked = () => document.querySelector('form')!.noValidate
+	expect(unchecked()).toBe(false)
+	await type('first..last@example.test')
+	expect(unchecked()).toBe(false)
+	await type('')
+	expect(unchecked()).toBe(false)
 })
 
 it('takes someone already signed in to the welcome page', async () => {
