@@ -820,9 +820,19 @@ describe('AI Hero single-seat pricing contract', () => {
 		const now = new Date('2026-08-19T20:00:00.000Z')
 		const secret = 'test-checkout-handoff-secret'
 		const pppCoupon = pppCoupons.get(0.7)!
-		const appAdapter = createAppAdapter({
+		const held = createAppAdapter({
 			credit: { kind: 'exclusive', amount: 20000 },
 		})
+		const sale = { ...defaultSiteCoupon, status: 1 } as never
+		const appAdapter: CommerceAdapter = {
+			...held,
+			getDefaultCoupon: async () => ({
+				defaultMerchantCoupon: defaultMerchantCoupon as never,
+				defaultCoupon: sale,
+			}),
+			getCoupon: async (id) =>
+				id === DEFAULT_SITE_COUPON_ID ? sale : held.getCoupon(id),
+		}
 		const handoffStore: CheckoutLoginHandoffStore = {
 			issue: async () => undefined,
 			claim: async ({ nonceHash, userId }) => ({
@@ -918,17 +928,16 @@ describe('AI Hero single-seat pricing contract', () => {
 					await formatPricesForProduct({
 						ctx: paidCouponPricingView({
 							...adapter,
+							getDefaultCoupon: async () => null,
 							getCoupon: async (id: string) => {
 								const row = await adapter.getCoupon(id)
-								return row && !row.default ? { ...row, status } : row
+								return row ? { ...row, status } : row
 							},
 						}),
 						productId: PRODUCT_ID,
 						userId: USER_ID,
 						country,
 						quantity: 1,
-						merchantCouponId: DEFAULT_MERCHANT_COUPON_ID,
-						usedCouponId: DEFAULT_SITE_COUPON_ID,
 					})
 				return { calculatedPrice, coupon: appliedMerchantCoupon?.id }
 			}
@@ -937,6 +946,32 @@ describe('AI Hero single-seat pricing contract', () => {
 			expect(await priceWith(credit)).not.toEqual(none)
 		},
 	)
+
+	it.each([
+		['merchant coupon', { merchantCouponId: 'merchant_ordinary_2000' }],
+		['id', { usedCouponId: 'coupon_ordinary_2000' }],
+	])('prices a credit from the account when only its %s is passed', async (_, named) => {
+		const held = createAppAdapter({
+			credit: { kind: 'ordinary', amount: 2000 },
+		})
+		const { calculatedPrice } = await formatPricesForProduct({
+			ctx: {
+				...held,
+				getDefaultCoupon: async () => null,
+				getMerchantCoupon: async (id) =>
+					({
+						...(await held.getMerchantCoupon(id)),
+						type: 'special credit',
+					}) as never,
+			},
+			productId: PRODUCT_ID,
+			userId: USER_ID,
+			country: 'US',
+			quantity: 1,
+			...named,
+		})
+		expect(calculatedPrice).toBe(279)
+	})
 
 	it('uses the alumni credit where PPP is unavailable', async () => {
 		const { payload } = await checkout({
