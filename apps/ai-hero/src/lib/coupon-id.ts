@@ -11,6 +11,8 @@ const LONG_RANDOM = [
 	/^coupon_[0-9a-z]{16}$/, // newCouponId
 	/^coupon_[0-9a-f]{24}$/, // support-made, coupon-mint.ts
 	/^(early_)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, // team seats
+	// Company orders: 14 characters from randomBytes, at least 69 bits.
+	/^[a-z]{3,4}_[0-9a-z]{14}$/,
 ]
 
 /**

@@ -170,6 +170,20 @@ describe('after 20 unknown codes', () => {
 		expect(await couponTryRefused(TEAM_CODE)).toBe(false)
 	})
 
+	// The script sets these limits, so only a real Redis can show them.
+	it.runIf(process.env.AIH_COUPON_TRIES_REDIS_URL)(
+		'forgets the visitor and the warning after 10 minutes',
+		async () => {
+			await tryUnknown(21)
+			expect(state.warn).toHaveBeenCalledOnce()
+			for (const key of [OFFICE, `warned:${OFFICE}`]) {
+				const left = await store.expiresIn(key)
+				expect(left).toBeGreaterThan(9 * 60 * 1000)
+				expect(left).toBeLessThanOrEqual(10 * 60 * 1000)
+			}
+		},
+	)
+
 	it('answers only 20 of 90 sent together in one request', async () => {
 		const answers = await Promise.all(
 			Array.from({ length: 90 }, (_, i) => couponTryRefused(`bulk-${i}`)),
@@ -205,6 +219,8 @@ describe('after 20 unknown codes', () => {
 		['evergreen', semanticCouponId('intent')],
 		['team seat', crypto.randomUUID()],
 		['early team seat', `early_${crypto.randomUUID()}`],
+		['company', 'team_7k2m9qx4vb1n8d'],
+		['company with a short prefix', 'abc_qwmzkxvbnrtyhp'],
 		['private claim marker', BROWSER_COMP_CLAIM],
 	])('still lets a %s code through, and never counts one', async (_kind, code) => {
 		await couponTryRefused(code)
@@ -220,6 +236,13 @@ it.each([
 	'coupon_ab12c',
 	`coupon_${'a'.repeat(15)}`,
 	`coupon_${'a'.repeat(17)}`,
+	'team_7k2m9qx4vb1n8',
+	'team_7k2m9qx4vb1n8d5',
+	'team_7K2M9QX4VB1N8D',
+	'ab_7k2m9qx4vb1n8d',
+	'group_7k2m9qx4vb1n8d',
+	'team-7k2m9qx4vb1n8d',
+	'some-sample-words-15-20260101',
 	` ${newCouponId()}`,
 	`${newCouponId()}\n`,
 ])('counts %j as short', (code) => {

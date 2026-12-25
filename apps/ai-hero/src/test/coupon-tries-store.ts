@@ -10,6 +10,8 @@ export type CouponTriesStore = {
 	zrem(key: string, member: string): Promise<number>
 	/** How many places a network holds. */
 	held(network: string): Promise<number>
+	/** Milliseconds until Redis drops a key, or negative if it never will. */
+	expiresIn(key: string): Promise<number>
 	clear(): Promise<void>
 }
 const PREFIX = 'coupon:unknown-codes'
@@ -35,6 +37,7 @@ function memoryStore(): CouponTriesStore {
 		},
 		zrem: async (key, member) => Number(places.get(key)?.delete(member) ?? 0),
 		held: async (network) => places.get(`${PREFIX}:${network}`)?.size ?? 0,
+		expiresIn: async () => -1,
 		async clear() {
 			places.clear()
 			warned.clear()
@@ -68,6 +71,7 @@ function redisStore(url: URL): CouponTriesStore {
 			number('EVAL', script, keys.length, ...keys, ...args),
 		zrem: (key, member) => number('ZREM', key, member),
 		held: (network) => number('ZCARD', `${PREFIX}:${network}`),
+		expiresIn: (key) => number('PTTL', `${PREFIX}:${key}`),
 		async clear() {
 			await send('FLUSHDB')
 		},
