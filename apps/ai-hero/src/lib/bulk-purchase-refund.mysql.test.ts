@@ -168,6 +168,12 @@ suite('team refund on a shared bulk coupon, real MySQL', () => {
 			.where(eq(schema.purchases.id, seat.id))
 		return { id: seat.id, userId: seat.userId, membershipId }
 	}
+	/** Claims on a one-seat coupon used to be recorded under couponId. */
+	const asRecordedBefore = (seat: { id: string }, couponId: string) =>
+		db
+			.update(schema.purchases)
+			.set({ couponId, redeemedBulkCouponId: null })
+			.where(eq(schema.purchases.id, seat.id))
 	async function claimMany(couponId: string, count: number) {
 		const seats = []
 		for (let n = 1; n <= count; n++) {
@@ -318,28 +324,27 @@ suite('team refund on a shared bulk coupon, real MySQL', () => {
 		expect(await claim(couponId, 14)).toBeNull()
 	})
 
-	it('counts a seat claimed while the cap was still 1', async () => {
-		const first = await buy(2, 'first')
-		const couponId = first.bulkCouponId!
-		await db
-			.update(schema.coupon)
-			.set({ maxUses: 1 })
-			.where(eq(schema.coupon.id, couponId))
-		const early = await claim(couponId, 1)
-		const ten = await buy(10, 'ten')
-		const late = await claim(couponId, 2)
-		const row = await db.query.purchases.findFirst({
-			where: eq(schema.purchases.id, early!.id),
-		})
-		// Course Builder's shape for it: couponId, not redeemedBulkCouponId.
-		expect(row).toMatchObject({ couponId, redeemedBulkCouponId: null })
-		await refund(ten)
-		expect(await live([early!, late!])).toEqual(only(1))
-		expect(await readCoupon(couponId)).toMatchObject({
-			maxUses: 1,
-			usedCount: 1,
-		})
-	})
+	it.each(['now', 'before'])(
+		'counts a seat claimed while the cap was still 1, recorded as %s',
+		async (recorded) => {
+			const first = await buy(2, 'first')
+			const couponId = first.bulkCouponId!
+			await db
+				.update(schema.coupon)
+				.set({ maxUses: 1 })
+				.where(eq(schema.coupon.id, couponId))
+			const early = await claim(couponId, 1)
+			if (recorded === 'before') await asRecordedBefore(early!, couponId)
+			const ten = await buy(10, 'ten')
+			const late = await claim(couponId, 2)
+			await refund(ten)
+			expect(await live([early!, late!])).toEqual(only(1))
+			expect(await readCoupon(couponId)).toMatchObject({
+				maxUses: 1,
+				usedCount: 1,
+			})
+		},
+	)
 
 	it('never leaves more live seats than the cap when a claim races the refund', async () => {
 		const ten = await buy(10, 'ten')
@@ -435,32 +440,31 @@ suite('team refund on a shared bulk coupon, real MySQL', () => {
 		expect(await live(seats)).toEqual(only(1))
 	})
 
-	it('cleans up a seat claimed after a partial refund left the cap at 1', async () => {
-		const ten = await buy(10, 'ten')
-		const one = await buy(1, 'one')
-		const couponId = ten.bulkCouponId!
-		await refund(ten)
-		expect(await readCoupon(couponId)).toMatchObject({
-			maxUses: 1,
-			usedCount: 0,
-		})
-		const seat = await claim(couponId, 1)
-		expect(
-			await db.query.purchases.findFirst({
-				where: eq(schema.purchases.id, seat!.id),
-			}),
-		).toMatchObject({ couponId, redeemedBulkCouponId: null })
+	it.each(['now', 'before'])(
+		'cleans up a seat claimed after a partial refund left the cap at 1, recorded as %s',
+		async (recorded) => {
+			const ten = await buy(10, 'ten')
+			const one = await buy(1, 'one')
+			const couponId = ten.bulkCouponId!
+			await refund(ten)
+			expect(await readCoupon(couponId)).toMatchObject({
+				maxUses: 1,
+				usedCount: 0,
+			})
+			const seat = await claim(couponId, 1)
+			if (recorded === 'before') await asRecordedBefore(seat!, couponId)
 
-		const result = await refund(one)
+			const result = await refund(one)
 
-		expect(await live([seat!])).toEqual(only())
-		expect((await readCoupon(couponId)).status).toBe(0)
-		expect(result).toMatchObject({ success: true, couponRevoked: true })
-		expect(result.affectedUsers.map(({ purchaseId }) => purchaseId)).toEqual([
-			one.id,
-			seat!.id,
-		])
-	})
+			expect(await live([seat!])).toEqual(only())
+			expect((await readCoupon(couponId)).status).toBe(0)
+			expect(result).toMatchObject({ success: true, couponRevoked: true })
+			expect(result.affectedUsers.map(({ purchaseId }) => purchaseId)).toEqual([
+				one.id,
+				seat!.id,
+			])
+		},
+	)
 
 	it('a retry finishes the cleanup when a run dies right after the release commits', async () => {
 		const ten = await buy(10, 'ten')
