@@ -74,7 +74,7 @@ vi.mock('@/db', () => ({
 		select: () => {
 			const query: object = new Proxy(
 				{},
-				{ get: (_, key) => (key === 'limit' ? mocks.heldSeat : () => query) },
+				{ get: (_, key) => (key === 'orderBy' ? mocks.heldSeat : () => query) },
 			)
 			return query
 		},
@@ -167,7 +167,9 @@ describe('redeem', () => {
 		'tells someone who holds a seat on a full code: %s',
 		async (_name, seat, message) => {
 			mocks.adapter.redeemFullPriceCoupon.mockResolvedValueOnce(null)
-			mocks.heldSeat.mockResolvedValueOnce([seat])
+			mocks.heldSeat.mockResolvedValueOnce([
+				{ ...seat, email: 'seat@example.test' },
+			])
 			const response = await redeem(mocks.known.id)
 			expect(await response.json()).toMatchObject({
 				purchase: null,
