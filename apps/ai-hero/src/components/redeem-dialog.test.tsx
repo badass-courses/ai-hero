@@ -107,6 +107,18 @@ describe('claim dialog', () => {
 		expect(button()).toBeNull()
 	})
 
+	it.each([
+		[true, '/thanks/redeem?purchaseId=purchase-1'],
+		[false, '/thanks/redeem?purchaseId=purchase-1&email=unsent'],
+	])('finishes the claim when emailSent is %s', async (emailSent, page) => {
+		request.mockResolvedValueOnce(
+			json({ purchase: { id: 'purchase-1' }, emailSent }),
+		)
+		await press()
+		expect(router.push).toHaveBeenCalledWith(page)
+		expect(button()).toBeNull()
+	})
+
 	it('can be closed after a failed claim', async () => {
 		request.mockResolvedValueOnce(json('something broke', 400))
 		await press()
@@ -116,16 +128,19 @@ describe('claim dialog', () => {
 		expect(button()).toBeNull()
 	})
 
-	it('says when the person already has access', async () => {
+	it.each([
+		'already-purchased-friend@example.test',
+		'team-seat-redemption-already-claimed',
+	])('says when the person already has access: %s', async (message) => {
 		request.mockResolvedValueOnce(
 			json({
 				purchase: null,
-				error: { message: 'already-purchased-friend@example.test' },
+				error: { message },
 			}),
 		)
 		await press()
 		expect(alert()).toContain(
-			'This email address already has access to this product.',
+			'This email address already has access to this product. Sign in with it to start.',
 		)
 	})
 
