@@ -17,17 +17,25 @@ import {
 } from '@coursebuilder/core/events/commerce'
 
 /** Send the claim's own events again: the ones that set up access. */
-async function resendClaimEvents(purchaseId: string) {
+async function resendClaimEvents({
+	purchaseId,
+	sends,
+}: Pick<ClaimWithoutAccess, 'purchaseId' | 'sends'>) {
 	// It may have been set up, refunded or transferred since the list was read.
 	const [claim] = await findClaimsWithoutAccess(db, new Date(), purchaseId)
 	if (!claim) return { sent: false }
+	// Inngest repeats a step whose answer it lost. That one is already counted.
+	if (claim.sends !== sends) return { sent: true }
 	const user = await db.query.users.findFirst({
 		where: eq(users.id, claim.userId),
 		columns: { id: true, email: true },
 	})
-	if (!user) throw new Error('claim has no user')
+	if (!user) {
+		await log.warn('claim_access.repair.no_user', { purchaseId })
+		return { sent: false }
+	}
 
-	const send = claim.sends + 1
+	const send = sends + 1
 	// Fixed ids, so a retry of this step can't send either event twice.
 	const id = `claim-access-repair:${claim.purchaseId}:${send}`
 	if (claim.redeemedBulkCouponId) {
@@ -122,9 +130,9 @@ export const claimAccessRepair = inngest.createFunction(
 		}
 		if (!sends) return { status: 'logged', ...summary }
 
-		for (const { purchaseId } of plan.due) {
+		for (const { purchaseId, sends } of plan.due) {
 			const { sent } = await step.run(`resend ${purchaseId}`, () =>
-				resendClaimEvents(purchaseId),
+				resendClaimEvents({ purchaseId, sends }),
 			)
 			if (sent) {
 				await step.run(`log resend ${purchaseId}`, () =>

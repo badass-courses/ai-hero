@@ -6,13 +6,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { findClaimsWithoutAccess } from './claim-access-repair'
 
-const uri = process.env.AIH_MYSQL_TEST_URL
+const uri = process.env.AIH_CLAIM_ACCESS_MYSQL_URL
 const NOW = new Date('2026-06-10T12:00:00Z')
 const hoursAgo = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000)
 
 const TABLES = {
 	AI_Purchase:
 		'id varchar(191) primary key, userId varchar(191), productId varchar(191), status varchar(191), totalAmount decimal(65,30), couponId varchar(191), bulkCouponId varchar(191), redeemedBulkCouponId varchar(191), createdAt timestamp(3), fields json',
+	AI_User: 'id varchar(191) primary key, fields json',
 	AI_Product: 'id varchar(191) primary key, type varchar(191)',
 	AI_EntitlementType: 'id varchar(191) primary key, name varchar(255)',
 	AI_Entitlement:
@@ -31,8 +32,12 @@ describe.skipIf(!uri)('free places with no course access (MySQL)', () => {
 		)
 
 	beforeAll(async () => {
-		if (!['127.0.0.1', 'localhost'].includes(new URL(uri!).hostname))
-			throw new Error('Only a local test database is allowed')
+		const { hostname, pathname } = new URL(uri!)
+		if (
+			!['127.0.0.1', 'localhost'].includes(hostname) ||
+			pathname !== '/claim_access_test'
+		)
+			throw new Error('Only the local claim_access_test database is allowed')
 		pool = preserveQueryResultShape(
 			mysql.createPool({ uri: uri!, connectionLimit: 2, timezone: 'Z' }),
 		)
@@ -49,7 +54,12 @@ describe.skipIf(!uri)('free places with no course access (MySQL)', () => {
 	})
 
 	beforeEach(async () => {
-		for (const name of ['Purchase', 'Entitlement', 'PurchaseUserTransfer'])
+		for (const name of [
+			'Purchase',
+			'Entitlement',
+			'PurchaseUserTransfer',
+			'User',
+		])
 			await pool.query(`DELETE FROM \`AI_${name}\``)
 	})
 
@@ -134,6 +144,44 @@ describe.skipIf(!uri)('free places with no course access (MySQL)', () => {
 	])('leaves out a place that is %s', async (_name, row) => {
 		await claim(row)
 		expect(await find()).toEqual([])
+	})
+
+	it.each([
+		['Valid', 1],
+		['Restricted', 1],
+		['Refunded', 0],
+		['Disputed', 0],
+	])('a seat whose team purchase is %s: finds %i', async (status, count) => {
+		await claim({ couponId: null, redeemedBulkCouponId: 'team' })
+		// Another team's purchase says nothing about this seat.
+		await claim({ id: 'other', bulkCouponId: 'other', totalAmount: 100 })
+		await claim({ id: 'paid', bulkCouponId: 'team', totalAmount: 100, status })
+		expect(await find()).toHaveLength(count)
+		expect(await find('p1')).toHaveLength(count)
+	})
+
+	it('finds a seat when one of its team purchases still holds', async () => {
+		await claim({ couponId: null, redeemedBulkCouponId: 'team' })
+		for (const status of ['Refunded', 'Valid'])
+			await claim({
+				id: status,
+				bulkCouponId: 'team',
+				totalAmount: 100,
+				status,
+			})
+		expect(await find()).toHaveLength(1)
+	})
+
+	it.each([
+		['blocked from buying', { purchaseBlock: { reason: 'dispute' } }, 0],
+		['not blocked', { purchaseBlock: null, other: 1 }, 1],
+		['without fields', null, 1],
+	])('with a person %s, finds a set number', async (_who, fields, count) => {
+		await pool.query('INSERT INTO AI_User SET ?', [
+			{ id: 'u1', fields: fields && JSON.stringify(fields) },
+		])
+		await claim()
+		expect(await find()).toHaveLength(count)
 	})
 
 	it.each([

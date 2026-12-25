@@ -2,6 +2,8 @@ import type { ClaimWithoutAccess } from '@/lib/claim-access-repair'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
+	config: undefined as unknown,
+	user: vi.fn(),
 	find: vi.fn(),
 	send: vi.fn(),
 	mark: vi.fn(),
@@ -10,9 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/db', () => ({
 	db: {
 		query: {
-			users: {
-				findFirst: async () => ({ id: 'u1', email: 'pat@example.test' }),
-			},
+			users: { findFirst: mocks.user },
 		},
 	},
 }))
@@ -26,8 +26,10 @@ vi.mock('@/lib/claim-access-repair', async (original) => ({
 }))
 vi.mock('@/inngest/inngest.server', () => ({
 	inngest: {
-		createFunction: (_config: unknown, _trigger: unknown, handler: unknown) =>
-			handler,
+		createFunction: (config: unknown, _trigger: unknown, handler: unknown) => {
+			mocks.config = config
+			return handler
+		},
 		send: mocks.send,
 	},
 }))
@@ -61,8 +63,13 @@ describe('claim access repair', () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
 		vi.stubEnv('AIH_CLAIM_ACCESS_REPAIR_SEND', 'true')
+		mocks.user.mockResolvedValue({ id: 'u1', email: 'pat@example.test' })
 	})
 	afterEach(() => {
+		// Logs name places by purchase id only.
+		expect(
+			JSON.stringify(Object.values(mocks.log).map((level) => level.mock.calls)),
+		).not.toContain('@')
 		vi.unstubAllEnvs()
 	})
 
@@ -115,12 +122,70 @@ describe('claim access repair', () => {
 			}),
 		)
 		await run()
-		expect(
-			mocks.send.mock.calls.map(([event]) => [event.id, event.name]),
-		).toEqual([
-			['claim-access-repair:p1:2:seat', 'team-seat-redemption/created'],
-			['claim-access-repair:p1:2', 'commerce/full-price-coupon-redeemed'],
+		const user = { id: 'u1', email: 'pat@example.test' }
+		expect(mocks.send.mock.calls).toEqual([
+			[
+				{
+					id: 'claim-access-repair:p1:2:seat',
+					name: 'team-seat-redemption/created',
+					data: {
+						redeemedPurchaseId: 'p1',
+						bulkCouponId: 'team',
+						userId: 'u1',
+						userEmail: 'pat@example.test',
+						productId: 'course',
+					},
+					user,
+				},
+			],
+			[
+				expect.objectContaining({
+					id: 'claim-access-repair:p1:2',
+					name: 'commerce/full-price-coupon-redeemed',
+					user,
+				}),
+			],
 		])
+	})
+
+	it('runs one at a time', () => {
+		expect(mocks.config).toMatchObject({ concurrency: { limit: 1 } })
+	})
+
+	it('skips a place whose person is gone and repairs the next', async () => {
+		found(claim(), claim({ purchaseId: 'p2' }))
+		mocks.user.mockResolvedValueOnce(undefined)
+		await run()
+		expect(mocks.send.mock.calls.map(([event]) => event.id)).toEqual([
+			'claim-access-repair:p2:1',
+		])
+		expect(mocks.log.warn).toHaveBeenCalledWith('claim_access.repair.no_user', {
+			purchaseId: 'p1',
+		})
+	})
+
+	it('sends once when Inngest repeats a step whose answer it lost', async () => {
+		const place = claim()
+		found(place)
+		mocks.mark.mockImplementation(async ({ patch }) => {
+			Object.assign(place, patch.claimAccessRepair)
+		})
+		// The list keeps its first answer; the step runs again.
+		await (
+			claimAccessRepair as unknown as (input: unknown) => Promise<unknown>
+		)({
+			step: {
+				run: async (name: string, work: () => unknown) => {
+					const answer = structuredClone(await work())
+					return name.startsWith('resend') ? work() : answer
+				},
+			},
+		})
+		expect(mocks.send).toHaveBeenCalledTimes(1)
+		expect(place.sends).toBe(1)
+		expect(mocks.log.info).toHaveBeenCalledWith('claim_access.repair.sent', {
+			purchaseId: 'p1',
+		})
 	})
 
 	it('waits out the day in which a repeat is dropped', async () => {
