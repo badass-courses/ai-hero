@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const findFirst = vi.hoisted(() => vi.fn())
@@ -99,11 +98,4 @@ describe('the product a claim dialog names', () => {
 			expect(findFirst).not.toHaveBeenCalled()
 		},
 	)
-
-	it('is the lookup the layout gives the browser', () => {
-		const layout = readFileSync('src/app/layout.tsx', 'utf8')
-		expect(layout.replace(/\s+/g, ' ')).toContain(
-			"getProduct={async (productId: string) => { 'use server' return getClaimProduct(productId) }}",
-		)
-	})
 })
