@@ -1,76 +1,94 @@
 import 'server-only'
 
-import { db } from '@/db'
 import { log } from '@/server/logger'
-import { getAbilityForResource } from '@/utils/get-current-ability-rules'
 import {
-	c5SignedPlaybackInventoryQuery,
-	type C5PlaybackRow,
-} from './c5-signed-playback-inventory'
+	getAbilityForResource,
+	getRequestWorkshopAccessTree,
+} from '@/utils/get-current-ability-rules'
+
 import {
 	selectLessonPlayback,
 	signedPlaybackEnabled,
-	type PlaybackTokens,
+	type LessonPlayback,
 } from './signed-playback'
+import { publicWorkshopLessonIds } from './workshop-access-tree'
+
+/** Telemetry must not be able to break playback. */
+export function emitSignedPlayback(
+	event: string,
+	data: Record<string, string | number>,
+) {
+	try {
+		void log.info(event, data).catch(() => {})
+	} catch {}
+}
 
 /** Not a server action and never cached: authorization and tokens are per request. */
 export async function getSignedLessonPlayback({
-	lessonId,
-	workshopId,
 	moduleSlug,
 	lessonSlug,
+	lessons,
 	video,
 }: {
-	lessonId: string
-	workshopId?: string
+	/** The page's URL params: a solution's lessonSlug is its parent lesson's. */
 	moduleSlug: string
 	lessonSlug: string
+	/** What the page loaded: the lesson, and the parent of a solution. */
+	lessons: (
+		| { fields?: { visibility?: string | null } | null }
+		| null
+		| undefined
+	)[]
 	video: {
 		id: string
 		muxPlaybackId?: string | null
+		muxAssetId?: string | null
 		muxSignedPlaybackId?: string | null
+		muxSignedPlaybackAssetId?: string | null
 	}
-}): Promise<{ muxPlaybackId: string; tokens?: PlaybackTokens } | null> {
+}): Promise<LessonPlayback | null> {
 	const publicPlaybackId = video.muxPlaybackId
 	if (!publicPlaybackId) return null
-	const fallback = { muxPlaybackId: publicPlaybackId }
+	const unsigned = { muxPlaybackId: publicPlaybackId }
 	const flag = process.env.AIH_SIGNED_PLAYBACK_RESOURCES
-	if (!signedPlaybackEnabled(flag) || !video.muxSignedPlaybackId || !workshopId)
-		return fallback
+	// The operator script writes signed ids only to lessons in the pilot, so a
+	// stored id is the scope. No tree search here.
+	if (!signedPlaybackEnabled(flag) || !video.muxSignedPlaybackId)
+		return unsigned
 
 	// Reuse the exact lesson gate, not a separate purchase or membership rule.
-	const { canViewLesson } = await getAbilityForResource(lessonSlug, moduleSlug)
+	// The page already resolved it: this is the request's cached answer.
+	const { canViewLesson, lessonId } = await getAbilityForResource(
+		lessonSlug,
+		moduleSlug,
+	)
 	if (!canViewLesson) return null
-	const emit = (event: string, data: Record<string, string | number>) => {
-		// Telemetry must not be able to break the pilot's fail-open playback.
-		try {
-			void log.info(event, data).catch(() => {})
-		} catch {}
-	}
 	try {
-		const result = await db.execute(c5SignedPlaybackInventoryQuery())
-		const inPilot = (result.rows as C5PlaybackRow[]).some(
-			(row) =>
-				row.resourceId === video.id &&
-				row.lessonId === lessonId &&
-				row.workshopId === workshopId,
-		)
+		// The same tree the gate just read, from the same request cache.
+		const workshop = await getRequestWorkshopAccessTree(moduleSlug)
+		if (!workshop) return unsigned
 		return selectLessonPlayback({
 			resourceId: video.id,
 			publicPlaybackId,
 			signedPlaybackId: video.muxSignedPlaybackId,
+			signedPlaybackAssetId: video.muxSignedPlaybackAssetId,
+			assetId: video.muxAssetId,
 			canView: canViewLesson,
-			inPilot,
+			openLesson:
+				lessons.some((lesson) => lesson?.fields?.visibility === 'public') ||
+				Boolean(
+					lessonId && publicWorkshopLessonIds(workshop).includes(lessonId),
+				),
 			flag,
 			keyId: process.env.MUX_SIGNING_KEY_ID,
 			privateKey: process.env.MUX_SIGNING_KEY_PRIVATE,
-			log: emit,
+			log: emitSignedPlayback,
 		})
 	} catch {
-		emit('video.signed_playback.fallback', {
+		emitSignedPlayback('video.signed_playback.fallback', {
 			resourceId: video.id,
 			reason: 'scope_lookup_failed',
 		})
-		return fallback
+		return unsigned
 	}
 }

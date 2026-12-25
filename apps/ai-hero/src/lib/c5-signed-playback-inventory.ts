@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { contentResource, contentResourceResource } from '../db/schema'
 import { SIGNED_PLAYBACK_COHORT } from './signed-playback'
 
-/** Shared read scope for the runtime and operator script. No product/user reads. */
+/** Which videos the operator script signs. No product/user reads. */
 export function c5SignedPlaybackInventoryQuery() {
 	return sql`
 		WITH RECURSIVE tree AS (
@@ -26,7 +26,8 @@ export function c5SignedPlaybackInventoryQuery() {
 		SELECT DISTINCT video.id AS resourceId, tree.lessonId, tree.workshopId,
 			video.fields->>'$.muxAssetId' AS assetId,
 			video.fields->>'$.muxPlaybackId' AS publicPlaybackId,
-			video.fields->>'$.muxSignedPlaybackId' AS signedPlaybackId
+			video.fields->>'$.muxSignedPlaybackId' AS signedPlaybackId,
+			video.fields->>'$.muxSignedPlaybackAssetId' AS signedPlaybackAssetId
 		FROM tree JOIN ${contentResource} video ON video.id = tree.id
 		WHERE tree.type = 'videoResource' AND tree.lessonId IS NOT NULL AND tree.workshopId IS NOT NULL
 	`
@@ -39,4 +40,10 @@ export type C5PlaybackRow = {
 	assetId: string | null
 	publicPlaybackId: string | null
 	signedPlaybackId: string | null
+	signedPlaybackAssetId: string | null
 }
+
+/** The page's own rule: a signed ID counts only for the asset it was made for. */
+export const hasCurrentSignedId = (row: C5PlaybackRow) =>
+	Boolean(row.signedPlaybackId && row.assetId) &&
+	row.signedPlaybackAssetId === row.assetId

@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@coursebuilder/ui'
 import { cn } from '@coursebuilder/ui/utils/cn'
 
 import { AuthedVideoPlayer } from './authed-video-player'
+import type { SignedLessonDetails } from './use-signed-playback'
 import {
 	SESSION_PANEL_HIDDEN_ATTRIBUTE,
 	SESSION_PANEL_HIDDEN_KEY,
@@ -31,6 +32,8 @@ export type LessonVideo = {
 	previewCourseHref?: string
 	muxPlaybackId: string
 	tokens?: PlaybackTokens
+	/** Present only when the playback id is signed; lets the player renew. */
+	signed?: SignedLessonDetails
 	chapters: VideoChapter[] | null
 	/** The server's saved position on this request, in seconds. */
 	savedPosition: number | null
@@ -266,6 +269,7 @@ export function LessonPlayerHost({ children }: { children: React.ReactNode }) {
 							className={PLAYER_BOX}
 							muxPlaybackId={video.muxPlaybackId}
 							tokens={video.tokens}
+							signed={video.signed}
 							resource={video.resource}
 							videoChapters={video.chapters}
 							endOfPreview={Boolean(video.previewCourseHref)}

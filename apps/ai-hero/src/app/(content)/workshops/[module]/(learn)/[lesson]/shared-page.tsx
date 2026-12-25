@@ -1,8 +1,5 @@
 import Link from 'next/link'
-import {
-	CRASH_COURSE_PREVIEW,
-	isCrashCoursePreview,
-} from '@/lib/crash-course-preview'
+import { CRASH_COURSE_PREVIEW } from '@/lib/crash-course-preview'
 import { TYPE } from '@/components/landing/type'
 import { Suspense, type ReactNode } from 'react'
 import { notFound, redirect } from 'next/navigation'
@@ -15,7 +12,7 @@ import { ContentReadTracker } from '@/components/content-read-tracker'
 import { env } from '@/env.mjs'
 import { ActiveHeadingProvider } from '@/hooks/use-active-heading'
 import { getAiCodingDictionary } from '@/lib/ai-coding-dictionary'
-import { getExerciseSolution } from '@/lib/lesson-read-query'
+import { resolvePageLesson } from '@/lib/lesson-page-lesson'
 import { getCachedLessonVideoTranscript } from '@/lib/lesson-transcript-cache'
 import { getLessonVideoPlaybackResource } from '@/lib/lesson-video-query'
 import type { Lesson } from '@/lib/lessons'
@@ -113,22 +110,14 @@ export async function LessonPage({
 		)
 	}
 
-	const solutionData =
-		lessonType === 'solution' && ability.lessonId
-			? await getExerciseSolution(ability.lessonId)
-			: null
-	const lesson =
-		lessonType === 'solution' ? solutionData?.solution : requestedLesson
-	if (!lesson) notFound()
-	const problem = solutionData?.lesson
-
-	const preview =
-		!ability.canViewWorkshop &&
-		isCrashCoursePreview(workshop?.id, problem ?? lesson)
-	// Solution routes authorize the parent lesson. Only its approved walkthrough
-	// belongs to the preview, even if a later sync changes the child relation.
-	if (preview && problem && lesson.id !== CRASH_COURSE_PREVIEW.solutionId)
-		notFound()
+	const pageLesson = await resolvePageLesson({
+		ability,
+		isSolution: lessonType === 'solution',
+		requestedLesson,
+		workshopId: workshop?.id,
+	})
+	if (!pageLesson) notFound()
+	const { lesson, problem, preview } = pageLesson
 	const endOfPreview = preview && Boolean(problem)
 
 	// Compile the lesson body only after the viewer is confirmed allowed to open
@@ -197,9 +186,9 @@ export async function LessonPage({
 			    the page. Inside <main> the handover moved <main>'s top down by
 			    the player's height, a layout shift on every load. */}
 			<LessonVideoRegistration
-				workshopId={workshop?.id}
 				endOfPreview={endOfPreview}
 				lesson={lesson}
+				problem={problem}
 				params={params}
 				lessonType={lessonType}
 				timings={timings}
@@ -339,15 +328,16 @@ async function TranscriptContainer({
  */
 async function LessonVideoRegistration({
 	lesson,
+	problem,
 	lessonType,
 	params,
-	workshopId,
 	endOfPreview,
 	timings,
 }: {
-	workshopId?: string
 	endOfPreview: boolean
 	lesson: Lesson
+	/** The parent lesson when `lesson` is its solution. */
+	problem?: Lesson
 	lessonType: 'lesson' | 'exercise' | 'solution'
 	params: { module: string; lesson: string }
 	timings: LessonTimings
@@ -372,10 +362,9 @@ async function LessonVideoRegistration({
 			Promise.all([
 				videoPlaybackResource
 					? getSignedLessonPlayback({
-							lessonId: lesson.id,
-							workshopId,
 							moduleSlug: params.module,
 							lessonSlug: params.lesson,
+							lessons: [lesson, problem],
 							video: videoPlaybackResource,
 						})
 					: null,
@@ -409,6 +398,15 @@ async function LessonVideoRegistration({
 								: {}),
 							muxPlaybackId,
 							tokens: playback?.tokens,
+							...(playback?.signed
+								? {
+										signed: {
+											...playback.signed,
+											lessonSlug: params.lesson,
+											isSolution: lessonType === 'solution',
+										},
+									}
+								: {}),
 							chapters: videoPlaybackResource?.chapters ?? null,
 							savedPosition,
 							moduleSlug: params.module,

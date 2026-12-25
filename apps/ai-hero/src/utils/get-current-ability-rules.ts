@@ -72,6 +72,15 @@ function timeAbilityLookup<T>(part: AbilityTimingPart, lookup: () => Promise<T>)
 	return result
 }
 
+/**
+ * The workshop tree the access rules are decided from. One read per request:
+ * the lesson page's signed playback asks it whether the lesson is free, after
+ * the rules have already loaded it.
+ */
+export const getRequestWorkshopAccessTree = cache((moduleId: string) =>
+	getWorkshopAccessTree(moduleId),
+)
+
 const getCurrentAbilityRulesCached = cache(
 	async (lessonId?: string, moduleId?: string, orgId?: string) => {
 		return measureIfSlow({
@@ -108,7 +117,7 @@ const getCurrentAbilityRulesCached = cache(
 						lessonId ? getCachedLesson(lessonId) : null,
 						moduleId
 							? timeAbilityLookup('abilityWorkshop', () =>
-									getWorkshopAccessTree(moduleId),
+									getRequestWorkshopAccessTree(moduleId),
 								)
 							: null,
 						getCachedEntitlementTypes(),

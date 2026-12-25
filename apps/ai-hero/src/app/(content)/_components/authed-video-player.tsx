@@ -28,6 +28,7 @@ import {
 	getResumeStartTime,
 	normalizePlaybackPosition,
 } from '@/lib/playback-position'
+import type { PlaybackTokens } from '@/lib/signed-playback'
 import { api } from '@/trpc/react'
 import { track } from '@/utils/analytics'
 import { getAdjacentWorkshopResources } from '@/utils/get-adjacent-workshop-resources'
@@ -58,12 +59,15 @@ import { useSetLessonCompleted } from './use-set-lesson-completed'
 import type { EndCardAction } from './end-card'
 import { useModuleProgress } from './module-progress-provider'
 import { getArrivalPosterUrl, getNextLesson } from './next-lesson'
+import { useSignedPlayback, type SignedLessonDetails } from './use-signed-playback'
 
 const PLAYBACK_POSITION_SAVE_INTERVAL_MS = 30_000
 
 export function AuthedVideoPlayer({
 	title,
 	muxPlaybackId,
+	tokens,
+	signed,
 	className,
 	savedPosition,
 	sessionPositions,
@@ -76,6 +80,9 @@ export function AuthedVideoPlayer({
 	...props
 }: {
 	muxPlaybackId: string
+	/** Both present when `muxPlaybackId` is signed; the pass can be renewed. */
+	tokens?: PlaybackTokens
+	signed?: SignedLessonDetails
 	title?: string
 	/** The server's saved position for this source, in seconds. */
 	savedPosition: number | null
@@ -92,7 +99,7 @@ export function AuthedVideoPlayer({
 	/** Drawn over the video inside the fullscreen element (the end card). */
 	overlay?: React.ReactNode
 	endOfPreview?: boolean
-} & MuxPlayerProps) {
+} & Omit<MuxPlayerProps, 'tokens'>) {
 	const { data: session } = useSession()
 	const utils = api.useUtils()
 	// The lesson page's writes go over tRPC, never server actions: Next's
@@ -281,10 +288,46 @@ export function AuthedVideoPlayer({
 		}
 	})
 
+	// Set while a signed video reloads under a new pass, so it carries on
+	// instead of starting like a new lesson. `at` is null when the old pass
+	// never got as far as loading: then the usual start applies.
+	const carryOnRef = React.useRef<{
+		at: number | null
+		play: boolean
+		playbackRate: number
+	} | null>(null)
+	const playback = useSignedPlayback({
+		playerRef,
+		resourceId: resource.id,
+		moduleSlug,
+		muxPlaybackId,
+		tokens,
+		signed,
+		onSwap: () => {
+			const player = playerRef.current
+			if (!player) return
+			const loading = carryOnRef.current
+			const at = sourceReadyRef.current
+				? player.ended
+					? 0
+					: player.currentTime
+				: (loading?.at ?? null)
+			if (at) void persistPlaybackPosition(at, true)
+			carryOnRef.current = {
+				at,
+				play: (!player.paused && !player.ended) || Boolean(loading?.play),
+				playbackRate: loading?.playbackRate ?? player.playbackRate,
+			}
+			// The reload reports position 0; none of that is the viewer's.
+			sourceReadyRef.current = false
+		},
+	})
+
 	// The host keeps this player across lessons and swaps its source. A new
 	// source starts clean: no card from the last one, no save state.
 	React.useLayoutEffect(() => {
 		sourceReadyRef.current = false
+		carryOnRef.current = null
 		lastPositionRef.current = null
 		lastSavedAtRef.current = 0
 		lastSavedPositionRef.current = null
@@ -313,6 +356,8 @@ export function AuthedVideoPlayer({
 		accentColor: '#DD9637',
 		playbackRate,
 		onRateChange: (evt: Event) => {
+			// A reload resets the speed. That is not the viewer's choice.
+			if (carryOnRef.current) return
 			const target = evt.target as HTMLVideoElement
 			const value = target.playbackRate || 1
 			setPlayerPrefs({ playbackRate: value })
@@ -327,9 +372,19 @@ export function AuthedVideoPlayer({
 		onLoadedData: () => {
 			redrawCaptions(playerRef)
 			handleTextTrackChange(playerRef, setPlayerPrefs)
-			setPreferredPlaybackRate(playerRef, playbackRate)
+			const carryOn = carryOnRef.current
+			carryOnRef.current = null
+			setPreferredPlaybackRate(
+				playerRef,
+				carryOn?.playbackRate ?? playbackRate,
+			)
 			setPreferredTextTrack(playerRef)
 
+			if (carryOn && (carryOn.at !== null || carryOn.play)) {
+				setSettledSourceId(resource.id)
+				if (carryOn.play) playerRef.current?.play().catch(console.warn)
+				return
+			}
 			if (bingeMode) {
 				playerRef?.current?.play().catch((error) => {
 					console.warn(error)
@@ -372,9 +427,11 @@ export function AuthedVideoPlayer({
 			lastPositionRef.current = null
 		},
 		onPlay: () => {
+			if (carryOnRef.current) carryOnRef.current.play = true
 			dispatchVideoPlayerOverlay({ type: 'HIDDEN' })
 		},
 		onPause: (evt: Event) => {
+			if (carryOnRef.current) carryOnRef.current.play = false
 			const target = evt.target as HTMLVideoElement
 			void persistPlaybackPosition(target.currentTime, true)
 		},
@@ -412,7 +469,8 @@ export function AuthedVideoPlayer({
 			<MuxPlayer
 				metadata={muxMetadata}
 				ref={playerRef}
-				playbackId={muxPlaybackId}
+				playbackId={playback.muxPlaybackId}
+				tokens={playback.tokens}
 				className="h-full w-full"
 				{...playerProps}
 				{...props}
@@ -421,7 +479,10 @@ export function AuthedVideoPlayer({
 					// Seek here, never through the `currentTime` prop: on a live
 					// player a new prop value would seek the outgoing source.
 					const player = playerRef.current
-					if (player && queryTime !== null) {
+					const carryOnAt = carryOnRef.current?.at ?? null
+					if (player && carryOnAt !== null) {
+						if (carryOnAt > 0) player.currentTime = carryOnAt
+					} else if (player && queryTime !== null) {
 						player.currentTime = queryTime
 					} else if (player) {
 						const start = getResumeStartTime({

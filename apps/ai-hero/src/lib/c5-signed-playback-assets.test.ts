@@ -10,12 +10,14 @@ const row: C5PlaybackRow = {
 	assetId: 'asset-fixture',
 	publicPlaybackId: 'public-fixture',
 	signedPlaybackId: null,
+	signedPlaybackAssetId: null,
 	lessonId: 'lesson-fixture',
 	workshopId: 'workshop-fixture',
 }
 const makeIO = () => ({
 	getSignedIds: vi.fn(async () => [] as string[]),
 	createSignedId: vi.fn(async () => 'signed-fixture'),
+	provePlayable: vi.fn(async (_signedId: string) => {}),
 	snapshot: vi.fn((_entry: PlaybackSnapshot) => {}),
 	store: vi.fn(
 		async (_resourceId: string, _assetId: string, _signedId: string) => {},
@@ -33,6 +35,9 @@ describe('C5 signed asset provisioning', () => {
 			events.push('mux')
 			return 'signed-fixture'
 		})
+		io.provePlayable.mockImplementation(async () => {
+			events.push('proved')
+		})
 		io.store.mockImplementation(async () => {
 			events.push('database')
 		})
@@ -40,6 +45,7 @@ describe('C5 signed asset provisioning', () => {
 		expect(events).toEqual([
 			'before_mux',
 			'mux',
+			'proved',
 			'before_database',
 			'database',
 			'stored',
@@ -56,11 +62,39 @@ describe('C5 signed asset provisioning', () => {
 		const io = makeIO()
 		expect(
 			await provisionC5SignedPlayback(
-				[{ ...row, signedPlaybackId: 'existing' }],
+				[
+					{
+						...row,
+						signedPlaybackId: 'existing',
+						signedPlaybackAssetId: row.assetId,
+					},
+				],
 				io,
 			),
 		).toEqual({ stored: 0 })
 		expect(io.getSignedIds).not.toHaveBeenCalled()
+		expect(io.store).not.toHaveBeenCalled()
+	})
+
+	it('replaces a signed ID left from another asset', async () => {
+		const io = makeIO()
+		await provisionC5SignedPlayback(
+			[{ ...row, signedPlaybackId: 'old', signedPlaybackAssetId: 'asset-old' }],
+			io,
+		)
+		expect(io.store).toHaveBeenCalledWith(
+			row.resourceId,
+			row.assetId,
+			'signed-fixture',
+		)
+	})
+
+	it('stores nothing when Mux will not play the ID with our key', async () => {
+		const io = makeIO()
+		io.provePlayable.mockRejectedValue(new Error('wrong key'))
+		await expect(provisionC5SignedPlayback([row], io)).rejects.toThrow(
+			'wrong key',
+		)
 		expect(io.store).not.toHaveBeenCalled()
 	})
 
