@@ -20,6 +20,10 @@ import {
 } from 'vitest'
 
 import { getCourseBuilderSchema } from '@coursebuilder/adapter-drizzle/mysql'
+import {
+	FULL_PRICE_COUPON_REDEEMED_EVENT,
+	TEAM_SEAT_REDEMPTION_CREATED_EVENT,
+} from '@coursebuilder/core/events/commerce'
 import { CourseBuilder } from '@coursebuilder/server/http'
 
 import { withPrivateCompClaim } from './coupon-batches/free-claim-request'
@@ -81,6 +85,7 @@ suite('claiming a free place, real MySQL', () => {
 	let db: MySqlDatabase<any, any, typeof schema>
 	let adapter: ReturnType<typeof createAppCommerceAdapter>
 	let run: string
+	const sendEvent = vi.fn(async (_event: { name: string; data: object }) => {})
 	const email = (name: string) => `${name}-${run}@example.test`
 
 	beforeAll(async () => {
@@ -200,6 +205,7 @@ suite('claiming a free place, real MySQL', () => {
 		who: string,
 		product = COURSE,
 		sendEmail = false,
+		providers = sendEmail ? [LOGIN_EMAIL] : [],
 	) {
 		const response = await withPrivateCompClaim(
 			new Request('https://example.test/api/coursebuilder/redeem/coupon', {
@@ -217,10 +223,10 @@ suite('claiming a free place, real MySQL', () => {
 					baseUrl: 'https://example.test',
 					basePath: '/api/coursebuilder',
 					adapter,
-					providers: sendEmail ? [LOGIN_EMAIL] : [],
+					providers,
 					authConfig: {} as never,
 					getCurrentUser: async () => null,
-					inngest: { send: vi.fn() } as never,
+					inngest: { send: sendEvent } as never,
 					logger,
 				}),
 		)
@@ -575,6 +581,21 @@ suite('claiming a free place, real MySQL', () => {
 
 	describe('the login email after a claim', () => {
 		const postmark = vi.fn<Parameters<typeof fetch>, Promise<Response>>()
+		const EMAIL_WAIT_MS = 8_000
+		/** Records the wait a claim asks for. `skip` lets it pass at once. */
+		function watchTheWait(skip: boolean) {
+			const real = setTimeout
+			const waits: unknown[] = []
+			vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+				run: () => void,
+				ms?: number,
+				...rest: []
+			) => {
+				waits.push(ms)
+				return real(run, skip && ms === EMAIL_WAIT_MS ? 0 : ms, ...rest)
+			}) as typeof setTimeout)
+			return waits
+		}
 		beforeEach(() => {
 			vi.stubEnv('POSTMARK_API_KEY', 'synthetic')
 			vi.stubEnv('SKIP_EMAIL', '')
@@ -594,16 +615,79 @@ suite('claiming a free place, real MySQL', () => {
 			expect(claimed).toMatchObject({ status: 200, emailSent: true })
 			expect(claimed.purchase).toMatchObject({ couponId: id })
 			expect(postmark).toHaveBeenCalledTimes(1)
+
+			// The link signs them in on the page where their course starts.
+			const mail = JSON.parse(String(postmark.mock.calls[0]![1]!.body))
+			expect(mail.To).toBe(email('friend'))
+			expect(decodeURIComponent(decodeURIComponent(mail.TextBody))).toContain(
+				`https://example.test/welcome?purchaseId=${claimed.purchase.id}`,
+			)
 		})
+
+		it('cannot say so without an email provider', async () => {
+			const id = await code(ON)
+			const claimed = await claim(id, 'friend', COURSE, true, [])
+			expect(claimed).toMatchObject({ status: 200, emailSent: false })
+			expect(claimed.purchase).not.toBeNull()
+			expect(postmark).not.toHaveBeenCalled()
+		})
+
+		const people: [string, () => Promise<unknown>, string][] = [
+			['a new person', async () => {}, 'redeem.inngest-send'],
+			[
+				'someone with an account',
+				() => adapter.createUser!({ email: email('friend') } as never),
+				'redeem.current-user.inngest-send',
+			],
+		]
+		it.each(people)('asks for access for %s', async (_who, before) => {
+			await before()
+			postmark.mockResolvedValue(Response.json({}))
+			const claimed = await claim(
+				await teamCode(ON, 'Valid', 3),
+				'friend',
+				COURSE,
+				true,
+			)
+			const purchaseId = claimed.purchase.id
+			expect(sendEvent.mock.calls.map(([event]) => event)).toEqual([
+				expect.objectContaining({
+					name: TEAM_SEAT_REDEMPTION_CREATED_EVENT,
+					data: expect.objectContaining({ redeemedPurchaseId: purchaseId }),
+				}),
+				expect.objectContaining({
+					name: FULL_PRICE_COUPON_REDEEMED_EVENT,
+					data: expect.objectContaining({ purchaseId }),
+				}),
+			])
+		})
+
+		it.each(people)(
+			'reports a failed request for access for %s',
+			async (_who, before, context) => {
+				await before()
+				sendEvent.mockRejectedValueOnce(new Error('offline'))
+				const claimed = await claim(await code(ON), 'friend', COURSE, true)
+				expect(claimed.purchase).toBeNull()
+				expect(claimed.body).toContain('unable-to-send-inngest-event')
+				expect(logger.error).toHaveBeenCalledWith(
+					expect.any(Error),
+					expect.objectContaining({ context }),
+				)
+				expect(postmark).not.toHaveBeenCalled()
+			},
+		)
 
 		it.each<[string, () => Promise<Response>]>([
 			['fails', () => Promise.reject(new Error('offline'))],
 			['is refused', async () => new Response('{}', { status: 500 })],
 			['never answers', () => new Promise(() => {})],
-		])('keeps the seat when the email %s', async (_name, answer) => {
+		])('keeps the seat when the email %s', async (how, answer) => {
 			postmark.mockImplementation(answer)
+			const waits = watchTheWait(how === 'never answers')
 			const id = await teamCode(ON, 'Valid', 3)
 			const claimed = await claim(id, 'friend', COURSE, true)
+			expect(waits).toContain(EMAIL_WAIT_MS)
 			expect(claimed).toMatchObject({ status: 200, emailSent: false })
 			expect(claimed.purchase).toMatchObject({ redeemedBulkCouponId: id })
 			expect(await used(id)).toBe(1)

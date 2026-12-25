@@ -60,6 +60,11 @@ const ThanksRedeem = async (props: {
 								email={purchase.user.email}
 								supportEmail={env.NEXT_PUBLIC_SUPPORT_EMAIL}
 								unsent={searchParams.email === 'unsent'}
+								startPath={
+									['Valid', 'Restricted'].includes(purchase.status)
+										? `/welcome?purchaseId=${encodeURIComponent(purchase.id)}`
+										: undefined
+								}
 							/>
 						</PurchaseCardSection>
 					</PurchaseCard>

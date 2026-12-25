@@ -12,19 +12,33 @@ export function PostPurchaseLoginLink({
 	email,
 	supportEmail = process.env.NEXT_PUBLIC_SUPPORT_EMAIL,
 	unsent = false,
+	startPath,
 }: {
 	email?: string | null
 	supportEmail?: string
 	/** The email failed or was slow, so send them to get a new link instead. */
 	unsent?: boolean
+	/** Where to start once signed in. Leave it out when the seat no longer stands. */
+	startPath?: string
 }) {
 	if (unsent)
 		return (
 			<PurchaseNextStep
 				icon={<PostPurchaseIconBadge kind="email" />}
-				title="Your seat is saved. Sign in to start"
+				title={
+					startPath
+						? 'Your seat is saved. Sign in to start'
+						: 'Sign in to your account'
+				}
 				action={
-					<Link href="/login" className="font-semibold underline">
+					<Link
+						href={
+							startPath
+								? `/login?callbackUrl=${encodeURIComponent(startPath)}`
+								: '/login'
+						}
+						className="font-semibold underline"
+					>
 						Sign in
 					</Link>
 				}

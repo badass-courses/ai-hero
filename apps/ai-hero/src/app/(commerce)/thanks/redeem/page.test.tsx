@@ -39,6 +39,7 @@ beforeEach(() => {
 	mocks.getPurchaseWithUser.mockResolvedValue({
 		id: 'purchase-1',
 		productId: 'product-1',
+		status: 'Valid',
 		user: { id: 'user-1', email: 'teammate@example.test' },
 	})
 	mocks.getProduct.mockResolvedValue({
@@ -66,10 +67,35 @@ describe('redeemed seat thanks', () => {
 		expect(html).toContain('Team seat claimed')
 		expect(html).toContain('Your seat is saved')
 		expect(html).toContain('teammate@example.test')
-		expect(html).toMatch(/<a [^>]*href="\/login"[^>]*>Sign in<\/a>/)
+		expect(html).toContain(
+			'href="/login?callbackUrl=%2Fwelcome%3FpurchaseId%3Dpurchase-1"',
+		)
 		expect(html).not.toContain('Open the login link we emailed you')
 		expect(html).not.toContain('Sent to')
 	})
+
+	it.each(['Refunded', 'Transferred', 'Banned'])(
+		'does not call a %s seat saved',
+		async (status) => {
+			mocks.getPurchaseWithUser.mockResolvedValueOnce({
+				...(await mocks.getPurchaseWithUser()),
+				status,
+			})
+			const html = await render('unsent')
+			expect(html).not.toContain('Your seat is saved')
+			expect(html).toContain('Sign in to your account')
+			expect(html).toContain('href="/login"')
+		},
+	)
+
+	it.each(['', 'sent', 'true', 'unsent2'])(
+		'does not take email=%s for an unsent one',
+		async (value) => {
+			const html = await render(value)
+			expect(html).toContain('Open the login link we emailed you')
+			expect(html).not.toContain('Your seat is saved')
+		},
+	)
 
 	it('reads the email off the purchase, without a second user lookup', async () => {
 		await render()

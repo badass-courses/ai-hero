@@ -35,6 +35,15 @@ afterEach(async () => {
 	vi.unstubAllGlobals()
 })
 
+async function submit() {
+	await act(async () => {
+		document
+			.querySelector('form')!
+			.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+		await new Promise((resolve) => setTimeout(resolve, 20))
+	})
+}
+
 it.each([
 	[true, '/thanks/redeem?purchaseId=purchase-1'],
 	[false, '/thanks/redeem?purchaseId=purchase-1&email=unsent'],
@@ -42,11 +51,30 @@ it.each([
 	request.mockResolvedValueOnce(
 		Response.json({ purchase: { id: 'purchase-1' }, emailSent }),
 	)
-	await act(async () => {
-		document
-			.querySelector('form')!
-			.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-		await vi.waitFor(() => expect(router.push).toHaveBeenCalled())
-	})
+	await submit()
 	expect(router.push).toHaveBeenCalledWith(page)
+})
+
+it('takes someone already signed in to the welcome page', async () => {
+	request.mockImplementation(async () =>
+		Response.json({
+			purchase: { id: 'purchase-1' },
+			redeemingForCurrentUser: true,
+		}),
+	)
+	await submit()
+	expect(router.push).toHaveBeenCalledWith('/welcome?purchaseId=purchase-1')
+})
+
+it.each([
+	{ purchase: null, error: { message: 'refused' } },
+	{ purchase: { id: 'purchase-1' }, error: { message: 'refused' } },
+	{},
+])('does not treat a refused claim as done: %j', async (answer) => {
+	request.mockResolvedValueOnce(Response.json(answer))
+	await submit()
+	expect(router.push).not.toHaveBeenCalled()
+	expect(document.querySelector('[role=alert]')?.textContent).toContain(
+		'This seat could not be claimed.',
+	)
 })
