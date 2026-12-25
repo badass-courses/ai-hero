@@ -74,17 +74,38 @@ describe('redeemed seat thanks', () => {
 		expect(html).not.toContain('Sent to')
 	})
 
-	it.each(['Refunded', 'Transferred', 'Banned'])(
-		'does not call a %s seat saved',
-		async (status) => {
-			mocks.getPurchaseWithUser.mockResolvedValueOnce({
-				...(await mocks.getPurchaseWithUser()),
-				status,
-			})
-			const html = await render('unsent')
-			expect(html).not.toContain('Your seat is saved')
-			expect(html).toContain('Sign in to your account')
+	const withStatus = async (status: string) =>
+		mocks.getPurchaseWithUser.mockResolvedValueOnce({
+			...(await mocks.getPurchaseWithUser()),
+			status,
+		})
+
+	it('calls a Restricted seat claimed and saved', async () => {
+		await withStatus('Restricted')
+		const html = await render('unsent')
+		expect(html).toContain('Team seat claimed')
+		expect(html).toContain('Your seat is saved')
+	})
+
+	it.each(
+		['Refunded', 'Transferred', 'Banned', 'Disputed', 'Pending'].flatMap(
+			(status) => [
+				[status, 'unsent'],
+				[status, undefined],
+			],
+		),
+	)(
+		'says a %s seat is not active, and promises no email (email=%s)',
+		async (status, email) => {
+			await withStatus(status!)
+			const html = await render(email)
+			expect(html).toMatch(/<h1[^>]*>This seat is not active<\/h1>/)
+			expect(html).toContain('Synthetic course')
+			expect(html).toContain('href="mailto:support@example.test"')
 			expect(html).toContain('href="/login"')
+			expect(html).not.toMatch(
+				/Team seat claimed|data-purchase-badge="ready"|seat is saved|login link|Sent to|teammate@/,
+			)
 		},
 	)
 

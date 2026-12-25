@@ -206,6 +206,7 @@ suite('claiming a free place, real MySQL', () => {
 		product = COURSE,
 		sendEmail = false,
 		providers = sendEmail ? [LOGIN_EMAIL] : [],
+		signedIn: () => Promise<{ id: string } | null> = async () => null,
 	) {
 		const response = await withPrivateCompClaim(
 			new Request('https://example.test/api/coursebuilder/redeem/coupon', {
@@ -225,19 +226,23 @@ suite('claiming a free place, real MySQL', () => {
 					adapter,
 					providers,
 					authConfig: {} as never,
-					getCurrentUser: async () => null,
+					getCurrentUser: signedIn as never,
 					inngest: { send: sendEvent } as never,
 					logger,
 				}),
 		)
 		const text = await response.text()
+		const answer = text.startsWith('{') ? JSON.parse(text) : {}
 		return {
 			status: response.status,
 			body: text.replaceAll(couponId, '<code>'),
-			purchase: text.startsWith('{')
-				? (JSON.parse(text).purchase ?? null)
+			answer,
+			purchase: answer.purchase
+				? ((await db.query.purchases.findFirst({
+						where: eq(schema.purchases.id, answer.purchase.id),
+					})) ?? null)
 				: null,
-			emailSent: text.startsWith('{') ? JSON.parse(text).emailSent : undefined,
+			emailSent: answer.emailSent,
 		}
 	}
 	const load = createRequire(import.meta.url)
@@ -620,7 +625,7 @@ suite('claiming a free place, real MySQL', () => {
 			const mail = JSON.parse(String(postmark.mock.calls[0]![1]!.body))
 			expect(mail.To).toBe(email('friend'))
 			expect(decodeURIComponent(decodeURIComponent(mail.TextBody))).toContain(
-				`https://example.test/welcome?purchaseId=${claimed.purchase.id}`,
+				`https://example.test/welcome?purchaseId=${claimed.purchase!.id}`,
 			)
 		})
 
@@ -632,24 +637,36 @@ suite('claiming a free place, real MySQL', () => {
 			expect(postmark).not.toHaveBeenCalled()
 		})
 
-		const people: [string, () => Promise<unknown>, string][] = [
-			['a new person', async () => {}, 'redeem.inngest-send'],
+		const signUp = () =>
+			adapter.createUser!({ email: email('friend') } as never)
+		const people: [string, () => Promise<{ id: string } | null>, string][] = [
+			['a new person', async () => null, 'redeem.inngest-send'],
 			[
-				'someone with an account',
-				() => adapter.createUser!({ email: email('friend') } as never),
+				'someone with an account who is signed out',
+				async () => {
+					await signUp()
+					return null
+				},
+				'redeem.inngest-send',
+			],
+			[
+				'someone signed in',
+				signUp as never,
 				'redeem.current-user.inngest-send',
 			],
 		]
 		it.each(people)('asks for access for %s', async (_who, before) => {
-			await before()
+			const user = await before()
 			postmark.mockResolvedValue(Response.json({}))
 			const claimed = await claim(
 				await teamCode(ON, 'Valid', 3),
 				'friend',
 				COURSE,
 				true,
+				[LOGIN_EMAIL],
+				async () => user,
 			)
-			const purchaseId = claimed.purchase.id
+			const purchaseId = claimed.purchase!.id
 			expect(sendEvent.mock.calls.map(([event]) => event)).toEqual([
 				expect.objectContaining({
 					name: TEAM_SEAT_REDEMPTION_CREATED_EVENT,
@@ -665,9 +682,16 @@ suite('claiming a free place, real MySQL', () => {
 		it.each(people)(
 			'reports a failed request for access for %s',
 			async (_who, before, context) => {
-				await before()
+				const user = await before()
 				sendEvent.mockRejectedValueOnce(new Error('offline'))
-				const claimed = await claim(await code(ON), 'friend', COURSE, true)
+				const claimed = await claim(
+					await code(ON),
+					'friend',
+					COURSE,
+					true,
+					[LOGIN_EMAIL],
+					async () => user,
+				)
 				expect(claimed.purchase).toBeNull()
 				expect(claimed.body).toContain('unable-to-send-inngest-event')
 				expect(logger.error).toHaveBeenCalledWith(
@@ -677,6 +701,94 @@ suite('claiming a free place, real MySQL', () => {
 				expect(postmark).not.toHaveBeenCalled()
 			},
 		)
+
+		const claimAs = async (
+			signedIn: () => Promise<{ id: string } | null>,
+			sendEmail = true,
+			couponId?: string,
+		) =>
+			claim(
+				couponId ?? (await teamCode(ON, 'Valid', 3)),
+				'friend',
+				COURSE,
+				sendEmail,
+				[LOGIN_EMAIL],
+				signedIn,
+			)
+
+		it('answers someone with an account like a new person when signed out', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			const fresh = await claimAs(async () => null)
+			run = randomUUID().slice(0, 8)
+			await signUp()
+			const known = await claimAs(async () => null)
+			for (const claimed of [fresh, known])
+				expect(claimed.answer).toEqual({
+					purchase: { id: expect.any(String) },
+					redeemingForCurrentUser: false,
+					emailSent: true,
+				})
+			expect(postmark).toHaveBeenCalledTimes(2)
+		})
+
+		it('emails the person it is for when somebody else is signed in', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			const { answer } = await claimAs(async () => ({ id: 'someone-else' }))
+			expect(answer).toMatchObject({
+				redeemingForCurrentUser: false,
+				emailSent: true,
+			})
+			const mail = JSON.parse(String(postmark.mock.calls[0]![1]!.body))
+			expect(mail.To).toBe(email('friend'))
+		})
+
+		it('sends no email to the person signed in', async () => {
+			const user = (await signUp()) as { id: string }
+			const { answer } = await claimAs(async () => user)
+			expect(answer).toEqual({
+				purchase: { id: expect.any(String) },
+				redeemingForCurrentUser: true,
+			})
+			expect(postmark).not.toHaveBeenCalled()
+		})
+
+		it('counts a session it cannot read as signed out', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			await signUp()
+			const { answer } = await claimAs(async () => {
+				throw new Error('offline')
+			})
+			expect(answer).toMatchObject({
+				redeemingForCurrentUser: false,
+				emailSent: true,
+			})
+			expect(logger.error).toHaveBeenCalledWith(expect.any(Error), {
+				context: 'redeem.current-user',
+			})
+		})
+
+		it('asks for access even when no email was wanted', async () => {
+			const { purchase, emailSent } = await claimAs(async () => null, false)
+			expect(emailSent).toBeUndefined()
+			expect(postmark).not.toHaveBeenCalled()
+			expect(sendEvent).toHaveBeenCalledWith(
+				expect.objectContaining({
+					name: FULL_PRICE_COUPON_REDEEMED_EVENT,
+					data: expect.objectContaining({ purchaseId: purchase!.id }),
+				}),
+			)
+		})
+
+		it('emails once when the button is pressed twice at once', async () => {
+			postmark.mockResolvedValue(Response.json({}))
+			await signUp()
+			const id = await teamCode(ON, 'Valid', 3)
+			const press = () => claimAs(async () => null, true, id)
+			const answers = await Promise.all([press(), press()])
+			expect(answers.filter(({ purchase }) => purchase)).toHaveLength(1)
+			expect(await used(id)).toBe(1)
+			expect(postmark).toHaveBeenCalledTimes(1)
+		})
 
 		it.each<[string, () => Promise<Response>]>([
 			['fails', () => Promise.reject(new Error('offline'))],

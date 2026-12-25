@@ -590,6 +590,13 @@ suite('coupon minting against real MySQL', () => {
 						logger: state.logger,
 					}),
 			).then(async (response) => response.json())
+		/** The purchase a claim made. The answer holds only its id. */
+		const claimed = async (answer: { purchase: { id: string } | null }) => {
+			expect(answer.purchase).toEqual({ id: expect.any(String) })
+			return db.query.purchases.findFirst({
+				where: eq(schema.purchases.id, answer.purchase!.id),
+			})
+		}
 		const setClaims = (claimsEnabled: number) => db.update(schema.couponBatchControl).set({ claimsEnabled }).where(eq(schema.couponBatchControl.id, CLAIM_CONTROL_ID))
 		await setClaims(0)
 		try {
@@ -828,9 +835,9 @@ suite('coupon minting against real MySQL', () => {
 			})
 			const status = workerApi.status(read, batchId)
 			const exportPage = workerApi.exportPage(request({ batchId }))
-			expect(await redeem(contended.code, `contended-${run}@example.test`)).toMatchObject({
-				purchase: { couponId: contended.couponRef, status: 'Valid' },
-			})
+			expect(
+				await claimed(await redeem(contended.code, `contended-${run}@example.test`)),
+			).toMatchObject({ couponId: contended.couponRef, status: 'Valid' })
 			const [statusResponse, exportResponse] = await Promise.all([status, exportPage])
 			expect(await worker.runChunk(pendingId)).toMatchObject({ state: 'retry', attempts: undefined })
 			const pendingState = await db.query.couponBatch.findFirst({ where: eq(schema.couponBatch.id, pendingId) })
@@ -888,7 +895,7 @@ suite('coupon minting against real MySQL', () => {
 			}
 		}
 		try {
-			expect(await takingClaim).toMatchObject({ purchase: { couponId: inFlight.couponRef, status: 'Valid' } })
+			expect(await claimed(await takingClaim)).toMatchObject({ couponId: inFlight.couponRef, status: 'Valid' })
 			expect((await adapter.getCoupon(inFlight.couponRef))?.usedCount).toBe(1)
 			expect(await redeem(afterStop.code, `after-stop-${run}@example.test`)).toMatchObject({ purchase: null, error: { message: 'coupon-is-invalid' } })
 			expect((await adapter.getCoupon(afterStop.couponRef))?.usedCount).toBe(0)
@@ -901,7 +908,8 @@ suite('coupon minting against real MySQL', () => {
 			second.email,
 			product,
 		)
-		expect(legacyClaim.purchase).toMatchObject({
+		expect(await claimed(legacyClaim)).toMatchObject({
+			couponId: rawLegacy.coupons[0]!.id,
 			productId: product,
 			status: 'Valid',
 		})
