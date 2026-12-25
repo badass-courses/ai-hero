@@ -109,6 +109,10 @@ export const archivePurchaseReconciliation = inngest.createFunction(
 								ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 								type: 'transactional',
+								logAs: {
+									message: 'archive-new-content',
+									userId: archivePurchase.user.id,
+								},
 							})
 
 							await log.info('archive_purchase.new_content_email_sent', {
