@@ -35,7 +35,6 @@ import type {
 	UserActivity,
 } from '@skillrecordings/sdk/integration'
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import { v4 as uuidv4 } from 'uuid'
 
 /**
  * Support Platform Integration for AI Hero
@@ -134,30 +133,13 @@ export const integration: SupportIntegration = {
 	},
 
 	/**
-	 * Generate magic link for passwordless login
+	 * Fail closed: the link this made never matched what sign-in looks for. The
+	 * SDK sends the message to support.
 	 */
-	async generateMagicLink({
-		email,
-		expiresIn,
-	}: {
-		email: string
-		expiresIn: number
-	}): Promise<{ url: string }> {
-		const token = uuidv4()
-		const expires = new Date(Date.now() + expiresIn * 1000)
-
-		// Create verification token using the adapter
-		await courseBuilderAdapter.createVerificationToken?.({
-			identifier: email,
-			token,
-			expires,
-		})
-
-		const baseUrl = env.NEXT_PUBLIC_URL || 'https://www.aihero.dev'
-		const callbackUrl = encodeURIComponent(baseUrl)
-		const url = `${baseUrl}/api/auth/callback/email?callbackUrl=${callbackUrl}&token=${token}&email=${encodeURIComponent(email)}`
-
-		return { url }
+	async generateMagicLink(): Promise<{ url: string }> {
+		throw new Error(
+			'AI Hero does not make login links here. Ask the person to request one at https://www.aihero.dev/login',
+		)
 	},
 
 	/**

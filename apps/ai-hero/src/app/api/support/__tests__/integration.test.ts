@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto'
+import { createSupportHandler } from '@skillrecordings/sdk/handler'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // ── Import integration after mocks ─────────────────────────────────
@@ -118,10 +120,6 @@ vi.mock('typesense', () => ({
 	default: {
 		Client: vi.fn(),
 	},
-}))
-
-vi.mock('uuid', () => ({
-	v4: () => 'test-uuid-1234',
 }))
 
 // ── Tests ──────────────────────────────────────────────────────────
@@ -365,24 +363,34 @@ describe('AI Hero Support Integration', () => {
 	// ── generateMagicLink ──────────────────────────────────────────
 
 	describe('generateMagicLink', () => {
-		it('generates a magic link URL', async () => {
-			mockAdapter.createVerificationToken.mockResolvedValue(undefined)
-
-			const result = await integration.generateMagicLink!({
+		it('refuses, says what to do instead, and stores no token', async () => {
+			const body = JSON.stringify({
+				action: 'generateMagicLink',
 				email: 'test@example.com',
 				expiresIn: 3600,
 			})
-
-			expect(result.url).toContain('https://www.aihero.dev')
-			expect(result.url).toContain('token=test-uuid-1234')
-			expect(result.url).toContain(
-				'email=' + encodeURIComponent('test@example.com'),
+			const timestamp = Math.floor(Date.now() / 1000)
+			const signature = createHmac('sha256', 'test-secret')
+				.update(`${timestamp}.${body}`)
+				.digest('hex')
+			const response = await createSupportHandler({
+				integration,
+				webhookSecret: 'test-secret',
+			})(
+				new Request('https://www.aihero.dev/api/support', {
+					method: 'POST',
+					headers: {
+						'x-support-signature': `timestamp=${timestamp},v1=${signature}`,
+					},
+					body,
+				}),
 			)
-			expect(mockAdapter.createVerificationToken).toHaveBeenCalledWith({
-				identifier: 'test@example.com',
-				token: 'test-uuid-1234',
-				expires: expect.any(Date),
+
+			expect(response.ok).toBe(false)
+			expect(await response.json()).toEqual({
+				error: expect.stringContaining('https://www.aihero.dev/login'),
 			})
+			expect(mockAdapter.createVerificationToken).not.toHaveBeenCalled()
 		})
 	})
 

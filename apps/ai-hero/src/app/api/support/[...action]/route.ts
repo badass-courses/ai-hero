@@ -13,7 +13,7 @@ import { integration } from '../integration'
  * - getPurchases: Get user's purchase history
  * - revokeAccess: Revoke access after refund
  * - transferPurchase: Transfer license to new owner
- * - generateMagicLink: Create passwordless login link
+ * - generateMagicLink: Refused; the person asks for a login link on the site
  * - updateEmail: Change user's email
  * - updateName: Change user's display name
  *
