@@ -116,8 +116,9 @@ suite('claiming a free place, real MySQL', () => {
 		status: number,
 		purchase: 'Valid' | 'Restricted' | 'Refunded',
 		seats: number,
+		id: string = randomUUID(),
 	) {
-		const id = await code(status, { maxUses: seats })
+		await code(status, { id, maxUses: seats })
 		await db.insert(schema.purchases).values({
 			id: `purch-${id}`,
 			userId: `buyer-${run}`,
@@ -127,6 +128,28 @@ suite('claiming a free place, real MySQL', () => {
 			status: purchase,
 		})
 		return id
+	}
+	/** Seats paid for at checkout, by the buyer `teamCode` gives its codes to. */
+	const buy = (order: string, quantity: number, from = adapter) =>
+		from.createMerchantChargeAndPurchase({
+			userId: `buyer-${run}`,
+			productId: COURSE,
+			stripeChargeId: `ch_${order}_${run}`,
+			stripeChargeAmount: quantity * 10_000,
+			quantity,
+			merchantAccountId: 'merchant',
+			merchantProductId: 'merchant-product',
+			merchantCustomerId: 'merchant-customer',
+			checkoutSessionId: `cs_${order}_${run}`,
+			appliedPPPStripeCouponId: undefined,
+			upgradedFromPurchaseId: undefined,
+			usedCouponId: undefined,
+		})
+	const seats = async (id: string) => {
+		const row = await db.query.coupon.findFirst({
+			where: eq(schema.coupon.id, id),
+		})
+		return row && { status: row.status, maxUses: row.maxUses }
 	}
 	/** A private free code: the browser holds the selector, the row its digest. */
 	async function batchCode(status: number) {
@@ -173,6 +196,12 @@ suite('claiming a free place, real MySQL', () => {
 			purchase: text.startsWith('{') ? (JSON.parse(text).purchase ?? null) : null,
 		}
 	}
+	function commonjs() {
+		const { mySqlDrizzleAdapter } = createRequire(import.meta.url)(
+			'@coursebuilder/adapter-drizzle/mysql',
+		) as typeof import('@coursebuilder/adapter-drizzle/mysql')
+		return mySqlDrizzleAdapter(db as never, mysqlTable)
+	}
 	const used = async (id: string) =>
 		(await db.query.coupon.findFirst({ where: eq(schema.coupon.id, id) }))
 			?.usedCount
@@ -181,8 +210,8 @@ suite('claiming a free place, real MySQL', () => {
 	const inactiveLines = () =>
 		logger.info.mock.calls.filter(([event]) => event === INACTIVE)
 
-	/** Switch a code off after the claim has read it and before it takes a place. */
-	async function switchedOffMidClaim<T>(
+	/** Switch a code off after something has read it and before it takes the row. */
+	async function switchedOffMidway<T>(
 		id: string,
 		waitsOn: string,
 		start: () => Promise<T>,
@@ -239,7 +268,7 @@ suite('claiming a free place, real MySQL', () => {
 		'refuses a code for %s switched off partway through a claim',
 		async (_name, create) => {
 			const id = await create()
-			const late = await switchedOffMidClaim(id, 'update `AI_Coupon`', () =>
+			const late = await switchedOffMidway(id, 'update `AI_Coupon`', () =>
 				claim(id, 'late'),
 			)
 			expect(late).toEqual(await claim(randomUUID(), 'late'))
@@ -300,29 +329,64 @@ suite('claiming a free place, real MySQL', () => {
 		})
 
 		it('gives seats bought through checkout, and seats added later', async () => {
-			await db
-				.insert(schema.users)
-				.values({ id: `payer-${run}`, email: email('payer') })
-			const buy = (order: string, quantity: number) =>
-				adapter.createMerchantChargeAndPurchase({
-					userId: `payer-${run}`,
-					productId: COURSE,
-					stripeChargeId: `ch_${order}_${run}`,
-					stripeChargeAmount: quantity * 10_000,
-					quantity,
-					merchantAccountId: 'merchant',
-					merchantProductId: 'merchant-product',
-					merchantCustomerId: 'merchant-customer',
-					checkoutSessionId: `cs_${order}_${run}`,
-					appliedPPPStripeCouponId: undefined,
-					upgradedFromPurchaseId: undefined,
-					usedCouponId: undefined,
-				})
 			const { bulkCouponId } = await buy('team', 2)
 			expect((await buy('more', 1)).bulkCouponId).toBe(bulkCouponId)
 			for (const who of ['one', 'two', 'three'])
 				expect((await claim(bulkCouponId!, who)).purchase).not.toBeNull()
 			expect((await claim(bulkCouponId!, 'four')).purchase).toBeNull()
+		})
+
+		it.each([1, 3])(
+			'puts %i more seats on a new code when the old one is inactive',
+			async (quantity) => {
+				const old = await teamCode(OFF, 'Valid', 5)
+				const { bulkCouponId } = await buy('more', quantity)
+				// Still a team purchase, even for one seat.
+				expect(bulkCouponId).toEqual(expect.any(String))
+				expect(bulkCouponId).not.toBe(old)
+				expect(await seats(bulkCouponId!)).toEqual({
+					status: ON,
+					maxUses: quantity,
+				})
+				expect(await seats(old)).toEqual({ status: OFF, maxUses: 5 })
+				expect((await claim(bulkCouponId!, 'member')).purchase).not.toBeNull()
+
+				// The next order finds the new code.
+				expect((await buy('again', 1)).bulkCouponId).toBe(bulkCouponId)
+			},
+		)
+
+		it.each([
+			['first', 'a', 'b'],
+			['last', 'b', 'a'],
+		])(
+			'adds seats to the active code when the inactive one comes %s',
+			async (_name, off, on) => {
+				const inactive = await teamCode(OFF, 'Valid', 5, `${off}-${run}`)
+				const active = await teamCode(ON, 'Valid', 2, `${on}-${run}`)
+				expect((await buy('more', 2)).bulkCouponId).toBe(active)
+				expect(await seats(active)).toEqual({ status: ON, maxUses: 4 })
+				expect(await seats(inactive)).toEqual({ status: OFF, maxUses: 5 })
+			},
+		)
+
+		it('uses a new code when the old one goes inactive during the order', async () => {
+			const old = await teamCode(ON, 'Valid', 5)
+			const { bulkCouponId } = await switchedOffMidway(
+				old,
+				'for update',
+				() => buy('more', 1),
+			)
+			expect(bulkCouponId).not.toBe(old)
+			expect(await seats(bulkCouponId!)).toEqual({ status: ON, maxUses: 1 })
+			expect(await seats(old)).toEqual({ status: OFF, maxUses: 5 })
+		})
+
+		it('puts seats on an active code in the CommonJS build too', async () => {
+			const old = await teamCode(OFF, 'Valid', 5)
+			const { bulkCouponId } = await buy('more', 1, commonjs() as never)
+			expect(bulkCouponId).not.toBe(old)
+			expect(await seats(bulkCouponId!)).toEqual({ status: ON, maxUses: 1 })
 		})
 	})
 
@@ -334,12 +398,8 @@ suite('claiming a free place, real MySQL', () => {
 	})
 
 	it('checks both times in the CommonJS build too', async () => {
-		const { mySqlDrizzleAdapter } = createRequire(import.meta.url)(
-			'@coursebuilder/adapter-drizzle/mysql',
-		) as typeof import('@coursebuilder/adapter-drizzle/mysql')
-		const commonjs = mySqlDrizzleAdapter(db as never, mysqlTable)
 		const take = (couponId: string, who: string) =>
-			commonjs.redeemFullPriceCoupon({
+			commonjs().redeemFullPriceCoupon({
 				couponId,
 				email: email(who),
 				productIds: [COURSE],
@@ -355,7 +415,7 @@ suite('claiming a free place, real MySQL', () => {
 
 		const late = await code(ON)
 		expect(
-			await switchedOffMidClaim(late, 'update `AI_Coupon`', () =>
+			await switchedOffMidway(late, 'update `AI_Coupon`', () =>
 				take(late, 'late'),
 			),
 		).toBeNull()
@@ -378,7 +438,7 @@ suite('claiming a free place, real MySQL', () => {
 
 		it('refuses one switched off partway through a claim', async () => {
 			const { selector, id } = await batchCode(ON)
-			const late = await switchedOffMidClaim(id, 'for update', () =>
+			const late = await switchedOffMidway(id, 'for update', () =>
 				claim(selector, 'late', C5),
 			)
 			expect(late.purchase).toBeNull()
