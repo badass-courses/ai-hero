@@ -96,6 +96,7 @@ export async function addTeamSeatsByEmailAction(
 			purchaseId: input.purchaseId,
 			addedCount,
 			emailFailedCount: count('added-email-failed'),
+			accessFailedCount: count('added-access-failed'),
 			alreadyHadAccessCount: count('already-had-access'),
 			noSeatsLeftCount: count('no-seats-left'),
 			invalidCount: count('invalid'),
