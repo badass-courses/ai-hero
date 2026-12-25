@@ -167,8 +167,8 @@ export async function findClaimsWithoutAccess(
  * Codes with a team purchase, none of which still holds. A free code with
  * several uses has no team purchase, so it is never one of these.
  *
- * Its own read: no index covers `bulkCouponId`, so inside the query above it
- * would scan every purchase again for each recent seat.
+ * Its own read, because inside the query above it made the whole read many times
+ * slower.
  */
 async function endedTeams(
 	db: Pick<DbExecutor, 'select'>,

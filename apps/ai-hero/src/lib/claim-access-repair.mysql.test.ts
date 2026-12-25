@@ -184,6 +184,18 @@ describe.skipIf(!uri)('free places with no course access (MySQL)', () => {
 		expect(await find()).toHaveLength(count)
 	})
 
+	it('leaves out only the blocked person, not everybody', async () => {
+		await pool.query('INSERT INTO AI_User (id, fields) VALUES ?', [
+			[
+				['blocked', JSON.stringify({ purchaseBlock: { reason: 'dispute' } })],
+				['u1', null],
+			],
+		])
+		await claim({ id: 'p0', userId: 'blocked' })
+		await claim()
+		expect((await find()).map((c) => c.purchaseId)).toEqual(['p1'])
+	})
+
 	it.each([
 		['live', {}],
 		['removed', { deletedAt: hoursAgo(1) }],

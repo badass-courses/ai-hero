@@ -53,6 +53,7 @@ export const teamInvoiceExpiry = inngest.createFunction(
 						Subject: `Team invoice voided: ${reason}`,
 						To: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 						type: 'transactional',
+						logAs: { message: 'team-invoice-voided', userId: null },
 					})
 				},
 				log: (event, data) => log.info(event, data),

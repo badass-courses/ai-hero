@@ -219,6 +219,7 @@ async function sendEventReminder(reminderData: EventReminderData) {
 					To: purchaser.email,
 					From: `${env.NEXT_PUBLIC_SITE_TITLE} <${env.NEXT_PUBLIC_SUPPORT_EMAIL}>`,
 					type: 'transactional',
+					logAs: { message: 'event-reminder', userId: purchaser.id },
 				})
 
 				sentCount++
