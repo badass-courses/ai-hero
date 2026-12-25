@@ -5,6 +5,7 @@ import { resolveServerComputedCheckoutCoupon } from '@/coursebuilder/server-comp
 import { createCheckoutLoginHandoff } from '@/lib/checkout-login-handoff'
 import type { CheckoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { resolveLoggedInCheckoutPricing } from '@/lib/logged-in-checkout-pricing'
+import { paidCouponPricingView } from '@/lib/paid-coupon-pricing-view'
 import { appTeamPriceSource } from '@/lib/team-invoice/app-team-price-source'
 
 import { formatPricesForProduct } from '@coursebuilder/commerce/format-prices-for-product'
@@ -118,6 +119,7 @@ function creditRecords(credit: Credit) {
 		...defaultSiteCoupon,
 		id: exclusive ? CREDIT_SITE_COUPON_ID : `coupon_${credit.kind}_${credit.amount}`,
 		code: 'CREDIT',
+		status: 1,
 		merchantCouponId: exclusive
 			? 'merchant_alumni_credit_200'
 			: `merchant_${credit.kind}_${credit.amount}`,
@@ -901,6 +903,40 @@ describe('AI Hero single-seat pricing contract', () => {
 		})
 		expect(payload?.metadata?.provenanceIds).toContain(CREDIT_SITE_COUPON_ID)
 	})
+
+	it.each<{ country: string; credit: Credit }>([
+		{ country: 'US', credit: { kind: 'exclusive', amount: 20000 } },
+		{ country: 'CZ', credit: { kind: 'exclusive', amount: 20000 } },
+		{ country: 'US', credit: { kind: 'ordinary', amount: 2000 } },
+		{ country: 'TR', credit: { kind: 'ordinary', amount: 2000 } },
+	])(
+		'prices $country with a switched-off $credit.kind credit as if there were none',
+		async ({ country, credit }) => {
+			const priceWith = async (held: Credit, status = 1) => {
+				const adapter = createAppAdapter({ credit: held })
+				const { calculatedPrice, appliedMerchantCoupon } =
+					await formatPricesForProduct({
+						ctx: paidCouponPricingView({
+							...adapter,
+							getCoupon: async (id: string) => {
+								const row = await adapter.getCoupon(id)
+								return row && !row.default ? { ...row, status } : row
+							},
+						}),
+						productId: PRODUCT_ID,
+						userId: USER_ID,
+						country,
+						quantity: 1,
+						merchantCouponId: DEFAULT_MERCHANT_COUPON_ID,
+						usedCouponId: DEFAULT_SITE_COUPON_ID,
+					})
+				return { calculatedPrice, coupon: appliedMerchantCoupon?.id }
+			}
+			const none = await priceWith({ kind: 'none' })
+			expect(await priceWith(credit, 0)).toEqual(none)
+			expect(await priceWith(credit)).not.toEqual(none)
+		},
+	)
 
 	it('uses the alumni credit where PPP is unavailable', async () => {
 		const { payload } = await checkout({
