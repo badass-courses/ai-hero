@@ -1,22 +1,30 @@
+import { inspect } from 'node:util'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	findFirst: vi.fn(),
 	getServerAuthSession: vi.fn(),
+	onUploadComplete: vi.fn(),
+	send: vi.fn(),
 	middleware: vi.fn<[{ input: { parentResourceId?: string } }], Promise<unknown>>(),
 }))
 
 vi.mock('@/db', () => ({
 	db: { query: { contentResource: { findFirst: mocks.findFirst } } },
 }))
-vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: vi.fn() } }))
+vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: mocks.send } }))
 vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.getServerAuthSession }))
 vi.mock('uploadthing/next', () => ({
 	createUploadthing: () => () => ({
 		input: () => ({
 			middleware: (fn: Parameters<typeof mocks.middleware.mockImplementation>[0]) => {
 				mocks.middleware.mockImplementation(fn)
-				return { onUploadComplete: () => ({}) }
+				return {
+					onUploadComplete: (complete: (opts: unknown) => unknown) => {
+						mocks.onUploadComplete.mockImplementation(complete)
+						return {}
+					},
+				}
 			},
 		}),
 	}),
@@ -74,4 +82,45 @@ describe('video upload parent authorization', () => {
 		mocks.findFirst.mockResolvedValue({ ...lesson, ...override })
 		await expect(authorizeUpload(lesson.id)).rejects.toThrow('Unauthorized')
 	})
+})
+
+it('logs only the file key and the user id when an upload completes', async () => {
+	const printed: unknown[] = []
+	const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+		(method) =>
+			vi.spyOn(console, method).mockImplementation((...args) => {
+				printed.push(...args)
+			}),
+	)
+	const uploader = { id: 'editor', email: 'made-up@example.test' }
+	const file = {
+		key: 'file-key',
+		name: 'lesson.mp4',
+		url: 'https://files.example.test/file-key',
+	}
+
+	const result = await mocks.onUploadComplete({
+		req: new Request('https://app.example.test/api/uploadthing', {
+			headers: { cookie: 'session=made-up-session' },
+		}),
+		metadata: { user: uploader, userId: uploader.id },
+		file,
+	})
+	spies.forEach((spy) => spy.mockRestore())
+
+	expect(printed).toEqual([
+		'Upload complete',
+		{ userId: 'editor', fileKey: 'file-key' },
+	])
+	expect(inspect(printed, { depth: Infinity })).not.toContain('made-up')
+	expect(result).toEqual({ uploadedByUserId: 'editor' })
+	expect(mocks.send).toHaveBeenCalledWith(
+		expect.objectContaining({
+			data: expect.objectContaining({
+				fileKey: 'file-key',
+				originalMediaUrl: file.url,
+			}),
+			user: uploader,
+		}),
+	)
 })

@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
+import {
+	isTypesenseReadConfigured,
+	readFromTypesense,
+} from '@/lib/typesense-read'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log } from '@/server/logger'
 import { withSkill } from '@/server/with-skill'
@@ -116,8 +120,7 @@ const recallHandler = async (request: NextRequest) => {
 		)
 	}
 
-	const client = getClient()
-	if (!client) {
+	if (!isTypesenseReadConfigured()) {
 		return NextResponse.json(
 			{
 				ok: false,
@@ -137,15 +140,17 @@ const recallHandler = async (request: NextRequest) => {
 		const filterParts = ['write_verdict:=allow', 'stale:=false']
 		if (category) filterParts.push(`category:=${category}`)
 
-		const results = await client
-			.collections(COLLECTION)
-			.documents()
-			.search({
-				q,
-				query_by: 'observation',
-				filter_by: filterParts.join(' && '),
-				per_page: perPage * 2, // fetch extra, then rank with decay
-			})
+		const results = await readFromTypesense((client) =>
+			client
+				.collections(COLLECTION)
+				.documents()
+				.search({
+					q,
+					query_by: 'observation',
+					filter_by: filterParts.join(' && '),
+					per_page: perPage * 2, // fetch extra, then rank with decay
+				}),
+		)
 
 		const now = Date.now() / 1000
 

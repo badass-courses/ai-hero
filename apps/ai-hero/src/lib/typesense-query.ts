@@ -35,6 +35,7 @@ import {
 	typesenseNeighborId,
 	typesenseNeighborInput,
 } from './typesense-neighbor-input'
+import { isTypesenseReadConfigured, readFromTypesense } from './typesense-read'
 import { requireSearchBodySchema } from './typesense-search-body-schema'
 import { selectTypesenseRecommendation } from './typesense-recommendations'
 import { computeVideoFacts, type VideoFacts } from './video-facts'
@@ -701,30 +702,21 @@ async function queryNearestNeighbour(
 		]),
 	)
 
-	if (
-		!process.env.TYPESENSE_WRITE_API_KEY ||
-		!process.env.NEXT_PUBLIC_TYPESENSE_HOST
-	) {
+	if (!isTypesenseReadConfigured()) {
 		void log.warn('typesense.query.config-missing', {
 			documentId,
 		})
 		return
 	}
-	const typesenseWriteClient = new Typesense.Client({
-		nodes: [
-			{
-				host: process.env.NEXT_PUBLIC_TYPESENSE_HOST!,
-				port: 443,
-				protocol: 'https',
-			},
-		],
-		apiKey: process.env.TYPESENSE_WRITE_API_KEY!,
-		connectionTimeoutSeconds: 2,
-	})
-	const document: any = await typesenseWriteClient
-		.collections(TYPESENSE_COLLECTION_NAME)
-		.documents(documentId)
-		.retrieve()
+	const readOptions = { connectionTimeoutSeconds: 2 }
+	const document: any = await readFromTypesense(
+		(client) =>
+			client
+				.collections(TYPESENSE_COLLECTION_NAME)
+				.documents(documentId)
+				.retrieve(),
+		readOptions,
+	)
 
 	if (!document) {
 		void log.debug('typesense.query.not-found', {
@@ -753,9 +745,10 @@ async function queryNearestNeighbour(
 	const commonSearchParams: Partial<MultiSearchRequestSchema> = {}
 
 	try {
-		const { results } = await typesenseWriteClient.multiSearch.perform(
-			searchRequests,
-			commonSearchParams,
+		const { results } = await readFromTypesense(
+			(client) =>
+				client.multiSearch.perform(searchRequests, commonSearchParams),
+			readOptions,
 		)
 
 		const [result] = z.array(z.object({ hits: z.array(z.unknown()) })).parse(results)

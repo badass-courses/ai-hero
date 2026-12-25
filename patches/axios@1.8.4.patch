@@ -1,0 +1,81 @@
+diff --git a/dist/browser/axios.cjs b/dist/browser/axios.cjs
+index b577682ce69191089dd799aeebb4aa9a57503714..f0ffdcf189fdba921a7a5a62e753aed7fc83f1e5 100644
+--- a/dist/browser/axios.cjs
++++ b/dist/browser/axios.cjs
+@@ -771,6 +771,14 @@ function AxiosError(message, code, config, request, response) {
+     this.response = response;
+     this.status = response.status ? response.status : null;
+   }
++
++  // Still readable, but left out when the error is printed, spread or serialized:
++  // they hold the whole request, headers included.
++  ['config', 'request', 'response'].forEach(key => {
++    if (Object.prototype.hasOwnProperty.call(this, key)) {
++      Object.defineProperty(this, key, {enumerable: false});
++    }
++  });
+ }
+ 
+ utils$1.inherits(AxiosError, Error, {
+@@ -788,7 +796,6 @@ utils$1.inherits(AxiosError, Error, {
+       columnNumber: this.columnNumber,
+       stack: this.stack,
+       // Axios
+-      config: utils$1.toJSONObject(this.config),
+       code: this.code,
+       status: this.status
+     };
+diff --git a/dist/node/axios.cjs b/dist/node/axios.cjs
+index 11ff189601b7a1e1e1d0d9554e46e60896c4d0f3..3242aa04139558ff7400283afe873f968fbf99c9 100644
+--- a/dist/node/axios.cjs
++++ b/dist/node/axios.cjs
+@@ -796,6 +796,14 @@ function AxiosError(message, code, config, request, response) {
+     this.response = response;
+     this.status = response.status ? response.status : null;
+   }
++
++  // Still readable, but left out when the error is printed, spread or serialized:
++  // they hold the whole request, headers included.
++  ['config', 'request', 'response'].forEach(key => {
++    if (Object.prototype.hasOwnProperty.call(this, key)) {
++      Object.defineProperty(this, key, {enumerable: false});
++    }
++  });
+ }
+ 
+ utils$1.inherits(AxiosError, Error, {
+@@ -813,7 +821,6 @@ utils$1.inherits(AxiosError, Error, {
+       columnNumber: this.columnNumber,
+       stack: this.stack,
+       // Axios
+-      config: utils$1.toJSONObject(this.config),
+       code: this.code,
+       status: this.status
+     };
+diff --git a/lib/core/AxiosError.js b/lib/core/AxiosError.js
+index 73da248bbe692be7ae93a345279ddd50500a9291..8acafbca430d31038fcd63a7bdab4a4f34e24133 100644
+--- a/lib/core/AxiosError.js
++++ b/lib/core/AxiosError.js
+@@ -31,6 +31,14 @@ function AxiosError(message, code, config, request, response) {
+     this.response = response;
+     this.status = response.status ? response.status : null;
+   }
++
++  // Still readable, but left out when the error is printed, spread or serialized:
++  // they hold the whole request, headers included.
++  ['config', 'request', 'response'].forEach(key => {
++    if (Object.prototype.hasOwnProperty.call(this, key)) {
++      Object.defineProperty(this, key, {enumerable: false});
++    }
++  });
+ }
+ 
+ utils.inherits(AxiosError, Error, {
+@@ -48,7 +56,6 @@ utils.inherits(AxiosError, Error, {
+       columnNumber: this.columnNumber,
+       stack: this.stack,
+       // Axios
+-      config: utils.toJSONObject(this.config),
+       code: this.code,
+       status: this.status
+     };
