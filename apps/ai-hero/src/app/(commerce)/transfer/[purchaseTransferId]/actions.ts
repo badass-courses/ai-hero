@@ -51,6 +51,7 @@ async function withinLimit(transferId: string) {
  * itself would show as waiting for sign-in can ask for a link.
  */
 export async function sendTransferLogin(transferId: string) {
+	if (typeof transferId !== 'string') return { sent: false as const }
 	const transfer = await courseBuilderAdapter.getPurchaseUserTransferById({
 		id: transferId,
 	})

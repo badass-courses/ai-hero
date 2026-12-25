@@ -166,7 +166,7 @@ vi.mock('@/server/logger', async (importOriginal) => ({
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 vi.mock('@/lib/buy-path/server', () => ({ emitBuyPath: vi.fn() }))
-vi.mock('@/lib/products-query', () => ({ getProduct: vi.fn() }))
+vi.mock('@/lib/product-data.server', () => ({ getProduct: vi.fn() }))
 vi.mock('@/lib/purchase-disputes', () => ({
 	isUserBlockedFromPurchasing: async () => false,
 }))

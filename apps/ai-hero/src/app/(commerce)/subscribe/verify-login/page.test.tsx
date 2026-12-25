@@ -44,7 +44,7 @@ vi.mock('@/lib/exclusive-coupon-authorization', () => ({
 vi.mock('@/lib/checkout-login-handoff-store', () => ({
 	checkoutLoginHandoffStore: { issue: mocks.handoffIssue },
 }))
-vi.mock('@/lib/products-query', () => ({
+vi.mock('@/lib/product-data.server', () => ({
 	getProduct: vi.fn(async () => ({
 		id: 'product-crash-course',
 		type: 'cohort',

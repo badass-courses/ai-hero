@@ -37,12 +37,16 @@ const free = {
 	percentageDiscount: 1,
 	restrictedToProductId: 'product-1',
 }
+const getProductForCode = vi.fn(
+	async () => ({ id: 'product-1', name: 'Course', fields: {} }) as never,
+)
 const PAST = new Date('2026-10-02T00:00:00Z')
 const nothing = { claim: false, dead: false, used: false, full: false }
 
 describe('opening a link with a code', () => {
 	let root: Root
 	beforeEach(() => {
+		getProductForCode.mockClear()
 		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 		window.history.replaceState({}, '', `/?code=${CODE}`)
 		root = createRoot(document.body.appendChild(document.createElement('div')))
@@ -60,9 +64,7 @@ describe('opening a link with a code', () => {
 			root.render(
 				<React.Suspense>
 					<GuardedCouponProvider
-						getProduct={async () =>
-							({ id: 'product-1', name: 'Course', fields: {} }) as never
-						}
+						getProductForCode={getProductForCode}
 						getCouponForCode={(code) =>
 							getCouponForCode(code, [], {
 								getCoupon: async () => row,
@@ -93,6 +95,7 @@ describe('opening a link with a code', () => {
 				...nothing,
 				claim: true,
 			})
+			expect(getProductForCode.mock.calls).toEqual([[CODE]])
 		},
 	)
 

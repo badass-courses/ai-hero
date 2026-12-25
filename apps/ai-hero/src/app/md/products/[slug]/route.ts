@@ -1,5 +1,5 @@
 import { serializeToMarkdown } from '@/lib/markdown-serializer'
-import { getProduct } from '@/lib/products-query'
+import { getProduct } from '@/lib/product-data.server'
 
 import {
 	createMarkdownResponse,

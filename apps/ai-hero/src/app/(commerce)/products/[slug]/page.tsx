@@ -14,7 +14,7 @@ import { getPurchaseCount, remainingFromPurchaseCount } from '@/lib/purchase-cou
 import { ownsProductForBuyBox } from '@/lib/owns-product-for-buy-box'
 import { toClientPricingProps } from '@/lib/cohort-client-shape'
 import { getPricingData } from '@/lib/pricing-query'
-import { getProduct } from '@/lib/products-query'
+import { getProduct } from '@/lib/product-data.server'
 import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { isPreviewDeployment } from '@/lib/preview-deployment.mjs'
 import { ProductStructuredData } from '@/lib/structured-data'
