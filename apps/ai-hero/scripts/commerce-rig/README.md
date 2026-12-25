@@ -43,6 +43,8 @@ RIG_DB=local ./scripts/commerce-rig/rig up
 
 This database is thrown away when the first command stops. After that, start it again and run `reset`, not `up`.
 
+The database records which clone and slot made it. `up` and `reset` refuse any other clone's database and name its owner; pick another `RIG_SLOT`.
+
 ## Stripe key source
 
 ```sh
@@ -59,7 +61,7 @@ RIG_STRIPE_KEY_SOURCE=file:/absolute/private/stripe.env ./scripts/commerce-rig/r
 RIG_SLOT=1 RIG_STRIPE=ephemeral ./scripts/commerce-rig/rig up
 ```
 
-There is no default key source. Named mode requires `RIG_STRIPE_KEY_SOURCE` set to `agent-secrets:<name>`, `file:<absolute path>` or `anonymous`, and refuses to start when it is unset. Keep the secret name in your private operator setup, not in this repo. `RIG_STRIPE_KEY_FILE` is an alias for the file source; setting both is refused. Both routes passed a checked-key/private-runtime-file probe. A file must be mode 0600, regular, and contain either a raw test key or `AIH_RIG_STRIPE_SECRET_KEY=<test key>` / `STRIPE_SECRET_TOKEN=<test key>`. Values are never printed. Ambient Stripe keys and CLI profiles are not used.
+With no key source set, the rig starts with checkout off: no Stripe catalog, no listener, and `checkout` and `prices` refuse and say why. Everything else works, including sign-in, claims and pages. To turn checkout on, set the source and run `reset`. `RIG_STRIPE_KEY_SOURCE` is `agent-secrets:<name>`, `file:<absolute path>` or `anonymous`. A source that is set but can't be read still stops the rig. Keep the secret name in your private operator setup, not in this repo. `RIG_STRIPE_KEY_FILE` is an alias for the file source; setting both is refused. Both routes passed a checked-key/private-runtime-file probe. A file must be mode 0600, regular, and contain either a raw test key or `AIH_RIG_STRIPE_SECRET_KEY=<test key>` / `STRIPE_SECRET_TOKEN=<test key>`. Values are never printed. Ambient Stripe keys and CLI profiles are not used.
 
 The named sandbox's expiry is operator-owned; `sandbox.json` records the lease times, not an invented sandbox expiration. Ephemeral provisioning records the returned account ID and expiry. It runs in a fresh private CLI home with a synthetic email. A one-shot proxy permits the anonymous provisioning host and package-download hosts, but blocks the CLI's account-login fallback. Unexpected key prefixes fail closed; `sandbox.json` records only the structural prefix alongside the candidate ID/expiry so a later policy decision can use evidence without exposing the key. Do not weaken that guard to make the command green.
 

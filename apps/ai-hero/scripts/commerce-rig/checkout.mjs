@@ -55,6 +55,12 @@ export async function pressUntilSent(page, button, { presses = 3, wait = 10000 }
   }
   return null
 }
+// What a failed checkout leaves behind. `pressed` is undefined before Pay is
+// reached, and null when no press sent the payment request we look for.
+export function checkoutFailure(failure, pressed, controls) {
+  const pay = pressed === undefined ? 'not reached' : pressed === null ? 'pressed, but no payment request was seen; Stripe may have renamed it, or the clicks were lost' : `payment request sent on press ${pressed}`
+  return { reason: String(failure?.message).split('\n')[0].replace(/https?:\S+/g, '<url>'), pay, controls }
+}
 // Pays a hosted test Checkout Session with the test card. By default it waits for the
 // redirect back to the app; `until` instead polls Stripe, for sessions paid while
 // the app is down (seeding).
@@ -67,6 +73,7 @@ export async function payHostedCheckout(url, state, { until, cookies = [], waitF
     if (cookies.length) await context.addCookies(cookies)
     const page = await context.newPage()
     const telemetry = []
+    let pressed
     page.on('response', response => {
       if (!response.url().endsWith('/api/telemetry/buy-path')) return
       const reason = response.headers()['x-buy-path-rejection'] ?? null
@@ -126,7 +133,7 @@ export async function payHostedCheckout(url, state, { until, cookies = [], waitF
       const saveInfo = await inFrames('#enableStripePass, #payment-linkOptInInput')
       if (saveInfo && await saveInfo.isChecked()) await saveInfo.uncheck({ force: true })
       const submit = await inFrames('[data-testid="hosted-payment-submit-button"], [data-testid="payment-form-submit-button"]')
-      await pressUntilSent(page, submit ?? page.getByRole('button', { name: /pay|subscribe/i }).last())
+      pressed = await pressUntilSent(page, submit ?? page.getByRole('button', { name: /pay|subscribe/i }).last())
       if (!until) {
         await page.waitForURL(`${origin}/**`, { timeout: 90000 })
         if (destinationResponse && !await destinationResponse) throw new Error('Returned destination telemetry was not accepted')
@@ -144,7 +151,7 @@ export async function payHostedCheckout(url, state, { until, cookies = [], waitF
       // Control names only, never values, so selector drift can be fixed from the receipt.
       // Stripe's form sits in an inner frame, so read every frame.
       const controls = (await Promise.all(page.frames().map(frame => frame.locator('input, button, [role=radio]').evaluateAll(nodes => nodes.map(node => ({ host: location.hostname, tag: node.tagName, type: node.getAttribute('type'), name: node.getAttribute('name'), id: node.id, role: node.getAttribute('role'), label: node.getAttribute('aria-label'), testid: node.getAttribute('data-testid'), checked: node.checked ?? null, filled: Boolean(node.value), invalid: node.getAttribute('aria-invalid'), disabled: node.disabled ?? null, width: Math.round(node.getBoundingClientRect().width) }))).catch(() => [])))).flat()
-      await privateWrite(join(state, 'checkout-failure-controls.json'), JSON.stringify({ reason: String(failure?.message).split('\n')[0].replace(/https?:\S+/g, '<url>'), controls }, null, 2) + '\n')
+      await privateWrite(join(state, 'checkout-failure-controls.json'), JSON.stringify(checkoutFailure(failure, pressed, controls), null, 2) + '\n')
       throw new Error('Test-card automation failed; no payment proof claimed')
     }
   } finally { await browser.close() }

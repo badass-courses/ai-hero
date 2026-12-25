@@ -9,7 +9,7 @@ import { getBulkDiscountPercent } from '@coursebuilder/commerce/bulk-coupon'
 import Stripe from 'stripe'
 import { applyCatalogOverlay, catalog as baseCatalog, fixtures } from './fixtures.mjs'
 import { remember } from './stripe-state.mjs'
-import { assertDatabase, assertTestKey, assertTestObject, origin, privateWrite, readCatalogOverlay } from './safety.mjs'
+import { NO_KEY, assertDatabase, assertTestKey, assertTestObject, origin, privateWrite, readCatalogOverlay } from './safety.mjs'
 import { payHostedCheckout } from './checkout.mjs'
 
 export const tables = getCourseBuilderSchema(mysqlTableCreator(name => `AI_${name}`))
@@ -36,7 +36,7 @@ export async function seed(state, generation) {
   const { catalog, catalogOverlay } = await seedCatalog()
   const { db, close } = await connect()
   const key = process.env.STRIPE_SECRET_TOKEN
-  const stripe = key === 'sk_test_RigPlaceholder' ? null : new Stripe(assertTestKey(key))
+  const stripe = key === NO_KEY ? null : new Stripe(assertTestKey(key))
   const mappings = {}
   const metadata = { rig_run: generation, rig: 'aihero-commerce' }
   const account = stripe ? await stripe.accounts.retrieve() : null
