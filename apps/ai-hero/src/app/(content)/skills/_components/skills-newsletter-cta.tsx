@@ -7,6 +7,7 @@ import { BADGE_NEUTRAL, TYPE } from '@/components/landing/type'
 import Spinner from '@/components/spinner'
 import { redirectUrlBuilder, SubscribeToConvertkitForm } from '@/convertkit'
 import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
+import { confirmUrl } from '@/lib/confirm-address'
 import { api } from '@/trpc/react'
 import { track } from '@/utils/analytics'
 import { ArrowUpRight, ShieldCheckIcon } from 'lucide-react'
@@ -265,7 +266,9 @@ function SkillsCtaTagMe({
 				// page then denies.
 				void utils.ability.getSkillsCourseCtaState.invalidate()
 			} else if (result.reason === 'confirmation-required') {
-				window.location.assign(result.confirmationUrl)
+				window.location.assign(
+					confirmUrl(result.confirmationEmail, result.confirmationUrl),
+				)
 			} else {
 				setError(
 					result.reason === 'not-subscribed'

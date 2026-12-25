@@ -15,7 +15,10 @@ describe('completeSkillsCourseSignup', () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks()
-		vi.stubGlobal('window', { location: { assign } })
+		vi.stubGlobal('window', {
+			location: { assign },
+			sessionStorage: { setItem: vi.fn() },
+		})
 	})
 
 	afterEach(() => {
@@ -32,9 +35,8 @@ describe('completeSkillsCourseSignup', () => {
 		// confirmation-link email the course flow never sends.
 		expect(url).toContain('/confirm?')
 		expect(url).toContain('flow=course')
-		expect(new URL(url, 'https://example.test').searchParams).toEqual(
-			new URLSearchParams({ email: 'reader@example.com', flow: 'course' }),
-		)
+		expect(url).toContain('sent=')
+		expect(url).not.toContain('reader')
 	})
 
 	it('sends a drovr double opt-in signup to the plain check-your-email /confirm', () => {

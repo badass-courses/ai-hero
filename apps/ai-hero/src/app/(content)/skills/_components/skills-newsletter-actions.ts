@@ -124,7 +124,8 @@ export async function tagSubscriberAsSkills(surface: SkillsCourseSurface) {
 			return {
 				success: false as const,
 				reason: 'confirmation-required' as const,
-				confirmationUrl: `/confirm?email=${encodeURIComponent(identity.email)}`,
+				confirmationUrl: '/confirm',
+				confirmationEmail: identity.email,
 			}
 		}
 		if (returning.status === 'blocked') {
@@ -191,6 +192,7 @@ export async function tagSubscriberAsSkills(surface: SkillsCourseSurface) {
 				success: false as const,
 				reason: 'confirmation-required' as const,
 				confirmationUrl: '/confirm',
+				confirmationEmail: identity.email,
 			}
 		}
 		await setSubscriberCookie(subscribed)
