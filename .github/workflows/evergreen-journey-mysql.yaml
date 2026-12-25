@@ -149,6 +149,7 @@ on:
       - "apps/ai-hero/src/db/contact-sync-schema.ts"
       - "apps/ai-hero/src/lib/checkout-reconcile/**"
       - "apps/ai-hero/src/lib/certificates*"
+      - "apps/ai-hero/src/lib/lesson-completion*"
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-ownership-replay*"
   push:
     branches: [main]
@@ -299,6 +300,7 @@ on:
       - "apps/ai-hero/src/db/contact-sync-schema.ts"
       - "apps/ai-hero/src/lib/checkout-reconcile/**"
       - "apps/ai-hero/src/lib/certificates*"
+      - "apps/ai-hero/src/lib/lesson-completion*"
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-ownership-replay*"
 
 permissions:

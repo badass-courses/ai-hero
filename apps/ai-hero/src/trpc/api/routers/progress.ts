@@ -1,5 +1,6 @@
 import { courseBuilderAdapter, db } from '@/db'
 import { resourceProgress } from '@/db/schema'
+import { canCompleteLesson } from '@/lib/lesson-completion-access.server'
 import { getLesson } from '@/lib/lesson-read-query'
 import {
 	addProgress,
@@ -102,6 +103,17 @@ export const progressRouter = createTRPCRouter({
 			try {
 				const lesson = await getLesson(input.lessonSlug)
 				if (!lesson) return { error: 'no lesson found' }
+
+				const existing = await db.query.resourceProgress.findFirst({
+					where: and(
+						eq(resourceProgress.resourceId, lesson.id),
+						eq(resourceProgress.userId, user.id),
+					),
+					columns: { completedAt: true },
+				})
+				// Clearing a mark is always allowed.
+				if (!existing?.completedAt && !(await canCompleteLesson(lesson.id)))
+					return null
 
 				const progress = await courseBuilderAdapter.toggleLessonProgressForUser({
 					userId: user.id,

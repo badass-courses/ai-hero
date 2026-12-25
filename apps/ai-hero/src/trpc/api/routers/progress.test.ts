@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	insert: vi.fn(),
 	update: vi.fn(),
 	send: vi.fn(),
+	canComplete: vi.fn(),
 }))
 
 vi.mock('next/headers', () => ({ cookies: mocks.cookies }))
@@ -28,6 +29,9 @@ vi.mock('@/db', () => ({
 }))
 vi.mock('@/lib/find-or-create-user', () => ({
 	findOrCreateUserWithPersonalOrg: mocks.findOrCreateUser,
+}))
+vi.mock('@/lib/lesson-completion-access.server', () => ({
+	canCompleteLesson: mocks.canComplete,
 }))
 vi.mock('@/lib/lesson-read-query', () => ({ getLesson: mocks.getLesson }))
 vi.mock('@/lib/required-module-progress-query', () => ({
@@ -69,6 +73,8 @@ beforeEach(() => {
 	vi.clearAllMocks()
 	mocks.auth.mockResolvedValue({ session: null })
 	mocks.getLesson.mockResolvedValue(lesson)
+	mocks.findFirst.mockResolvedValue(undefined)
+	mocks.canComplete.mockResolvedValue(true)
 })
 
 describe('progress session boundary', () => {
@@ -136,5 +142,40 @@ describe('progress session boundary', () => {
 		expect(mocks.send).toHaveBeenCalledOnce()
 		expect(mocks.cookies).not.toHaveBeenCalled()
 		expect(mocks.findOrCreateUser).not.toHaveBeenCalled()
+	})
+})
+
+describe('marking a lesson that does not open', () => {
+	beforeEach(() => {
+		mocks.auth.mockResolvedValue({ session: { user: { id: 'member-1' } } })
+		mocks.canComplete.mockResolvedValue(false)
+		mocks.toggle.mockResolvedValue({ ...progress, completedAt: null })
+	})
+
+	it('saves and sends nothing, whichever way it is asked', async () => {
+		const api = await caller()
+		expect(
+			await Promise.all([
+				api.toggle({ lessonSlug: lesson.slug }),
+				api.setCompleted({ resourceId: lesson.id, isCompleted: true }),
+				api.add({ resourceId: lesson.id }),
+			]),
+		).toEqual([null, null, null])
+		expect(mocks.canComplete.mock.calls).toEqual([
+			[lesson.id],
+			[lesson.id],
+			[lesson.id],
+		])
+		expect(mocks.toggle).not.toHaveBeenCalled()
+		expect(mocks.insert).not.toHaveBeenCalled()
+		expect(mocks.update).not.toHaveBeenCalled()
+		expect(mocks.send).not.toHaveBeenCalled()
+	})
+
+	it('still toggles a finished lesson back', async () => {
+		mocks.findFirst.mockResolvedValue({ completedAt: new Date() })
+		const api = await caller()
+		await api.toggle({ lessonSlug: lesson.slug })
+		expect(mocks.toggle).toHaveBeenCalledOnce()
 	})
 })
