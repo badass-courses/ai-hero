@@ -8,13 +8,16 @@ import {
 	KEYWORD_QUERY_PARAMS,
 	PUBLIC_SEARCH_FIELDS,
 } from '@/lib/search-query-params'
+import {
+	isTypesenseReadConfigured,
+	readFromTypesense,
+} from '@/lib/typesense-read'
 import { getUserAbilityForRequest } from '@/server/ability-for-request'
 import { log } from '@/server/logger'
 import { withSkill } from '@/server/with-skill'
 // App-side wrapper: maps doc type 'skill' (doc type = fields.postType) to the
 // flat post URL — the shared package has no 'skill' entry yet.
 import { getResourcePath } from '@/utils/resource-paths'
-import Typesense from 'typesense'
 
 import type {
 	SearchParams,
@@ -120,14 +123,12 @@ const searchHandler = async (request: NextRequest) => {
 		)
 	}
 
-	const host = process.env.NEXT_PUBLIC_TYPESENSE_HOST
-	const apiKey = process.env.TYPESENSE_WRITE_API_KEY
 	const collectionName =
 		process.env.TYPESENSE_COLLECTION_NAME ||
 		process.env.NEXT_PUBLIC_TYPESENSE_COLLECTION_NAME ||
 		'content_production'
 
-	if (!host || !apiKey) {
+	if (!isTypesenseReadConfigured()) {
 		return NextResponse.json(
 			{
 				ok: false,
@@ -145,11 +146,6 @@ const searchHandler = async (request: NextRequest) => {
 
 	try {
 		const { ability } = await getUserAbilityForRequest(request)
-		const client = new Typesense.Client({
-			nodes: [{ host, port: 443, protocol: 'https' }],
-			apiKey,
-			connectionTimeoutSeconds: 5,
-		})
 
 		const filterBy = buildTypesenseContentFilter({ ability, type })
 
@@ -170,7 +166,9 @@ const searchHandler = async (request: NextRequest) => {
 		}
 
 		const runSearch = (params: SearchParams) =>
-			client.collections(collectionName).documents().search(params)
+			readFromTypesense((client) =>
+				client.collections(collectionName).documents().search(params),
+			)
 
 		let mode: 'hybrid' | 'keyword' = semantic ? 'hybrid' : 'keyword'
 		let fallback: { from: 'hybrid'; reason: string } | undefined

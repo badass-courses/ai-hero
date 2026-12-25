@@ -12,6 +12,10 @@ import {
 	PUBLIC_SEARCH_FIELDS,
 } from '@/lib/search-query-params'
 import { log } from '@/server/logger'
+import {
+	isTypesenseReadConfigured,
+	readFromTypesense,
+} from '@/lib/typesense-read'
 import { TYPESENSE_COLLECTION_NAME } from '@/utils/typesense-instantsearch-adapter'
 import type {
 	ActionResult,
@@ -31,7 +35,6 @@ import type {
 	UserActivity,
 } from '@skillrecordings/sdk/integration'
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import Typesense from 'typesense'
 import { v4 as uuidv4 } from 'uuid'
 
 /**
@@ -297,16 +300,12 @@ export const integration: SupportIntegration = {
 		const { query, types, limit = 5 } = request
 
 		// Check for Typesense configuration
-		if (
-			!process.env.TYPESENSE_WRITE_API_KEY ||
-			!process.env.NEXT_PUBLIC_TYPESENSE_HOST
-		) {
+		if (!isTypesenseReadConfigured()) {
 			await log.error('support.typesense.config-missing', {
 				query,
 				types,
 				limit,
 				error: 'Missing Typesense configuration for content search',
-				hasApiKey: Boolean(process.env.TYPESENSE_WRITE_API_KEY),
 				hasHost: Boolean(process.env.NEXT_PUBLIC_TYPESENSE_HOST),
 			})
 			return {
@@ -316,34 +315,24 @@ export const integration: SupportIntegration = {
 		}
 
 		try {
-			const typesenseClient = new Typesense.Client({
-				nodes: [
-					{
-						host: process.env.NEXT_PUBLIC_TYPESENSE_HOST,
-						port: 443,
-						protocol: 'https',
-					},
-				],
-				apiKey: process.env.TYPESENSE_WRITE_API_KEY,
-				connectionTimeoutSeconds: 5,
-			})
-
 			// Build filter for content types and visibility
 			const typeFilter = types?.length
 				? `type:=[${types.join(',')}]`
 				: 'type:=[post,tutorial,workshop,lesson,article]'
 			const filterBy = `${typeFilter} && state:=published && visibility:=public`
 
-			const searchResult = await typesenseClient
-				.collections(TYPESENSE_COLLECTION_NAME)
-				.documents()
-				.search({
-					q: query,
-					query_by: `${KEYWORD_QUERY_PARAMS.query_by},tags`,
-					...PUBLIC_SEARCH_FIELDS,
-					filter_by: filterBy,
-					per_page: limit,
-				})
+			const searchResult = await readFromTypesense((client) =>
+				client
+					.collections(TYPESENSE_COLLECTION_NAME)
+					.documents()
+					.search({
+						q: query,
+						query_by: `${KEYWORD_QUERY_PARAMS.query_by},tags`,
+						...PUBLIC_SEARCH_FIELDS,
+						filter_by: filterBy,
+						per_page: limit,
+					}),
+			)
 
 			const results: ContentSearchResult[] = (searchResult.hits || []).map(
 				(hit: any) => {
