@@ -160,15 +160,27 @@ describe('keeping a signed video playable', () => {
 		expect(s.apply.mock.calls).toEqual([[PUBLIC, false]])
 	})
 
-	it('lets a good video play on after two early failures, then uses the public id', async () => {
+	it('keeps asking while the pass works, and uses the public id only at its end', async () => {
 		const s = open()
 		s.renew.mockRejectedValue(new Error('offline'))
-		await pass(6 * HOUR - 5 * MINUTE)
-		expect(s.gaveUp).toHaveBeenCalledTimes(1)
+		await pass(6 * HOUR - MINUTE)
+		// Slower each time.
+		expect(s.renew).toHaveBeenCalledTimes(5)
 		expect(s.apply).not.toHaveBeenCalled()
-		await pass(5 * MINUTE)
+		expect(s.gaveUp).not.toHaveBeenCalled()
+		await pass(MINUTE)
 		expect(s.apply.mock.calls).toEqual([[PUBLIC, false]])
-		expect(s.gaveUp).toHaveBeenCalledTimes(1)
+		expect(s.gaveUp.mock.calls).toEqual([['renewal_failed']])
+	})
+
+	it('needs only one answer before the pass ends', async () => {
+		const s = open()
+		s.renew.mockRejectedValue(new Error('offline'))
+		await pass(6 * HOUR - 30_000)
+		s.renew.mockResolvedValue({ status: 'ok', playback: mint('late') })
+		await pass(30_000)
+		expect(s.applied()).toEqual(['late'])
+		expect(s.gaveUp).not.toHaveBeenCalled()
 	})
 
 	it('uses the public id when the key is wrong, so every pass is refused', async () => {
@@ -177,6 +189,7 @@ describe('keeping a signed video playable', () => {
 		await pass(1000)
 		expect(s.applied()).toEqual(['pass-2'])
 		s.keeper.failed({ refusal: true })
+		await pass(0)
 		expect(s.applied()).toEqual(['pass-2', 'public-1'])
 		expect(s.gaveUp.mock.calls).toEqual([['pass_refused']])
 	})
@@ -205,6 +218,33 @@ describe('keeping a signed video playable', () => {
 		expect(s.renew).toHaveBeenCalledTimes(2)
 		expect(s.apply).not.toHaveBeenCalled()
 		expect(s.gaveUp).not.toHaveBeenCalled()
+	})
+
+	it('plays again when the page says yes after all, even with the same pass', async () => {
+		const same = mint('same')
+		const s = open(same)
+		s.renew.mockResolvedValue({ status: 'refused' })
+		s.keeper.failed({ refusal: true })
+		await pass(MINUTE)
+		s.keeper.failed({ refusal: true })
+		await pass(MINUTE)
+		expect(s.keeper.isRefused()).toBe(true)
+		s.apply.mockClear()
+		s.keeper.offer(same)
+		expect(s.keeper.isRefused()).toBe(false)
+		s.keeper.hurry()
+		expect(s.applied()).toEqual(['same'])
+	})
+
+	it('knows its own pass when the page renders it again on a slow clock', async () => {
+		// By that clock the pass always seems to have its whole life left.
+		const same = mint('same')
+		same.signed!.expiresAt += 12 * 3600
+		const s = open(same)
+		await pass(HOUR)
+		s.keeper.offer(same)
+		await pass(5 * HOUR)
+		expect(s.applied()).toEqual(['pass-1'])
 	})
 
 	it("holds a page render's new pass instead of reloading a playing video", async () => {
@@ -245,6 +285,17 @@ describe('keeping a signed video playable', () => {
 			s.apply.mockClear()
 			return s
 		}
+		/** The same video, after its pass failed to load twice. */
+		async function onThePublicId() {
+			const s = await reloading()
+			s.keeper.failed(LOST)
+			await pass(1000)
+			s.keeper.failed(LOST)
+			await pass(0)
+			expect(s.applied()).toEqual(['pass-2', 'public-1'])
+			s.apply.mockClear()
+			return s
+		}
 
 		it('loads the same pass again', async () => {
 			const s = await reloading()
@@ -260,32 +311,166 @@ describe('keeping a signed video playable', () => {
 			expect(s.gaveUp).not.toHaveBeenCalled()
 		})
 
-		it('uses the public id if that fails too', async () => {
+		it('asks the server, then uses the public id, if that fails too', async () => {
 			const s = await reloading()
+			s.renew.mockClear()
 			s.keeper.failed(LOST)
 			await pass(1000)
+			expect(s.renew).not.toHaveBeenCalled()
 			expect(s.keeper.failed(LOST)).toBe(true)
+			await pass(0)
+			expect(s.renew).toHaveBeenCalledTimes(1)
 			expect(s.apply.mock.lastCall).toEqual([PUBLIC, false])
 			expect(s.gaveUp.mock.calls).toEqual([['reload_failed']])
 		})
 
-		it('never stops trying the public id', async () => {
+		it('takes one refusal and one failed load for bad luck', async () => {
+			const s = open()
+			s.keeper.failed({ refusal: true })
+			await pass(1000)
+			s.keeper.failed(LOST)
+			await pass(5000)
+			expect(s.applied()).toEqual(['pass-2', 'pass-2'])
+			expect(s.gaveUp).not.toHaveBeenCalled()
+		})
+
+		it('uses the public id if the server is down as well', async () => {
 			const s = await reloading()
+			s.renew.mockRejectedValue(new Error('down'))
 			s.keeper.failed(LOST)
 			await pass(1000)
 			s.keeper.failed(LOST)
-			s.apply.mockClear()
-			const shown: boolean[] = []
-			for (const wait of [1000, 2000, 5000, 10_000, 30_000, 30_000]) {
-				shown.push(!s.keeper.failed(LOST))
-				await pass(wait - 1)
-				expect(s.apply).not.toHaveBeenCalled()
-				await pass(1)
-				expect(s.apply.mock.calls).toEqual([[PUBLIC, true]])
+			await pass(0)
+			expect(s.apply.mock.lastCall).toEqual([PUBLIC, false])
+		})
+
+		it.each([{ refusal: false }, { refusal: true }])(
+			'never gives the public id to a viewer the server says no to: %j',
+			async (how) => {
+				const s = await reloading()
+				s.renew.mockResolvedValue({ status: 'refused' })
+				s.keeper.failed(how)
+				await pass(1000)
+				s.keeper.failed(how)
+				await pass(HOUR)
+				expect(s.refused).toHaveBeenCalledTimes(1)
+				expect(s.applied()).not.toContain('public-1')
+				expect(s.gaveUp).not.toHaveBeenCalled()
+			},
+		)
+
+		it('does not let silence overrule a "no"', async () => {
+			const s = await reloading()
+			s.renew.mockRejectedValue(new Error('down'))
+			s.renew.mockResolvedValueOnce({ status: 'refused' })
+			s.keeper.failed(LOST)
+			await pass(1000)
+			s.keeper.failed(LOST)
+			await pass(MINUTE)
+			expect(s.refused).toHaveBeenCalledTimes(1)
+			expect(s.applied()).not.toContain('public-1')
+		})
+
+		it('goes back to a pass when the public id fails', async () => {
+			const s = await onThePublicId()
+			s.keeper.failed(LOST)
+			await pass(2000)
+			expect(s.applied()).toEqual([expect.stringMatching(/^pass-/)])
+			// And renews it, like any other.
+			s.renew.mockClear()
+			await pass(6 * HOUR)
+			expect(s.renew).toHaveBeenCalled()
+			expect(s.applied()).toHaveLength(2)
+			expect(s.applied()).not.toContain('public-1')
+		})
+
+		it('stops a viewer on the public id once the server says no', async () => {
+			const s = await onThePublicId()
+			s.renew.mockResolvedValue({ status: 'refused' })
+			s.keeper.failed(LOST)
+			await pass(MINUTE)
+			expect(s.refused).toHaveBeenCalledTimes(1)
+			expect(s.apply).not.toHaveBeenCalled()
+		})
+
+		it('keeps trying a dead video, slower each time', async () => {
+			const s = await reloading()
+			s.apply.mockImplementation(() => {
+				setTimeout(() => s.keeper.failed(LOST), 100)
+			})
+			s.keeper.failed(LOST)
+			const tries = async (ms: number) => {
 				s.apply.mockClear()
+				await pass(ms)
+				return s.apply.mock.calls.length
 			}
-			// The first tries are quick, so nobody has to see an error for them.
-			expect(shown).toEqual([false, false, true, true, true, true])
+			expect(await tries(5 * MINUTE)).toBeLessThanOrEqual(16)
+			expect(await tries(HOUR)).toBeLessThanOrEqual(12)
+			expect(await tries(HOUR)).toBeGreaterThan(0)
+			// Both ways of playing it get their turn.
+			expect(new Set(s.apply.mock.calls.map(([p]) => p.muxPlaybackId))).toEqual(
+				new Set(['public-1', 'signed-1']),
+			)
+			// Whoever is still there gets an error to look at.
+			expect(s.keeper.failed(LOST)).toBe(false)
+			s.apply.mockImplementation(() => {})
+			s.keeper.hurry()
+			await pass(0)
+			await pass(HOUR)
+			expect(await tries(HOUR)).toBe(0)
+		})
+
+		it('leaves a dead video alone while it is paused, until it is played', async () => {
+			const s = await reloading()
+			s.apply.mockImplementation(() => {
+				setTimeout(() => s.keeper.failed(LOST), 100)
+			})
+			s.keeper.failed(LOST)
+			await pass(HOUR)
+			s.player.playing = false
+			s.apply.mockClear()
+			s.renew.mockClear()
+			await pass(24 * HOUR)
+			expect(s.apply).not.toHaveBeenCalled()
+			expect(s.renew).not.toHaveBeenCalled()
+			s.keeper.hurry()
+			await pass(0)
+			expect(s.apply).toHaveBeenCalledTimes(1)
+		})
+
+		it('does not lose a press of play that comes while a try is failing', async () => {
+			const s = await reloading()
+			s.player.picture = false
+			s.apply.mockImplementation(() => {
+				setTimeout(() => s.keeper.failed(LOST), 100)
+			})
+			s.keeper.failed(LOST)
+			await pass(3 * HOUR)
+			s.keeper.hurry()
+			await pass(50)
+			// A failed pass is followed by the public id at once. It is after the
+			// public id fails that the long wait comes.
+			if (s.applied().at(-1) !== 'public-1') await pass(100)
+			expect(s.applied().at(-1)).toBe('public-1')
+			s.apply.mockClear()
+			s.keeper.hurry()
+			await pass(1500)
+			expect(s.apply).toHaveBeenCalledTimes(1)
+			// Once: the press was for one more try, not for a new series.
+			await pass(5 * MINUTE)
+			expect(s.apply).toHaveBeenCalledTimes(1)
+		})
+
+		it('starts afresh once the video has played for a while', async () => {
+			const s = await onThePublicId()
+			await pass(HOUR)
+			s.keeper.failed(LOST)
+			await pass(1000)
+			expect(s.apply).toHaveBeenCalledTimes(1)
+			await pass(HOUR)
+			expect(s.keeper.failed(LOST)).toBe(true)
+			await pass(1000)
+			expect(s.apply).toHaveBeenCalledTimes(2)
 		})
 
 		it('counts two reports of one failure once', async () => {
@@ -336,6 +521,40 @@ describe('keeping a signed video playable', () => {
 			expect(s.apply).toHaveBeenCalledTimes(1)
 			await pass(30_000)
 			expect(s.apply.mock.lastCall).toEqual([PUBLIC, false])
+		})
+
+		it('does not take the picture of the old pass for that of the new', async () => {
+			// The player shows the old picture until it starts on the new pass.
+			const s = await reloading()
+			s.player.picture = false
+			await pass(31_000)
+			expect(s.applied()).toEqual(['pass-2'])
+		})
+
+		it('leaves a load alone once it has shown something', async () => {
+			const s = await reloading()
+			s.keeper.loaded()
+			s.player.picture = false // Running dry later is not a failed load.
+			await pass(MINUTE)
+			expect(s.apply).not.toHaveBeenCalled()
+		})
+
+		it('notices a load that hung while paused once the video is played', async () => {
+			const s = await reloading()
+			s.player.picture = false
+			s.keeper.failed(LOST)
+			await pass(1000)
+			expect(s.apply).toHaveBeenCalledTimes(1)
+			s.player.playing = false
+			await pass(HOUR)
+			expect(s.apply).toHaveBeenCalledTimes(1)
+			// Safari may load nothing before play, so it gets the full time first.
+			s.player.playing = true
+			s.keeper.hurry()
+			await pass(29_000)
+			expect(s.apply).toHaveBeenCalledTimes(1)
+			await pass(2000)
+			expect(s.apply).toHaveBeenCalledTimes(2)
 		})
 
 		it('keeps a loaded video that is offline at the end of its pass', async () => {

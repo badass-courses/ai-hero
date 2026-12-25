@@ -2,7 +2,7 @@ import {
 	hasCurrentSignedId,
 	type C5PlaybackRow,
 } from './c5-signed-playback-inventory'
-import { mintPlaybackTokens } from './signed-playback'
+import { mintPlaybackTokens, type PlaybackTokens } from './signed-playback'
 
 /** A failure whose message holds no secrets, so the script may print it. */
 export class OperatorError extends Error {}
@@ -13,11 +13,24 @@ export type VideoProblem =
 	| 'not_signed'
 	/** Mux does not list the stored signed id on this video's own asset. */
 	| 'another_videos_id'
-	| 'no_play_with_operator_pass'
-	| 'no_play_with_server_pass'
+	/** Nor the public id: the fallback would show a different video. */
+	| 'another_videos_public_id'
+	/** What Mux would not give for a pass, and whose key made the pass. */
+	| `no_${'play' | '480p' | 'poster' | 'storyboard'}_with_${'operator' | 'server'}_pass`
 	| 'plays_without_pass'
 	/** The fallback is dead, so a signing failure would stop this video. */
 	| 'public_id_dead'
+	/** Mux did not answer, so nothing is known about this video. */
+	| 'mux_unreachable'
+
+class MuxUnreachable extends OperatorError {
+	constructor() {
+		super('Could not reach Mux')
+	}
+}
+const unreachable = () => {
+	throw new MuxUnreachable()
+}
 
 /** Rate limits: Mux allows a handful of API calls a second. */
 const CHECK_AT_ONCE = 4
@@ -54,7 +67,7 @@ export function createMuxSigning({
 				},
 				...(body ? { body: JSON.stringify(body) } : {}),
 				signal: AbortSignal.timeout(30_000),
-			})
+			}).catch(unreachable)
 			// 429 means Mux did nothing, so asking again is safe for a create too.
 			if (response.status !== 429 || attempt === TRIES) return response
 			await wait(1000 * attempt)
@@ -78,10 +91,12 @@ export function createMuxSigning({
 			}
 		}>
 	}
+	const getIds = async (assetId: string) =>
+		(await assetRequest(assetId)).data.playback_ids ?? []
 	const getSignedIds = async (assetId: string) =>
-		(await assetRequest(assetId)).data.playback_ids
-			?.filter((p) => p.policy === 'signed')
-			.map((p) => p.id) ?? []
+		(await getIds(assetId))
+			.filter((p) => p.policy === 'signed')
+			.map((p) => p.id)
 
 	const mint = (playbackId: string) => {
 		try {
@@ -90,7 +105,7 @@ export function createMuxSigning({
 				keyId,
 				privateKey,
 				now: Math.floor(Date.now() / 1000),
-			}).playback
+			})
 		} catch {
 			throw new OperatorError('MUX_SIGNING_KEY_PRIVATE is not a usable key')
 		}
@@ -99,13 +114,19 @@ export function createMuxSigning({
 	const streamUrl = (playbackId: string, pass?: string) =>
 		`https://stream.mux.com/${encodeURIComponent(playbackId)}.m3u8${pass ? `?token=${pass}` : ''}`
 	const get = (url: string) =>
-		fetch(url, { signal: AbortSignal.timeout(30_000) })
+		fetch(url, { signal: AbortSignal.timeout(30_000) }).catch(unreachable)
+	const loads = async (url: string) => {
+		const response = await get(url)
+		const body = await response.arrayBuffer().catch(unreachable)
+		return response.ok && body.byteLength > 0
+	}
 
 	/** The first thing a playlist lists after a line starting with `tag`. */
 	const readPlaylist = async (url: string, tag: string) => {
 		const response = await get(url)
 		if (!response.ok) return null
-		const lines = (await response.text()).split('\n').map((l) => l.trim())
+		const text = await response.text().catch(unreachable)
+		const lines = text.split('\n').map((l) => l.trim())
 		if (lines[0] !== '#EXTM3U') return null
 		const at = lines.findIndex((line) => line.startsWith(tag))
 		const next = lines.slice(at).find((line) => line && !line.startsWith('#'))
@@ -113,19 +134,17 @@ export function createMuxSigning({
 	}
 	/** As a player does it: the playlist, one quality, and a piece of video. */
 	const plays = async (playbackId: string, pass?: string) => {
-		try {
-			const quality = await readPlaylist(
-				streamUrl(playbackId, pass),
-				'#EXT-X-STREAM-INF',
-			)
-			const segment = quality && (await readPlaylist(quality, '#EXTINF'))
-			if (!segment) return false
-			const video = await get(segment)
-			return video.ok && (await video.arrayBuffer()).byteLength > 0
-		} catch {
-			return false
-		}
+		const quality = await readPlaylist(
+			streamUrl(playbackId, pass),
+			'#EXT-X-STREAM-INF',
+		)
+		const segment = quality && (await readPlaylist(quality, '#EXTINF'))
+		return Boolean(segment && (await loads(segment)))
 	}
+	const imageLoads = (playbackId: string, file: string, pass: string) =>
+		loads(
+			`https://image.mux.com/${encodeURIComponent(playbackId)}/${file}?token=${pass}`,
+		)
 	const refusedWithoutPass = async (playbackId: string) => {
 		const { status } = await get(streamUrl(playbackId))
 		return status === 401 || status === 403
@@ -133,20 +152,38 @@ export function createMuxSigning({
 
 	const problemsWith = async (
 		row: C5PlaybackRow,
-		serverPass: string | undefined,
+		serverPasses: PlaybackTokens | undefined,
 	): Promise<VideoProblem[]> => {
 		const problems: VideoProblem[] = []
 		const { assetId, signedPlaybackId, publicPlaybackId } = row
+		const ids = assetId ? await getIds(assetId) : []
+		const isOnAsset = (id: string, policy: string) =>
+			ids.some((p) => p.id === id && p.policy === policy)
 		if (!publicPlaybackId || !(await plays(publicPlaybackId)))
 			problems.push('public_id_dead')
+		else if (assetId && !isOnAsset(publicPlaybackId, 'public'))
+			problems.push('another_videos_public_id')
 		if (!assetId || !signedPlaybackId || !hasCurrentSignedId(row))
 			return [...problems, 'not_signed']
-		if (!(await getSignedIds(assetId)).includes(signedPlaybackId))
+		if (!isOnAsset(signedPlaybackId, 'signed'))
 			problems.push('another_videos_id')
-		if (!(await plays(signedPlaybackId, mint(signedPlaybackId))))
-			problems.push('no_play_with_operator_pass')
-		if (!serverPass || !(await plays(signedPlaybackId, serverPass)))
-			problems.push('no_play_with_server_pass')
+		for (const [whose, passes] of [
+			['operator', mint(signedPlaybackId)],
+			['server', serverPasses],
+		] as const) {
+			if (!passes || !(await plays(signedPlaybackId, passes.playback))) {
+				problems.push(`no_play_with_${whose}_pass`)
+				continue // The key or the id is wrong. The rest would say it again.
+			}
+			if (!(await plays(signedPlaybackId, passes.playbackAllowing480p)))
+				problems.push(`no_480p_with_${whose}_pass`)
+			for (const [what, file, pass] of [
+				['poster', 'thumbnail.webp', passes.thumbnail],
+				['storyboard', 'storyboard.vtt', passes.storyboard],
+			] as const)
+				if (!(await imageLoads(signedPlaybackId, file, pass)))
+					problems.push(`no_${what}_with_${whose}_pass`)
+		}
 		if (!(await refusedWithoutPass(signedPlaybackId)))
 			problems.push('plays_without_pass')
 		return problems
@@ -188,14 +225,22 @@ export function createMuxSigning({
 		 */
 		async assertPlays(playbackId: string) {
 			for (let attempt = 1; ; attempt++) {
-				const playsWithPass = await plays(playbackId, mint(playbackId))
-				const refused = await refusedWithoutPass(playbackId)
-				if (playsWithPass && refused) return
+				const pass = mint(playbackId).playback
+				const answer = await (async () => ({
+					playsWithPass: await plays(playbackId, pass),
+					refused: await refusedWithoutPass(playbackId),
+				}))().catch((error: unknown) => {
+					if (error instanceof MuxUnreachable) return null
+					throw error
+				})
+				if (answer?.playsWithPass && answer.refused) return
 				if (attempt === TRIES)
 					throw new OperatorError(
-						playsWithPass
-							? 'Mux played a signed ID without a pass; nothing was stored for it'
-							: 'Mux refused a pass signed with MUX_SIGNING_KEY_PRIVATE; nothing was stored for it',
+						!answer
+							? 'Could not reach Mux to test a signed ID; nothing was stored for it'
+							: answer.playsWithPass
+								? 'Mux played a signed ID without a pass; nothing was stored for it'
+								: 'Mux refused a pass signed with MUX_SIGNING_KEY_PRIVATE; nothing was stored for it',
 					)
 				await wait(2000)
 			}
@@ -204,15 +249,22 @@ export function createMuxSigning({
 		 * Every video, not a sample: one wrong id shows a learner the wrong
 		 * lesson. `serverPasses` are the live server's, by signed playback id.
 		 */
-		async check(rows: C5PlaybackRow[], serverPasses: Map<string, string>) {
+		async check(
+			rows: C5PlaybackRow[],
+			serverPasses: Map<string, PlaybackTokens>,
+		) {
 			const found = new Map<string, VideoProblem[]>()
 			const queue = [...rows]
 			await Promise.all(
 				Array.from({ length: CHECK_AT_ONCE }, async () => {
 					for (let row = queue.shift(); row; row = queue.shift()) {
-						const pass =
-							row.signedPlaybackId && serverPasses.get(row.signedPlaybackId)
-						const problems = await problemsWith(row, pass || undefined)
+						const problems = await problemsWith(
+							row,
+							serverPasses.get(row.signedPlaybackId ?? ''),
+						).catch((error: unknown): VideoProblem[] => {
+							if (error instanceof MuxUnreachable) return ['mux_unreachable']
+							throw error
+						})
 						if (problems.length) found.set(row.resourceId, problems)
 					}
 				}),

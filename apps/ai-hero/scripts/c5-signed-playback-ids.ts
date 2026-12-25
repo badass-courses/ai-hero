@@ -122,7 +122,7 @@ async function main() {
 				)
 			const { ok, problems } = await mux.check(
 				rows,
-				new Map(ids.map((id, i) => [id, live.passes?.[i] ?? ''])),
+				new Map(live.passes?.map((passes, i) => [ids[i]!, passes])),
 			)
 			for (const [resourceId, found] of problems)
 				console.log(JSON.stringify({ resourceId, problems: found }))
@@ -184,7 +184,8 @@ async function main() {
 	}
 }
 
-main().catch((error) => {
+/** Settles when the run is over. For tests; nothing else imports a script. */
+export const finished = main().catch((error) => {
 	// DB errors may contain connection strings. Print only our own messages.
 	console.error(
 		error instanceof OperatorError

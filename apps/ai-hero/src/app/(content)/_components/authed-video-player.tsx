@@ -298,6 +298,8 @@ export function AuthedVideoPlayer({
 		at: number | null
 		play: boolean
 		playbackRate: number
+		/** The player has it back, so a different speed is the viewer's choice. */
+		rateRestored: boolean
 	} | null>(null)
 	// The built-in player pauses itself when it breaks. The viewer did not.
 	const pausedByErrorRef = React.useRef(false)
@@ -310,16 +312,18 @@ export function AuthedVideoPlayer({
 		signed,
 		allow480p: playerPrefs.allowLowResolution === true,
 		reloading: carryOnRef,
+		pausedByError: pausedByErrorRef,
 		onSwap: () => {
 			const player = playerRef.current
 			if (!player) return
 			const loading = carryOnRef.current
-			const at = !sourceReadyRef.current
-				? (loading?.at ?? null)
-				: player.ended
-					? 0
-					: // A reload that broke half way can read 0.
-						player.currentTime || (loading?.at ?? 0)
+			const at =
+				!sourceReadyRef.current && !loading
+					? null
+					: player.ended
+						? 0
+						: // A reload reads 0 until it has the place back.
+							player.currentTime || (loading ? loading.at : 0)
 			if (at) void persistPlaybackPosition(at, true)
 			carryOnRef.current = {
 				at,
@@ -328,6 +332,7 @@ export function AuthedVideoPlayer({
 					pausedByErrorRef.current ||
 					Boolean(loading?.play),
 				playbackRate: loading?.playbackRate ?? player.playbackRate,
+				rateRestored: false,
 			}
 			pausedByErrorRef.current = false
 			// The reload reports position 0; none of that is the viewer's.
@@ -339,6 +344,10 @@ export function AuthedVideoPlayer({
 	// source starts clean: no card from the last one, no save state.
 	React.useLayoutEffect(() => {
 		sourceReadyRef.current = false
+		// `onLoadStart` may have given the player the old source's place, and the
+		// browser keeps that for whatever loads next.
+		if (carryOnRef.current && playerRef.current)
+			playerRef.current.currentTime = 0
 		carryOnRef.current = null
 		pausedByErrorRef.current = false
 		lastPositionRef.current = null
@@ -369,10 +378,14 @@ export function AuthedVideoPlayer({
 		accentColor: '#DD9637',
 		playbackRate,
 		onRateChange: (evt: Event) => {
-			// A reload resets the speed. That is not the viewer's choice.
-			if (carryOnRef.current) return
 			const target = evt.target as HTMLVideoElement
 			const value = target.playbackRate || 1
+			const carryOn = carryOnRef.current
+			if (carryOn) {
+				// A reload resets the speed. That is not the viewer's choice.
+				if (!carryOn.rateRestored || value === carryOn.playbackRate) return
+				carryOn.playbackRate = value
+			}
 			setPlayerPrefs({ playbackRate: value })
 		},
 		volume,
@@ -381,7 +394,21 @@ export function AuthedVideoPlayer({
 			const value = target.volume || 1
 			setPlayerPrefs({ volume: value })
 		},
-		onLoadStart: () => clearStaleCaptions(playerRef),
+		onLoadStart: () => {
+			clearStaleCaptions(playerRef)
+			// Put the place and speed back before anything has loaded. The controls
+			// then show and move from the right place, and what the viewer picks
+			// from here on is simply what the player holds.
+			const player = playerRef.current
+			const carryOn = carryOnRef.current
+			if (!player || !carryOn) return
+			if (carryOn.at) player.currentTime = carryOn.at
+			player.playbackRate = carryOn.playbackRate
+			carryOn.rateRestored = true
+		},
+		onEmptied: () => {
+			if (carryOnRef.current) carryOnRef.current.rateRestored = false
+		},
 		onLoadedData: () => {
 			redrawCaptions(playerRef)
 			handleTextTrackChange(playerRef, setPlayerPrefs)
@@ -501,7 +528,8 @@ export function AuthedVideoPlayer({
 					const player = playerRef.current
 					const carryOnAt = carryOnRef.current?.at ?? null
 					if (player && carryOnAt !== null) {
-						if (carryOnAt > 0) player.currentTime = carryOnAt
+						// Already there since `loadstart`, or wherever the viewer moved it.
+						if (!player.currentTime) player.currentTime = carryOnAt
 					} else if (player && queryTime !== null) {
 						player.currentTime = queryTime
 					} else if (player) {
