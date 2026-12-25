@@ -111,6 +111,10 @@ describe('dropQueryValuesFromText', () => {
 			"Truncated incorrect DOUBLE value: '[value]'",
 		],
 		[
+			`BIGINT UNSIGNED value is out of range in '${VALUE}'`,
+			"BIGINT UNSIGNED value is out of range in '[value]'",
+		],
+		[
 			`the right syntax to use near '${VALUE}' at line 1`,
 			"the right syntax to use near '[value]' at line 1",
 		],
@@ -132,6 +136,33 @@ describe('dropQueryValuesFromText', () => {
 		expect(dropQueryValuesFromText(text)).toBe(text)
 	})
 
+	it('cuts long text at its first value', () => {
+		const long = 'x'.repeat(200_000)
+		expect(
+			dropQueryValuesFromText(`Duplicate entry '${long}' for key 'k'`),
+		).toBe('[200030 characters removed]')
+		expect(
+			dropQueryValuesFromText(`Failed query: select 1\nparams: ${long}`),
+		).toBe('Failed query: select 1[200009 characters removed]')
+		expect(dropQueryValuesFromText(long)).toBe(long)
+	})
+
+	it.each([
+		['Sql: "', '\n '],
+		['Failed query: x\nparams:', '\n   '],
+		['', "Duplicate entry '"],
+		['', 'Incorrect '],
+		['', 'Invalid JSON text '],
+		['', "syntax to use near '"],
+	])('is quick on %j and then %j, over and over', (start, part) => {
+		for (const length of [9_000, 200_000]) {
+			const text = start + part.repeat(length / part.length)
+			const started = performance.now()
+			dropQueryValuesFromText(text)
+			expect(performance.now() - started).toBeLessThan(500)
+		}
+	})
+
 	it('keeps the stack frames after the message', () => {
 		const stack = `Error: Failed query: select 1\nparams: ${VALUE}\n    at run (a.ts:1:1)`
 		expect(dropQueryValuesFromText(stack)).toBe(
@@ -149,6 +180,27 @@ describe('dropQueryValues', () => {
 		expect(dropQueryValues({ a: [1, null, undefined, 'x'] })).toEqual({
 			a: [1, null, undefined, 'x'],
 		})
+	})
+
+	it('keeps the other fields of an object that describes a failed query', () => {
+		const { message, sql, code } = duplicate()
+		expect(
+			dropQueryValues({ message, sql, code, status: 409, route: '/a' }),
+		).toEqual({
+			message: "Duplicate entry '[value]' for key 'AI_User.email'",
+			code: 'ER_DUP_ENTRY',
+			table: 'AI_User',
+			status: 409,
+			route: '/a',
+		})
+	})
+
+	it('stops on an object that holds itself', () => {
+		const loop: { self?: unknown } = {}
+		loop.self = loop
+		let copy = dropQueryValues(loop) as typeof loop
+		for (let i = 0; i < 8 && copy !== loop; i++) copy = copy.self as typeof loop
+		expect(copy).toBe(loop)
 	})
 })
 
@@ -187,6 +239,43 @@ describe('what reaches the log', () => {
 		)
 		expect(line().stack).toContain('drop-query-values.test')
 		expect(JSON.stringify(line())).not.toContain('reader')
+	})
+
+	it('a line even when a field throws', async () => {
+		const line = written()
+		const error = Object.defineProperty(new Error('x'), 'cause', {
+			get() {
+				throw new Error('no')
+			},
+		})
+		const nested = {
+			get boom() {
+				throw new Error('no')
+			},
+		}
+		await log.error('odd', { id: 1, nested, error })
+		expect(line()).toMatchObject({
+			event: 'odd',
+			id: 1,
+			nested: '[unreadable]',
+			error: '[unreadable]',
+		})
+	})
+
+	it('a line even when no field can be read', async () => {
+		const line = written()
+		await log.error('odd', {
+			get boom() {
+				throw new Error('no')
+			},
+		})
+		expect(line()).toMatchObject({ event: 'odd', data: '[unreadable]' })
+	})
+
+	it('a thrown object that is not an error', () => {
+		expect(serializeError({ message: duplicate().message }).message).toBe(
+			"Duplicate entry '[value]' for key 'AI_User.email'",
+		)
 	})
 
 	it('a serialized error, with its table', () => {

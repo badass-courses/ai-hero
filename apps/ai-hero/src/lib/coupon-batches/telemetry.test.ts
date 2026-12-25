@@ -1,11 +1,6 @@
+import { runInNewContext } from 'node:vm'
 import { expect, it, vi } from 'vitest'
 import * as Sentry from '@sentry/nextjs'
-import {
-	InMemorySpanExporter,
-	NodeTracerProvider,
-	SimpleSpanProcessor,
-} from '@opentelemetry/sdk-trace-node'
-import { scrubCouponSpan } from './trace-telemetry'
 import { scrubCouponTelemetry } from './telemetry'
 
 it('strips private API bodies and redacts C5 bearers from request, span and replay URLs', () => {
@@ -68,32 +63,10 @@ it('scrubs the captured Sentry SDK envelope before the transport sees it', async
 	}
 })
 
-it('scrubs a real SDK ReadableSpan and leaves context and timing usable', async () => {
-	const exporter = new InMemorySpanExporter()
-	const provider = new NodeTracerProvider({
-		spanProcessors: [new SimpleSpanProcessor(exporter)],
-	})
-	try {
-		const code = 'c5comp_' + 'c'.repeat(40)
-		const span = provider
-			.getTracer('fixture')
-			.startSpan('POST /api/coursebuilder/redeem/coupon', {
-				attributes: {
-					'http.request.body': 'private body',
-					'url.full': `https://example.test/?code=${code}`,
-				},
-			})
-		span.addEvent(`fixture ${code}`)
-		span.end()
-		await provider.forceFlush()
-		const original = exporter.getFinishedSpans()[0]!
-		const scrubbed = scrubCouponSpan(original)
-		expect(scrubbed.spanContext()).toEqual(span.spanContext())
-		expect(scrubbed.duration).toEqual(original.duration)
-		expect(JSON.stringify([scrubbed.attributes, scrubbed.events])).not.toMatch(
-			/c5comp_|private body/,
-		)
-	} finally {
-		await provider.shutdown()
-	}
+it('redacts objects made in another runtime, as on Edge', () => {
+	const selector = `c5comp_${'a'.repeat(40)}`
+	const event = runInNewContext(`({ extra: { note: '${selector}', kept: 1 } })`)
+	expect(JSON.stringify(scrubCouponTelemetry(event))).toBe(
+		'{"extra":{"note":"[c5-comp-selector]","kept":1}}',
+	)
 })

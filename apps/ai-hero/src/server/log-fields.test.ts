@@ -1,3 +1,4 @@
+import { inspect } from 'node:util'
 import type { ReactElement, ReactNode } from 'react'
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 	getSubscriptionInfo: vi.fn(),
 	getSubscriptionForStripeId: vi.fn(),
 	getProduct: vi.fn(),
+	failedQuery: vi.fn(),
 }))
 
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
@@ -47,7 +49,22 @@ vi.mock('@/components/spinner', () => ({ default: () => null }))
 vi.mock('@/coursebuilder/stripe-provider', () => ({
 	stripeProvider: { getSubscriptionInfo: mocks.getSubscriptionInfo },
 }))
+vi.mock('@/lib/certificates', () => ({}))
+vi.mock('@/lib/subscriber-marketing/value-path-certificates', () => ({
+	isSkillsWorkflowCertificateResource: () => false,
+}))
+vi.mock(
+	'@/lib/subscriber-marketing/value-path-certificate-shares',
+	() => ({}),
+)
+vi.mock('next/og', () => ({ ImageResponse: Response }))
 vi.mock('@/db', () => ({
+	db: {
+		query: {
+			contentResource: { findFirst: mocks.failedQuery },
+			coupon: { findFirst: mocks.failedQuery },
+		},
+	},
 	courseBuilderAdapter: {
 		getSubscriptionForStripeId: mocks.getSubscriptionForStripeId,
 		getProduct: mocks.getProduct,
@@ -190,4 +207,35 @@ describe('the subscription thanks page', () => {
 		expect(JSON.stringify([logged(), print.mock.calls])).not.toContain(EMAIL)
 		print.mockRestore()
 	})
+})
+
+describe('the image routes', () => {
+	it.each([
+		['certificates', () => import('@/app/api/certificates/route'), 500],
+		['og/default', () => import('@/app/api/og/default/route'), 200],
+	])(
+		'%s logs a failed query without its value',
+		async (_name, load, status) => {
+			vi.spyOn(console, 'log').mockImplementation(() => undefined)
+			const print = vi
+				.spyOn(console, 'error')
+				.mockImplementation(() => undefined)
+			const message = `Duplicate entry '${EMAIL}' for key 'AI_User.email'`
+			mocks.failedQuery.mockRejectedValue(
+				Object.assign(new Error(message), {
+					code: 'ER_DUP_ENTRY',
+					sql: `select '${EMAIL}'`,
+				}),
+			)
+			const { GET } = await load()
+			const response = await GET(
+				new Request('https://example.test/api?resource=a&user=b'),
+			)
+			expect(response.status).toBe(status)
+			const printed = inspect(print.mock.calls, { depth: Infinity })
+			expect(printed).toContain('ER_DUP_ENTRY')
+			expect(printed).not.toContain(EMAIL)
+			vi.restoreAllMocks()
+		},
+	)
 })

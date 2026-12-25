@@ -2,13 +2,17 @@ import { runInNewContext } from 'node:vm'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 // Sentry gets errors only, without page address queries: no traces, no session
-// replays. A fuller cleaner replaces this, and tracing comes back with it.
-// Until then these settings have to stay.
-const { init, replayIntegration } = vi.hoisted(() => ({
+// replays.
+const { init, replayIntegration, requestDataIntegration } = vi.hoisted(() => ({
 	init: vi.fn(),
 	replayIntegration: vi.fn(),
+	requestDataIntegration: vi.fn((options: object) => options),
 }))
-vi.mock('@sentry/nextjs', () => ({ init, replayIntegration }))
+vi.mock('@sentry/nextjs', () => ({
+	init,
+	replayIntegration,
+	requestDataIntegration,
+}))
 
 const configs = {
 	server: () => import('../../sentry.server.config'),
@@ -31,6 +35,24 @@ describe.each(Object.entries(configs))('the %s config', (name, load) => {
 		expect(config.replaysSessionSampleRate ?? 0).toBe(0)
 		expect(config.replaysOnErrorSampleRate ?? 0).toBe(0)
 		expect(replayIntegration).not.toHaveBeenCalled()
+	})
+
+	it('keeps the request out of reports that skip the cleaner', () => {
+		expect(config.integrations).toEqual(
+			name === 'client'
+				? undefined
+				: [
+						{
+							include: {
+								cookies: false,
+								data: false,
+								headers: false,
+								query_string: false,
+								url: false,
+							},
+						},
+					],
+		)
 	})
 
 	it('sends an error with only the plain parts of its request', () => {
@@ -100,6 +122,103 @@ describe.each(Object.entries(configs))('the %s config', (name, load) => {
 			extra: { error: safeCause, list: [safe], count: 2 },
 			contexts: { Error: { cause: safeCause }, runtime: { name: 'node' } },
 		})
+	})
+
+	it.each([
+		['GET /api/x?token=made-up failed', 'GET /api/x failed'],
+		[
+			"GET https://example.test/x?name=O'Made-up&token=made-up failed",
+			'GET https://example.test/x failed',
+		],
+		[
+			'GET https://example.test/x?name=Ann made&token=made-up failed',
+			'GET https://example.test/x made failed',
+		],
+		['wss://live.example.test/x?token=made-up', 'wss://live.example.test/x'],
+		[
+			'connect mysql://admin:made-up?@db.example.test/app',
+			'connect mysql://db.example.test/app',
+		],
+		[
+			'https%3A%2F%2Fexample.test%2Fx%3Ftoken%3Dmade-up',
+			'https%3A%2F%2Fexample.test%2Fx',
+		],
+		[
+			'no user made-up@example.test or made-up%40example.test',
+			'no user [email] or [email]',
+		],
+		['Really? Yes, 1 & 2 = 3', 'Really? Yes, 1 & 2 = 3'],
+	])('cleans %s, wherever it is', (text, safe) => {
+		const event = {
+			message: text,
+			tags: { address: text },
+			exception: { values: [{ type: 'Error', value: text }] },
+		}
+		expect(config.beforeSend(event)).toEqual({
+			message: safe,
+			tags: { address: safe },
+			exception: { values: [{ type: 'Error', value: safe }] },
+		})
+	})
+
+	it('takes coupon codes out', () => {
+		const code = `c5comp_${'a'.repeat(40)}`
+		expect(
+			config.beforeSend({ message: `no ${code}`, extra: { code } }),
+		).toEqual({
+			message: 'no [c5-comp-selector]',
+			extra: { code: '[c5-comp-selector]' },
+		})
+	})
+
+	it('still sends an error it has trouble with', () => {
+		const text = 'request to https://example.test/v3?api_secret=made-up failed'
+		const stacktrace = { frames: [{ filename: 'app:///a.js' }] }
+		const odd = {
+			event_id: 'e1',
+			message: 42,
+			request: { url: '/a?token=made-up', headers: null },
+			exception: {
+				values: [null, { type: 'Error', value: { url: text }, stacktrace }],
+			},
+		}
+		expect(config.beforeSend(Object.freeze(odd))).toMatchObject({
+			event_id: 'e1',
+			request: { url: '/a', headers: {} },
+			exception: {
+				values: [
+					null,
+					{ value: { url: 'request to https://example.test/v3 failed' } },
+				],
+			},
+		})
+		const broken = {
+			event_id: 'e1',
+			exception: { values: [{ type: 'Error', value: text, stacktrace }] },
+			get extra() {
+				throw new Error('no')
+			},
+		}
+		expect(config.beforeSend(broken)).toMatchObject({
+			event_id: 'e1',
+			exception: {
+				values: [
+					{
+						type: 'Error',
+						value: 'request to https://example.test/v3 failed',
+						stacktrace,
+					},
+				],
+			},
+		})
+	})
+
+	it('is quick on long text without spaces', () => {
+		const started = performance.now()
+		for (const part of ['/', '?', 'a@', '://', '%2F', 'x']) {
+			config.beforeSend({ message: part.repeat(200_000 / part.length) })
+		}
+		expect(performance.now() - started).toBeLessThan(2000)
 	})
 
 	it('does the same for objects made in another runtime, as on Edge', () => {

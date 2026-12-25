@@ -216,12 +216,15 @@ async function write(
 	const context = contextStorage.getStore()
 
 	// Build log entry
+	const fields = dropQueryValues(data)
 	const entry: LogEntry = {
 		_time: new Date().toISOString(),
 		level,
 		event,
 		...(context && { context }),
-		...(dropQueryValues(data) as Record<string, unknown>),
+		...(typeof fields === 'string'
+			? { data: fields }
+			: (fields as Record<string, unknown>)),
 	}
 
 	// Vercel already ships structured console logs to the vercel dataset.

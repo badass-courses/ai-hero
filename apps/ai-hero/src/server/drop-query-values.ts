@@ -22,6 +22,7 @@ export type DatabaseErrorSummary = {
 }
 
 const VALUE = '[value]'
+const UNREADABLE = '[unreadable]'
 const MAX_DEPTH = 6
 
 // Text that MySQL, Vitess and Drizzle put values in. A value can hold a quote,
@@ -39,7 +40,7 @@ const MESSAGE_VALUES: Array<[RegExp, string]> = [
 		`Duplicate entry '${VALUE}' for key `,
 	],
 	[
-		/\b((?:Incorrect|Truncated incorrect|Invalid default) [\w ()]*?value): '[\s\S]*?'(?= for (?:column|function)|\n|$)/gi,
+		/\b((?:Incorrect|Truncated incorrect|Invalid default) [\w ()]{0,40}?value): '[\s\S]*?'(?= for (?:column|function)|\n|$)/gi,
 		`$1: '${VALUE}'`,
 	],
 	[
@@ -53,8 +54,18 @@ const MESSAGE_VALUES: Array<[RegExp, string]> = [
 	[/(\bvalue is out of range in) '[\s\S]*?'(?=\n|$)/g, `$1 '${VALUE}'`],
 ]
 
+// The patterns above get slow on long text, so there the first value ends it.
+const LONG_TEXT = 10_000
+const FIRST_VALUE =
+	/\b(?:Sql: "|BindVars: \{|Duplicate entry '|Invalid JSON text|syntax (?:to use|error at position \d+) near '|value is out of range in '|(?:Incorrect|Truncated incorrect|Invalid default) [\w ()]{0,40}?value: ')|\nparams:/i
+
 /** Error text with the query values taken out. Other text comes back as it was. */
 export function dropQueryValuesFromText(text: string): string {
+	if (text.length > LONG_TEXT) {
+		const start = text.search(FIRST_VALUE)
+		if (start < 0) return text
+		return `${text.slice(0, start)}[${text.length - start} characters removed]`
+	}
 	return MESSAGE_VALUES.reduce(
 		(current, [pattern, replacement]) => current.replace(pattern, replacement),
 		text,
@@ -124,6 +135,9 @@ export function summarizeDatabaseError(
 	return isDatabaseError(error) ? summarize(error) : null
 }
 
+// What a plain object that describes a failed query loses.
+const QUERY_FIELDS = new Set(['sql', 'sqlMessage', 'query', 'params'])
+
 function isPlainObject(value: ErrorLike): boolean {
 	const prototype = Object.getPrototypeOf(value)
 	return prototype === Object.prototype || prototype === null
@@ -132,23 +146,32 @@ function isPlainObject(value: ErrorLike): boolean {
 /**
  * A copy of `value` that is safe to log: database errors become their summary
  * and error text loses its query values, however deep they sit. Everything else,
- * including any other kind of error, is returned untouched.
+ * including any other kind of error, is returned untouched. It never throws: a
+ * part that can't be read becomes a note, so that the rest still gets logged.
  */
 export function dropQueryValues(value: unknown, depth = 0): unknown {
+	try {
+		return safeCopy(value, depth)
+	} catch {
+		return UNREADABLE
+	}
+}
+
+function safeCopy(value: unknown, depth: number): unknown {
 	if (typeof value === 'string') return dropQueryValuesFromText(value)
 	if (!isObject(value) || depth > MAX_DEPTH) return value
 
 	const summary = summarizeDatabaseError(value)
-	if (summary) return summary
+	if (summary && !isPlainObject(value)) return summary
 
 	if (Array.isArray(value)) {
 		return value.map((item) => dropQueryValues(item, depth + 1))
 	}
 	if (!isPlainObject(value)) return value
-	return Object.fromEntries(
-		Object.entries(value).map(([key, item]) => [
-			key,
-			dropQueryValues(item, depth + 1),
-		]),
+	const copy = Object.fromEntries(
+		Object.entries(value)
+			.filter(([key]) => !summary || !QUERY_FIELDS.has(key))
+			.map(([key, item]) => [key, dropQueryValues(item, depth + 1)]),
 	)
+	return { ...copy, ...summary }
 }
