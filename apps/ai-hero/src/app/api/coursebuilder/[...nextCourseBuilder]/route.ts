@@ -38,6 +38,7 @@ import {
 } from '@/lib/transcription-callback-signature'
 
 import { StripePaymentAdapter } from '@coursebuilder/commerce/stripe-provider'
+import { isValidSkillSecret } from '@coursebuilder/utils/skill-secret'
 import type { NextRequest } from 'next/server'
 
 installBuyPathLegacyAliases()
@@ -166,16 +167,27 @@ async function dispatchCashBalanceReconciliation(request: Request) {
 const withTrustedCountry = <T>(request: NextRequest, run: () => T) =>
 	withTrustedPricingCountry(trustedCountryFromHeaders(request.headers), run)
 
-// Reserve the whole action, including arbitrary provider suffixes. Only the
-// canonical GET paths can serve captions; never delegate aliases to the package.
-function isSrtPath(path: string) {
+// Match a whole action, including arbitrary provider suffixes and encoded
+// aliases, but never a longer action name that starts the same way.
+function isActionPath(path: string, action: string) {
 	try {
 		const normalized = decodeURIComponent(path).replace(/\/{2,}/g, '/')
-		return /^\/api\/coursebuilder\/srt(?:\/|$)/.test(normalized)
+		const base = `/api/coursebuilder/${action}`
+		return normalized === base || normalized.startsWith(`${base}/`)
 	} catch {
 		return true // malformed path: fail closed
 	}
 }
+
+// Only the canonical GET paths can serve captions; never delegate aliases to
+// the package.
+const isSrtPath = (path: string) => isActionPath(path, 'srt')
+
+// Only support tooling calls this action, as a plain POST.
+const CLAIMED_PATH = '/api/coursebuilder/claimed'
+const isClaimedPath = (path: string) => isActionPath(path, 'claimed')
+
+const isReservedPath = (path: string) => isSrtPath(path) || isClaimedPath(path)
 
 const courseBuilderGETWithCouponAuthorization = async (
 	request: NextRequest,
@@ -352,24 +364,47 @@ function guardPreviewCommerce<Args extends [NextRequest, ...unknown[]]>(
 	}
 }
 
+const isSupportClaimedRequest = async (request: NextRequest) =>
+	request.method === 'POST' &&
+	request.nextUrl.pathname === CLAIMED_PATH &&
+	(await isValidSkillSecret(
+		request.headers.get('x-skill-secret'),
+		process.env.SKILL_SECRET,
+	))
+
+// Outermost, so a refused request never reaches logging or any handler.
+function guardClaimed<Args extends [NextRequest, ...unknown[]]>(
+	handler: (...args: Args) => Promise<Response>,
+) {
+	return async (...args: Args) => {
+		const request = args[0]
+		if (
+			isClaimedPath(request.nextUrl.pathname) &&
+			!(await isSupportClaimedRequest(request))
+		)
+			return new Response(null, { status: 404 })
+		return handler(...args)
+	}
+}
+
 const GETHandler = withSkill(courseBuilderGETWithCouponAuthorization)
 const POSTHandler = withSkill(courseBuilderPOSTWithCashBalanceReconciliation)
-export const GET = guardPreviewCommerce(GETHandler)
-export const POST = guardPreviewCommerce(POSTHandler)
+export const GET = guardClaimed(guardPreviewCommerce(GETHandler))
+export const POST = guardClaimed(guardPreviewCommerce(POSTHandler))
 
 // Preserve Next's implicit HEAD, OPTIONS and 405 behavior for other actions.
 export function HEAD(request: NextRequest) {
-	if (isSrtPath(request.nextUrl.pathname)) return new Response(null, { status: 404 })
+	if (isReservedPath(request.nextUrl.pathname)) return new Response(null, { status: 404 })
 	return GET(request)
 }
 
 export function OPTIONS(request: NextRequest) {
-	if (isSrtPath(request.nextUrl.pathname)) return new Response(null, { status: 404 })
+	if (isReservedPath(request.nextUrl.pathname)) return new Response(null, { status: 404 })
 	return new Response(null, { status: 204, headers: { Allow: 'GET, HEAD, OPTIONS, POST' } })
 }
 
 function unsupported(request: NextRequest) {
-	return new Response(null, { status: isSrtPath(request.nextUrl.pathname) ? 404 : 405 })
+	return new Response(null, { status: isReservedPath(request.nextUrl.pathname) ? 404 : 405 })
 }
 
 export const PUT = unsupported
