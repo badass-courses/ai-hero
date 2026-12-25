@@ -163,6 +163,8 @@ describe('AI Hero Support Integration', () => {
 			})
 			expect(search).toHaveBeenCalledWith(
 				expect.objectContaining({
+					filter_by:
+						'type:=[lesson] && state:=published && visibility:=public',
 					query_by: 'title,description,summary,search_body,tags',
 					exclude_fields: 'embedding,search_body',
 					highlight_fields: 'title,summary,description',

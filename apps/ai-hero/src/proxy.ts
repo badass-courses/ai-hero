@@ -36,13 +36,9 @@ import {
 
 type Role = {
 	id: string
-	organizationId: string | null
 	name: string
 	description: string | null
 	active: boolean
-	createdAt: string
-	updatedAt: string
-	deletedAt: string | null
 }
 
 type ReqUser = {
@@ -50,10 +46,7 @@ type ReqUser = {
 	name: string
 	role: string
 	email: string
-	fields: Record<string, any>
-	emailVerified: '2025-08-13T21:03:33.891Z'
-	image: null
-	createdAt: '2025-04-29T22:11:12.094Z'
+	image: string | null
 	roles: Role[]
 	organizationRoles: OrganizationRole[]
 	entitlements: []

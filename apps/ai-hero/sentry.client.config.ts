@@ -12,7 +12,7 @@ Sentry.init({
 	tracesSampleRate: 0,
 	// The sampler has the last word, whatever a request asks for.
 	tracesSampler: () => 0,
-	beforeSend: (event) => scrubCouponTelemetry(trimError(event)),
+	beforeSend: trimError,
 	beforeBreadcrumb: dropBreadcrumbQueries,
 	beforeSendTransaction: (event) => scrubCouponTelemetry(event),
 

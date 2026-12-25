@@ -99,7 +99,7 @@ describe('redeemed seat thanks', () => {
 		async (status, email) => {
 			await withStatus(status!)
 			const html = await render(email)
-			expect(html).toContain('This seat is not active')
+			expect(html).toMatch(/<h1[^>]*>This seat is not active<\/h1>/)
 			expect(html).toContain('Synthetic course')
 			expect(html).toContain('href="mailto:support@example.test"')
 			expect(html).toContain('href="/login"')

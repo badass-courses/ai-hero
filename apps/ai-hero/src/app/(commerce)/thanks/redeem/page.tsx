@@ -46,6 +46,7 @@ const ThanksRedeem = async (props: {
 
 	const product = await courseBuilderAdapter.getProduct(purchase.productId)
 	const stands = ['Valid', 'Restricted'].includes(purchase.status)
+	const course = product?.name || 'Your course'
 	const supportEmail = env.NEXT_PUBLIC_SUPPORT_EMAIL
 
 	return (
@@ -61,10 +62,8 @@ const ThanksRedeem = async (props: {
 										<PostPurchaseIconBadge kind="ready" size="sm" />
 									) : null
 								}
-								eyebrow={
-									stands ? 'Team seat claimed' : 'This seat is not active'
-								}
-								title={product?.name || 'Your course'}
+								eyebrow={stands ? 'Team seat claimed' : course}
+								title={stands ? course : 'This seat is not active'}
 							/>
 						</PurchaseCardSection>
 						<PurchaseCardSection>

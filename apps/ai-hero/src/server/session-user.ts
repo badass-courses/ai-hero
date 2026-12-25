@@ -9,10 +9,26 @@ import { userSchema } from '@coursebuilder/core/schemas'
  * those learners, so a signed-in session broke the whole site for them.
  * The account is already authenticated; its email format is not ours to
  * enforce here.
+ *
+ * It has only the fields the session callback answers with, so reading any
+ * other one is a type error.
  */
-export const sessionUserSchema = userSchema.extend({
-	email: z.string().max(255),
-})
+const roleDates = { createdAt: true, updatedAt: true, deletedAt: true } as const
+const { roles, organizationRoles } = userSchema.shape
+
+export const sessionUserSchema = userSchema
+	.omit({ emailVerified: true, createdAt: true, memberships: true })
+	.extend({
+		email: z.string().max(255),
+		roles: z
+			.array(roles.removeDefault().unwrap().element.omit(roleDates))
+			.optional()
+			.default([]),
+		organizationRoles: z
+			.array(organizationRoles.removeDefault().unwrap().element.omit(roleDates))
+			.optional()
+			.default([]),
+	})
 
 const strictEmail = z.string().max(255).email()
 
@@ -24,6 +40,7 @@ export type SessionUserParse = {
 
 export function parseSessionUser(input: unknown): SessionUserParse {
 	const user = sessionUserSchema.optional().nullable().parse(input)
-	const invalidEmail = Boolean(user) && !strictEmail.safeParse(user?.email).success
+	const invalidEmail =
+		Boolean(user) && !strictEmail.safeParse(user?.email).success
 	return { user, invalidEmail }
 }
