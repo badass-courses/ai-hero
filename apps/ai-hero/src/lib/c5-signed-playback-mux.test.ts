@@ -1,62 +1,108 @@
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 
-import {
-	createMuxSigning,
-	OperatorError,
-	spreadSample,
-} from './c5-signed-playback-mux'
+import { createMuxSigning, OperatorError } from './c5-signed-playback-mux'
+import { mintPlaybackTokens } from './signed-playback'
 
 const pair = () => {
 	const { privateKey, publicKey } = generateKeyPairSync('rsa', {
 		modulusLength: 2048,
 	})
 	return {
-		publicKey,
+		publicKey: createPublicKey(
+			publicKey.export({ type: 'spki', format: 'pem' }),
+		),
 		secret: Buffer.from(
 			privateKey.export({ type: 'pkcs8', format: 'pem' }),
 		).toString('base64'),
 	}
 }
 const account = pair()
+const other = pair()
 
-/** Mux: one account, one signing key, and signed ids that check their pass. */
+type Broken = 'master' | 'quality' | 'segment'
+
+/**
+ * Mux: one account with one signing key. Asset `asset-n` has ids `signed-n` and
+ * `public-n`. Signed ids check their pass on every request.
+ */
 function setup({
 	keyId = 'key-1',
 	privateKey = account.secret,
 	open = [] as string[],
+	broken = {} as Record<string, Broken>,
 	keyStatus,
+	busy = 0,
 }: {
 	keyId?: string
 	privateKey?: string
-	/** Ids Mux plays without a pass. */
+	/** Signed ids Mux plays without a pass. */
 	open?: string[]
+	/** What Mux cannot serve, by playback id. */
+	broken?: Record<string, Broken>
 	keyStatus?: number
+	/** How many calls to answer with "too many requests" first. */
+	busy?: number
 } = {}) {
-	const fetch = vi.fn(async (input: string | URL | Request) => {
-		const url = new URL(String(input))
-		if (url.pathname.startsWith('/system/v1/signing-keys/'))
-			return new Response('{}', {
-				status: keyStatus ?? (url.pathname.endsWith('/key-1') ? 200 : 404),
-			})
-		const id = url.pathname.slice(1).replace('.m3u8', '')
-		const [head, claims, signature] = (
-			url.searchParams.get('token') ?? ''
-		).split('.')
-		const plays =
-			open.includes(id) ||
-			(signature !== undefined &&
-				verify(
-					'RSA-SHA256',
-					Buffer.from(`${head}.${claims}`),
-					createPublicKey(
-						account.publicKey.export({ type: 'spki', format: 'pem' }),
-					),
-					Buffer.from(signature, 'base64url'),
-				) &&
-				JSON.parse(Buffer.from(claims!, 'base64url').toString()).sub === id)
-		return plays ? new Response('#EXTM3U\n') : new Response('', { status: 403 })
-	})
+	const mayPlay = (id: string, token: string) => {
+		if (!id.startsWith('signed-') || open.includes(id)) return true
+		const [head, claims, signature] = token.split('.')
+		return (
+			signature !== undefined &&
+			verify(
+				'RSA-SHA256',
+				Buffer.from(`${head}.${claims}`),
+				account.publicKey,
+				Buffer.from(signature, 'base64url'),
+			) &&
+			JSON.parse(Buffer.from(claims!, 'base64url').toString()).sub === id
+		)
+	}
+	const json = (body: object, status = 200) =>
+		new Response(JSON.stringify(body), { status })
+	const fetch = vi.fn(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(String(input))
+			if (url.hostname === 'api.mux.com') {
+				if (busy-- > 0) return json({}, 429)
+				if (url.pathname.startsWith('/system/v1/signing-keys/'))
+					return json(
+						{},
+						keyStatus ?? (url.pathname.endsWith('/key-1') ? 200 : 404),
+					)
+				const n = url.pathname.split('/')[4]!.replace('asset-', '')
+				if (init?.method === 'POST')
+					return json({
+						data: { id: 'new-id', ...JSON.parse(String(init.body)) },
+					})
+				return json({
+					data: {
+						playback_ids: [
+							{ id: `public-${n}`, policy: 'public' },
+							{ id: `signed-${n}`, policy: 'signed' },
+						],
+					},
+				})
+			}
+			const [, first, file] = url.pathname.split('/')
+			const id = first!.replace('.m3u8', '')
+			const step: Broken = !file
+				? 'master'
+				: file.endsWith('.m3u8')
+					? 'quality'
+					: 'segment'
+			if (!mayPlay(id, url.searchParams.get('token') ?? ''))
+				return new Response('', { status: 403 })
+			if (broken[id] === step) return new Response('', { status: 500 })
+			if (step === 'master')
+				return new Response(
+					`#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,URI="${id}/subs.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1\n${id}/540p.m3u8${url.search}\n`,
+				)
+			if (step === 'quality')
+				return new Response(`#EXTM3U\n#EXTINF:4,\n0.ts${url.search}\n`)
+			return new Response('video')
+		},
+	)
 	const wait = vi.fn(async () => {})
 	return {
 		fetch,
@@ -71,6 +117,29 @@ function setup({
 		}),
 	}
 }
+
+const row = (n: number, override = {}) => ({
+	resourceId: `video-${n}`,
+	lessonId: `lesson-${n}`,
+	workshopId: 'workshop-1',
+	assetId: `asset-${n}`,
+	publicPlaybackId: `public-${n}`,
+	signedPlaybackId: `signed-${n}`,
+	signedPlaybackAssetId: `asset-${n}`,
+	...override,
+})
+/** What the live server hands back, with the key it holds. */
+const serverPasses = (rows: ReturnType<typeof row>[], key = account.secret) =>
+	new Map(
+		rows.map(({ signedPlaybackId }) => [
+			signedPlaybackId,
+			mintPlaybackTokens({
+				playbackId: signedPlaybackId,
+				keyId: 'key-1',
+				privateKey: key,
+			}).playback,
+		]),
+	)
 
 describe('the operator script and Mux', () => {
 	it('accepts a key from the account', async () => {
@@ -90,11 +159,40 @@ describe('the operator script and Mux', () => {
 		expect((failure as Error).message).not.toContain('access-secret')
 	})
 
+	it('creates signed ids, never open ones', async () => {
+		const { mux, fetch } = setup()
+		await expect(mux.createSignedId('asset-9')).resolves.toBe('new-id')
+		const [url, init] = fetch.mock.calls[0]!
+		expect(String(url)).toBe(
+			'https://api.mux.com/video/v1/assets/asset-9/playback-ids',
+		)
+		expect(JSON.parse(String(init!.body))).toEqual({ policy: 'signed' })
+	})
+
+	it('will not keep an open id if Mux makes one anyway', async () => {
+		const { mux, fetch } = setup()
+		fetch.mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({ data: { id: 'new-id', policy: 'public' } }),
+			),
+		)
+		await expect(mux.createSignedId('asset-9')).rejects.toThrow('signed')
+	})
+
+	it('waits when Mux says it is asked too often', async () => {
+		const { mux, wait } = setup({ busy: 3 })
+		await expect(mux.getSignedIds('asset-1')).resolves.toEqual(['signed-1'])
+		expect(wait).toHaveBeenCalledTimes(3)
+		await expect(
+			setup({ busy: 99 }).mux.getSignedIds('asset-1'),
+		).rejects.toThrow('HTTP 429')
+	})
+
 	it('catches the wrong private half, which only playing a video shows', async () => {
-		const { mux, wait } = setup({ privateKey: pair().secret })
+		const { mux, wait } = setup({ privateKey: other.secret })
 		await mux.assertKeyInAccount()
 		await expect(mux.assertPlays('signed-1')).rejects.toThrow('refused a pass')
-		expect(wait).toHaveBeenCalledTimes(4)
+		expect(wait).toHaveBeenCalledTimes(5)
 	})
 
 	it('proves a signed id plays with a pass and not without', async () => {
@@ -103,29 +201,80 @@ describe('the operator script and Mux', () => {
 			setup({ open: ['signed-1'] }).mux.assertPlays('signed-1'),
 		).rejects.toThrow('without a pass')
 	})
+})
 
-	it('counts a check and passes only when every video behaves', async () => {
-		expect(await setup().mux.check(['signed-1', 'signed-2'])).toEqual({
+describe('checking the whole course', () => {
+	const rows = Array.from({ length: 12 }, (_, i) => row(i + 1))
+
+	it('passes when every video is right', async () => {
+		const { mux } = setup()
+		expect(await mux.check(rows, serverPasses(rows))).toEqual({
 			ok: true,
-			checked: 2,
-			playedWithPass: 2,
-			refusedWithoutPass: 2,
+			problems: new Map(),
 		})
-		expect(
-			await setup({ open: ['signed-2'] }).mux.check(['signed-1', 'signed-2']),
-		).toEqual({
-			ok: false,
-			checked: 2,
-			playedWithPass: 2,
-			refusedWithoutPass: 1,
-		})
-		expect((await setup().mux.check([])).ok).toBe(false)
 	})
 
-	it('samples across the whole list', () => {
-		expect(spreadSample([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 5)).toEqual([
-			0, 2, 4, 6, 8,
-		])
-		expect(spreadSample([1, 2], 5)).toEqual([1, 2])
+	it('fails with nothing to check', async () => {
+		expect((await setup().mux.check([], new Map())).ok).toBe(false)
+	})
+
+	it.each([
+		['is not signed', { signedPlaybackId: null }, 'not_signed'],
+		[
+			'is signed for an asset it no longer has',
+			{ signedPlaybackAssetId: 'asset-old' },
+			'not_signed',
+		],
+		[
+			"carries another video's signed id",
+			{ signedPlaybackId: 'signed-2' },
+			'another_videos_id',
+		],
+	])('fails when one video in twelve %s', async (_, override, problem) => {
+		const mixed = rows.map((r, i) => (i === 7 ? row(8, override) : r))
+		const { ok, problems } = await setup().mux.check(mixed, serverPasses(rows))
+		expect(ok).toBe(false)
+		expect(problems).toEqual(new Map([['video-8', [problem]]]))
+	})
+
+	it.each(['master', 'quality', 'segment'] as const)(
+		'fails when the %s of one video will not load',
+		async (step) => {
+			const { mux } = setup({ broken: { 'signed-3': step } })
+			const { ok, problems } = await mux.check(rows, serverPasses(rows))
+			expect(ok).toBe(false)
+			expect(problems.get('video-3')).toEqual(
+				expect.arrayContaining([
+					'no_play_with_operator_pass',
+					'no_play_with_server_pass',
+				]),
+			)
+			expect(problems.size).toBe(1)
+		},
+	)
+
+	it('fails when the live server holds another key, or none', async () => {
+		const { mux } = setup()
+		for (const passes of [serverPasses(rows, other.secret), new Map()]) {
+			const { ok, problems } = await mux.check(rows, passes)
+			expect(ok).toBe(false)
+			expect([...problems.values()]).toEqual(
+				rows.map(() => ['no_play_with_server_pass']),
+			)
+		}
+	})
+
+	it('fails when a video plays without a pass, or its public id is dead', async () => {
+		const { mux } = setup({
+			open: ['signed-4'],
+			broken: { 'public-5': 'segment' },
+		})
+		const { problems } = await mux.check(rows, serverPasses(rows))
+		expect(problems).toEqual(
+			new Map([
+				['video-4', ['plays_without_pass']],
+				['video-5', ['public_id_dead']],
+			]),
+		)
 	})
 })

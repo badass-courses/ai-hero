@@ -9,25 +9,32 @@ export const RENEWAL_REASONS = [
 export type RenewalReason = (typeof RENEWAL_REASONS)[number]
 
 /** Why a signed player went to the public id in the browser. */
-export const GIVE_UP_REASONS = ['renewal_failed', 'pass_refused'] as const
+export const GIVE_UP_REASONS = [
+	'renewal_failed',
+	'pass_refused',
+	'reload_failed',
+] as const
 export type GiveUpReason = (typeof GIVE_UP_REASONS)[number]
 
+/** Mux's ids are one long run of letters and digits. */
+const muxAssetId = z.string().regex(/^[A-Za-z0-9]{32,64}$/)
+
 /**
- * What only the browser can see. Fixed words and numbers plus the video
- * resource id: no viewer, no playback id, no token, no free text.
+ * What only the browser can see. Fixed words and numbers plus the Mux asset
+ * id: no viewer, no playback id, no token, no free text.
  */
 export const signedPlaybackEventSchema = z.discriminatedUnion('event', [
 	z
 		.object({
 			event: z.literal('fallback'),
-			resourceId: z.string().regex(/^[\w~.-]{1,191}$/),
+			assetId: muxAssetId,
 			reason: z.enum(GIVE_UP_REASONS),
 		})
 		.strict(),
 	z
 		.object({
 			event: z.literal('player_error'),
-			resourceId: z.string().regex(/^[\w~.-]{1,191}$/),
+			assetId: muxAssetId,
 			/** MediaError code. */
 			code: z.number().int().min(0).max(999),
 			/** Mux's own error code, 0 when it gave none. */

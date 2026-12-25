@@ -645,8 +645,8 @@ describe('LessonPage office-hours authorization context', () => {
 
 	it('passes signed playback and tokens to the persistent player host', async () => {
 		mocks.getAbilityForResource.mockResolvedValue(baseAbility)
-		const tokens = { playback: 'v-token', thumbnail: 't-token', storyboard: 's-token' }
-		const signed = { resourceId: 'video-1', publicPlaybackId: 'playback-1', expiresAt: 1, ttlSeconds: 1 }
+		const tokens = { playback: 'v-token', thumbnail: 't-token', storyboard: 's-token', playbackAllowing480p: 'v-token-480p' }
+		const signed = { assetId: 'asset-1', publicPlaybackId: 'playback-1', expiresAt: 1, ttlSeconds: 1 }
 		mocks.getSignedLessonPlayback.mockResolvedValue({ muxPlaybackId: 'signed-fixture', tokens, signed })
 		await resolveServerTree(await renderLessonPage())
 		expect(mocks.source.mock.calls[0]![0].video).toMatchObject({
@@ -655,6 +655,31 @@ describe('LessonPage office-hours authorization context', () => {
 			signed: { ...signed, lessonSlug: 'lesson-1', isSolution: false },
 		})
 		expect(mocks.getSignedLessonPlayback).toHaveBeenCalledWith(expect.objectContaining({ moduleSlug: 'workshop-1', lessonSlug: 'lesson-1', lessons: [lesson, undefined] }))
+	})
+
+	it("signs and renews a solution as a solution, under its lesson's name", async () => {
+		mocks.getAbilityForResource.mockResolvedValue({ ...baseAbility, lessonId: 'lesson-1' })
+		const solution = { ...lesson, type: 'solution', id: 'solution-1' }
+		mocks.getExerciseSolution.mockResolvedValue({ lesson, solution })
+		mocks.getSignedLessonPlayback.mockResolvedValue({
+			muxPlaybackId: 'signed-fixture',
+			signed: { assetId: 'asset-1', publicPlaybackId: 'playback-1', expiresAt: 1, ttlSeconds: 1 },
+		})
+		await resolveServerTree(
+			await LessonPage({
+				workshop,
+				lessonType: 'solution',
+				params: { module: 'workshop-1', lesson: 'lesson-1' },
+				searchParams: {},
+			}),
+		)
+		expect(mocks.source.mock.calls[0]![0].video.signed).toMatchObject({
+			lessonSlug: 'lesson-1',
+			isSolution: true,
+		})
+		expect(mocks.getSignedLessonPlayback).toHaveBeenCalledWith(
+			expect.objectContaining({ lessonSlug: 'lesson-1', lessons: [solution, lesson] }),
+		)
 	})
 
 	it('sends the player nothing new for unsigned playback', async () => {

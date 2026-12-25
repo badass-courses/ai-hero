@@ -23,7 +23,12 @@ const play = (fields: Record<string, unknown>) =>
 		flag: 'cohort-xdy1m',
 		keyId: 'key-1',
 		privateKey: 'unused',
-		mint: () => ({ playback: 'v', thumbnail: 't', storyboard: 's' }),
+		mint: () => ({
+			playback: 'v',
+			thumbnail: 't',
+			storyboard: 's',
+			playbackAllowing480p: 'v',
+		}),
 		log: vi.fn(),
 	})?.muxPlaybackId
 

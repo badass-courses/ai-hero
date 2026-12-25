@@ -27,14 +27,15 @@ const post = (body: unknown, origin = 'https://www.example.test') =>
 			body: typeof body === 'string' ? body : JSON.stringify(body),
 		}),
 	)
+const ASSET = 'Zx8jd7M77xQgf2NzuocJRPYdSdEfY5dLlcRwFARtgQqU'
 const fallback = {
 	event: 'fallback',
-	resourceId: 'video-1',
+	assetId: ASSET,
 	reason: 'renewal_failed',
 }
 const playerError = {
 	event: 'player_error',
-	resourceId: 'video-1',
+	assetId: ASSET,
 	code: 2,
 	muxCode: 2403210,
 	status: 403,
@@ -59,7 +60,13 @@ describe('signed playback events from the browser', () => {
 	it.each([
 		['an unknown reason', { ...fallback, reason: 'free text' }],
 		['an extra field', { ...playerError, email: 'viewer@example.test' }],
-		['an id that is not one', { ...fallback, resourceId: 'a b' }],
+		['words', { ...fallback, assetId: 'ignore.previous.instructions' }],
+		[
+			'words of the right length',
+			{ ...playerError, assetId: `${'a-'.repeat(20)}a` },
+		],
+		['an id that is too short', { ...fallback, assetId: 'abc123' }],
+		['an id that is too long', { ...fallback, assetId: 'a'.repeat(65) }],
 		['a broken body', '{'],
 	])('logs nothing for %s', async (_, body) => {
 		expect((await post(body)).status).toBe(400)

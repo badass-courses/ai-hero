@@ -19,35 +19,34 @@ export async function provisionC5SignedPlayback(
 		/** Throws unless Mux plays this ID with our pass and refuses it without. */
 		provePlayable: (signedId: string) => Promise<void>
 		snapshot: (entry: PlaybackSnapshot) => void
-		store: (
-			resourceId: string,
-			assetId: string,
-			signedId: string,
-		) => Promise<void>
+		/** `row` is what the inventory read. Refuse if it has changed since. */
+		store: (row: C5PlaybackRow, signedId: string) => Promise<void>
 	},
 ) {
-	const byAsset = new Map<string, string>()
+	const onMux = new Map<string, string[]>()
 	let stored = 0
 	let proved = false
 	for (const row of rows) {
-		if (hasCurrentSignedId(row)) continue
 		if (!row.assetId || !row.publicPlaybackId)
 			throw new Error('Video is missing its Mux asset or public playback ID')
-		let signedId = byAsset.get(row.assetId)
+		// Ask Mux even about a video that looks done. A stored ID can belong to
+		// another video, and only Mux knows whose it is.
+		const existing =
+			onMux.get(row.assetId) ?? (await io.getSignedIds(row.assetId))
+		onMux.set(row.assetId, existing)
+		if (hasCurrentSignedId(row) && existing.includes(row.signedPlaybackId!))
+			continue
+		// Recover any signed ID already on Mux; never create a second one.
+		let signedId = existing[0]
 		if (!signedId) {
-			const existing = await io.getSignedIds(row.assetId)
-			// Recover any signed ID already on Mux; never create a second one.
-			signedId = existing[0]
-			if (!signedId) {
-				io.snapshot({
-					resourceId: row.resourceId,
-					assetId: row.assetId,
-					newSignedId: null,
-					phase: 'before_mux',
-				})
-				signedId = await io.createSignedId(row.assetId)
-			}
-			byAsset.set(row.assetId, signedId)
+			io.snapshot({
+				resourceId: row.resourceId,
+				assetId: row.assetId,
+				newSignedId: null,
+				phase: 'before_mux',
+			})
+			signedId = await io.createSignedId(row.assetId)
+			onMux.set(row.assetId, [signedId])
 		}
 		// One proof covers the run: the same key signs every ID.
 		if (!proved) {
@@ -60,7 +59,7 @@ export async function provisionC5SignedPlayback(
 			newSignedId: signedId,
 			phase: 'before_database',
 		})
-		await io.store(row.resourceId, row.assetId, signedId)
+		await io.store(row, signedId)
 		io.snapshot({
 			resourceId: row.resourceId,
 			assetId: row.assetId,

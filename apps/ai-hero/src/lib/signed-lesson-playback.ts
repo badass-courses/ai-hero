@@ -35,7 +35,12 @@ export async function getSignedLessonPlayback({
 	lessonSlug: string
 	/** What the page loaded: the lesson, and the parent of a solution. */
 	lessons: (
-		| { fields?: { visibility?: string | null } | null }
+		| {
+				fields?: {
+					visibility?: string | null
+					thumbnailTime?: number | null
+				} | null
+		  }
 		| null
 		| undefined
 	)[]
@@ -79,6 +84,8 @@ export async function getSignedLessonPlayback({
 				Boolean(
 					lessonId && publicWorkshopLessonIds(workshop).includes(lessonId),
 				),
+			// The poster the player asks for: that of the lesson on the page.
+			thumbnailTime: Number(lessons[0]?.fields?.thumbnailTime) || 0,
 			flag,
 			keyId: process.env.MUX_SIGNING_KEY_ID,
 			privateKey: process.env.MUX_SIGNING_KEY_PRIVATE,

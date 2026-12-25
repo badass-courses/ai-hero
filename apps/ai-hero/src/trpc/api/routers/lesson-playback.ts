@@ -8,13 +8,14 @@ const playbackSchema = z.object({
 	tokens: z
 		.object({
 			playback: z.string(),
+			playbackAllowing480p: z.string(),
 			thumbnail: z.string(),
 			storyboard: z.string(),
 		})
 		.optional(),
 	signed: z
 		.object({
-			resourceId: z.string(),
+			assetId: z.string(),
 			publicPlaybackId: z.string(),
 			expiresAt: z.number(),
 			ttlSeconds: z.number(),

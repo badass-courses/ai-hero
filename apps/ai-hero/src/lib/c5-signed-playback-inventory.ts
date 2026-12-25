@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { contentResource, contentResourceResource } from '../db/schema'
 import { SIGNED_PLAYBACK_COHORT } from './signed-playback'
 
@@ -47,3 +47,17 @@ export type C5PlaybackRow = {
 export const hasCurrentSignedId = (row: C5PlaybackRow) =>
 	Boolean(row.signedPlaybackId && row.assetId) &&
 	row.signedPlaybackAssetId === row.assetId
+
+/**
+ * Matches the video only while it is what the inventory read. A video replaced
+ * or signed since then is left alone.
+ */
+export const unchangedSinceInventory = (row: C5PlaybackRow) =>
+	and(
+		eq(contentResource.id, row.resourceId),
+		eq(contentResource.type, 'videoResource'),
+		isNull(contentResource.deletedAt),
+		sql`${contentResource.fields}->>'$.muxAssetId' = ${row.assetId}`,
+		sql`COALESCE(${contentResource.fields}->>'$.muxSignedPlaybackId', '') = ${row.signedPlaybackId ?? ''}`,
+		sql`COALESCE(${contentResource.fields}->>'$.muxSignedPlaybackAssetId', '') = ${row.signedPlaybackAssetId ?? ''}`,
+	)
