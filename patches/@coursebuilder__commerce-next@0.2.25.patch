@@ -1,9 +1,36 @@
 diff --git a/dist/pricing/redeem-dialog.js b/dist/pricing/redeem-dialog.js
-index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..5fe95cf3933b710e85d69153f888493fb79bbbd6 100644
+index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..93e0ce2410f0771d055a5fd87542bbe1e6652795 100644
 --- a/dist/pricing/redeem-dialog.js
 +++ b/dist/pricing/redeem-dialog.js
-@@ -26,26 +26,40 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
-         validationSchema,
+@@ -8,44 +8,63 @@ import Balancer from 'react-wrap-balancer';
+ import * as Yup from 'yup';
+ import { Alert, AlertDescription, AlertTitle, Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogOverlay, DialogTitle, Input, Label, useToast, } from '@coursebuilder/ui';
+ import { redeemFullPriceCoupon } from '../utils/redeem-full-price-coupon';
+-const validationSchema = Yup.object().shape({
+-    email: Yup.string().email('Invalid email').required('Required'),
++// Some old accounts have an address this check refuses. A signed-in person may
++// still claim with the one on their own account.
++const validationSchema = (ownEmail) => Yup.object().shape({
++    email: Yup.string()
++        .required('Required')
++        .test('email', 'Invalid email', (email) => email === ownEmail || Yup.string().email().isValidSync(email)),
+ });
+ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
+     const [open, setOpen] = React.useState(initialOpen);
+     const [isLoading, setLoading] = React.useState(false);
+     const [errorMessage, setErrorMessage] = React.useState(null);
+     const { data: session } = useSession();
++    const ownEmail = session?.user?.email;
+     const router = useRouter();
+     const { toast } = useToast();
+     const productIds = product?.id ? [product.id] : [];
+     const formik = useFormik({
+         initialValues: {
+-            email: session?.user?.email || '',
++            email: ownEmail || '',
+         },
+-        validationSchema,
++        validationSchema: validationSchema(ownEmail),
          onSubmit: async ({ email }) => {
              setLoading(true);
 -            const { purchase, redeemingForCurrentUser, error } = await redeemFullPriceCoupon({
@@ -51,6 +78,14 @@ index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..5fe95cf3933b710e85d69153f888493f
                      };
                      setErrorMessage(message);
                      toast(message);
+@@ -73,6 +92,6 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
+         router.push(pathname);
+         setOpen(false);
+     }
+-    return (_jsxs(Dialog, { "data-redeem-dialog": "", onOpenChange: dismissDialog, open: open, children: [_jsx(DialogOverlay, {}), _jsxs(DialogContent, { children: [image && title && (_jsxs("div", { className: "flex w-full flex-col items-center justify-center border-b border-gray-200 px-5 pb-5 pt-8 text-center dark:border-gray-700", children: [image && (_jsx(Image, { src: image.url, alt: "", "aria-hidden": true, width: 100, height: 100, priority: true })), title ? (_jsx("div", { className: "p-5 px-5 text-lg font-medium", children: _jsxs(Balancer, { children: ["Coupon for ", title, " by", ' ', process.env.NEXT_PUBLIC_PARTNER_FIRST_NAME, ' ', process.env.NEXT_PUBLIC_PARTNER_LAST_NAME] }) })) : null] })), _jsx(DialogTitle, { "data-title": "", children: "Do you want to redeem this coupon?" }), _jsx(DialogDescription, { "data-description": "", children: "Enter the email address you wish to be associated with your license. We recommend using an email address you will have access to for years to come. Please triple check the address!" }), _jsxs("form", { className: "flex flex-col gap-3", onSubmit: formik.handleSubmit, children: [_jsxs("div", { "data-email": "", children: [_jsx(Label, { htmlFor: "email", children: "Email address" }), _jsx(Input, { required: true, id: "email", type: "email", onChange: formik.handleChange, value: formik.values.email, placeholder: "you@example.com" })] }), _jsxs(DialogFooter, { "data-actions": "", className: "gap-y-2", children: [_jsx(DialogClose, { asChild: true, children: _jsx(Button, { variant: "outline", onClick: dismissDialog, "data-cancel": "", children: "Cancel" }) }), _jsx(Button, { "data-submit": "", type: "submit", disabled: isLoading, children: isLoading ? 'Claiming...' : 'Yes, Claim License' })] }), errorMessage && (_jsxs(Alert, { variant: 'destructive', children: [_jsx(AlertTitle, { children: errorMessage.description }), _jsx(AlertDescription, { children: errorMessage.title })] }))] })] })] }));
++    return (_jsxs(Dialog, { "data-redeem-dialog": "", onOpenChange: dismissDialog, open: open, children: [_jsx(DialogOverlay, {}), _jsxs(DialogContent, { children: [image && title && (_jsxs("div", { className: "flex w-full flex-col items-center justify-center border-b border-gray-200 px-5 pb-5 pt-8 text-center dark:border-gray-700", children: [image && (_jsx(Image, { src: image.url, alt: "", "aria-hidden": true, width: 100, height: 100, priority: true })), title ? (_jsx("div", { className: "p-5 px-5 text-lg font-medium", children: _jsxs(Balancer, { children: ["Coupon for ", title, " by", ' ', process.env.NEXT_PUBLIC_PARTNER_FIRST_NAME, ' ', process.env.NEXT_PUBLIC_PARTNER_LAST_NAME] }) })) : null] })), _jsx(DialogTitle, { "data-title": "", children: "Do you want to redeem this coupon?" }), _jsx(DialogDescription, { "data-description": "", children: "Enter the email address you wish to be associated with your license. We recommend using an email address you will have access to for years to come. Please triple check the address!" }), _jsxs("form", { className: "flex flex-col gap-3", onSubmit: formik.handleSubmit, noValidate: Boolean(ownEmail) && formik.values.email === ownEmail, children: [_jsxs("div", { "data-email": "", children: [_jsx(Label, { htmlFor: "email", children: "Email address" }), _jsx(Input, { required: true, id: "email", type: "email", onChange: formik.handleChange, value: formik.values.email, placeholder: "you@example.com" })] }), _jsxs(DialogFooter, { "data-actions": "", className: "gap-y-2", children: [_jsx(DialogClose, { asChild: true, children: _jsx(Button, { variant: "outline", onClick: dismissDialog, "data-cancel": "", children: "Cancel" }) }), _jsx(Button, { "data-submit": "", type: "submit", disabled: isLoading, children: isLoading ? 'Claiming...' : 'Yes, Claim License' })] }), errorMessage && (_jsxs(Alert, { variant: 'destructive', children: [_jsx(AlertTitle, { children: errorMessage.description }), _jsx(AlertDescription, { children: errorMessage.title })] }))] })] })] }));
+ };
+ export default RedeemDialog;
 diff --git a/dist/utils/redeem-full-price-coupon.js b/dist/utils/redeem-full-price-coupon.js
 index 014fa96e947a613414b3ea40748d71c8cdcc5adc..b78cfe0449147324c233fd7150f095d1f17519dd 100644
 --- a/dist/utils/redeem-full-price-coupon.js
@@ -98,11 +133,48 @@ index 014fa96e947a613414b3ea40748d71c8cdcc5adc..b78cfe0449147324c233fd7150f095d1
      })
          .then((response) => {
 diff --git a/src/pricing/redeem-dialog.tsx b/src/pricing/redeem-dialog.tsx
-index 69d389835fe0e9df2920da59ab3420eb755c2ee7..154bf85ce78e081e3c4320a41f9ed365221f6972 100644
+index 69d389835fe0e9df2920da59ab3420eb755c2ee7..af2a7dd4e8fb2663c475a96ebf80e513f7e23faa 100644
 --- a/src/pricing/redeem-dialog.tsx
 +++ b/src/pricing/redeem-dialog.tsx
-@@ -59,27 +59,44 @@ const RedeemDialog = ({
- 		validationSchema,
+@@ -26,9 +26,19 @@ import {
+ 
+ import { redeemFullPriceCoupon } from '../utils/redeem-full-price-coupon'
+ 
+-const validationSchema = Yup.object().shape({
+-	email: Yup.string().email('Invalid email').required('Required'),
+-})
++// Some old accounts have an address this check refuses. A signed-in person may
++// still claim with the one on their own account.
++const validationSchema = (ownEmail?: string | null) =>
++	Yup.object().shape({
++		email: Yup.string()
++			.required('Required')
++			.test(
++				'email',
++				'Invalid email',
++				(email) =>
++					email === ownEmail || Yup.string().email().isValidSync(email),
++			),
++	})
+ 
+ interface RedeemDialogProps {
+ 	open: boolean
+@@ -48,38 +58,56 @@ const RedeemDialog = ({
+ 		description: string
+ 	} | null>(null)
+ 	const { data: session } = useSession()
++	const ownEmail = session?.user?.email
+ 	const router = useRouter()
+ 	const { toast } = useToast()
+ 	const productIds: string[] = product?.id ? [product.id] : []
+ 
+ 	const formik = useFormik({
+ 		initialValues: {
+-			email: session?.user?.email || '',
++			email: ownEmail || '',
+ 		},
+-		validationSchema,
++		validationSchema: validationSchema(ownEmail),
  		onSubmit: async ({ email }) => {
  			setLoading(true)
 -			const { purchase, redeemingForCurrentUser, error } =
@@ -158,3 +230,16 @@ index 69d389835fe0e9df2920da59ab3420eb755c2ee7..154bf85ce78e081e3c4320a41f9ed365
  					}
  
  					setErrorMessage(message)
+@@ -150,7 +178,11 @@ const RedeemDialog = ({
+ 					We recommend using an email address you will have access to for years
+ 					to come. Please triple check the address!
+ 				</DialogDescription>
+-				<form className="flex flex-col gap-3" onSubmit={formik.handleSubmit}>
++				<form
++					className="flex flex-col gap-3"
++					onSubmit={formik.handleSubmit}
++					noValidate={Boolean(ownEmail) && formik.values.email === ownEmail}
++				>
+ 					<div data-email="">
+ 						<Label htmlFor="email">Email address</Label>
+ 						<Input

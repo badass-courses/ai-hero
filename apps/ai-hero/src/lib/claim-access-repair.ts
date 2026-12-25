@@ -5,6 +5,7 @@ import {
 	products,
 	purchases,
 	purchaseUserTransfer,
+	users,
 } from '@/db/schema'
 import {
 	and,
@@ -17,6 +18,7 @@ import {
 	notExists,
 	notInArray,
 	or,
+	sql,
 } from 'drizzle-orm'
 
 import { EntitlementSourceType } from './entitlement-source-type'
@@ -66,7 +68,8 @@ export type ClaimWithoutAccess = {
  * Free places (a code or a team seat) that never got their course access.
  *
  * Any access row from the purchase counts, removed or expired ones too: someone
- * took that access away, and this must not hand it back.
+ * took that access away, and this must not hand it back. The same goes for a seat
+ * whose team purchase no longer holds, and for a person blocked from buying.
  */
 export async function findClaimsWithoutAccess(
 	db: Pick<DbExecutor, 'select'>,
@@ -102,6 +105,17 @@ export async function findClaimsWithoutAccess(
 				gt(purchases.createdAt, new Date(now.getTime() - REPAIR_LOOK_BACK_MS)),
 				notExists(
 					db
+						.select({ id: users.id })
+						.from(users)
+						.where(
+							and(
+								eq(users.id, purchases.userId),
+								sql`JSON_TYPE(JSON_EXTRACT(${users.fields}, '$.purchaseBlock')) = 'OBJECT'`,
+							),
+						),
+				),
+				notExists(
+					db
 						.select({ id: entitlements.id })
 						.from(entitlements)
 						.innerJoin(
@@ -133,14 +147,42 @@ export async function findClaimsWithoutAccess(
 		)
 		.orderBy(purchases.createdAt)
 		.limit(100)
-	return rows.map(({ fields, claimedAt, ...row }) => ({
-		...row,
-		userId: row.userId!,
-		productType: row.productType as ClaimWithoutAccess['productType'],
-		claimedAt: claimedAt.toISOString(),
-		sends: Number(fields?.claimAccessRepair?.sends ?? 0),
-		lastSentAt: fields?.claimAccessRepair?.lastSentAt ?? null,
-	}))
+	const ended = await endedTeams(
+		db,
+		rows.flatMap((row) => row.redeemedBulkCouponId ?? []),
+	)
+	return rows
+		.filter((row) => !ended.has(row.redeemedBulkCouponId))
+		.map(({ fields, claimedAt, ...row }) => ({
+			...row,
+			userId: row.userId!,
+			productType: row.productType as ClaimWithoutAccess['productType'],
+			claimedAt: claimedAt.toISOString(),
+			sends: Number(fields?.claimAccessRepair?.sends ?? 0),
+			lastSentAt: fields?.claimAccessRepair?.lastSentAt ?? null,
+		}))
+}
+
+/**
+ * Codes with a team purchase, none of which still holds. A free code with
+ * several uses has no team purchase, so it is never one of these.
+ *
+ * Its own read, because inside the query above it made the whole read many times
+ * slower.
+ */
+async function endedTeams(
+	db: Pick<DbExecutor, 'select'>,
+	couponIds: string[],
+): Promise<Set<string | null>> {
+	if (!couponIds.length) return new Set()
+	const teams = await db
+		.select({ couponId: purchases.bulkCouponId, status: purchases.status })
+		.from(purchases)
+		.where(inArray(purchases.bulkCouponId, couponIds))
+	const ended = new Set(teams.map((team) => team.couponId))
+	for (const { couponId, status } of teams)
+		if (['Valid', 'Restricted'].includes(status)) ended.delete(couponId)
+	return ended
 }
 
 /** Sort what was found into sends due now and places two sends did not fix. */

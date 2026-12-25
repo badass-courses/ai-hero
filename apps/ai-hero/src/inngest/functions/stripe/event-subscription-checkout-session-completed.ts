@@ -57,6 +57,14 @@ export const stripeSubscriptionCheckoutSessionComplete = inngest.createFunction(
 			)
 
 			const { user, isNewUser } = await step.run('load the user', async () => {
+				// As for a purchase: the account that started the checkout owns it,
+				// whatever address was typed at Stripe.
+				const metadataUserId = subscriptionInfo.metadata?.userId
+				const metadataUser = metadataUserId
+					? await db.getUserById(metadataUserId)
+					: null
+				if (metadataUser) return { user: metadataUser, isNewUser: false }
+
 				if (!subscriptionInfo.email) {
 					throw new Error('subscriptionInfo.email is null')
 				}

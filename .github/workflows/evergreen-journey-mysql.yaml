@@ -123,6 +123,8 @@ on:
       - "apps/ai-hero/src/lib/purchase-fields-write*"
       - "apps/ai-hero/src/lib/entitlements-query.ts"
       - "apps/ai-hero/src/lib/entitlements-per-purchase*"
+      - "apps/ai-hero/src/lib/claim-access-repair*"
+      - "apps/ai-hero/src/inngest/functions/post-purchase-discord-role*"
       - "apps/ai-hero/src/lib/admin-sales-globe-stripe-geo.ts"
       - "apps/ai-hero/src/lib/archive-products.ts"
       - "apps/ai-hero/src/lib/purchase-benefit-entitlements.ts"
@@ -274,6 +276,8 @@ on:
       - "apps/ai-hero/src/lib/purchase-fields-write*"
       - "apps/ai-hero/src/lib/entitlements-query.ts"
       - "apps/ai-hero/src/lib/entitlements-per-purchase*"
+      - "apps/ai-hero/src/lib/claim-access-repair*"
+      - "apps/ai-hero/src/inngest/functions/post-purchase-discord-role*"
       - "apps/ai-hero/src/lib/admin-sales-globe-stripe-geo.ts"
       - "apps/ai-hero/src/lib/archive-products.ts"
       - "apps/ai-hero/src/lib/purchase-benefit-entitlements.ts"
@@ -452,6 +456,13 @@ jobs:
           mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE IF NOT EXISTS team_seats_test'
           pnpm --filter ai-hero exec node scripts/test-mysql-schema.mjs "$AIH_TEAM_SEATS_MYSQL_URL"
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/team-seat-redemption.mysql.test.ts
+
+      - name: Run guarded claim access repair suite
+        env:
+          AIH_CLAIM_ACCESS_MYSQL_URL: mysql://root:aih_test_password@127.0.0.1:3307/claim_access_test
+        run: |
+          mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE IF NOT EXISTS claim_access_test'
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/claim-access-repair.mysql.test.ts
 
       - name: Run guarded team refund suite
         env:

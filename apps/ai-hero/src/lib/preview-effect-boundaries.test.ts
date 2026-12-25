@@ -111,6 +111,7 @@ it.each(['preview', 'production'])(
 				componentProps: {},
 				Subject: 'test',
 				To: 'test@example.test',
+				logAs: { message: 'test', userId: null },
 			}),
 		]
 		const outcomes = await Promise.allSettled(writes)

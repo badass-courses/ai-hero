@@ -26,6 +26,11 @@ const state = vi.hoisted(() => ({
 	saleCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	entitlementCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	entitlementCoupon: {} as Record<string, unknown>,
+	saleCents: 15_000,
+	/** A share of the price, for a percentage sale. */
+	salePercent: 0,
+	creditCents: 10_000,
+	country: undefined as string | undefined,
 	verifiedUserId: undefined as string | undefined,
 	/** Overrides on the fixture product: type, limit and enrollment dates. */
 	product: {} as Record<string, unknown>,
@@ -90,8 +95,12 @@ const fakeDbAdapter = vi.hoisted(() => {
 			merchantAccountId: 'ma-stripe-1',
 			type: 'special',
 			status: 1,
-			percentageDiscount: 0,
-			amountDiscount: 15_000,
+			get percentageDiscount() {
+				return state.salePercent
+			},
+			get amountDiscount() {
+				return state.saleCents
+			},
 		},
 		'mc-credit-100': {
 			id: 'mc-credit-100',
@@ -100,8 +109,30 @@ const fakeDbAdapter = vi.hoisted(() => {
 			type: 'special credit',
 			status: 1,
 			percentageDiscount: 0,
-			amountDiscount: 10_000,
+			get amountDiscount() {
+				return state.creditCents
+			},
 		},
+	}
+
+	const regionCoupon = async ({
+		type,
+		percentageDiscount,
+	}: {
+		type: string
+		percentageDiscount: number
+	}) => {
+		if (type !== 'ppp') return null
+		const id = `mc-ppp-${Math.round(percentageDiscount * 100)}`
+		return (merchantCoupons[id] ??= {
+			id,
+			identifier: `stripe_${id}`,
+			merchantAccountId: 'ma-stripe-1',
+			type,
+			status: 1,
+			percentageDiscount,
+			amountDiscount: null,
+		})
 	}
 
 	const buildSiteCoupons = (): Record<string, any> => ({
@@ -131,8 +162,8 @@ const fakeDbAdapter = vi.hoisted(() => {
 			expires: state.saleCouponExpires,
 			maxUses: -1,
 			usedCount: 0,
-			percentageDiscount: 0,
-			amountDiscount: 15_000,
+			percentageDiscount: state.salePercent,
+			amountDiscount: state.saleCents,
 			fields: {},
 			createdAt: new Date('2026-12-01T00:00:00.000Z'),
 		},
@@ -205,8 +236,20 @@ const fakeDbAdapter = vi.hoisted(() => {
 					}
 				: null,
 		getMerchantCoupon: async (id: string) => merchantCoupons[id] ?? null,
-		getMerchantCouponsForTypeAndPercent: async () => [],
-		getMerchantCouponForTypeAndPercent: async () => null,
+		getMerchantCouponsForTypeAndPercent: async (
+			input: Parameters<typeof regionCoupon>[0],
+		) => {
+			const found = await regionCoupon(input)
+			return found ? [found] : []
+		},
+		getMerchantCouponForTypeAndPercent: regionCoupon,
+		couponForIdOrCode: async ({ couponId }: { couponId?: string }) => {
+			const row = couponId ? buildSiteCoupons()[couponId] : null
+			return row
+				? { ...row, merchantCoupon: merchantCoupons[row.merchantCouponId] }
+				: null
+		},
+		availableUpgradesForProduct: async () => [],
 		getMerchantCouponForTypeAndAmount: async () => null,
 		createMerchantCoupon: async (input: any) => ({
 			id: `mc-created-${input.identifier}`,
@@ -241,7 +284,9 @@ const fakeDbAdapter = vi.hoisted(() => {
 		getPurchase: async () => null,
 		getUpgradableProducts: async () => [],
 		getEntitlementTypeByName: async (name: string) =>
-			name === 'apply_special_credit' ? { id: 'ent-type-special-credit' } : null,
+			name === 'apply_special_credit'
+				? { id: 'ent-type-special-credit' }
+				: null,
 		getEntitlementsForUser: async ({ userId }: { userId: string }) =>
 			userId === 'user-buyer-1'
 				? [
@@ -261,7 +306,12 @@ const fakeDbAdapter = vi.hoisted(() => {
 })
 
 vi.mock('next/headers', () => ({
-	headers: vi.fn(async () => new Headers()),
+	headers: vi.fn(
+		async () =>
+			new Headers(
+				state.country ? { 'x-vercel-ip-country': state.country } : {},
+			),
+	),
 	cookies: vi.fn(async () => ({
 		get: () => undefined,
 		getAll: () => [],
@@ -330,7 +380,12 @@ vi.mock('@/coursebuilder/email-list-provider', () => ({
 	},
 }))
 vi.mock('@/coursebuilder/email-provider', () => ({
-	emailProvider: { id: 'postmark', name: 'Postmark', type: 'email', options: {} },
+	emailProvider: {
+		id: 'postmark',
+		name: 'Postmark',
+		type: 'email',
+		options: {},
+	},
 }))
 vi.mock('@/coursebuilder/openai-provider', () => ({
 	openaiProvider: { id: 'openai', name: 'OpenAI', type: 'llm', options: {} },
@@ -344,9 +399,8 @@ vi.mock('@/coursebuilder/transcript-provider', () => ({
 	},
 }))
 vi.mock('@/coursebuilder/stripe-provider', async () => {
-	const { default: StripeProvider } = await import(
-		'@coursebuilder/commerce/stripe-provider'
-	)
+	const { default: StripeProvider } =
+		await import('@coursebuilder/commerce/stripe-provider')
 	return {
 		stripeProvider: StripeProvider({
 			errorRedirectUrl: 'https://www.aihero.dev/error',
@@ -380,6 +434,10 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		state.productFields = {}
 		state.bypassCoupon = {}
 		state.entitlementCoupon = {}
+		state.saleCents = 15_000
+		state.salePercent = 0
+		state.creditCents = 10_000
+		state.country = undefined
 		state.seatsTaken.mockResolvedValue(0)
 		state.saleCouponExpires = new Date('2026-12-21T08:00:00.000Z')
 		state.entitlementCouponExpires = new Date('2026-12-21T08:00:00.000Z')
@@ -403,21 +461,23 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				? 'promo_test_credit'
 				: 'promo_test_149',
 		)
-		stripeFakes.createCheckoutSession.mockImplementation(async (params: any) => {
-			const hasDiscount =
-				Array.isArray(params.discounts) && params.discounts.length > 0
-			const discountCents = hasDiscount
-				? UNIT_AMOUNT_CENTS - Number(params.metadata.expectedTotalCents)
-				: 0
-			return {
-				id: 'cs_test_checkout_1',
-				url: 'https://checkout.stripe.test/c/pay/cs_test_checkout_1',
-				status: 'open',
-				amount_subtotal: UNIT_AMOUNT_CENTS,
-				total_details: { amount_discount: discountCents },
-				metadata: params.metadata,
-			}
-		})
+		stripeFakes.createCheckoutSession.mockImplementation(
+			async (params: any) => {
+				const hasDiscount =
+					Array.isArray(params.discounts) && params.discounts.length > 0
+				const discountCents = hasDiscount
+					? UNIT_AMOUNT_CENTS - Number(params.metadata.expectedTotalCents)
+					: 0
+				return {
+					id: 'cs_test_checkout_1',
+					url: 'https://checkout.stripe.test/c/pay/cs_test_checkout_1',
+					status: 'open',
+					amount_subtotal: UNIT_AMOUNT_CENTS,
+					total_details: { amount_discount: discountCents },
+					metadata: params.metadata,
+				}
+			},
+		)
 	})
 
 	afterEach(() => {
@@ -581,31 +641,45 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		const OFF = { status: 0 }
 
 		it.each([
-			['an exclusive credit', {}, false, CREDIT_TOTAL_CENTS],
-			['a stackable credit', STACKABLE, false, CREDIT_TOTAL_CENTS],
+			['an exclusive credit', {}, 0, CREDIT_TOTAL_CENTS],
+			['a stackable credit', STACKABLE, 0, CREDIT_TOTAL_CENTS],
+			[
+				'a stackable credit worth more than the sale',
+				STACKABLE,
+				5_000,
+				CREDIT_TOTAL_CENTS,
+			],
 			[
 				'no exclusive credit once it is switched off',
 				OFF,
-				false,
+				0,
 				UNIT_AMOUNT_CENTS,
 			],
 			[
 				'no stackable credit once it is switched off',
 				{ ...STACKABLE, ...OFF },
-				false,
+				0,
+				UNIT_AMOUNT_CENTS,
+			],
+			[
+				'no credit marked as a site default once it is switched off',
+				{ ...STACKABLE, ...OFF, default: true },
+				0,
 				UNIT_AMOUNT_CENTS,
 			],
 			[
 				'only the sale once a stackable credit is switched off',
 				{ ...STACKABLE, ...OFF },
-				true,
-				SALE_TOTAL_CENTS,
+				5_000,
+				24_900,
 			],
-		])('takes off %s', async (_, credit, sale, totalCents) => {
+		])('takes off %s', async (_, credit, saleCents, totalCents) => {
 			vi.setSystemTime(NOW)
 			state.verifiedUserId = 'user-buyer-1'
 			state.entitlementCoupon = credit
-			if (!sale) state.saleCouponExpires = new Date('2026-12-20T00:00:00.000Z')
+			state.saleCents = saleCents
+			if (!saleCents)
+				state.saleCouponExpires = new Date('2026-12-20T00:00:00.000Z')
 
 			const response = await postCheckoutThroughProductionWiring(
 				new NextRequest(
@@ -618,6 +692,158 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			expect(stripeFakes.createCheckoutSession).toHaveBeenCalledOnce()
 			const session = stripeFakes.createCheckoutSession.mock.calls[0]![0]
 			expect(session.metadata.expectedTotalCents).toBe(String(totalCents))
+		})
+	})
+
+	describe('the page price and the checkout price', () => {
+		const SITE = 'https://www.aihero.dev'
+		const post = (path: string, body?: unknown) =>
+			postCheckoutThroughProductionWiring(
+				new NextRequest(`${SITE}${path}`, {
+					method: 'POST',
+					headers: {
+						...(state.country ? { 'x-vercel-ip-country': state.country } : {}),
+						...(body ? { 'content-type': 'application/json' } : {}),
+					},
+					...(body ? { body: JSON.stringify(body) } : {}),
+				}),
+			)
+		const pagePrice = async (merchantCoupon?: unknown) => {
+			const response = await post('/api/coursebuilder/prices-formatted', {
+				productId: PRODUCT_ID,
+				quantity: 1,
+				merchantCoupon,
+				autoApplyPPP: false,
+			})
+			expect(response.status).toBe(200)
+			return response.json()
+		}
+		const charge = async (coupons: Record<string, string | undefined>) => {
+			const query = new URLSearchParams({
+				productId: PRODUCT_ID,
+				priceId: PRICE_ID,
+				quantity: '1',
+				bulk: 'false',
+				cancelUrl: SITE,
+			})
+			for (const [name, value] of Object.entries(coupons))
+				if (value) query.set(name, value)
+			await post(`/api/coursebuilder/checkout/stripe?${query}`)
+			return stripeFakes.createCheckoutSession.mock.calls.at(-1)![0].metadata
+		}
+		const buyFrom = (page: any) =>
+			charge({
+				couponId: page.appliedMerchantCoupon?.id,
+				usedCouponId: page.usedCouponId,
+			})
+		const noSale = () => {
+			state.saleCouponExpires = new Date('2026-12-20T00:00:00.000Z')
+		}
+
+		beforeEach(() => {
+			vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+			state.verifiedUserId = 'user-buyer-1'
+			state.entitlementCoupon = { maxUses: -1, fields: { stackable: true } }
+		})
+
+		it.each([
+			['no sale', 0, 19_900],
+			['a sale smaller than the credit', 5_000, 19_900],
+			['a sale the same size as the credit', 10_000, 19_900],
+			['a sale bigger than the credit', 15_000, 14_900],
+		])('match for a stackable credit with %s', async (_, sale, totalCents) => {
+			state.saleCents = sale
+			if (!sale) noSale()
+			const page = await pagePrice()
+			expect(page.calculatedPrice).toBe(totalCents / 100)
+			expect((await buyFrom(page)).expectedTotalCents).toBe(String(totalCents))
+		})
+
+		it.each([
+			['its merchant coupon', { couponId: ENTITLEMENT_MERCHANT_COUPON_ID }],
+			['its own id', { usedCouponId: ENTITLEMENT_SITE_COUPON_ID }],
+			[
+				'both',
+				{
+					couponId: ENTITLEMENT_MERCHANT_COUPON_ID,
+					usedCouponId: ENTITLEMENT_SITE_COUPON_ID,
+				},
+			],
+		])(
+			'price a credit from the account when the coupon asked for is %s',
+			async (_, coupons) => {
+				noSale()
+				const session = await charge(coupons)
+				expect(session.expectedTotalCents).toBe('19900')
+				expect(session.usedEntitlementCouponIds).toBe(
+					ENTITLEMENT_SITE_COUPON_ID,
+				)
+
+				state.saleCouponExpires = new Date('2026-12-22T00:00:00.000Z')
+				state.saleCents = 5_000
+				expect((await charge(coupons)).expectedTotalCents).toBe('19900')
+
+				// The bigger sale still wins over the credit the link names.
+				state.saleCents = 15_000
+				expect((await charge(coupons)).expectedTotalCents).toBe('14900')
+
+				// A percentage sale comes off first, then the credit.
+				state.saleCents = 0
+				state.salePercent = 0.1
+				expect((await charge(coupons)).expectedTotalCents).toBe('16910')
+			},
+		)
+
+		it('take off a held credit that only works from its link', async () => {
+			noSale()
+			state.entitlementCoupon = { maxUses: -1, fields: {} }
+			expect((await charge({})).expectedTotalCents).toBe('29900')
+			const session = await charge({
+				couponId: ENTITLEMENT_MERCHANT_COUPON_ID,
+				usedCouponId: ENTITLEMENT_SITE_COUPON_ID,
+			})
+			expect(session.expectedTotalCents).toBe('19900')
+		})
+
+		it('count another coupon that shares the merchant coupon as its own', async () => {
+			noSale()
+			state.entitlementCoupon.merchantCouponId = 'mc-bypass'
+			const session = await charge({
+				couponId: 'mc-bypass',
+				usedCouponId: 'coupon-bypass',
+			})
+			expect(session.expectedTotalCents).toBe('9900')
+		})
+
+		it.each([
+			['fits, and come off after it', 5_000, 3_970, ENTITLEMENT_SITE_COUPON_ID],
+			['does not fit, and stay on the account', 10_000, 8_970, undefined],
+		])(
+			"match when a credit on top of the region's price %s",
+			async (_, credit, totalCents, creditTaken) => {
+				noSale()
+				state.country = 'TR'
+				state.creditCents = credit
+				const region = (await pagePrice()).availableCoupons.find(
+					(coupon: any) => coupon?.type === 'ppp',
+				)
+				const page = await pagePrice(region)
+				expect(Math.round(page.calculatedPrice * 100)).toBe(totalCents)
+				const session = await buyFrom(page)
+				expect(session.expectedTotalCents).toBe(String(totalCents))
+				expect(session.usedEntitlementCouponIds).toBe(creditTaken)
+			},
+		)
+
+		it("still refuse a credit worth more than the price outside a region's price", async () => {
+			noSale()
+			state.creditCents = 30_000
+			const response = await post('/api/coursebuilder/prices-formatted', {
+				productId: PRODUCT_ID,
+				quantity: 1,
+				autoApplyPPP: false,
+			})
+			expect(response.status).toBe(400)
 		})
 	})
 
@@ -752,11 +978,7 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			['expired', { expires: new Date(BEFORE) }, BYPASS],
 			['used up', { usedCount: 1 }, BYPASS],
 			['disabled', { status: 0 }, BYPASS],
-			[
-				'for another product',
-				{ restrictedToProductId: 'prod-other' },
-				BYPASS,
-			],
+			['for another product', { restrictedToProductId: 'prod-other' }, BYPASS],
 			[
 				'without the stored flag',
 				{ fields: {} },

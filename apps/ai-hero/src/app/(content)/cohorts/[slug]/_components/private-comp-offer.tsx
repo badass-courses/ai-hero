@@ -27,6 +27,8 @@ export function PrivateCompOffer({
 	)
 	const [pending, setPending] = useState(false)
 	const [error, setError] = useState(false)
+	// Some old accounts have an address the browser's check refuses.
+	const [ownAddress, setOwnAddress] = useState(Boolean(email))
 	async function claim(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault()
 		if (pending) return
@@ -68,7 +70,12 @@ export function PrivateCompOffer({
 			<h2 className="text-xl font-semibold">Complimentary enrollment</h2>
 			<p className="text-2xl font-semibold">$0</p>
 			{hydrated ? (
-				<form method="post" onSubmit={claim} className="flex flex-col gap-2">
+				<form
+					method="post"
+					onSubmit={claim}
+					noValidate={ownAddress}
+					className="flex flex-col gap-2"
+				>
 					<label htmlFor="private-comp-email">Email address</label>
 					<input
 						className="rounded border px-3 py-2"
@@ -76,6 +83,7 @@ export function PrivateCompOffer({
 						name="email"
 						type="email"
 						defaultValue={email ?? ''}
+						onChange={(event) => setOwnAddress(event.target.value === email)}
 						required
 					/>
 					<button

@@ -63,6 +63,7 @@ ${process.env.NEXT_PUBLIC_PARTNER_FIRST_NAME} ${process.env.NEXT_PUBLIC_PARTNER_
 				Subject: parsedEmailSubject,
 				To: event.user.email,
 				From: `${env.NEXT_PUBLIC_SITE_TITLE} <${env.NEXT_PUBLIC_SUPPORT_EMAIL}>`,
+				logAs: { message: 'user-signup', userId: event.user.id },
 			})
 		})
 

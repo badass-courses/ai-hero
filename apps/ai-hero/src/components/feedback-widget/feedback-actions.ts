@@ -126,6 +126,7 @@ export async function sendFeedbackFromUser({
 			To: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 			ReplyTo: user.email,
 			type: 'transactional',
+			logAs: { message: 'feedback', userId },
 		})
 		return { ok: true }
 	} catch (error) {

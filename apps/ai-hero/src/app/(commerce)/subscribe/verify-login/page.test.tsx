@@ -258,6 +258,25 @@ describe('verify-login checkout handoff', () => {
 			expect(await run({ quantity: '5' })).toBe(REGIONAL_TEAM_NOT_ALLOWED_PATH)
 		})
 
+		it.each([
+			[
+				'https://www.aihero.dev/subscribe/error?reason=checkout-unavailable',
+				'/subscribe/error?reason=checkout-unavailable',
+			],
+			[
+				'https://elsewhere.test/subscribe/error?reason=checkout-unavailable',
+				'/subscribe/error?reason=invalid-expired',
+			],
+			['https://www.aihero.dev/', '/subscribe/error?reason=invalid-expired'],
+		])('sends a buyer whose checkout came back as %s to %s', async (from, to) => {
+			signedIn()
+			mocks.authorizeExclusiveCouponSelection.mockResolvedValue(NOT_PPP)
+			mocks.findPurchases.mockResolvedValue([])
+			expect(
+				await run({ quantity: '1', couponId: '', checkoutUrl: from }),
+			).toBe(to)
+		})
+
 		it.each(['0', '2.5', '1e1', '-1', 'abc'])(
 			'refuses quantity %s',
 			async (quantity) => {

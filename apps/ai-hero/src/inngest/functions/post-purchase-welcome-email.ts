@@ -105,6 +105,7 @@ export const postPurchaseWelcomeEmail = inngest.createFunction(
 					ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 					From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 					type: 'transactional',
+					logAs: { message: 'cohort-welcome', userId },
 				})
 			} else {
 				await sendAnEmail({
@@ -120,6 +121,7 @@ export const postPurchaseWelcomeEmail = inngest.createFunction(
 					ReplyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 					From: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 					type: 'transactional',
+					logAs: { message: 'workshop-welcome', userId },
 				})
 			}
 

@@ -15,8 +15,9 @@ async function heldSeat(
 	couponId: string,
 	email: string,
 ): Promise<Refusal | null> {
-	const [seat] = await db
-		.select({ access: entitlements.id })
+	const own = email.toLowerCase()
+	const seats = await db
+		.select({ access: entitlements.id, email: users.email })
 		.from(purchases)
 		.innerJoin(users, eq(users.id, purchases.userId))
 		.innerJoin(coupon, eq(coupon.id, purchases.redeemedBulkCouponId))
@@ -37,12 +38,12 @@ async function heldSeat(
 				eq(purchases.redeemedBulkCouponId, couponId),
 				inArray(purchases.status, ['Valid', 'Restricted']),
 				eq(coupon.status, 1),
-				// As Course Builder writes a learner's address.
-				eq(users.email, email.trim().toLowerCase().replace(/\s+/g, '+')),
+				eq(users.email, own),
 			),
 		)
 		.orderBy(desc(entitlements.id))
-		.limit(1)
+	// The database ignores accents, so it also finds somebody else.
+	const seat = seats.find((s) => s.email.toLowerCase() === own)
 	if (!seat) return null
 	return seat.access
 		? 'team-seat-redemption-already-claimed'

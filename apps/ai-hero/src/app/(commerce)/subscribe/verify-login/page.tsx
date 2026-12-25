@@ -148,8 +148,14 @@ export default async function VerifyLoginPage({
 		}
 	}
 
-	/** Validates that checkoutUrl is a Stripe checkout URL to prevent open redirect. */
+	/**
+	 * Validates that checkoutUrl is a Stripe checkout URL to prevent open redirect.
+	 * A checkout that could not start carries our own error page instead.
+	 */
 	function safeCheckoutUrl(url: string): string {
+		if (url === `${env.COURSEBUILDER_URL}${CHECKOUT_UNAVAILABLE_PATH}`) {
+			return CHECKOUT_UNAVAILABLE_PATH
+		}
 		try {
 			const parsed = new URL(url)
 			if (parsed.hostname === 'checkout.stripe.com') return url

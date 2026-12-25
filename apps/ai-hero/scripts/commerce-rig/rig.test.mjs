@@ -12,6 +12,11 @@ import { applyCatalogOverlay, catalog, fixtures, fixtureFor } from './fixtures.m
 import { assertDatabase, assertTestKey, assertTestObject, cleanEnv, databaseUrl, origin, owner, privateWrite, readCatalogOverlay, readPrivateKey, publicSession } from './safety.mjs'
 import { provesAccess, checkoutHandoffRefusal, payHostedCheckout, pressUntilSent, checkoutFailure } from './checkout.mjs'
 
+// Before the first test: node:test can start one while this file still waits.
+const state = join(import.meta.dirname, '.state', 'tests')
+await mkdir(state, { recursive: true, mode: 0o700 })
+const temp = await mkdtemp(join(state, 'run-'))
+
 test('provider refusal is not misdiagnosed as a login failure or persisted as a capability', () => {
   const base = 'http://127.0.0.1:3350'
   const handoff = nested => `${base}/subscribe/verify-login?checkoutUrl=${encodeURIComponent(nested)}`
@@ -131,9 +136,6 @@ import http from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 const require = createRequire(import.meta.url)
 const metadata = require('./stripe-metadata.cjs')
-const state = join(import.meta.dirname, '.state', 'tests')
-await mkdir(state, { recursive: true, mode: 0o700 })
-const temp = await mkdtemp(join(state, 'run-'))
 const run = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
 
 test('only explicit Stripe test key prefixes are accepted', () => {
