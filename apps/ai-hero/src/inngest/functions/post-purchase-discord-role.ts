@@ -1,5 +1,8 @@
+import { db } from '@/db'
+import { entitlements } from '@/db/schema'
 import { EntitlementSourceType } from '@/lib/entitlements'
 import { log } from '@/server/logger'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import { guid } from '@coursebuilder/adapter-drizzle/mysql'
 
@@ -70,6 +73,20 @@ export const postPurchaseDiscordRole = inngest.createFunction(
 			await step.run(
 				`create discord entitlement for ${resourceId}`,
 				async () => {
+					// The idempotency key above only lasts a day.
+					const existing = await db.query.entitlements.findFirst({
+						where: and(
+							eq(entitlements.userId, userId),
+							eq(entitlements.sourceType, EntitlementSourceType.PURCHASE),
+							eq(entitlements.sourceId, purchaseId),
+							eq(entitlements.entitlementType, discordRoleEntitlementTypeId),
+							isNull(entitlements.deletedAt),
+							sql`JSON_UNQUOTE(JSON_EXTRACT(${entitlements.metadata}, '$.discordRoleId')) = ${discordRoleId}`,
+						),
+						columns: { id: true },
+					})
+					if (existing) return { entitlementId: existing.id }
+
 					const entitlementId = `${resourceDataId}-discord-${guid()}`
 					await resourceConfig.createEntitlement({
 						id: entitlementId,
