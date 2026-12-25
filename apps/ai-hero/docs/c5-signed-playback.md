@@ -10,7 +10,7 @@ This is signed playback, not DRM. A copied token works until its six-hour expiry
 
 **Choosing the ID.** The lesson page passes its access check, then `getSignedLessonPlayback` decides. It adds no database query: it reuses the access check and the workshop tree the page already loaded. It signs only when all of these hold; otherwise the page plays the public ID.
 
-- The setting is on.
+- The setting is on, or the viewer is the test account described under "Hand test".
 - The video has a `muxSignedPlaybackId`. Only the script below writes one, and only for lessons in the pilot.
 - The lesson is not free or public in its workshop.
 - `muxSignedPlaybackAssetId` equals the video's current `muxAssetId`.
@@ -90,7 +90,7 @@ The operator supplies every credential through the secret runner and works from 
 
    It gets the live server's passes from `POST /api/signed-playback/check` on `https://www.aihero.dev`. Use `--server https://…` for another deployment. That route answers only a question signed with the same Mux key, less than five minutes old, so it gives nothing to anyone who couldn't already make a pass. A 401 means the server has no key, or a different one.
 
-5. Do the hand test below on a deployment with the setting on.
+5. Do the hand test below. The setting stays off for it: one test account gets signed playback, and nobody else.
 6. Set `AIH_SIGNED_PLAYBACK_RESOURCES=cohort-xdy1m` and deploy.
 7. Open a paid lesson as an entitled viewer and play it. Then watch the logs below.
 
@@ -117,25 +117,32 @@ Count them per hour:
 | summarize count() by bin(_time, 1h), tostring(p.event), tostring(p.reason)
 ```
 
+While the setting is off and a hand test is set up, every event comes from the test account.
+
 A healthy hour has many `minted`, some `renewed`, and almost no `fallback` or `player_error`. A run of `pass_refused` or `mint_failed` means the key is wrong; viewers are on the public ID and still watching.
 
 ## Hand test in Safari
 
-Our tests play the video in Chromium, with hls.js and with its built-in player. Safari uses its own player, so a person has to check it against real Mux. The iPhone part takes about 15 minutes, then one wait overnight. The person testing needs no knowledge of our code.
+Our tests play the video in Chromium, with hls.js and with its built-in player. Safari uses its own player, so a person has to check it against real Mux. It takes about 25 minutes on an iPhone and 20 on a Mac. The person testing needs no knowledge of our code.
+
+It runs on the live site with the main setting off. `AIH_SIGNED_PLAYBACK_TEST_USER` holds one user ID, and that account gets signed playback with passes that last two minutes instead of six hours. Mux then refuses an old pass within minutes. Everybody else stays on the public ID.
 
 ### Set it up for the tester
 
 1. Finish steps 1 to 4 under "Switch on".
-2. Pick a deployment with the setting on, and a test account that owns the course.
-3. Pick **video A**: a paid lesson of at least ten minutes, whose next video is shorter. Pick **the place**: a point in A that is later than the whole length of the next video.
-4. Open video A there as the test account. Check that the logs show `video.signed_playback.minted` for it. Without that, the tester would be testing the public ID.
-5. Send the tester everything from "On an iPhone" to "What to write down", with this card filled in:
+2. Pick a test account that owns the course. Sign in with it and open `/api/auth/session`: `user.id` is its user ID.
+3. Set `AIH_SIGNED_PLAYBACK_TEST_USER` to that ID and deploy. It takes one plain ID. A list, an email address or a stray space means nobody.
+4. Pick **video A**: a paid lesson of at least ten minutes, whose next video is shorter. Pick **the place**: a point in A that is later than the whole length of the next video.
+5. Open video A as the test account. Check that the logs show `video.signed_playback.minted` for it. Without that, the tester would be testing the public ID.
+6. Send the tester everything from "On an iPhone" to "What to write down", with this card filled in:
 
    > Site and sign-in: … · Video A: … · The place in video A: … · Send your notes to: …
 
+7. When the notes are in, unset `AIH_SIGNED_PLAYBACK_TEST_USER` and deploy.
+
 ### On an iPhone
 
-You are checking that a video keeps playing when it should. Behind the video is a pass that runs out after six hours, and the player has to swap it for a new one without you noticing. Most of these tests make your phone believe the six hours are over.
+You are checking that a video keeps playing when it should. Behind the video is a pass that runs out, and the player has to swap it for a new one. For everybody else a pass lasts six hours. Yours lasts two minutes, so you see a swap about once a minute: the picture stops for a few seconds and goes on by itself. That is normal here.
 
 **Get ready**
 
@@ -145,115 +152,59 @@ You are checking that a video keeps playing when it should. Behind the video is 
 
 If the buttons on the video disappear, tap the video once and they come back. The player shows no time on a phone, so a screenshot is how you remember the place.
 
-**Move the clock ahead**
+**Test 1: watch for five minutes**
 
-1. Open Settings → General → Date & Time.
-2. Turn off "Set Automatically".
-3. Set the time seven hours later. If that goes past midnight, set tomorrow's date too.
+1. Open video A and reload the page.
+2. Tap the big play button.
+3. Watch for two and a half minutes.
+4. Tap the full screen button, the four corners in the bottom right of the video.
+5. Watch for another two and a half minutes.
 
-**Put the clock back**
+You should see: a stop now and then, never longer than about five seconds. Each time the video goes on by itself from the same place. Full screen stays full screen.
 
-1. Open Settings → General → Date & Time.
-2. Turn on "Set Automatically".
+**Test 2: lock the phone**
 
-While the clock is wrong, alarms and reminders can go off early and sign-in codes may not work. If "Set Automatically" is greyed out, stop and say so in your notes.
+1. Open video A and reload the page.
+2. Tap the big play button.
+3. Drag the bar to about the middle.
+4. Take a screenshot while it plays.
+5. Lock the phone with the side button.
+6. Wait three minutes.
+7. Unlock the phone.
+8. If the video is paused, tap the big play button once.
 
-**Test 1: the pass runs out while the video is paused**
-
-1. Put the clock back.
-2. Open video A and reload the page.
-3. Tap the big play button.
-4. Drag the bar to about the middle.
-5. Let it play for ten seconds.
-6. Tap the big pause button.
-7. Take a screenshot.
-8. Move the clock ahead.
-9. Go back to Safari.
-10. Tap the big play button once.
-
-You should see: within about ten seconds the video goes on from the picture in your screenshot.
-
-**Test 2: lock and unlock**
-
-1. Put the clock back.
-2. Open video A and reload the page.
-3. Tap the big play button.
-4. Drag the bar to about the middle.
-5. Take a screenshot while it plays.
-6. Lock the phone with the side button.
-7. Wait one minute.
-8. Unlock the phone.
-9. If the video is paused, tap the big play button once.
-
-You should see: the video goes on from about where you locked the phone. It may have paused by itself; that is normal.
+You should see: within about ten seconds the video goes on from about where you locked the phone. It may have paused by itself; that is normal.
 
 **Test 3: change video while the player is swapping its pass**
 
-1. Put the clock back.
-2. Open video A and reload the page.
-3. Tap the big play button.
-4. Drag the bar to the place on your card.
-5. Let it play for five seconds.
-6. Tap the big pause button.
-7. Move the clock ahead.
-8. Go back to Safari.
-9. Tap the big play button.
-10. At once, before the picture moves, tap the button under the video on the right. It says "Solution" or "Next lesson".
-11. Look at where the new video is.
-12. Tap the big play button.
-13. After three seconds, tap the big pause button.
-14. Tap "Lessons" in the bottom right corner and find the new video in the list.
+1. Open video A and reload the page.
+2. Tap the big play button.
+3. Drag the bar to the place on your card.
+4. Let it play for five seconds.
+5. Tap the big pause button.
+6. Wait three minutes. The phone may lock itself; unlock it afterwards.
+7. Tap the big play button.
+8. At once, before the picture moves, tap the button under the video on the right. It says "Solution" or "Next lesson".
+9. Look at where the new video is.
+10. Tap the big play button.
+11. After three seconds, tap the big pause button.
+12. Tap "Lessons" in the bottom right corner and find the new video in the list.
 
 You should see: the new video starts at its very beginning, and has no tick in the list.
 
-Do test 3 three times. If the picture was already moving when you tapped in step 10, that round doesn't count.
+Do test 3 twice. If the picture was already moving when you tapped in step 8, that round doesn't count.
 
-**Test 4: full screen**
+**Test 4: lose the connection**
 
-1. Put the clock back.
-2. Open video A and reload the page.
-3. Tap the big play button.
-4. Drag the bar to about the middle.
-5. Tap the full screen button, the four corners in the bottom right of the video.
-6. Take a screenshot.
-7. Swipe up to leave Safari.
-8. Move the clock ahead.
-9. Go back to Safari.
-10. If the video is paused, tap play once.
-
-You should see: the video goes on from about the picture in your screenshot, in full screen or in the page. If it plays in a small window while you are in Settings, it may go on there and be further along.
-
-**Test 5: lose the connection**
-
-1. Put the clock back.
-2. Open video A and reload the page.
-3. Tap the big play button.
-4. Open Control Center and turn on airplane mode. Check that Wi-Fi is off too.
-5. Go back to the video.
-6. Wait until the picture stops, or for one minute.
-7. Turn airplane mode off, and Wi-Fi on if you turned it off.
-8. Go back to the video and touch nothing.
+1. Open video A and reload the page.
+2. Tap the big play button.
+3. Open Control Center and turn on airplane mode. Check that Wi-Fi is off too.
+4. Go back to the video.
+5. Wait three minutes. The video stops, and may show an error message.
+6. Turn airplane mode off, and Wi-Fi on if you turned it off.
+7. Go back to the video and touch nothing.
 
 You should see: within about ten seconds of the phone being online, the video goes on by itself.
-
-**Test 6: overnight**
-
-Moving the clock fools the player, not Mux. Only a real wait shows what happens when Mux itself refuses the old pass, so this one can't be hurried.
-
-1. Put the clock back, and leave it like that.
-2. Open video A and reload the page.
-3. Tap the big play button.
-4. Drag the bar to about the middle.
-5. Take a screenshot.
-6. Lock the phone while the video plays.
-7. Leave it for more than six hours. Don't open Safari in between.
-8. Unlock the phone.
-9. If you see Safari load the page again by itself, write that down. The page then has a new pass, so repeat the test another night.
-10. If the video is paused, tap the big play button once.
-
-You should see: within about ten seconds the video goes on from about where you locked the phone.
-
-**When you are done:** put the clock back.
 
 ### What to write down
 
@@ -266,35 +217,28 @@ First your iPhone model, and the iOS version from Settings → General → About
 
 Take the screenshot before you touch anything else. A second press of play counts as something to write down, even if all was well after it.
 
-### What takes long, and what doesn't
-
-| What | How long |
-| --- | --- |
-| Tests 1 to 5 | About 15 minutes. Moving the clock replaces the six hours. |
-| Test 6 on the iPhone, test 11 on a Mac | More than six hours. Start both on the same evening. |
-| Watching on an iPhone right through a pass change | Six hours of playing. Leaving Safari to move the clock stops the video, so the clock can't show it. Test 7 shows it on a Mac. |
-
 ### On a Mac
 
-The same idea with Safari on a Mac. Move the clock in System Settings → General → Date & Time: turn off "Set time and date automatically" and set it seven hours ahead. Before each test, turn it on again and reload the page.
+The same account in Safari on a Mac. Reload the page before each test.
 
 | # | Do this | You should see |
 | --- | --- | --- |
-| 7 | Play to about 1:00. Set the clock ahead while it plays. Open another tab, then come back. | A pause of a few seconds at most, then it goes on from the same second by itself. |
-| 8 | Play, turn captions on and choose 1.5×. Set the clock ahead, go back to Safari, press `f` for full screen, then the right arrow key. | Still full screen, with captions, at 1.5×. |
-| 9 | Play to about 1:00. Click picture-in-picture in the player. Set the clock ahead, switch tab and back. | The small window goes on. If it closes, the video in the page must go on. |
-| 10 | Play. Turn Wi-Fi off, set the clock ahead, wait a minute, turn Wi-Fi on. | It plays what it had loaded, then goes on within about ten seconds of Wi-Fi coming back. |
-| 11 | Leave the clock on automatic. Play. Close the lid while it plays and leave it for more than six hours. Open it. | It goes on by itself, or on the first press of play. |
+| 5 | Play, turn captions on and choose 1.5×. After two and a half minutes press `f` for full screen. Watch for another two and a half. | Short stops, as on the phone. Still full screen, with captions, at 1.5×. |
+| 6 | Play. Click picture-in-picture in the player and open another tab. Watch the small window for four minutes, then come back. | The small window goes on after each stop. If it closes, the video in the page must go on. |
+| 7 | Play. Turn Wi-Fi off, wait three minutes, turn it on. | It plays what it had loaded, then goes on within about ten seconds of Wi-Fi coming back. |
+| 8 | Play. Close the lid while it plays, wait three minutes, open it. | It goes on by itself, or on the first press of play. |
 
-**With an Apple TV,** on either device: play to about 1:00, choose the TV from the AirPlay button, set the clock ahead and come back to Safari. The TV goes on. If AirPlay drops, the page must play from the same second.
+**With an Apple TV,** on either device: play, choose the TV from the AirPlay button and watch for four minutes. The TV goes on after each stop. If AirPlay drops, the page must play from the same second.
 
 ### Read the result
 
-**Don't switch on** if an error stayed on screen, if a video played only after reloading the page, or if the new video in test 3 started anywhere but its beginning.
+**Don't switch on** if an error stayed on screen while the device was online, if a video played only after reloading the page, or if the new video in test 3 started anywhere but its beginning.
 
-Then look for the tests in the logs, by time of day. Each test that moved the clock should have a `renewed` with `after_sleep`. There should be no `fallback`, except that tests 5 and 10 may have one with `reload_failed`: the player tried the public ID while it had no connection.
+Then look for the tests in the logs, by time of day. Tests 1 and 5 should have a `renewed` with `before_expiry` about once a minute. There should be no `fallback`, except that tests 4 and 7 may have one with `reload_failed`: the player tried the public ID while it had no connection.
 
-One more check, for a developer: does Safari let a page read Mux's refusals? On a Mac, open a lesson, then Develop → Show Web Inspector → Console, and run this. Expect `403`.
+**What this doesn't show:** a page left alone overnight. An iPhone may drop the page and load it again, which gives it a new pass. To see it, leave video A paused overnight after the switch-on, then press play. It doesn't hold up the switch-on.
+
+One more check, for a developer: does Safari let a page read Mux's refusals? On a Mac, open a lesson as the test account, then Develop → Show Web Inspector → Console, and run this. Expect `403`.
 
 ```js
 fetch(`https://stream.mux.com/${document.querySelector('mux-player').playbackId}.m3u8`).then((r) => console.log(r.status), () => console.log('cannot read'))
@@ -305,6 +249,8 @@ This decides how fast the player recovers, not whether it does. If it can read a
 ## Switch off
 
 Unset `AIH_SIGNED_PLAYBACK_RESOURCES` and deploy. New page loads use the public ID. An open player keeps its pass, and its next renewal hands it the public ID. Nothing in Mux or the database needs undoing.
+
+`AIH_SIGNED_PLAYBACK_TEST_USER` works by itself. Unset it too, or that one account stays on signed playback.
 
 A Vercel environment change reaches running functions only through a new deployment, so this is not instant.
 
