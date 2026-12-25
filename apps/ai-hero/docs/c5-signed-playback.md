@@ -121,37 +121,186 @@ A healthy hour has many `minted`, some `renewed`, and almost no `fallback` or `p
 
 ## Hand test in Safari
 
-Our tests play the video in Chromium, with hls.js and with its built-in player. Safari uses its own player, so a person has to check it against real Mux, on a deployment with the setting on. Use an account that owns the course, and a paid lesson of at least ten minutes.
+Our tests play the video in Chromium, with hls.js and with its built-in player. Safari uses its own player, so a person has to check it against real Mux. The iPhone part takes about 15 minutes, then one wait overnight. The person testing needs no knowledge of our code.
 
-**A pass change, without waiting six hours.** The player goes by the device's clock. Move that clock seven hours ahead and the player believes its pass has run out, so it fetches and loads a new one, as it would after six hours. Before each test, put the clock back to automatic and load the lesson again. Leave it on automatic when you finish.
+### Set it up for the tester
 
-- Mac: System Settings → General → Date & Time. Turn off "Set time and date automatically" and set the time seven hours ahead.
-- iPhone: Settings → General → Date & Time. Turn off "Set Automatically" and set the time seven hours ahead.
+1. Finish steps 1 to 4 under "Switch on".
+2. Pick a deployment with the setting on, and a test account that owns the course.
+3. Pick **video A**: a paid lesson of at least ten minutes, whose next video is shorter. Pick **the place**: a point in A that is later than the whole length of the next video.
+4. Open video A there as the test account. Check that the logs show `video.signed_playback.minted` for it. Without that, the tester would be testing the public ID.
+5. Send the tester everything from "On an iPhone" to "What to write down", with this card filled in:
 
-In the table, "carries on" means: a pause of a few seconds at most, then the same second of the video, playing by itself, with no error box. Write down any case where you had to press play.
+   > Site and sign-in: … · Video A: … · The place in video A: … · Send your notes to: …
 
-| # | Where | Do this | You should see |
-| --- | --- | --- | --- |
-| 1 | Mac | Play to about 1:00. Set the clock ahead while it plays. Open another tab, then come back. | It carries on by itself. |
-| 2 | Mac | Play, turn captions on and choose 1.5×. Set the clock ahead, go back to Safari, press `f` for fullscreen, then press the right arrow key. | Still fullscreen, with captions, at 1.5×. |
-| 3 | Mac | Play to about 1:00. Click picture-in-picture in the player. Set the clock ahead, switch tab and back. | The small window carries on. If it closes, the video in the page must carry on. |
-| 4 | Mac | Play to about 1:00. Choose an Apple TV from the AirPlay button. Set the clock ahead, switch tab and back. | The TV carries on. If AirPlay drops, the page must play from the same second. |
-| 5 | Mac | Leave the clock on automatic. Play. Close the lid while it plays and leave it for more than six hours. Open it. | It carries on by itself, or on the first press of play. |
-| 6 | Mac | Play. Turn Wi-Fi off, set the clock ahead, wait a minute, turn Wi-Fi on. | It plays what it had loaded, then carries on within about ten seconds of Wi-Fi coming back. |
-| 7 | iPhone | Play to about 1:00. Pause. Set the clock ahead in Settings, return to Safari and press play. | It carries on from the same second. |
-| 8 | iPhone | Play, and go fullscreen. Swipe home, set the clock ahead, return and press play if it is paused. | Still fullscreen, or back in the page, at the same second. |
-| 9 | iPhone | Play, swipe home so it goes to picture-in-picture, set the clock ahead, return to Safari. | It carries on, in the small window or the page. |
-| 10 | iPhone | Play to an Apple TV over AirPlay. Set the clock ahead and return to Safari. | The TV carries on. If AirPlay drops, the page plays from the same second. |
-| 11 | iPhone | Leave the clock on automatic. Play to about 1:00 and lock the phone. Leave it for more than six hours. Unlock and press play. | It carries on from the same second. |
-| 12 | Mac | Open a lesson, then Develop → Show Web Inspector → Console. Run the line below the table. | `403`. "cannot read" means Safari hides Mux's refusals. |
+### On an iPhone
+
+You are checking that a video keeps playing when it should. Behind the video is a pass that runs out after six hours, and the player has to swap it for a new one without you noticing. Most of these tests make your phone believe the six hours are over.
+
+**Get ready**
+
+1. Open Safari and sign in with the account on your card.
+2. Open video A.
+3. Tap the video. If "Autoplay" in the top left corner is on, turn it off.
+
+If the buttons on the video disappear, tap the video once and they come back. The player shows no time on a phone, so a screenshot is how you remember the place.
+
+**Move the clock ahead**
+
+1. Open Settings → General → Date & Time.
+2. Turn off "Set Automatically".
+3. Set the time seven hours later. If that goes past midnight, set tomorrow's date too.
+
+**Put the clock back**
+
+1. Open Settings → General → Date & Time.
+2. Turn on "Set Automatically".
+
+While the clock is wrong, alarms and reminders can go off early and sign-in codes may not work. If "Set Automatically" is greyed out, stop and say so in your notes.
+
+**Test 1: the pass runs out while the video is paused**
+
+1. Put the clock back.
+2. Open video A and reload the page.
+3. Tap the big play button.
+4. Drag the bar to about the middle.
+5. Let it play for ten seconds.
+6. Tap the big pause button.
+7. Take a screenshot.
+8. Move the clock ahead.
+9. Go back to Safari.
+10. Tap the big play button once.
+
+You should see: within about ten seconds the video goes on from the picture in your screenshot.
+
+**Test 2: lock and unlock**
+
+1. Put the clock back.
+2. Open video A and reload the page.
+3. Tap the big play button.
+4. Drag the bar to about the middle.
+5. Take a screenshot while it plays.
+6. Lock the phone with the side button.
+7. Wait one minute.
+8. Unlock the phone.
+9. If the video is paused, tap the big play button once.
+
+You should see: the video goes on from about where you locked the phone. It may have paused by itself; that is normal.
+
+**Test 3: change video while the player is swapping its pass**
+
+1. Put the clock back.
+2. Open video A and reload the page.
+3. Tap the big play button.
+4. Drag the bar to the place on your card.
+5. Let it play for five seconds.
+6. Tap the big pause button.
+7. Move the clock ahead.
+8. Go back to Safari.
+9. Tap the big play button.
+10. At once, before the picture moves, tap the button under the video on the right. It says "Solution" or "Next lesson".
+11. Look at where the new video is.
+12. Tap the big play button.
+13. After three seconds, tap the big pause button.
+14. Tap "Lessons" in the bottom right corner and find the new video in the list.
+
+You should see: the new video starts at its very beginning, and has no tick in the list.
+
+Do test 3 three times. If the picture was already moving when you tapped in step 10, that round doesn't count.
+
+**Test 4: full screen**
+
+1. Put the clock back.
+2. Open video A and reload the page.
+3. Tap the big play button.
+4. Drag the bar to about the middle.
+5. Tap the full screen button, the four corners in the bottom right of the video.
+6. Take a screenshot.
+7. Swipe up to leave Safari.
+8. Move the clock ahead.
+9. Go back to Safari.
+10. If the video is paused, tap play once.
+
+You should see: the video goes on from about the picture in your screenshot, in full screen or in the page. If it plays in a small window while you are in Settings, it may go on there and be further along.
+
+**Test 5: lose the connection**
+
+1. Put the clock back.
+2. Open video A and reload the page.
+3. Tap the big play button.
+4. Open Control Center and turn on airplane mode. Check that Wi-Fi is off too.
+5. Go back to the video.
+6. Wait until the picture stops, or for one minute.
+7. Turn airplane mode off, and Wi-Fi on if you turned it off.
+8. Go back to the video and touch nothing.
+
+You should see: within about ten seconds of the phone being online, the video goes on by itself.
+
+**Test 6: overnight**
+
+Moving the clock fools the player, not Mux. Only a real wait shows what happens when Mux itself refuses the old pass, so this one can't be hurried.
+
+1. Put the clock back, and leave it like that.
+2. Open video A and reload the page.
+3. Tap the big play button.
+4. Drag the bar to about the middle.
+5. Take a screenshot.
+6. Lock the phone while the video plays.
+7. Leave it for more than six hours. Don't open Safari in between.
+8. Unlock the phone.
+9. If you see Safari load the page again by itself, write that down. The page then has a new pass, so repeat the test another night.
+10. If the video is paused, tap the big play button once.
+
+You should see: within about ten seconds the video goes on from about where you locked the phone.
+
+**When you are done:** put the clock back.
+
+### What to write down
+
+First your iPhone model, and the iOS version from Settings → General → About. Then one line for each test: "as described", or:
+
+- the number of the test and the step you were at;
+- the time of day;
+- what you saw instead, with a screenshot. Copy the words of any message;
+- what got the video going again: nothing, a second press of play, or reloading the page.
+
+Take the screenshot before you touch anything else. A second press of play counts as something to write down, even if all was well after it.
+
+### What takes long, and what doesn't
+
+| What | How long |
+| --- | --- |
+| Tests 1 to 5 | About 15 minutes. Moving the clock replaces the six hours. |
+| Test 6 on the iPhone, test 11 on a Mac | More than six hours. Start both on the same evening. |
+| Watching on an iPhone right through a pass change | Six hours of playing. Leaving Safari to move the clock stops the video, so the clock can't show it. Test 7 shows it on a Mac. |
+
+### On a Mac
+
+The same idea with Safari on a Mac. Move the clock in System Settings → General → Date & Time: turn off "Set time and date automatically" and set it seven hours ahead. Before each test, turn it on again and reload the page.
+
+| # | Do this | You should see |
+| --- | --- | --- |
+| 7 | Play to about 1:00. Set the clock ahead while it plays. Open another tab, then come back. | A pause of a few seconds at most, then it goes on from the same second by itself. |
+| 8 | Play, turn captions on and choose 1.5×. Set the clock ahead, go back to Safari, press `f` for full screen, then the right arrow key. | Still full screen, with captions, at 1.5×. |
+| 9 | Play to about 1:00. Click picture-in-picture in the player. Set the clock ahead, switch tab and back. | The small window goes on. If it closes, the video in the page must go on. |
+| 10 | Play. Turn Wi-Fi off, set the clock ahead, wait a minute, turn Wi-Fi on. | It plays what it had loaded, then goes on within about ten seconds of Wi-Fi coming back. |
+| 11 | Leave the clock on automatic. Play. Close the lid while it plays and leave it for more than six hours. Open it. | It goes on by itself, or on the first press of play. |
+
+**With an Apple TV,** on either device: play to about 1:00, choose the TV from the AirPlay button, set the clock ahead and come back to Safari. The TV goes on. If AirPlay drops, the page must play from the same second.
+
+### Read the result
+
+**Don't switch on** if an error stayed on screen, if a video played only after reloading the page, or if the new video in test 3 started anywhere but its beginning.
+
+Then look for the tests in the logs, by time of day. Each test that moved the clock should have a `renewed` with `after_sleep`. There should be no `fallback`, except that tests 5 and 10 may have one with `reload_failed`: the player tried the public ID while it had no connection.
+
+One more check, for a developer: does Safari let a page read Mux's refusals? On a Mac, open a lesson, then Develop → Show Web Inspector → Console, and run this. Expect `403`.
 
 ```js
 fetch(`https://stream.mux.com/${document.querySelector('mux-player').playbackId}.m3u8`).then((r) => console.log(r.status), () => console.log('cannot read'))
 ```
 
-Test 12 decides how fast the player recovers, not whether it does. If it can read a refusal, it fetches a new pass at once. If it can't, it tries the same pass once more and then plays the public ID, after asking the server. Mux let any page read its 400 and 404 replies when we asked it on 2026-12-25; we could not ask for a real 403.
-
-Afterwards, look for the tests in the logs. Tests 1 to 11 should each have a `renewed` with `after_sleep`, and no `fallback`. Any error box that stays, or any video that plays only after reloading the page, means don't switch on.
+This decides how fast the player recovers, not whether it does. If it can read a refusal, it fetches a new pass at once. If it can't, it tries the same pass once more and then plays the public ID, after asking the server. Mux let any page read its 400 and 404 replies when we asked it on 2026-12-25; we could not ask for a real 403.
 
 ## Switch off
 
