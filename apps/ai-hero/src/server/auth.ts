@@ -77,36 +77,18 @@ declare module 'next-auth' {
 			name: string
 			description: string | null
 			active: boolean
-			createdAt: Date | null
-			updatedAt: Date | null
-			deletedAt: Date | null
 		}[]
 		entitlements: {
 			type: string
 			expires?: Date | null
 			metadata: Record<string, any> | null
 		}[]
-		memberships?:
-			| {
-					organizationId: string | null
-					id: string
-					name: string
-					description: string | null
-					active: boolean
-					createdAt: Date | null
-					updatedAt: Date | null
-					deletedAt: Date | null
-			  }[]
-			| null
 		organizationRoles?: {
 			organizationId: string | null
 			id: string
 			name: string
 			description: string | null
 			active: boolean
-			createdAt: Date | null
-			updatedAt: Date | null
-			deletedAt: Date | null
 		}[]
 	}
 }
