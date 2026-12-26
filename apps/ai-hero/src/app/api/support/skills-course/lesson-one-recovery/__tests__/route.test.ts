@@ -122,7 +122,7 @@ function dependencies(): SkillsLessonOneRecoveryDependencies {
 						{ optionValue: 'team', href: 'https://example.com/team' },
 						{ optionValue: 'unsure', href: 'https://example.com/unsure' },
 					]),
-				}),
+				}, 'not-finished'),
 			),
 		},
 		provider: {

@@ -58,5 +58,6 @@ patchedDependencies:
   '@coursebuilder/commerce-next@0.2.25': patches/@coursebuilder__commerce-next@0.2.25.patch
   '@coursebuilder/commerce@0.3.5': patches/@coursebuilder__commerce@0.3.5.patch
   '@coursebuilder/core@3.3.1': patches/@coursebuilder__core@3.3.1.patch
+  '@coursebuilder/server@0.3.5': patches/@coursebuilder__server@0.3.5.patch
   # Errors keep config, request and response readable but out of logs.
   axios@1.8.4: patches/axios@1.8.4.patch

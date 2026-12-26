@@ -17,8 +17,13 @@ import { KIT_ATTRIBUTION_COOKIE } from '@/lib/kit-attribution-cookie'
 import { paidCouponPricingView } from '@/lib/paid-coupon-pricing-view'
 import { createLoggedInCheckoutSession } from '@/lib/logged-in-checkout-provider'
 import { resolveLoggedInCheckoutPricing } from '@/lib/logged-in-checkout-pricing'
+import { loadOwnedPlaces } from '@/lib/owned-places'
 import { getSaleProduct } from '@/lib/product-sale'
-import { authoritativeWindowRefusalPath } from '@/lib/purchase-guardrails'
+import {
+	alreadyOwnPath,
+	authoritativeWindowRefusalPath,
+	duplicatePurchaseGuard,
+} from '@/lib/purchase-guardrails'
 import { getSubscriptionStatus } from '@/lib/subscriptions'
 import { getServerAuthSession } from '@/server/auth'
 
@@ -75,6 +80,16 @@ export default async function LoginPage({
 	if (!product) {
 		return redirect('/subscribe/error?reason=product-unavailable')
 	}
+	// The buyer was signed out until now, so nobody could check this before.
+	const ownership = duplicatePurchaseGuard({
+		productType: product.type,
+		quantity: checkoutParams.quantity,
+		team: checkoutParams.bulk,
+		existing: await loadOwnedPlaces(user.id, checkoutParams.productId),
+		regionalCouponApplied: false,
+	})
+	if (ownership === 'already-own')
+		return redirect(alreadyOwnPath(checkoutParams.productId))
 	// This page creates its own Stripe session, so it asks again: enrollment
 	// can close, or the last seat can sell, while the buyer signs in.
 	const enrollmentRefusal = await checkoutEnrollmentRefusal({
