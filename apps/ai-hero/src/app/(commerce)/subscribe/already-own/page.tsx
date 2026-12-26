@@ -35,20 +35,15 @@ export default async function AlreadyOwnPage({
 				<h1 className="text-4xl font-bold">You already have this</h1>
 				<p className="text-muted-foreground mt-4 max-w-xl text-lg">
 					We didn’t start a checkout. Nothing was charged.{' '}
-					{teamHref ? (
-						'Buying for someone else? Buy it as a team seat.'
-					) : (
-						<>
-							If you wanted something else, write to{' '}
-							<a
-								className="underline"
-								href={`mailto:${env.NEXT_PUBLIC_SUPPORT_EMAIL}`}
-							>
-								{env.NEXT_PUBLIC_SUPPORT_EMAIL}
-							</a>
-							.
-						</>
-					)}
+					{teamHref && 'Buying for someone else? Buy it as a team seat. '}
+					If you wanted something else, write to{' '}
+					<a
+						className="underline"
+						href={`mailto:${env.NEXT_PUBLIC_SUPPORT_EMAIL}`}
+					>
+						{env.NEXT_PUBLIC_SUPPORT_EMAIL}
+					</a>
+					.
 				</p>
 				<div className="mt-8 flex flex-wrap items-center justify-center gap-3">
 					<Button asChild size="lg">
