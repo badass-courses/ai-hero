@@ -1,3 +1,5 @@
+import { createElement, Fragment, type ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { CheckoutSessionResult } from '@coursebuilder/core/types'
@@ -157,6 +159,10 @@ const mocks = vi.hoisted(() => {
 	}
 })
 
+vi.mock('@/components/layout-client', () => ({
+	default: ({ children }: { children: ReactNode }) =>
+		createElement(Fragment, null, children),
+}))
 const purchaseBlock = vi.hoisted(() => ({
 	isUserBlockedFromPurchasing: vi.fn(async (_userId: string) => false),
 }))
@@ -241,6 +247,7 @@ import { courseBuilderAdapter } from '@/db'
 import { C5_PRODUCT_ID } from '@/lib/c5-pricing/products'
 import { hashCheckoutLoginBrowserSession } from '@/lib/checkout-login-browser-session'
 import { createCheckoutLoginHandoff } from '@/lib/checkout-login-handoff'
+import { stopIfPriceWentUp } from '@/lib/checkout-quoted-total'
 
 import LoginPage from './page'
 
@@ -260,11 +267,13 @@ const signedHandoff = ({
 	productId = searchParams.productId,
 	quantity = 1,
 	now = new Date(),
+	quotedTotalCents,
 }: {
 	country?: string
 	productId?: string
 	quantity?: number
 	now?: Date
+	quotedTotalCents?: number
 } = {}) =>
 	createCheckoutLoginHandoff({
 		secret: handoffSecret,
@@ -274,6 +283,7 @@ const signedHandoff = ({
 		quantity,
 		nonce: 'nonce-logged-in-test',
 		now,
+		quotedTotalCents,
 	})
 
 describe('logged-in checkout coupon authorization', () => {
@@ -289,6 +299,47 @@ describe('logged-in checkout coupon authorization', () => {
 		mocks.getEntitlementsForUser.mockResolvedValue([])
 		mocks.getPurchase.mockResolvedValue(null)
 		mocks.resolveServerComputedCheckoutCoupon.mockResolvedValue(null)
+	})
+
+	it('shows a higher price on our own page, not at Stripe', async () => {
+		const stopped = async (): Promise<CheckoutSessionResult> => {
+			try {
+				stopIfPriceWentUp({ expectedTotalCents: '99950' })
+			} catch (error) {
+				return {
+					kind: 'failure',
+					failure: { code: (error as Error).message, retryable: true },
+				}
+			}
+			throw new Error('went on to Stripe')
+		}
+		const visit = async (cancelUrl = '/cohorts/the-course') =>
+			renderToStaticMarkup(
+				await LoginPage({
+					searchParams: Promise.resolve({
+						...searchParams,
+						country: 'TR',
+						cancelUrl,
+						checkoutHandoff: signedHandoff({ quotedTotalCents: 25_000 }),
+					}),
+				}),
+			)
+		// Twice: a reload says the same.
+		for (let i = 0; i < 2; i++) {
+			mocks.createCheckoutSession.mockImplementationOnce(stopped)
+			const html = await visit()
+			expect(html).toContain('Your price is different')
+			expect(html).toContain(
+				'You chose $250. The price for your account is $999.50. We haven’t charged you anything.',
+			)
+			expect(html).toMatch(/href="[^"]*\/cohorts\/the-course"[^>]*>Back to the course</)
+		}
+		// The way back stays on this site, whatever the address says.
+		mocks.createCheckoutSession.mockImplementationOnce(stopped)
+		const html = await visit('https://other.example/course')
+		expect(html).toContain('Back to the course')
+		expect(html).not.toContain('other.example')
+		expect(mocks.redirect).not.toHaveBeenCalled()
 	})
 
 	it('refuses a now-hidden product before claiming the handoff or opening checkout', async () => {

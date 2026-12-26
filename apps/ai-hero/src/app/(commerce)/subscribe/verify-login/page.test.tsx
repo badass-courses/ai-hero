@@ -16,6 +16,12 @@ const mocks = vi.hoisted(() => ({
 	})),
 	handoffIssue: vi.fn(async () => undefined),
 	headers: vi.fn(async () => new Headers()),
+	quote: vi.fn(
+		async (_order: {
+			quantity: number
+			usedCouponId?: string
+		}): Promise<number | undefined> => undefined,
+	),
 	redirect: vi.fn((url: string) => url),
 	findPurchases: vi.fn(async (): Promise<unknown[]> => []),
 	session: vi.fn(
@@ -40,6 +46,9 @@ vi.mock('@/env.mjs', () => ({
 vi.mock('@/lib/exclusive-coupon-authorization', () => ({
 	authorizeExclusiveCouponSelection:
 		mocks.authorizeExclusiveCouponSelection,
+}))
+vi.mock('@/lib/checkout-login-quote', () => ({
+	quoteBeforeSignIn: mocks.quote,
 }))
 vi.mock('@/lib/checkout-login-handoff-store', () => ({
 	checkoutLoginHandoffStore: { issue: mocks.handoffIssue },
@@ -163,6 +172,62 @@ describe('verify-login checkout handoff', () => {
 		},
 	)
 
+	it.each([25_000, undefined])(
+		'signs the price they clicked (%s) into the handoff',
+		async (cents) => {
+			mocks.headers.mockResolvedValue(
+				new Headers({ 'x-vercel-ip-country': 'TR' }),
+			)
+			mocks.quote.mockResolvedValueOnce(cents)
+			const callbackUrl = callbackUrlFrom(
+				await VerifyLoginPage({
+					searchParams: Promise.resolve({
+						...checkoutParams,
+						usedCouponId: 'coupon-from-link',
+					}),
+				}),
+			)
+			expect(mocks.quote).toHaveBeenCalledWith({
+				productId: checkoutParams.productId,
+				quantity: 1,
+				country: 'TR',
+				couponId: checkoutParams.couponId,
+				usedCouponId: 'coupon-from-link',
+				upgradeFromPurchaseId: undefined,
+			})
+			const verification = verifyCheckoutLoginHandoff({
+				token: callbackUrl.searchParams.get('checkoutHandoff'),
+				secret: 'test_nextauth_secret',
+				expected: {
+					country: 'TR',
+					productId: checkoutParams.productId,
+					quantity: 1,
+				},
+			})
+			if (!verification.valid) throw new Error('expected valid handoff')
+			expect(verification.payload.quotedTotalCents).toBe(cents)
+		},
+	)
+
+	it('asks the price of all the seats they chose', async () => {
+		// No regional price: that is for one seat only.
+		mocks.authorizeExclusiveCouponSelection.mockResolvedValueOnce({
+			authorized: false,
+			requestedPPP: false,
+		})
+		await VerifyLoginPage({
+			searchParams: Promise.resolve({
+				...checkoutParams,
+				couponId: undefined,
+				quantity: '4',
+				bulk: 'true',
+			}),
+		})
+		expect(mocks.quote).toHaveBeenCalledWith(
+			expect.objectContaining({ quantity: 4 }),
+		)
+	})
+
 	it('does not read a refused coupon, but keeps it for after sign-in', async () => {
 		const run = () =>
 			VerifyLoginPage({
@@ -181,6 +246,9 @@ describe('verify-login checkout handoff', () => {
 		expect(mocks.authorizeExclusiveCouponSelection).toHaveBeenLastCalledWith(
 			expect.objectContaining({ requestedSiteCouponId: undefined }),
 		)
+		expect(
+			mocks.quote.mock.calls.map(([order]) => order.usedCouponId),
+		).toEqual(['coupon_known', undefined])
 		expect(callbackUrl.searchParams.get('usedCouponId')).toBe('coupon_known')
 	})
 
