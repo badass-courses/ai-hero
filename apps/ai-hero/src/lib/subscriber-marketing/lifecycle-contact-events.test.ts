@@ -861,6 +861,46 @@ describe('contact.unsubscribed lifecycle contact events', () => {
 		expect(repository.contactEvents.size).toBe(1)
 	})
 
+	it('uses the identity a run beside it just created', async () => {
+		const repository = new InMemorySubscriberMarketingRepository()
+		const contact = await repository.createContact({
+			userId: null,
+			email: 'reader@example.com',
+			name: null,
+			lifecycle: 'new',
+			isProvisional: false,
+			createdAt: NOW,
+			updatedAt: NOW,
+		})
+		const create = repository.createProviderIdentity.bind(repository)
+		repository.createProviderIdentity = (input) => {
+			create(input)
+			throw new Error('Duplicate entry')
+		}
+		const summary = await writeContactUnsubscribedContactEvents({
+			repository,
+			rows: [
+				{
+					email: 'reader@example.com',
+					preferenceKey: 'newsletter',
+					source: 'unsubscribe-link',
+					occurredAt: NOW,
+				},
+			],
+			now: NOW,
+		})
+		expect(summary.counts).toMatchObject({
+			written: 1,
+			createdProviderIdentities: 0,
+		})
+		expect(summary.written[0]).toMatchObject({
+			contactId: contact.id,
+			providerIdentityId: (
+				await repository.findProviderIdentity('ai-hero', contact.id)
+			)?.id,
+		})
+	})
+
 	describe('opt-outs with sign-ups in between', () => {
 		const seed = () => {
 			const repository = new InMemorySubscriberMarketingRepository()

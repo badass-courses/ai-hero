@@ -203,6 +203,10 @@ export const env = createEnv({
 		// Default off; retain contact reads until /births rollout proof.
 		AIH_DROVR_BIRTH_FEED_ENABLED: z.string().optional(),
 		AIH_DROVR_SUPPRESSION_PULL_ENABLED: z.string().optional(),
+		// A first look: the most rows the pull may have written in all.
+		AIH_DROVR_SUPPRESSION_PULL_LIMIT: z.string().optional(),
+		// Stops not to take over from drovr: see drovr-suppression-pull.ts.
+		AIH_DROVR_SUPPRESSION_PULL_SKIP: z.string().optional(),
 		AIH_PURCHASE_ADDRESS_SWEEP: z.string().optional(),
 		// Default off: public subscriber count from drovr's census, not Kit.
 		AIH_SUBSCRIBER_COUNT_OWNED_ENABLED: z.string().optional(),
@@ -402,6 +406,10 @@ export const env = createEnv({
 		AIH_DROVR_BIRTH_FEED_ENABLED: process.env.AIH_DROVR_BIRTH_FEED_ENABLED,
 		AIH_DROVR_SUPPRESSION_PULL_ENABLED:
 			process.env.AIH_DROVR_SUPPRESSION_PULL_ENABLED,
+		AIH_DROVR_SUPPRESSION_PULL_LIMIT:
+			process.env.AIH_DROVR_SUPPRESSION_PULL_LIMIT,
+		AIH_DROVR_SUPPRESSION_PULL_SKIP:
+			process.env.AIH_DROVR_SUPPRESSION_PULL_SKIP,
 		AIH_PURCHASE_ADDRESS_SWEEP: process.env.AIH_PURCHASE_ADDRESS_SWEEP,
 		AIH_SUBSCRIBER_COUNT_OWNED_ENABLED:
 			process.env.AIH_SUBSCRIBER_COUNT_OWNED_ENABLED,

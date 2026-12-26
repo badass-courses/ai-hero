@@ -92,6 +92,7 @@ integration('contact sync reconcile reads on MySQL', () => {
 			})
 		const at = '2026-11-08 02:15:10'
 		await contactEvent('drovr', 'c1', at, 'contact.unsubscribed', at, keywords('source-drovr-suppression:unsubscribed'))
+		await contactEvent('drovr-b', 'c5', at, 'contact.bounced', at, keywords('source-drovr-suppression:bounced'))
 		await contactEvent('kit', 'c2', at, 'contact.unsubscribed', at, keywords('source-kit-webhook:subscriber.unsubscribed'))
 		await contactEvent('bare', 'c3', at, 'contact.unsubscribed', at, '{}')
 		// Another type carrying the keyword is still a change.

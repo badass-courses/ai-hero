@@ -1,9 +1,17 @@
 import { inngest } from "@/inngest/inngest.server";
 
+/** drovr held 109 pages on 2026-12-26; a run past this is stuck. */
+const MAX_PAGES = 400;
+
 /**
- * drovr -> ai-hero stops, every 5 minutes, one run at a time. Dark until
- * AIH_DROVR_SUPPRESSION_PULL_ENABLED is 'true'. See
- * lib/subscriber-marketing/drovr-suppression-pull.ts.
+ * drovr -> ai-hero stops, hourly, one run at a time. drovr refuses to send to
+ * a stopped contact itself; this only brings our own records level. Not
+ * registered until AIH_DROVR_SUPPRESSION_PULL_ENABLED is 'true': see
+ * inngest.config.ts and lib/subscriber-marketing/drovr-suppression-pull.ts.
+ *
+ * With AIH_DROVR_SUPPRESSION_PULL_LIMIT set, runs stop once that many rows
+ * exist in all, and aren't noted: the first run without it reads from the
+ * start.
  */
 export const drovrSuppressionPull = inngest.createFunction(
   {
@@ -12,15 +20,23 @@ export const drovrSuppressionPull = inngest.createFunction(
     retries: 3,
     concurrency: [{ limit: 1 }],
     singleton: { mode: "skip" },
-    timeouts: { finish: "4m" },
+    // A first run reads every stop; the others read one page.
+    timeouts: { finish: "50m" },
   },
-  { cron: "*/5 * * * *" },
+  { cron: "TZ=UTC 20 * * * *" },
   async ({ step }) => {
     const [
       { db },
       { env },
       { log },
-      { runSuppressionPull },
+      {
+        addSuppressionPullCounts,
+        DROVR_SUPPRESSION_PULL_START,
+        pullSuppressionPage,
+        suppressionPullLimit,
+        suppressionPullSince,
+        suppressionPullSkip,
+      },
       { createDrizzleSuppressionPullStore, readDrovrSuppressions },
       { drovrApiKeyForTenant, DROVR_AUTHORITY_TENANT_ID },
       { resolveDrovrApiBaseUrl },
@@ -33,40 +49,55 @@ export const drovrSuppressionPull = inngest.createFunction(
       import("@/lib/subscriber-marketing/drovr-shadow-emitter"),
       import("@/lib/subscriber-marketing/drovr-unsubscribe-page"),
     ]);
-    if (env.AIH_DROVR_SUPPRESSION_PULL_ENABLED !== "true")
-      return { status: "skipped", reason: "flag-off" };
     const apiKey = drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID);
     const baseUrl = resolveDrovrApiBaseUrl({
       DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
       DROVR_SHADOW_INGEST_URL: env.DROVR_SHADOW_INGEST_URL,
     });
-    if (!apiKey || !baseUrl) {
-      await log.error("drovr.suppression_pull.not_configured", {
-        missing: "DROVR_API_BASE_URL or DROVR_API_KEY_ORG_AIHERO",
-      });
-      return { status: "skipped", reason: "drovr-not-configured" };
-    }
-    const receipt = await step.run("pull-suppressions", async () => {
-      const store = createDrizzleSuppressionPullStore(db as never);
-      return runSuppressionPull({
-        readCursor: store.readCursor,
-        writeCursor: store.writeCursor,
-        contactEmails: store.contactEmails,
-        readPage: (at) =>
-          readDrovrSuppressions({ at, config: { baseUrl, apiKey } }),
-        send: async (events) => {
-          await inngest.send(events);
-        },
-      });
+    if (!apiKey || !baseUrl)
+      throw new Error("DROVR_API_BASE_URL or DROVR_API_KEY_ORG_AIHERO missing");
+
+    const limit = suppressionPullLimit(env.AIH_DROVR_SUPPRESSION_PULL_LIMIT);
+    const skip = suppressionPullSkip(env.AIH_DROVR_SUPPRESSION_PULL_SKIP);
+
+    const store = createDrizzleSuppressionPullStore(db);
+    const { startedAt, since } = await step.run("start", async () => {
+      const startedAt = new Date().toISOString();
+      const last = await store.readLastRuns();
+      return { startedAt, since: suppressionPullSince(last, startedAt) };
     });
-    const fields = {
-      status: receipt.status,
-      reason: receipt.reason,
-      ...receipt.counts,
-    };
-    if (receipt.status === "failed")
+    let counts = addSuppressionPullCounts();
+    let cursor: string | null | undefined;
+    for (let page = 1; cursor !== null; page++) {
+      if (page > MAX_PAGES)
+        throw new Error(`drovr suppressions past ${MAX_PAGES} pages`);
+      const at = { since, ...(cursor ? { cursor } : {}) };
+      const pulled = await step.run(`page-${page}`, () =>
+        pullSuppressionPage(
+          {
+            readPage: (at) =>
+              readDrovrSuppressions({ at, config: { baseUrl, apiKey } }),
+            readContacts: store.readContacts,
+            // startedAt names the run in every row, for the undo.
+            writeStops: (stops) => store.writeStops(stops, startedAt),
+            removePulled: (ids) => store.removePulled(ids),
+            countWritten: store.countWritten,
+          },
+          at,
+          { limit, skip },
+        ),
+      );
+      counts = addSuppressionPullCounts(counts, pulled.counts);
+      cursor = pulled.nextCursor;
+    }
+    if (limit === undefined)
+      await step.run("finish", () =>
+        store.writeLastRun(startedAt, since === DROVR_SUPPRESSION_PULL_START),
+      );
+    const fields = { run: startedAt, since, limit, ...counts };
+    if (counts.liftedButStopped > 0 || counts.noIdentity > 0)
       await log.warn("drovr.suppression_pull.completed", fields);
     else await log.info("drovr.suppression_pull.completed", fields);
-    return receipt;
+    return fields;
   },
 );

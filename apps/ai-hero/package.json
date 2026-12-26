@@ -40,6 +40,7 @@
 		"subscriber-marketing:dry-run": "tsx src/scripts/subscriber-marketing-dry-run.ts",
 		"subscriber-marketing:operator": "tsx -r dotenv/config src/scripts/subscriber-marketing-operator.ts",
 		"contact-integrity:maintenance": "tsx src/scripts/contact-integrity-maintenance.ts",
+		"drovr-stops:undo": "tsx -r dotenv/config src/scripts/drovr-stops-undo.ts",
 		"contact-events:backfill": "tsx -r dotenv/config src/scripts/backfill-contact-events.ts",
 		"interest-facts:backfill": "tsx -r dotenv/config scripts/interest-facts-backfill.ts",
 		"kit-directory:ingest": "tsx -r dotenv/config src/scripts/kit-directory-ingest.ts",

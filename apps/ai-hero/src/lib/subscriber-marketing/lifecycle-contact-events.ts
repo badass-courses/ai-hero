@@ -1096,16 +1096,27 @@ async function writeLifecycleDecisions(args: {
 					`Eligible lifecycle event ${decision.sourceId} is missing provider identity evidence`,
 				)
 			}
-			const identity = await args.repository.createProviderIdentity({
-				contactId: decision.contactId,
-				provider: providerIdentityEvidence.provider,
-				externalId: providerIdentityEvidence.externalId,
-				evidence: decision.wouldCreate.identityEvidence,
-				createdAt: args.now,
-				updatedAt: args.now,
-			})
-			providerIdentityId = identity.id
-			createdProviderIdentities += 1
+			const { provider, externalId } = providerIdentityEvidence
+			try {
+				const identity = await args.repository.createProviderIdentity({
+					contactId: decision.contactId,
+					provider,
+					externalId,
+					evidence: decision.wouldCreate.identityEvidence,
+					createdAt: args.now,
+					updatedAt: args.now,
+				})
+				providerIdentityId = identity.id
+				createdProviderIdentities += 1
+			} catch (cause) {
+				// One change writes an event per preference, each in its own run.
+				const other = await args.repository.findProviderIdentity(
+					provider,
+					externalId,
+				)
+				if (other?.contactId !== decision.contactId) throw cause
+				providerIdentityId = other.id
+			}
 		}
 		written.push(
 			await args.repository.createContactEvent({

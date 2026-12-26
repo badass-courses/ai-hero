@@ -1,14 +1,16 @@
-import { CONTACT_UNSUBSCRIBED_EVENT } from "@/inngest/events/contact-unsubscribed";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   DROVR_SUPPRESSION_PULL_START,
-  planSuppressionStops,
-  runSuppressionPull,
+  planPulledStops,
+  pullSuppressionPage,
   suppressionPageOf,
+  suppressionPullLimit,
+  suppressionPullSince,
+  suppressionPullSkip,
   type DrovrSuppression,
-  type DrovrSuppressionPage,
-  type SuppressionPullPorts,
+  type DrovrSuppressionRead,
+  type PulledContact,
 } from "./drovr-suppression-pull";
 import {
   readDrovrSuppressions,
@@ -21,242 +23,363 @@ const row = (over: Partial<DrovrSuppression> = {}): DrovrSuppression => ({
   scope: "all",
   lifted: false,
   createdAt: "2026-11-08T01:00:00.000Z",
+  source: "tenant-event",
   ...over,
 });
+const contactWith = (...signals: PulledContact["signals"]): PulledContact => ({
+  providerIdentityId: "pi1",
+  signals,
+});
+const stopped = (at: string) => ({ kind: "unsubscribed", at }) as const;
+const lifted = (at: string) => ({ kind: "resubscribed", at }) as const;
 
-const page = (
-  suppressions: DrovrSuppression[],
-  nextCursor: string | null = null,
-  resumeCursor = "resume-1",
-): DrovrSuppressionPage => ({ suppressions, nextCursor, resumeCursor });
-
-function ports(
-  pages: DrovrSuppressionPage[],
-  emails: Record<string, string> = { c1: "a@example.com" },
-  stored?: string,
-) {
-  const reads: unknown[] = [];
-  const writes: string[] = [];
-  const sent: unknown[] = [];
-  const p: SuppressionPullPorts = {
-    readCursor: async () => stored,
-    writeCursor: async (cursor) => {
-      writes.push(cursor);
-    },
-    readPage: async (at) => {
-      reads.push(at);
-      const next = pages.shift();
-      return next ? { ok: true, page: next } : { ok: false, reason: "no page" };
-    },
-    contactEmails: async (ids) =>
-      new Map(ids.flatMap((id) => (id in emails ? [[id, emails[id]!]] : []))),
-    send: async (events) => {
-      sent.push(...events);
-    },
+const plan = (contact: PulledContact | undefined, over = {}) => {
+  const { stops, counts } = planPulledStops(
+    [row(over)],
+    new Map(contact ? [["c1", contact]] : []),
+  );
+  const { rows, ...rest } = counts;
+  expect(rows).toBe(1);
+  return {
+    stops: stops.length,
+    counts: Object.fromEntries(Object.entries(rest).filter(([, n]) => n > 0)),
   };
-  return { p, reads, writes, sent };
-}
+};
 
-describe("planSuppressionStops", () => {
-  it("turns an active account-wide stop of a known contact into the K25 events", () => {
-    const { events, counts } = planSuppressionStops(
-      [row({ reason: "bounced" })],
-      new Map([["c1", "a@example.com"]]),
-    );
-    expect(counts.queued).toBe(1);
-    expect(events).toEqual([
-      {
-        id: "drovr-suppression:c1:all:bounced:2026-11-08T01:00:00.000Z:newsletter",
-        name: CONTACT_UNSUBSCRIBED_EVENT,
-        data: {
-          email: "a@example.com",
-          preferenceKey: "newsletter",
-          source: "drovr-suppression:bounced",
-          occurredAt: "2026-11-08T01:00:00.000Z",
+describe("what a stop at drovr changes with us", () => {
+  it("is a stop for a contact we still call subscribed", () => {
+    expect(
+      planPulledStops([row()], new Map([["c1", contactWith()]])).stops,
+    ).toEqual([{ ...row(), providerIdentityId: "pi1" }]);
+    expect(plan(contactWith())).toEqual({ stops: 1, counts: { stopped: 1 } });
+  });
+
+  it.each<[string, PulledContact]>([
+    ["unsubscribed", contactWith(stopped("2026-10-01T00:00:00.000Z"))],
+    [
+      "bounced",
+      contactWith({ kind: "bounced", at: "2026-10-01T00:00:00.000Z" }),
+    ],
+  ])("is nothing for one we already hold as %s", (_, contact) => {
+    expect(plan(contact)).toEqual({ stops: 0, counts: { alreadyStopped: 1 } });
+  });
+
+  it.each(["bounced", "complained"] as const)(
+    "is %s on top of an unsubscribe, even one a sign-up lifted",
+    (reason) => {
+      const once = stopped("2026-10-01T00:00:00.000Z");
+      expect(plan(contactWith(once), { reason })).toEqual({
+        stops: 1,
+        counts: { bounceAdded: 1 },
+      });
+      const again = lifted("2026-12-01T00:00:00.000Z");
+      expect(plan(contactWith(once, again), { reason })).toEqual({
+        stops: 1,
+        counts: { stopped: 1 },
+      });
+      for (const kind of ["bounced", "complained"] as const)
+        expect(
+          plan(contactWith({ kind, at: once.at }, again), { reason }),
+        ).toEqual({ stops: 0, counts: { alreadyStopped: 1 } });
+    },
+  );
+
+  it("is a second stop after a sign-up, and nothing before one", () => {
+    const signedUpAgain = (at: string) =>
+      contactWith(stopped("2026-10-01T00:00:00.000Z"), lifted(at));
+    expect(plan(signedUpAgain("2026-11-01T00:00:00.000Z"))).toEqual({
+      stops: 1,
+      counts: { stopped: 1 },
+    });
+    expect(plan(signedUpAgain("2026-11-09T00:00:00.000Z"))).toEqual({
+      stops: 0,
+      counts: { resubscribedSince: 1 },
+    });
+  });
+
+  it("is nothing for a course stop, a lift, or a contact we can't place", () => {
+    expect(
+      plan(contactWith(), { scope: "course:value-path-skills-course" }),
+    ).toEqual({ stops: 0, counts: { courseScope: 1 } });
+    expect(plan(contactWith(), { lifted: true })).toEqual({
+      stops: 0,
+      counts: { lifted: 1 },
+    });
+    expect(plan(undefined)).toEqual({
+      stops: 0,
+      counts: { unknownContact: 1 },
+    });
+    expect(plan({ signals: [] })).toEqual({
+      stops: 0,
+      counts: { noIdentity: 1 },
+    });
+  });
+
+  it("takes its own rows out once drovr lifts the stop, and no others", () => {
+    const at = "2026-10-01T00:00:00.000Z";
+    const own = stopped(at);
+    const pulled = [
+      { ...stopped(at), pulledId: "e1" },
+      { kind: "bounced", at, pulledId: "e2" } as const,
+    ];
+    const removes = (...signals: PulledContact["signals"]) => {
+      const { remove, counts } = planPulledStops(
+        [row({ lifted: true })],
+        new Map([["c1", contactWith(...signals)]]),
+      );
+      return [remove, counts.liftedButStopped];
+    };
+    expect(removes(...pulled)).toEqual([["e1", "e2"], 0]);
+    expect(removes(own, ...pulled)).toEqual([["e1", "e2"], 1]);
+    expect(removes(own)).toEqual([[], 1]);
+    expect(
+      planPulledStops([row()], new Map([["c1", contactWith(...pulled)]]))
+        .remove,
+    ).toEqual([]);
+  });
+
+  it("leaves out a stop on the list, not a later or a harder one", () => {
+    const skip = suppressionPullSkip(`c0@2026-11-01, c1@${row().createdAt}\n`);
+    const counted = (over = {}) => {
+      const { stops, counts } = planPulledStops(
+        [row(over)],
+        new Map([["c1", contactWith()]]),
+        skip,
+      );
+      return [stops.length, counts.skipped];
+    };
+    expect(counted()).toEqual([0, 1]);
+    expect(counted({ createdAt: "2026-12-27T00:00:00.000Z" })).toEqual([1, 0]);
+    expect(counted({ reason: "bounced" })).toEqual([1, 0]);
+    expect(suppressionPullSkip(undefined).size).toBe(0);
+    for (const bad of ["c1", "c1@", "@2026-11-01", "c1@soon"])
+      expect(() => suppressionPullSkip(bad)).toThrow("id@date");
+  });
+});
+
+describe("one page", () => {
+  const run = (read: DrovrSuppressionRead, limit?: number, before = 0) => {
+    const writeStops = vi.fn(async (_: unknown) => {});
+    const removePulled = vi.fn(async (ids: readonly string[]) => ids.length);
+    return {
+      writeStops,
+      removePulled,
+      result: pullSuppressionPage(
+        {
+          readPage: async () => read,
+          readContacts: async (ids) =>
+            new Map(
+              ids.map((id) => [
+                id,
+                id === "copied"
+                  ? contactWith({
+                      ...stopped("2026-10-01T00:00:00.000Z"),
+                      pulledId: "e1",
+                    })
+                  : contactWith(),
+              ]),
+            ),
+          writeStops,
+          removePulled,
+          countWritten: async () => before,
         },
-      },
-      {
-        id: "drovr-suppression:c1:all:bounced:2026-11-08T01:00:00.000Z:ai-skills",
-        name: CONTACT_UNSUBSCRIBED_EVENT,
-        data: {
-          email: "a@example.com",
-          preferenceKey: "ai-skills",
-          source: "drovr-suppression:bounced",
-          occurredAt: "2026-11-08T01:00:00.000Z",
-        },
-      },
+        { since: DROVR_SUPPRESSION_PULL_START },
+        { limit },
+      ),
+    };
+  };
+
+  it("writes its stops and hands on the cursor", async () => {
+    const { writeStops, result } = run({
+      ok: true,
+      page: { suppressions: [row()], nextCursor: "s1-9" },
+    });
+    expect(await result).toMatchObject({
+      counts: { rows: 1, stopped: 1, written: 1 },
+      nextCursor: "s1-9",
+    });
+    expect(writeStops).toHaveBeenCalledWith([
+      { ...row(), providerIdentityId: "pi1" },
     ]);
   });
 
-  it("dates the stop from drovr's fact time when the row carries one", () => {
-    const { events } = planSuppressionStops(
-      [row({ factAt: "2026-11-07T23:00:00.000Z" })],
-      new Map([["c1", "a@example.com"]]),
-    );
-    expect(events[0]?.data.occurredAt).toBe("2026-11-07T23:00:00.000Z");
+  it("deletes its rows for a lifted stop, whatever the limit", async () => {
+    for (const limit of [undefined, 0]) {
+      const { writeStops, removePulled, result } = run(
+        {
+          ok: true,
+          page: {
+            suppressions: [row({ contactId: "copied", lifted: true })],
+            nextCursor: null,
+          },
+        },
+        limit,
+      );
+      expect((await result).counts).toMatchObject({ lifted: 1, removed: 1 });
+      expect(removePulled).toHaveBeenCalledWith(["e1"]);
+      expect(writeStops).not.toHaveBeenCalled();
+    }
   });
 
-  it("leaves course scopes, lifts, unknown and email-less contacts alone, and counts each", () => {
-    const { events, counts } = planSuppressionStops(
-      [
-        row({ scope: "course:value-path-skills-course" }),
-        row({ lifted: true }),
-        row({ contactId: "contact-unknown" }),
-        row({ contactId: "c2" }),
-      ],
-      new Map([
-        ["c1", "a@example.com"],
-        ["c2", ""],
-      ]),
-    );
-    expect(events).toEqual([]);
-    expect(counts).toEqual({
-      queued: 0,
-      skippedLifted: 1,
-      skippedCourseScope: 1,
-      skippedUnknownContact: 1,
-      skippedNoEmail: 1,
+  it("stops at the limit, counting the rows already there", async () => {
+    const read: DrovrSuppressionRead = {
+      ok: true,
+      page: {
+        suppressions: ["a", "b", "c"].map((contactId) => row({ contactId })),
+        nextCursor: "s1-9",
+      },
+    };
+    const pages = [
+      { limit: 300, before: 0, ids: ["a", "b", "c"], next: "s1-9" },
+      { limit: 300, before: 297, ids: ["a", "b", "c"], next: null },
+      { limit: 300, before: 298, ids: ["a", "b"], next: null },
+      { limit: 300, before: 300, ids: [], next: null },
+      // One from each page.
+      { limit: 100, before: 0, ids: ["a"], next: "s1-9" },
+      { limit: 0, before: 0, ids: [], next: null },
+    ];
+    for (const { limit, before, ids, next } of pages) {
+      const { writeStops, result } = run(read, limit, before);
+      expect(await result).toMatchObject({
+        counts: { stopped: 3, written: ids.length },
+        nextCursor: next,
+      });
+      expect(
+        writeStops.mock.calls.flatMap(([stops]) =>
+          (stops as DrovrSuppression[]).map((stop) => stop.contactId),
+        ),
+      ).toEqual(ids);
+    }
+  });
+
+  it("fails when drovr can't be read, so the run is tried again", async () => {
+    const { writeStops, result } = run({
+      ok: false,
+      reason: "drovr answered 503",
     });
+    await expect(result).rejects.toThrow("drovr answered 503");
+    expect(writeStops).not.toHaveBeenCalled();
+  });
+});
+
+describe("where a run starts", () => {
+  const any = "2026-12-26T10:00:00.000Z";
+  const now = "2026-12-26T11:00:00.000Z";
+
+  it("is drovr's first stop, then a week before the last run", () => {
+    expect(suppressionPullSince({}, now)).toBe(DROVR_SUPPRESSION_PULL_START);
+    expect(suppressionPullSince({ any }, now)).toBe(
+      DROVR_SUPPRESSION_PULL_START,
+    );
+    expect(
+      suppressionPullSince({ any, full: "2026-12-19T11:00:01.000Z" }, now),
+    ).toBe("2026-12-19T10:00:00.000Z");
+  });
+
+  it("is the first stop again once a week", () => {
+    expect(
+      suppressionPullSince({ any, full: "2026-12-19T11:00:00.000Z" }, now),
+    ).toBe(DROVR_SUPPRESSION_PULL_START);
+  });
+});
+
+describe("the limit", () => {
+  it("is a whole number or none, and never a guess", () => {
+    expect(suppressionPullLimit(undefined)).toBeUndefined();
+    expect(suppressionPullLimit(" ")).toBeUndefined();
+    expect(suppressionPullLimit("100 ")).toBe(100);
+    expect(suppressionPullLimit("0")).toBe(0);
+    for (const bad of ["100k", "-1", "1.5", "all"])
+      expect(() => suppressionPullLimit(bad)).toThrow("whole number");
   });
 });
 
 describe("suppressionPageOf", () => {
-  const body = {
-    suppressions: [row()],
-    nextCursor: null,
-    resumeCursor: "r",
-  };
-
   it("reads a page", () => {
-    expect(suppressionPageOf(body)).toEqual(page([row()], null, "r"));
+    expect(
+      suppressionPageOf({
+        suppressions: [{ ...row(), journeyId: null, liftedAt: null }],
+        nextCursor: null,
+      }),
+    ).toEqual({ suppressions: [row()], nextCursor: null });
+    expect(
+      suppressionPageOf({
+        suppressions: [{ ...row(), source: null }],
+        nextCursor: null,
+      })?.suppressions[0]?.source,
+    ).toBeNull();
   });
 
   it("refuses the whole page when one row is unreadable", () => {
-    expect(
-      suppressionPageOf({
-        ...body,
-        suppressions: [row(), { ...row(), reason: "paused" }],
-      }),
-    ).toBeUndefined();
-    expect(
-      suppressionPageOf({
-        ...body,
-        suppressions: [{ ...row(), lifted: "no" }],
-      }),
-    ).toBeUndefined();
-    expect(suppressionPageOf({ ...body, resumeCursor: "" })).toBeUndefined();
+    for (const bad of [
+      { ...row(), lifted: undefined },
+      { ...row(), reason: "other" },
+      { ...row(), createdAt: "soon" },
+      null,
+    ])
+      expect(
+        suppressionPageOf({ suppressions: [row(), bad], nextCursor: null }),
+      ).toBeUndefined();
+    expect(suppressionPageOf({ suppressions: [row()] })).toBeUndefined();
   });
 });
 
-describe("runSuppressionPull", () => {
-  it("starts a first run at the pull start, then sends and moves the cursor", async () => {
-    const { p, reads, writes, sent } = ports([page([row()])]);
-    const receipt = await runSuppressionPull(p);
-    expect(reads).toEqual([{ since: DROVR_SUPPRESSION_PULL_START }]);
-    expect(sent).toHaveLength(2);
-    expect(writes).toEqual(["resume-1"]);
-    expect(receipt).toMatchObject({
-      status: "caught-up",
-      counts: { queued: 1 },
-    });
-  });
-
-  it("resumes from the stored cursor and follows next until caught up", async () => {
-    const { p, reads, writes } = ports(
-      [page([row()], "next-1", "resume-1"), page([], null, "resume-2")],
-      undefined,
-      "stored",
-    );
-    await runSuppressionPull(p);
-    expect(reads).toEqual([{ cursor: "stored" }, { cursor: "next-1" }]);
-    expect(writes).toEqual(["next-1", "resume-2"]);
-  });
-
-  it("never moves the cursor past a page whose events were not queued", async () => {
-    const { p, writes } = ports([page([row()])]);
-    p.send = vi.fn(async () => {
-      throw new Error("inngest down");
-    });
-    await expect(runSuppressionPull(p)).rejects.toThrow("inngest down");
-    expect(writes).toEqual([]);
-  });
-
-  it("leaves the cursor alone when drovr cannot be read", async () => {
-    const { p, writes, sent } = ports([]);
-    const receipt = await runSuppressionPull(p);
-    expect(receipt).toMatchObject({ status: "failed", reason: "no page" });
-    expect(writes).toEqual([]);
-    expect(sent).toEqual([]);
-  });
-
-  it("stops at maxPages and reports more", async () => {
-    const { p } = ports([page([], "n1"), page([], "n2"), page([], null)]);
-    expect(await runSuppressionPull(p, { maxPages: 2 })).toMatchObject({
-      status: "more",
-      counts: { pages: 2 },
-    });
-  });
-});
-
-describe("readDrovrSuppressions", () => {
+describe("drovr's list", () => {
+  const since = "2026-12-19T10:00:00.000Z";
   const config = { baseUrl: "https://drovr.test/", apiKey: "k" };
-  const respond = (status: number, body: unknown) =>
-    vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
-  it("asks for account-wide stops only, by cursor or since", () => {
-    expect(suppressionsUrl("https://drovr.test/", { since: "S" }, 5)).toBe(
-      "https://drovr.test/suppressions?scope=all&limit=5&since=S",
-    );
-    expect(suppressionsUrl("https://drovr.test", { cursor: "C" }, 5)).toBe(
-      "https://drovr.test/suppressions?scope=all&limit=5&cursor=C",
-    );
-  });
-
-  it("reads a 200 page with the bearer key", async () => {
-    const fetcher = respond(200, {
-      suppressions: [row()],
-      nextCursor: null,
-      resumeCursor: "r",
+  it("asks for account-wide stops with the same start on every page", () => {
+    const first = new URL(suppressionsUrl(config.baseUrl, { since }));
+    expect(first.pathname).toBe("/suppressions");
+    expect(Object.fromEntries(first.searchParams)).toEqual({
+      scope: "all",
+      limit: "1000",
+      since,
     });
-    const read = await readDrovrSuppressions({
-      at: { since: "S" },
-      config,
-      fetcher: fetcher as unknown as typeof fetch,
-    });
-    expect(read).toEqual({ ok: true, page: page([row()], null, "r") });
-    const init = (
-      fetcher.mock.calls as unknown as [string, RequestInit][]
-    )[0]?.[1];
-    expect(init).toMatchObject({
-      headers: { authorization: "Bearer k" },
+    const next = new URL(
+      suppressionsUrl(config.baseUrl, { since, cursor: "s1-9" }),
+    );
+    expect(Object.fromEntries(next.searchParams)).toMatchObject({
+      since,
+      cursor: "s1-9",
     });
   });
 
-  it("fails on a non-200, an unknown shape, or an over-long cursor", async () => {
-    for (const fetcher of [
-      respond(403, { type: "forbidden" }),
-      respond(200, { suppressions: "x" }),
-      respond(200, {
-        suppressions: [],
-        nextCursor: null,
-        resumeCursor: "x".repeat(501),
+  const read = (response: () => Promise<Response>) => {
+    const fetcher = vi.fn(response);
+    return {
+      fetcher,
+      result: readDrovrSuppressions({ at: { since }, config, fetcher }),
+    };
+  };
+
+  it("reads a page with the bearer key", async () => {
+    const { fetcher, result } = read(async () =>
+      Response.json({ suppressions: [row()], nextCursor: null }),
+    );
+    expect(await result).toEqual({
+      ok: true,
+      page: { suppressions: [row()], nextCursor: null },
+    });
+    expect(fetcher).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: "Bearer k" }),
       }),
-    ]) {
-      const read = await readDrovrSuppressions({
-        at: { since: "S" },
-        config,
-        fetcher: fetcher as unknown as typeof fetch,
-      });
-      expect(read.ok).toBe(false);
-    }
+    );
   });
 
-  it("fails when drovr is not configured", async () => {
+  it("fails on a refusal, an unknown shape and a broken connection", async () => {
     expect(
-      await readDrovrSuppressions({
-        at: { since: "S" },
-        config: { baseUrl: undefined, apiKey: "k" },
-      }),
-    ).toEqual({ ok: false, reason: "drovr is not configured" });
+      await read(async () => new Response("", { status: 503 })).result,
+    ).toEqual({ ok: false, status: 503, reason: "drovr answered 503" });
+    expect(await read(async () => Response.json({})).result).toMatchObject({
+      ok: false,
+    });
+    expect(
+      await read(async () => {
+        throw new Error("reset");
+      }).result,
+    ).toEqual({ ok: false, reason: "reset" });
   });
 });
