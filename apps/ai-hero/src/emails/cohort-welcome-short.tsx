@@ -19,6 +19,7 @@ export default function CohortWelcomeShort({
 	details,
 	variant,
 	quantity = 1,
+	buyerHasPlace,
 	userFirstName,
 	url,
 	inviteUrl,
@@ -26,6 +27,7 @@ export default function CohortWelcomeShort({
 	details: CohortWelcomeDetails
 	variant: 'individual' | 'team' | 'seat'
 	quantity?: number
+	buyerHasPlace?: boolean
 	userFirstName?: string
 	url: string
 	/** Team buyer only. */
@@ -40,7 +42,9 @@ export default function CohortWelcomeShort({
 				<Container style={{ maxWidth: '580px', padding: '32px 24px' }}>
 					<Heading style={{ fontSize: '26px', lineHeight: '34px' }}>
 						{variant === 'team'
-							? 'Invite your team'
+							? quantity === 1
+								? 'Your team seat'
+								: 'Invite your team'
 							: `Welcome to ${details.title}`}
 					</Heading>
 					<Text>{userFirstName ? `Hey ${userFirstName},` : 'Hi there,'}</Text>
@@ -53,6 +57,8 @@ export default function CohortWelcomeShort({
 							<TeamInviteSection
 								inviteUrl={inviteUrl}
 								teamUrl={`${baseUrl}/team`}
+								quantity={quantity}
+								buyerHasPlace={buyerHasPlace}
 							/>
 						</>
 					) : (

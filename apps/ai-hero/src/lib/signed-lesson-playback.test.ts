@@ -6,6 +6,7 @@ import { getSignedLessonPlayback } from './signed-lesson-playback'
 const mocks = vi.hoisted(() => ({
 	gate: vi.fn(),
 	tree: vi.fn(),
+	session: vi.fn(),
 	info: vi.fn(async (_event: string, _data: object) => {}),
 }))
 vi.mock('server-only', () => ({}))
@@ -14,6 +15,7 @@ vi.mock('@/db', () => {
 	throw new Error('signed playback must not load the database')
 })
 vi.mock('@/server/logger', () => ({ log: { info: mocks.info } }))
+vi.mock('@/server/auth', () => ({ getServerAuthSession: mocks.session }))
 vi.mock('@/utils/get-current-ability-rules', () => ({
 	getAbilityForResource: mocks.gate,
 	getRequestWorkshopAccessTree: mocks.tree,
@@ -61,11 +63,20 @@ const treeWith = (tier?: string) => ({
 	],
 })
 const PUBLIC = { muxPlaybackId: 'public-fixture' }
+const TESTER = '6b1f0c1e-0000-4000-8000-00000000abcd'
+const signedInAs = (id: string | null) =>
+	mocks.session.mockResolvedValue({
+		session: id === null ? null : { user: { id } },
+	})
+const claimsOf = (token: string) =>
+	JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString())
 
 describe('server signed lesson playback boundary', () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		vi.unstubAllEnvs() // The test user is missing unless a test names one.
 		vi.stubEnv('AIH_SIGNED_PLAYBACK_RESOURCES', 'cohort-xdy1m')
+		signedInAs(TESTER)
 		vi.stubEnv('MUX_SIGNING_KEY_ID', 'key-fixture')
 		vi.stubEnv(
 			'MUX_SIGNING_KEY_PRIVATE',
@@ -152,6 +163,121 @@ describe('server signed lesson playback boundary', () => {
 		expect(mocks.gate).not.toHaveBeenCalled()
 		expect(mocks.tree).not.toHaveBeenCalled()
 		expect(mocks.info).not.toHaveBeenCalled()
+		expect(mocks.session).not.toHaveBeenCalled()
+	})
+
+	describe('for the test account', () => {
+		beforeEach(() => {
+			vi.stubEnv('AIH_SIGNED_PLAYBACK_RESOURCES', '')
+			vi.stubEnv('AIH_SIGNED_PLAYBACK_TEST_USER', TESTER)
+		})
+
+		it.each(['', 'cohort-xdy1m'])(
+			'signs for two minutes, with the setting at "%s"',
+			async (setting) => {
+				vi.stubEnv('AIH_SIGNED_PLAYBACK_RESOURCES', setting)
+				const playback = await getSignedLessonPlayback(input)
+				expect(playback?.muxPlaybackId).toBe('signed-fixture')
+				expect(playback?.signed?.ttlSeconds).toBe(120)
+				for (const token of Object.values(playback!.tokens!)) {
+					const { iat, exp } = claimsOf(token)
+					expect(exp - iat).toBe(120)
+					expect(exp).toBe(playback!.signed!.expiresAt)
+				}
+			},
+		)
+
+		it.each([
+			['another user', 'another-user'],
+			['a user whose id only starts the same', `${TESTER}0`],
+			['a user whose id differs in case', TESTER.toUpperCase()],
+			['a signed-out viewer', null],
+			['a session without a user id', ''],
+		])('changes nothing for %s', async (_, id) => {
+			signedInAs(id)
+			expect(await getSignedLessonPlayback(input)).toStrictEqual(PUBLIC)
+			expect(mocks.gate).not.toHaveBeenCalled()
+			expect(mocks.tree).not.toHaveBeenCalled()
+			expect(mocks.info).not.toHaveBeenCalled()
+		})
+
+		it('keeps six hours for everybody else once the setting is on', async () => {
+			vi.stubEnv('AIH_SIGNED_PLAYBACK_RESOURCES', 'cohort-xdy1m')
+			signedInAs('another-user')
+			const playback = await getSignedLessonPlayback(input)
+			expect(playback?.signed?.ttlSeconds).toBe(21_600)
+			for (const token of Object.values(playback!.tokens!)) {
+				const { iat, exp } = claimsOf(token)
+				expect(exp - iat).toBe(21_600)
+			}
+		})
+
+		it.each([
+			'',
+			' ',
+			'*',
+			`${TESTER},another-user`,
+			`${TESTER} another-user`,
+			` ${TESTER}`,
+			`${TESTER}\n`,
+			`"${TESTER}"`,
+			'tester@example.test',
+		])('means nobody when the setting is %j', async (setting) => {
+			vi.stubEnv('AIH_SIGNED_PLAYBACK_TEST_USER', setting)
+			signedInAs(setting) // Not even somebody with that very id.
+			expect(await getSignedLessonPlayback(input)).toStrictEqual(PUBLIC)
+			signedInAs(TESTER)
+			expect(await getSignedLessonPlayback(input)).toStrictEqual(PUBLIC)
+			expect(mocks.session).not.toHaveBeenCalled()
+			expect(mocks.gate).not.toHaveBeenCalled()
+		})
+
+		it('plays a lesson without a signed id as before', async () => {
+			const video = { ...input.video, muxSignedPlaybackId: null }
+			expect(await getSignedLessonPlayback({ ...input, video })).toStrictEqual(
+				PUBLIC,
+			)
+			expect(mocks.session).not.toHaveBeenCalled()
+		})
+
+		it('plays the public id of a replaced video', async () => {
+			const video = { ...input.video, muxAssetId: 'asset-replacement' }
+			expect(await getSignedLessonPlayback({ ...input, video })).toStrictEqual(
+				PUBLIC,
+			)
+			expect(mocks.info).toHaveBeenCalledWith(
+				'video.signed_playback.fallback',
+				{ resourceId: 'video-fixture', reason: 'asset_changed' },
+			)
+		})
+
+		it('logs a pass and a fallback without saying who the viewer is', async () => {
+			await getSignedLessonPlayback(input)
+			vi.stubEnv('MUX_SIGNING_KEY_ID', '')
+			await getSignedLessonPlayback(input)
+			expect(mocks.info.mock.calls).toEqual([
+				[
+					'video.signed_playback.minted',
+					{ resourceId: 'video-fixture', ms: expect.any(Number) },
+				],
+				[
+					'video.signed_playback.fallback',
+					{ resourceId: 'video-fixture', reason: 'missing_keys' },
+				],
+			])
+		})
+
+		it('keeps free lessons public and lessons without access closed', async () => {
+			mocks.tree.mockResolvedValue(treeWith('free'))
+			expect(await getSignedLessonPlayback(input)).toEqual(PUBLIC)
+			mocks.gate.mockResolvedValue({ canViewLesson: false })
+			expect(await getSignedLessonPlayback(input)).toBeNull()
+		})
+
+		it('plays the public id if the session cannot be read', async () => {
+			mocks.session.mockRejectedValue(new Error('private database details'))
+			expect(await getSignedLessonPlayback(input)).toStrictEqual(PUBLIC)
+		})
 	})
 
 	it('plays the public id if the workshop cannot be read, without logging why', async () => {

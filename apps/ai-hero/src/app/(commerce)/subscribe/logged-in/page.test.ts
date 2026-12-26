@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => {
 		expiresAt: null,
 	}
 	const getEntitlementsForUser = vi.fn()
+	const getPurchase = vi.fn()
 	let lifecycleState:
 		| 'issued'
 		| 'consuming'
@@ -131,8 +132,10 @@ const mocks = vi.hoisted(() => {
 		failRetryable,
 		failTerminal,
 		getEntitlementsForUser,
+		getPurchase,
 		getServerAuthSession,
 		findMembership: vi.fn(),
+		findPurchases: vi.fn(async (): Promise<unknown[]> => []),
 		product: vi.fn(async (): Promise<unknown> => ({
 			status: 1, fields: { state: 'published', visibility: 'unlisted' },
 		})),
@@ -171,6 +174,7 @@ vi.mock('@/db', () => ({
 	db: { query: {
 		organizationMemberships: { findFirst: mocks.findMembership },
 		products: { findFirst: mocks.product },
+		purchases: { findMany: mocks.findPurchases },
 	} },
 	courseBuilderAdapter: {
 		getMerchantCoupon: vi.fn(
@@ -188,6 +192,7 @@ vi.mock('@/db', () => ({
 			id: 'entitlement-type-special-credit',
 		})),
 		getEntitlementsForUser: mocks.getEntitlementsForUser,
+		getPurchase: mocks.getPurchase,
 	},
 }))
 vi.mock('@/lib/seats-taken-query', async (importActual) => ({
@@ -278,6 +283,7 @@ describe('logged-in checkout coupon authorization', () => {
 		mocks.headers.mockResolvedValue(new Headers())
 		mocks.findMembership.mockReset()
 		mocks.getEntitlementsForUser.mockResolvedValue([])
+		mocks.getPurchase.mockResolvedValue(null)
 		mocks.resolveServerComputedCheckoutCoupon.mockResolvedValue(null)
 	})
 
@@ -440,6 +446,75 @@ describe('logged-in checkout coupon authorization', () => {
 			)
 		},
 	)
+
+	it.each([
+		['cohort', 'Valid', undefined, {}, false],
+		['self-paced', 'Restricted', undefined, {}, false],
+		['cohort', 'Restricted', undefined, { upgradeFromPurchaseId: 'mine' }, true],
+		['self-paced', 'Restricted', undefined, { upgradeFromPurchaseId: 'mine' }, true],
+		['cohort', 'Restricted', undefined, { upgradeFromPurchaseId: 'theirs' }, false],
+		['cohort', 'Valid', undefined, { upgradeFromPurchaseId: 'mine' }, false],
+		['cohort', 'Valid', 'team', {}, true],
+		['cohort', 'Valid', undefined, { bulk: 'true' }, true],
+		['membership', 'Valid', undefined, {}, true],
+	])(
+		'asks who owns what once the buyer signs in (%s, %s, bulk %s, %o)',
+		async (type, status, bulkCouponId, more, sells) => {
+			mocks.product.mockResolvedValueOnce({
+				type,
+				status: 1,
+				fields: { state: 'published', visibility: 'unlisted' },
+			})
+			mocks.findPurchases.mockResolvedValueOnce([
+				{ id: 'mine', status, bulkCouponId },
+			])
+			mocks.redirect.mockImplementationOnce((url: string) => {
+				throw new Error(url)
+			})
+			const { checkoutHandoff: _, ...params } = searchParams as Record<
+				string,
+				string
+			>
+			await expect(
+				LoginPage({ searchParams: Promise.resolve({ ...params, ...more }) }),
+			).rejects.toThrow(
+				sells ? 'checkout.stripe.com' : '/subscribe/already-own?product=',
+			)
+			expect(mocks.createCheckoutSession).toHaveBeenCalledTimes(sells ? 1 : 0)
+		},
+	)
+
+	it('sells a regional owner full access, not another regional place', async () => {
+		const { checkoutHandoff: _, ...params } = searchParams as Record<
+			string,
+			string
+		>
+		const mine = { id: 'mine', status: 'Restricted', bulkCouponId: null }
+		mocks.headers.mockResolvedValue(
+			new Headers({ 'x-vercel-ip-country': 'TR' }),
+		)
+		mocks.findPurchases.mockResolvedValueOnce([mine])
+		mocks.getPurchase.mockResolvedValue({
+			...mine,
+			userId: 'user-actual',
+			productId: params.productId,
+		})
+		await LoginPage({
+			searchParams: Promise.resolve({
+				...params,
+				upgradeFromPurchaseId: 'mine',
+			}),
+		})
+		expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
+			expect.objectContaining({
+				userId: 'user-actual',
+				upgradeFromPurchaseId: 'mine',
+				country: 'US',
+			}),
+			expect.anything(),
+			expect.anything(),
+		)
+	})
 
 	it('passes an absolute same-origin cancel destination to the provider', async () => {
 		await LoginPage({
