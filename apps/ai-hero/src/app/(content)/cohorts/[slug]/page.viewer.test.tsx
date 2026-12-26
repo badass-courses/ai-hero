@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	entitlements: vi.fn(),
 	commerce: vi.fn(),
 	compile: vi.fn(),
+	drawBox: false,
 }))
 vi.mock('react', async (original) => ({
 	...(await original<typeof import('react')>()),
@@ -145,12 +146,38 @@ vi.mock('./_components/cohort-fact-strip', () => ({
 }))
 vi.mock('./_components/cohort-includes', () => ({
 	CohortIncludes: () => null,
+	cohortLessonFeatures: () => [],
 }))
-vi.mock('./_components/cohort-sidebar', () => ({
-	CohortSidebar: ({ children }: any) => children,
+vi.mock('./_components/cohort-sidebar', async (original) => {
+	const { CohortSidebar } =
+		await original<typeof import('./_components/cohort-sidebar')>()
+	return {
+		CohortSidebar: (props: any) =>
+			mocks.drawBox ? <CohortSidebar {...props} /> : props.children,
+	}
+})
+vi.mock('./_components/cohort-pricing-widget-container', async (original) => {
+	const { CohortPricingWidgetContainer } =
+		await original<
+			typeof import('./_components/cohort-pricing-widget-container')
+		>()
+	return {
+		CohortPricingWidgetContainer: (props: any) =>
+			mocks.drawBox ? (
+				<CohortPricingWidgetContainer {...props} />
+			) : (
+				<p>Team or invite path</p>
+			),
+	}
+})
+vi.mock('next-auth/react', () => ({
+	useSession: () => ({ status: 'unauthenticated' }),
 }))
-vi.mock('./_components/cohort-pricing-widget-container', () => ({
-	CohortPricingWidgetContainer: () => <p>Team or invite path</p>,
+vi.mock('../../workshops/_components/pricing-widget', () => ({
+	PricingWidget: () => <form action="/checkout" />,
+}))
+vi.mock('@/components/cta/conversion-intent-form', () => ({
+	ConversionIntentForm: () => <form action="/waitlist" />,
 }))
 vi.mock('./_components/cohort-enroll-price', () => ({
 	CohortEnrollPrice: () => null,
@@ -290,11 +317,54 @@ it.each([
 			restrictedToProductId,
 			fields: { bypassSoldOut: true },
 		}
+		data.resolvedLoaderCoupon = { usedCouponId: 'coupon', source: 'code' }
 		await render()
 		const { CanEnroll } = mocks.compile.mock.calls[0]![1]
 		expect(renderToStaticMarkup(CanEnroll({ children: 'BUY' }))).toBe(
 			opens ? 'BUY' : '',
 		)
+	},
+)
+
+// The page takes a discount through checkout. A free place has no discount to
+// take, and an ongoing sale can win over a code.
+it.each([
+	['no coupon', null, 'none', false],
+	['a discount for this cohort', {}, 'code', true],
+	['a discount for another cohort', { restrictedToProductId: 'x' }, 'code', false],
+	['a discount that is used up', { maxUses: 1, usedCount: 1 }, 'code', false],
+	['a free place', { percentageDiscount: 1 }, 'none', false],
+	['a free place while a sale runs', { percentageDiscount: 1 }, 'default', false],
+] as const)(
+	'after enrollment closes, the box and the phone bar agree for %s',
+	async (_, coupon, source, opens) => {
+		mocks.drawBox = true
+		data.session = null
+		data.hasAccessToCohort = data.hasPurchasedCurrentProduct = false
+		data.product.fields.openEnrollment = '2026-10-01T00:00:00Z'
+		data.product.fields.closeEnrollment = '2026-10-10T00:00:00Z'
+		data.commerceProps = {
+			products: [data.product],
+			couponFromCode: coupon && {
+				id: 'coupon',
+				isValid: true,
+				restrictedToProductId: 'product-test',
+				fields: { bypassSoldOut: true },
+				...coupon,
+			},
+		}
+		data.resolvedLoaderCoupon = { usedCouponId: 'coupon', source }
+		const html = await render()
+		mocks.drawBox = false
+		expect({
+			box: html.includes('action="/checkout"'),
+			waitlist: html.includes('action="/waitlist"'),
+			bar: />(Enroll Now|Join Waitlist)<\/a>/.exec(html)?.[1],
+		}).toEqual({
+			box: opens,
+			waitlist: !opens,
+			bar: opens ? 'Enroll Now' : 'Join Waitlist',
+		})
 	},
 )
 

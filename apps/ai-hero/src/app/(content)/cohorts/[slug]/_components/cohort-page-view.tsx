@@ -269,6 +269,32 @@ export async function CohortPageView(props: CohortPageViewProps) {
 				openEnrollment: openEnrollment as string | undefined,
 				closeEnrollment: closeEnrollment as string | undefined,
 			})
+	const defaultCouponExpiresIso = defaultCoupon?.expires
+		? new Date(defaultCoupon.expires).toISOString()
+		: (saleData?.expires ?? null)
+	const {
+		activeDefaultCouponExpiresIso,
+		clientCouponId,
+		clearExplicitCouponProps,
+	} = resolveCohortViewCouponGate({
+		resolvedLoaderCoupon,
+		defaultCouponExpiresIso,
+	})
+
+	const clientCohortProps = toClientCohortPageProps(cohortProps)
+	const pricingClientCohortProps = clearExplicitCouponProps
+		? {
+				...clientCohortProps,
+				couponIdFromCoupon: undefined,
+				couponFromCode: undefined,
+			}
+		: {
+				...clientCohortProps,
+				couponIdFromCoupon:
+					clientCouponId ?? clientCohortProps.couponIdFromCoupon,
+			}
+	const clientCohort = clientCohortProps.cohort
+
 	const { isComingSoon, mobileCta, offerInJsonLd, curriculumAnnounced } =
 		cohortCallsToAction({
 			phase: enrollmentPhase,
@@ -282,25 +308,17 @@ export async function CohortPageView(props: CohortPageViewProps) {
 				(cohortProps.product.fields.state !== 'published' || ALLOW_PURCHASE),
 			bypassSoldOut:
 				privateCompAvailable ||
-				couponOpensSale(cohortProps.couponFromCode, cohortProps.product?.id),
+				// The coupon the rail gets, so the bar never offers more than it does.
+				couponOpensSale(
+					pricingClientCohortProps.couponFromCode,
+					cohortProps.product?.id,
+				),
 		})
 
 	const enrollmentOpensLater = enrollmentPhase === 'before-open'
 	const enrollmentOpenDateString = openEnrollmentDate
 		? formatOpensIn(openEnrollmentDate, PT, new Date())
 		: null
-
-	const defaultCouponExpiresIso = defaultCoupon?.expires
-		? new Date(defaultCoupon.expires).toISOString()
-		: (saleData?.expires ?? null)
-	const {
-		activeDefaultCouponExpiresIso,
-		clientCouponId,
-		clearExplicitCouponProps,
-	} = resolveCohortViewCouponGate({
-		resolvedLoaderCoupon,
-		defaultCouponExpiresIso,
-	})
 
 	const alumniCount = await alumniCountRead
 	const lessonCount = 0
@@ -333,20 +351,6 @@ export async function CohortPageView(props: CohortPageViewProps) {
 					},
 				})),
 			}
-
-	const clientCohortProps = toClientCohortPageProps(cohortProps)
-	const pricingClientCohortProps = clearExplicitCouponProps
-		? {
-				...clientCohortProps,
-				couponIdFromCoupon: undefined,
-				couponFromCode: undefined,
-			}
-		: {
-				...clientCohortProps,
-				couponIdFromCoupon:
-					clientCouponId ?? clientCohortProps.couponIdFromCoupon,
-			}
-	const clientCohort = clientCohortProps.cohort
 
 	const showsInlineContentList =
 		mobileCta === 'enroll' &&
