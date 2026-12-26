@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	checkSkillsWorkflowValuePathCertificateEligibility: vi.fn(),
 	ensureSkillsWorkflowCertificateShare: vi.fn(),
 	findSkillsWorkflowCertificateShare: vi.fn(),
+	readSkillsCourseProgress: vi.fn(),
 	inngestSend: vi.fn(),
 	logError: vi.fn(),
 	logInfo: vi.fn(),
@@ -34,6 +35,9 @@ vi.mock('@/inngest/inngest.server', () => ({
 vi.mock('@/server/redis-client', () => ({ redis: {} }))
 vi.mock('@/server/logger', () => ({
 	log: { error: mocks.logError, info: mocks.logInfo, warn: mocks.logWarn },
+}))
+vi.mock('@/lib/skills-course/course-progress.server', () => ({
+	readSkillsCourseProgress: mocks.readSkillsCourseProgress,
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {},
@@ -160,6 +164,7 @@ beforeEach(() => {
 })
 
 beforeEach(() => {
+	mocks.readSkillsCourseProgress.mockResolvedValue({ status: 'not-finished' })
 	mocks.findSkillsWorkflowCertificateShare.mockResolvedValue({
 		slug: 'opaque-public-certificate-slug-123',
 		learnerName: 'Joel Hooks',
@@ -318,6 +323,169 @@ describe('answer link GET records nothing (mail gateways fetch links)', () => {
 		expect(markup).toContain('Good answer.')
 		expect(markup).toContain('data-value-path-answer="confirmed"')
 		expect(markup).not.toContain('signed-token')
+	})
+})
+
+describe('what comes after an answer', () => {
+	const NOTICE = 'Check your inbox in a few minutes for the next lesson.'
+	const TEAM = 'ai-hero-skills-team-workflow'
+	const lessonOne = {
+		...genericAnswerPage,
+		fields: {
+			...genericAnswerPage.fields,
+			slug: 'lesson-one',
+			emailId: 'email-0',
+			headline: 'Start with your own workflow.',
+			body: 'You will start by clarifying one real task.',
+			takeaway: 'Use the course on one real task.',
+			nextEmailResourceId: 'ai-hero-skills-workflow.email-1',
+			nextNotice: NOTICE,
+		},
+	}
+	const see = (
+		fields: Record<string, unknown> = {},
+		searchParams: Record<string, string> = { confirmed: '1' },
+	) => {
+		mocks.getValuePathAnswerPageBySlug.mockResolvedValue({
+			...lessonOne,
+			fields: { ...lessonOne.fields, ...fields },
+		})
+		return render('lesson-one', { pt: 'signed-token', ...searchParams })
+	}
+	const finished = (...sent: string[]) =>
+		mocks.readSkillsCourseProgress.mockResolvedValue({
+			status: 'finished',
+			sent,
+		})
+	const GUIDES = [
+		'grill-with-docs',
+		'skills-prototype',
+		'skills-handoff',
+		'skills-to-spec',
+		'skills-to-tickets',
+		'skills-code-review',
+		'skills-improve-codebase-architecture',
+	].map((slug) => `href="https://www.aihero.dev/${slug}"`)
+
+	it('changes nothing for someone still in the course', async () => {
+		const markup = await see()
+		expect(mocks.readSkillsCourseProgress).toHaveBeenCalledWith('contact-1')
+		for (const line of [lessonOne.fields.headline, lessonOne.fields.body])
+			expect(markup).toContain(line)
+		expect(markup).toContain(NOTICE)
+		expect(markup).not.toContain('data-skills-course="finished"')
+	})
+
+	it('shows a finished learner every lesson and promises no email', async () => {
+		finished('personal')
+		const markup = await see()
+		expect(markup).toContain(
+			'You&#x27;ve already been sent every lesson in this course.',
+		)
+		for (const link of [
+			...GUIDES,
+			'href="https://github.com/mattpocock/sandcastle"',
+		])
+			expect(markup).toContain(link)
+		expect(markup.match(/<li/g)).toHaveLength(7)
+		for (const gone of ['headline', 'body', 'takeaway', 'nextNotice'] as const)
+			expect(markup).not.toContain(lessonOne.fields[gone])
+		expectNothingRecorded()
+	})
+
+	it('keeps what a later question teaches, above the lessons', async () => {
+		finished('personal')
+		const markup = await see({ emailId: 'email-3' })
+		expect(markup).toContain(lessonOne.fields.body)
+		expect(markup).toContain(lessonOne.fields.takeaway)
+		expect(markup).toContain('data-skills-course="finished"')
+		expect(markup).not.toContain(NOTICE)
+	})
+
+	it.each([
+		[
+			'team lessons, after the personal ones',
+			{ nextEmailResourceId: `${TEAM}.team-email-1` },
+			'personal',
+			'The team lessons won&#x27;t arrive by email.',
+			'every lesson in the personal one',
+			'Your team needs shared words before shared agents',
+		],
+		[
+			'personal lessons, after the team ones',
+			{},
+			'team',
+			'The personal lessons won&#x27;t arrive by email.',
+			'every lesson in the team one',
+			'Do not let the agent build from fog',
+		],
+	])(
+		'says so when they pick the %s',
+		async (_, fields, sent, heading, why, title) => {
+			finished(sent)
+			const markup = await see(fields)
+			for (const line of [heading, why, title, ...GUIDES])
+				expect(markup).toContain(line)
+			// Not the two lessons that exist only as emails they never got.
+			expect(markup.match(/<li/g)).toHaveLength(5)
+			expect(markup).not.toContain('already been sent every lesson in this')
+		},
+	)
+
+	it('knows a team question from its path', async () => {
+		finished('team')
+		const markup = await see({
+			emailId: 'team-email-5',
+			sequenceId: TEAM,
+			nextEmailResourceId: undefined,
+		})
+		expect(markup).toContain('Share the workflow with your teammates')
+	})
+
+	it("promises nothing when drovr can't say", async () => {
+		mocks.readSkillsCourseProgress.mockResolvedValue({ status: 'unknown' })
+		const markup = await see()
+		expect(markup).toContain(lessonOne.fields.headline)
+		expect(markup).not.toContain(NOTICE)
+		expect(markup).not.toContain('data-skills-course="finished"')
+	})
+
+	describe('with a link that no longer saves an answer', () => {
+		const link = (reason: 'expired' | 'tampered') =>
+			mocks.verifyValuePathToken.mockImplementation(({ expirationPolicy }) =>
+				reason === 'expired' && expirationPolicy === 'allow-expired'
+					? { valid: true, payload: tokenPayload }
+					: { valid: false, reason },
+			)
+
+		it('still shows a finished learner the lessons when it expired', async () => {
+			link('expired')
+			finished('personal')
+			const markup = await see({}, {})
+			expect(markup).toContain('data-skills-course="finished"')
+			expect(markup).not.toContain('<form')
+		})
+
+		it.each(['expired', 'tampered'] as const)(
+			'promises nothing when it is %s',
+			async (reason) => {
+				link(reason)
+				expect(await see({}, {})).not.toContain(NOTICE)
+				expect(mocks.readSkillsCourseProgress).toHaveBeenCalledTimes(
+					reason === 'expired' ? 1 : 0,
+				)
+			},
+		)
+	})
+
+	it('asks nothing about a test person or before the answer is confirmed', async () => {
+		await see({}, {})
+		mocks.verifyValuePathToken.mockReturnValue({
+			valid: true,
+			payload: { ...tokenPayload, contactId: 'synthetic_run-1' },
+		})
+		expect(await see()).toContain(NOTICE)
+		expect(mocks.readSkillsCourseProgress).not.toHaveBeenCalled()
 	})
 })
 

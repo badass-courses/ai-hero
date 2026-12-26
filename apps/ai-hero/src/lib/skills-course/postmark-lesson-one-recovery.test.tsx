@@ -9,7 +9,7 @@ const EMAIL = buildSkillsCourseLessonOneEmail({
 		{ optionValue: 'team', href: 'https://example.com/team' },
 		{ optionValue: 'unsure', href: 'https://example.com/unsure' },
 	]),
-})
+}, { status: 'not-finished' })
 
 function jsonResponse(body: unknown, status = 200) {
 	return new Response(JSON.stringify(body), {
