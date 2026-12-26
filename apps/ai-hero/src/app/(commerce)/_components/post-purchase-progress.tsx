@@ -12,13 +12,15 @@ import styles from './post-purchase-motion.module.css'
 /**
  * `opening` is the hand-over: the purchase has landed and the page that knows
  * whether this buyer is signed in is loading. It claims payment and access,
- * and leaves the last step to that page.
+ * and leaves the last step to that page. `claim` is one team seat that nobody
+ * has taken yet: nobody has access until somebody does.
  */
 export type PurchaseStep =
 	| 'processing'
 	| 'slow'
 	| 'opening'
 	| 'ready'
+	| 'claim'
 	| 'email'
 	| 'failed'
 
@@ -31,25 +33,36 @@ export type PurchaseStep =
 export function PostPurchaseProgress({
 	step,
 	paymentConfirmed = false,
+	teamSeat = false,
 }: {
 	step: PurchaseStep
 	paymentConfirmed?: boolean
+	/** One team seat, not claimed yet. */
+	teamSeat?: boolean
 }) {
-	const accessReady = step === 'opening' || step === 'ready' || step === 'email'
+	const accessReady =
+		step === 'opening' ||
+		step === 'ready' ||
+		step === 'claim' ||
+		step === 'email'
 	const paid = paymentConfirmed || accessReady
 	const working = step === 'processing' || step === 'slow' || step === 'opening'
 	const labels = [
 		paid ? 'Payment confirmed' : 'Confirming payment',
 		step === 'failed'
 			? 'Needs a hand'
-			: accessReady
-				? 'Access set up'
-				: 'Setting up access',
+			: step === 'claim' || (teamSeat && step === 'email')
+				? 'Team seat ready'
+				: accessReady
+					? 'Access set up'
+					: 'Setting up access',
 		step === 'email'
 			? 'Check your email'
 			: step === 'opening'
 				? 'Getting ready'
-				: 'Ready',
+				: step === 'claim'
+					? 'Claim the seat'
+					: 'Ready',
 	]
 	const values = [
 		paid ? 100 : 50,

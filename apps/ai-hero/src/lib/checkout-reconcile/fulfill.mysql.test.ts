@@ -413,6 +413,113 @@ integration('checkout reconciler direct fulfillment on disposable MySQL', () => 
 		)
 	})
 
+	describe('one seat bought with the team choice', () => {
+		const order = (more: Record<string, string> = {}) =>
+			stranded({
+				metadata: {
+					...checkoutSession('template').metadata,
+					bulk: 'true',
+					...more,
+				},
+			})
+		const purchasesById = async () => {
+			const [rows] = await pool.query<RowDataPacket[]>(
+				`SELECT p.id, p.status, p.bulkCouponId, c.maxUses, c.usedCount
+					FROM AI_Purchase p LEFT JOIN AI_Coupon c ON c.id = p.bulkCouponId
+					WHERE p.userId = ?`,
+				[BUYER_ID],
+			)
+			return new Map(rows.map((row) => [row.id as string, row]))
+		}
+		const pay = async (id: string) =>
+			(await originalRun(id, inngestLikeStep().step)).purchase.id
+
+		it('makes a team of one with a link', async () => {
+			const id = await pay(order())
+			expect((await purchasesById()).get(id)).toMatchObject({
+				status: 'Valid',
+				bulkCouponId: expect.any(String),
+				maxUses: 1,
+				usedCount: 0,
+			})
+		})
+
+		it('leaves the place of a buyer who has one alone', async () => {
+			await grantOutOfBand('purch_own', '2026-01-01 00:00:00.000')
+			const id = await pay(order())
+			const saved = await purchasesById()
+			expect(saved.get(id)).toMatchObject({ maxUses: 1, usedCount: 0 })
+			expect(saved.get('purch_own')).toMatchObject({
+				status: 'Valid',
+				bulkCouponId: null,
+			})
+		})
+
+		it.each([
+			['an upgrade', { upgradedFromPurchaseId: 'purch_own' }],
+			['a regional price', { appliedPPPStripeCouponId: 'ppp' }],
+			['a regional limit', { accessRestriction: 'region' }],
+			["the buyer's own credit", { usedEntitlementCouponIds: 'credit' }],
+			['no team choice', { bulk: 'false' }],
+		])('is still their own place when paid with %s', async (_, more) => {
+			await grantOutOfBand('purch_own', '2026-01-01 00:00:00.000')
+			const id = await pay(order(more))
+			expect((await purchasesById()).get(id)?.bulkCouponId).toBeNull()
+		})
+
+		it('does not turn an order saved as a place into a team on replay', async () => {
+			const session = order({ bulk: 'false' })
+			const id = await pay(session)
+			sessions.get(session)!.metadata!.bulk = 'true'
+			expect(await pay(session)).toBe(id)
+			const saved = await purchasesById()
+			expect(saved.size).toBe(1)
+			expect(saved.get(id)?.bulkCouponId).toBeNull()
+		})
+
+		it('makes one team when the payment is delivered twice', async () => {
+			const session = order()
+			const id = await pay(session)
+			expect(await pay(session)).toBe(id)
+			const saved = await purchasesById()
+			expect(saved.size).toBe(1)
+			expect(saved.get(id)).toMatchObject({ maxUses: 1 })
+		})
+
+		it('adds a later seat to the team the buyer has', async () => {
+			const first = await pay(order())
+			const second = await pay(order())
+			const saved = await purchasesById()
+			expect(saved.get(second)?.bulkCouponId).toBe(
+				saved.get(first)?.bulkCouponId,
+			)
+			expect(saved.get(second)).toMatchObject({ maxUses: 2 })
+		})
+
+		it('keeps every seat of two orders paid at the same moment', async () => {
+			for (let round = 0; round < 5; round += 1) {
+				await pool.query('DELETE FROM AI_Purchase')
+				await pool.query('DELETE FROM AI_Coupon')
+				const meet = barrier(2)
+				const beforeStep = async (stepId: string) => {
+					if (stepId === 'create a merchant charge and purchase') await meet()
+				}
+				await Promise.all(
+					[order(), order()].map((id) =>
+						originalRun(id, inngestLikeStep({ beforeStep }).step),
+					),
+				)
+				const saved = [...(await purchasesById()).values()]
+				expect(saved).toHaveLength(2)
+				const teams = new Map(
+					saved.map((row) => [row.bulkCouponId, Number(row.maxUses)]),
+				)
+				expect(teams.has(null)).toBe(false)
+				expect([...teams.values()].reduce((sum, n) => sum + n, 0)).toBe(2)
+			}
+		})
+	})
+
 	it('fulfills a stranded session exactly once', async () => {
 		const id = stranded()
 		const first = inngestLikeStep()

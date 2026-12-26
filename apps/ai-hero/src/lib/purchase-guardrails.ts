@@ -1,9 +1,13 @@
 import { AUTHORITATIVE_PPP_OFFER_ID } from '@coursebuilder/commerce/authoritative-price'
 import type { Purchase } from '@coursebuilder/core/schemas'
 
+/** Sold once per person. A membership is not here: an ended one is sold again. */
 export const DUPLICATE_GUARDRAIL_PRODUCT_TYPES = [
+	'self-paced',
 	'cohort',
 	'cohort-archive',
+	'live',
+	'source-code-access',
 ] as const
 
 /** Returns true when this product type should block duplicate active purchases. */
@@ -34,8 +38,9 @@ export const REGIONAL_TEAM_NOT_ALLOWED = 'regional-team-not-allowed'
 
 export const REGIONAL_TEAM_NOT_ALLOWED_PATH = `/subscribe/error?reason=${REGIONAL_TEAM_NOT_ALLOWED}`
 
-/** Where a refused single-seat duplicate goes, with the reason shown. */
-export const ALREADY_OWN_PATH = '/invoices?already-own=1'
+/** Where somebody who already has the product goes instead of Stripe. */
+export const alreadyOwnPath = (productId: string) =>
+	`/subscribe/already-own?product=${encodeURIComponent(productId)}`
 
 /** One destination for a quantity that is not a positive integer. */
 export const INVALID_QUANTITY = 'invalid-quantity'
@@ -92,6 +97,8 @@ export const authoritativeWindowRefusalPath = (
 export const regionalAllowedForQuantity = (quantity: number): boolean =>
 	quantity < 2
 
+export type OwnedPlace = { id?: string; status: string; bulk: boolean }
+
 export type DuplicatePurchaseDecision =
 	| 'allow'
 	| 'already-own'
@@ -99,33 +106,50 @@ export type DuplicatePurchaseDecision =
 
 /**
  * The one decision for "may this buyer start this checkout?".
- * - Team orders (quantity >= 2) always pass the duplicate guard, so a seat
- *   holder, regional holders included, can buy team seats. A team order must
- *   never carry a regional (PPP) coupon.
+ * - Team orders (two seats or more, or one bought for a team) always pass the
+ *   duplicate guard, so a seat holder, regional holders included, can buy team
+ *   seats. A team order must never carry a regional (PPP) coupon.
  * - A single seat is blocked when the buyer already holds an active non-bulk
  *   purchase of a guarded product type.
+ * - Except a regional holder lifting the limit: every place they hold is
+ *   regional, and the order names one of them as the purchase it upgrades. It
+ *   is sold as full access, never as another regional place.
  */
 export const duplicatePurchaseGuard = ({
 	productType,
 	quantity,
+	team = false,
 	existing,
 	regionalCouponApplied,
+	upgradeFromPurchaseId,
 }: {
 	productType?: string | null
 	quantity: number
-	existing: Array<{ status: string; bulk: boolean }>
+	/** Bought for a team, even at one seat. */
+	team?: boolean
+	existing: OwnedPlace[]
 	regionalCouponApplied: boolean
+	upgradeFromPurchaseId?: string | null
 }): DuplicatePurchaseDecision => {
-	if (!regionalAllowedForQuantity(quantity)) {
+	if (team || !regionalAllowedForQuantity(quantity)) {
 		return regionalCouponApplied ? 'regional-team-not-allowed' : 'allow'
 	}
 	if (!requiresDuplicateActivePurchaseGuardrail(productType)) return 'allow'
-	const owns = existing.some(
+	const places = existing.filter(
 		(purchase) =>
 			['Valid', 'Restricted'].includes(purchase.status) && !purchase.bulk,
 	)
-	return owns ? 'already-own' : 'allow'
+	if (places.length === 0) return 'allow'
+	const liftsRegionalLimit =
+		!regionalCouponApplied &&
+		places.every(({ status }) => status === 'Restricted') &&
+		places.some(({ id }) => id !== undefined && id === upgradeFromPurchaseId)
+	return liftsRegionalLimit ? 'allow' : 'already-own'
 }
+
+/** Whether a checkout is for a team. Reads `bulk` as Course Builder does. */
+export const isTeamCheckout = (bulk?: string | null) =>
+	Boolean(bulk) && bulk !== 'false'
 
 /**
  * Checkout quantity, strictly: a positive base-10 integer, or absent (one

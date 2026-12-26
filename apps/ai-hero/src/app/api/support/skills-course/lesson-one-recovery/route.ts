@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { db } from '@/db'
 import { sideEffectIntent } from '@/db/schema'
 import { env } from '@/env.mjs'
+import { readSkillsCourseProgress } from '@/lib/skills-course/course-progress.server'
 import { buildSkillsCourseLessonOneEmail } from '@/lib/skills-course/lesson-one-email'
 import { createPostmarkSkillsLessonOneRecoveryProvider } from '@/lib/skills-course/postmark-lesson-one-recovery'
 import {
@@ -328,6 +329,7 @@ function createProductionDependencies(
 				}
 				return buildSkillsCourseLessonOneEmail(
 					personalization.fields as Record<string, string>,
+					await readSkillsCourseProgress(contactId),
 				)
 			},
 		},

@@ -224,6 +224,31 @@ describe('thanks page viewers', () => {
 		expect(html).not.toContain(BUYER_EMAIL)
 	})
 
+	it.each([
+		[1, true],
+		[5, false],
+	])(
+		'a signed-out buyer of %i seat(s) sees their own way in first: %s',
+		async (maxUses, first) => {
+			const { purchase, ...details } = await mocks.getPurchaseThanksDetails()
+			mocks.getPurchaseThanksDetails.mockResolvedValue({
+				...details,
+				purchase: {
+					...purchase,
+					bulkCoupon: { ...purchase.bulkCoupon, maxUses },
+				},
+			})
+			mocks.getServerAuthSession.mockResolvedValue(null)
+			const html = await render()
+			expect(html.match(/data-login-link/g)).toHaveLength(1)
+			expect(
+				html.indexOf('data-login-link') < html.indexOf('data-invite'),
+			).toBe(first)
+			expect(html.includes('Team seat ready')).toBe(first)
+			expect(html.includes('Access set up')).toBe(!first)
+		},
+	)
+
 	it('a signed-out viewer sees only a sign-in prompt once the purchase is 24 hours old', async () => {
 		mockPurchaseCreatedAt(EXACTLY_24_HOURS_AGO)
 		mocks.getServerAuthSession.mockResolvedValue(null)

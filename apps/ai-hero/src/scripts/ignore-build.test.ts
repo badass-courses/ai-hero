@@ -50,6 +50,19 @@ const fixture = (files: string[], beforeFiles: string[] = ['README.md']) => {
 	}
 }
 
+// Vercel puts its own pnpm first on the PATH. Under a plain `turbo run build`,
+// each package's build then installs the pinned version into the same empty store
+// at the same time, and now and then one fails with "Failed to switch pnpm".
+// Starting turbo from the pinned pnpm puts that version first instead.
+it('installs and builds on Vercel with the pinned pnpm', () => {
+	const { packageManager } = JSON.parse(readFileSync('../../package.json', 'utf8'))
+	expect(packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/)
+	expect(JSON.parse(readFileSync('vercel.json', 'utf8'))).toMatchObject({
+		buildCommand: `npx -y ${packageManager} exec turbo run build`,
+		installCommand: `npx -y ${packageManager} install --frozen-lockfile && node ../../scripts/check-patches.mjs --repair`,
+	})
+})
+
 describe('Vercel ignored-build decision table', () => {
 	it('wires the ignored-build command to the standalone script', () => {
 		const config = JSON.parse(readFileSync('vercel.json', 'utf8'))

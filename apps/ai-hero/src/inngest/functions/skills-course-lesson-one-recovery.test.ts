@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
 	findContactById: vi.fn(),
 	findContactEventsByType: vi.fn(),
 	readDrovrDelivery: vi.fn(),
+	readProgress: vi.fn(),
 	findProviderIdentity: vi.fn(),
 	findValuePathEmailSideEffectIntentsByContact: vi.fn(),
 	getAnswerPages: vi.fn(),
@@ -56,6 +57,10 @@ vi.mock('@/lib/subscriber-marketing/value-path-email-executor', () => ({
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 vi.mock('@/lib/subscriber-marketing/drovr-email-delivery', () => ({
 	readDrovrEmailDelivery: mocks.readDrovrDelivery,
+}))
+
+vi.mock('@/lib/skills-course/course-progress.server', () => ({
+	readSkillsCourseProgress: mocks.readProgress,
 }))
 
 import { RetryAfterError } from 'inngest'
@@ -188,6 +193,7 @@ describe('skills course lesson-one recovery', () => {
 			},
 		})
 		mocks.readDelivery.mockResolvedValue({ found: false })
+		mocks.readProgress.mockResolvedValue('not-finished')
 		mocks.sendDelivery.mockResolvedValue({ messageId: 'message-1' })
 		mocks.log.error.mockResolvedValue(undefined)
 		mocks.log.info.mockResolvedValue(undefined)
@@ -279,6 +285,32 @@ describe('skills course lesson-one recovery', () => {
 		})
 		expect(mocks.sendDelivery).toHaveBeenCalledTimes(1)
 	})
+
+	it.each([
+		[
+			'not-finished',
+			'Your first AI Skills lesson, sent again',
+			'send the next lesson in a few minutes',
+		],
+		[
+			'finished',
+			'Every AI Skills lesson, in one place',
+			'Your course has already finished.',
+		],
+	])(
+		'writes the mail for where they are: %s',
+		async (progress, subject, line) => {
+			mocks.readProgress.mockResolvedValue(progress)
+			await fn.handler({ event, step: createDurableStep().step })
+			expect(mocks.readProgress).toHaveBeenCalledWith('contact-private-41')
+			expect(mocks.sendDelivery).toHaveBeenCalledTimes(1)
+			expect(mocks.sendDelivery.mock.calls[0]?.[0]).toMatchObject({
+				to: 'learner@example.com',
+				subject,
+				body: expect.stringContaining(line),
+			})
+		},
+	)
 
 	it('never sends to a contact stopped after the request was queued', async () => {
 		mocks.findContactEventsByType.mockImplementation(
