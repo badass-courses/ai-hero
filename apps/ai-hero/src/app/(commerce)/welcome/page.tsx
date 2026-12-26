@@ -53,75 +53,16 @@ import { TYPE } from '@/components/landing/type'
 import { ArrowRight } from 'lucide-react'
 import { cn } from '@coursebuilder/ui/utils/cn'
 import { PurchaseUserTransfer } from '@coursebuilder/core/schemas'
-import { PurchaseInfoSchema } from '@coursebuilder/core/schemas/purchase-info'
 import { isString } from '@coursebuilder/nodash'
 
-async function getPurchaseForChargeId(chargeIdentifier: string) {
-	const maxRetries = 5
-	const initialDelay = 150
-	const maxDelay = 15000
-
-	let retries = 0
-	let delay = initialDelay
-
-	while (retries < maxRetries) {
-		try {
-			const purchase =
-				await courseBuilderAdapter.getPurchaseForStripeCharge(chargeIdentifier)
-
-			if (!purchase) {
-				throw new Error('purchase not found')
-			}
-
-			return purchase
-		} catch (error) {
-			retries++
-			await new Promise((resolve) => setTimeout(resolve, delay))
-			delay = Math.min(delay * 2, maxDelay)
-		}
-	}
-}
-
 const getPurchaseDetailsForWelcome = async (query: {
-	session_id: string
-	provider: string
-	purchaseId?: string
-	subscriptionId?: string
-	upgrade?: 'true'
+	purchaseId: string
+	upgrade?: string
 }) => {
 	const token = await getServerAuthSession()
 	const user = token.session?.user
 
-	let purchaseId = query.purchaseId
-
-	const session_id = query.session_id
-
-	const paymentProvider = stripeProvider
-
-	if (session_id && paymentProvider) {
-		const purchaseInfo = await paymentProvider.getPurchaseInfo(
-			session_id,
-			courseBuilderAdapter,
-		)
-
-		if (
-			'error' in purchaseInfo &&
-			purchaseInfo.error === 'paymentSucceededButProcessingFailed'
-		) {
-			redirect(`/thanks/purchase?session_id=${session_id}`)
-		}
-
-		const validPurchaseInfo = PurchaseInfoSchema.parse(purchaseInfo)
-		const { chargeIdentifier } = validPurchaseInfo
-
-		const purchase = await getPurchaseForChargeId(chargeIdentifier)
-
-		if (purchase) {
-			purchaseId = purchase.id
-		} else {
-			redirect(`/thanks/purchase?session_id=${session_id}`)
-		}
-	}
+	const { purchaseId } = query
 
 	if (user && isString(purchaseId) && isString(user?.id)) {
 		const claimed = await courseBuilderAdapter.getPurchaseWithUser(purchaseId)
@@ -167,10 +108,11 @@ const getPurchaseDetailsForWelcome = async (query: {
 
 const Welcome = async (props: {
 	searchParams: Promise<{
-		session_id: string
-		provider: string
+		session_id?: string
+		provider?: string
 		purchaseId?: string
 		subscriptionId?: string
+		upgrade?: string
 		buyPathId?: string
 		buyPathWaited?: string
 	}>
@@ -179,10 +121,26 @@ const Welcome = async (props: {
 	await headers()
 	const { session, ability } = await getServerAuthSession()
 
-	const { purchaseId, subscriptionId } = searchParams
+	const { session_id, subscriptionId } = searchParams
+	let { purchaseId } = searchParams
+
+	// Stripe sends the buyer of an upgrade here with only its session. The thanks
+	// page takes everyone we can't show the purchase to yet: a buyer who isn't
+	// signed in, and a purchase that isn't saved.
+	if (!purchaseId && !subscriptionId && isString(session_id)) {
+		const purchase = session?.user
+			? await courseBuilderAdapter.getPurchaseByCheckoutSessionId?.(session_id)
+			: null
+		if (!purchase)
+			redirect(`/thanks/purchase?${new URLSearchParams({ session_id })}`)
+		purchaseId = purchase.id
+	}
 
 	if (purchaseId) {
-		const details = await getPurchaseDetailsForWelcome(searchParams)
+		const details = await getPurchaseDetailsForWelcome({
+			purchaseId,
+			upgrade: searchParams.upgrade,
+		})
 		if ('differentAccount' in details) {
 			return (
 				<LayoutClient withContainer>
@@ -408,6 +366,8 @@ const Welcome = async (props: {
 			</LayoutClient>
 		)
 	}
+
+	redirect(`/`)
 }
 
 export default Welcome
