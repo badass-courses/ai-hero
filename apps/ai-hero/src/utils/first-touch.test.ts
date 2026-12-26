@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createCheckoutLoginHandoffEnvelope } from '@/lib/checkout-login-handoff'
+import { TIDY_ADDRESS_BOOTSTRAP } from '@/lib/tidy-address'
 
 import {
 	captureFirstTouch,
@@ -14,6 +15,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 let jar: Map<string, string>
 let expiries: Map<string, number>
 let writes: string[]
+
+new Function(TIDY_ADDRESS_BOOTSTRAP)()
 
 const visit = (path: string) =>
 	window.history.replaceState(null, '', `https://www.aihero.dev${path}`)
@@ -46,12 +49,72 @@ afterEach(() => {
 	vi.useRealTimers()
 	vi.unstubAllEnvs()
 	vi.restoreAllMocks()
+	Reflect.deleteProperty(document, 'referrer')
 })
 
 const setGA4Cookies = (session: string) => {
 	jar.set('_ga', 'GA1.1.123.456')
 	jar.set('_ga_TEST1', `GS2.1.s${session}$o1$g1$t${session}$j60$l0$h0`)
 }
+
+describe('what ft_attr keeps of an address', () => {
+	const own = 'https://www.aihero.dev'
+
+	it('leaves out what is personal, and keeps campaigns and ad clicks', () => {
+		Object.defineProperty(document, 'referrer', {
+			configurable: true,
+			value: `${own}/unsubscribe?t=c1.a.b&utm_source=mail`,
+		})
+		visit(
+			'/team-invoice/confirm/c1.a.b?code=d&who=a%40example.test&utm_source=ad&gclid=1&ref=x',
+		)
+		captureFirstTouch()
+		expect(readFirstTouch()).toMatchObject({
+			utm_source: 'ad',
+			click_ids: { gclid: '1' },
+			referrer: `${own}/unsubscribe?utm_source=mail`,
+			landing_path: '/team-invoice/confirm/removed',
+		})
+		expect(readFirstTouch()?.params).toEqual({
+			utm_source: 'ad',
+			gclid: '1',
+			ref: 'x',
+		})
+	})
+
+	describe('from before', () => {
+		const old = {
+			utm_source: 'ad',
+			referrer: 'https://search.example/?code=1',
+			landing_path: '/welcome',
+			params: { purchaseId: 'p', utm_source: 'ad', note: 'a b&c=d' },
+			captured_at: '2026-12-01T00:00:00.000Z',
+			expires_at: '2027-03-01T00:00:00.000Z',
+		}
+		const clean = { ...old, params: { utm_source: 'ad', note: 'a b&c=d' } }
+		beforeEach(() => {
+			jar.set('ft_attr', encodeURIComponent(JSON.stringify(old)))
+		})
+
+		it('is cleaned on the next visit and lasts no longer', () => {
+			captureFirstTouch()
+			expect(readFirstTouch()).toEqual(clean)
+			expect(expiryOf(writes.at(-1)!)).toBe(Date.parse(old.expires_at))
+			captureFirstTouch()
+			expect(writes).toHaveLength(1)
+		})
+
+		it('waits while a login checkout can be retried', () => {
+			visit('/subscribe/verify-login?productId=x')
+			captureFirstTouch()
+			expect(readFirstTouch()).toEqual(old)
+			vi.setSystemTime(Date.now() + GA4_HOLD_MS + 1000)
+			visit('/')
+			captureFirstTouch()
+			expect(readFirstTouch()).toEqual(clean)
+		})
+	})
+})
 
 describe('GA4 identity in ft_attr', () => {
 	it('captures the client and session when gtag has already run', () => {

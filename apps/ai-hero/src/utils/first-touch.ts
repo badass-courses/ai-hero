@@ -86,6 +86,22 @@ function compactParams(params: URLSearchParams): Record<string, string> {
 	)
 }
 
+/** Leaves out what Google isn't told either: the names are in `tidy-address.ts`. */
+function tidied(attribution: FirstTouchAttribution): FirstTouchAttribution {
+	const tidy = window.aihTidyAddress ?? ((address: string) => address)
+	const { referrer, landing_path, params } = attribution
+	return {
+		...attribution,
+		...(referrer && { referrer: tidy(referrer) }),
+		...(landing_path && { landing_path: tidy(landing_path) }),
+		...(params && {
+			params: Object.fromEntries(
+				new URLSearchParams(tidy(`/?${new URLSearchParams(params)}`).slice(2)),
+			),
+		}),
+	}
+}
+
 function extractLandingVariant(pathname: string): string | undefined {
 	const match = pathname.match(/^\/c\/([^/]+)\/([^/]+)\/?$/)
 	if (!match) return undefined
@@ -154,7 +170,7 @@ export function captureFirstTouch(): void {
 
 	// Keep first touch stable, but let explicit paid-test or paid-click visits repair
 	// older cookies that predate the richer attribution payload.
-	if (existingRaw && !hasPaidParams) return
+	if (existingRaw && !hasPaidParams) return tidyStoredFirstTouch()
 
 	let existingAttribution: FirstTouchAttribution | null = null
 	if (existingRaw) {
@@ -224,7 +240,27 @@ export function captureFirstTouch(): void {
 
 	const expires = cookieExpiry()
 	attribution.expires_at = expires.toISOString()
-	setCookie(COOKIE_NAME, JSON.stringify(attribution), expires)
+	setCookie(COOKIE_NAME, JSON.stringify(tidied(attribution)), expires)
+}
+
+/** Cookies written before the names above were left out. */
+function tidyStoredFirstTouch(): void {
+	const stored = readFirstTouch()
+	if (!stored || isGA4IdentityHeld()) return
+	const clean = tidied(stored)
+	if (JSON.stringify(clean) !== JSON.stringify(stored)) rewriteFirstTouch(clean)
+}
+
+/** Changes the cookie without making it last longer. */
+function rewriteFirstTouch(attribution: FirstTouchAttribution): void {
+	// Cookies written before `expires_at` existed get one fresh term.
+	const recorded = new Date(attribution.expires_at ?? '')
+	const expires = Number.isNaN(recorded.getTime()) ? cookieExpiry() : recorded
+	setCookie(
+		COOKIE_NAME,
+		JSON.stringify({ ...attribution, expires_at: expires.toISOString() }),
+		expires,
+	)
 }
 
 /**
@@ -243,18 +279,7 @@ export function refreshGA4Identity(): void {
 	if (!gaIdentity || !attribution) return
 	if (attribution.ga_client_id === gaIdentity) return
 
-	// Cookies written before `expires_at` existed get one fresh term.
-	const recorded = new Date(attribution.expires_at ?? '')
-	const expires = Number.isNaN(recorded.getTime()) ? cookieExpiry() : recorded
-	setCookie(
-		COOKIE_NAME,
-		JSON.stringify({
-			...attribution,
-			ga_client_id: gaIdentity,
-			expires_at: expires.toISOString(),
-		}),
-		expires,
-	)
+	rewriteFirstTouch({ ...attribution, ga_client_id: gaIdentity })
 }
 
 /**

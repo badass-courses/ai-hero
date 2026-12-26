@@ -98,6 +98,7 @@ export const TIDY_ADDRESS_BOOTSTRAP = `(function () {
       return address;
     }
   }
+  window.aihTidyAddress = tidy;
   function tidyValues(from, to) {
     Object.keys(from).forEach(function (key) {
       var value = from[key];
@@ -150,5 +151,7 @@ export const TIDY_ADDRESS_BOOTSTRAP = `(function () {
 declare global {
 	interface Window {
 		aihReaderId?: string | null
+		/** An address of this site without anything personal in it. */
+		aihTidyAddress?: (address: string) => string
 	}
 }
