@@ -4,6 +4,7 @@ import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
 import { TYPE } from '@/components/landing/type'
+import { confirmUrl } from '@/lib/confirm-address'
 import { SKILLS_COURSE_PANEL } from '@/lib/skills-content'
 import { api } from '@/trpc/react'
 import { track } from '@/utils/analytics'
@@ -72,7 +73,9 @@ export function SkillsCourseForm() {
 				// keeps offering a course this panel has just confirmed.
 				void utils.ability.getSkillsCourseCtaState.invalidate()
 			} else if (result.reason === 'confirmation-required') {
-				window.location.assign(result.confirmationUrl)
+				window.location.assign(
+					confirmUrl(result.confirmationEmail, result.confirmationUrl),
+				)
 			} else {
 				setError('Something went wrong. Please try again.')
 			}

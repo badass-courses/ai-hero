@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { ThemeImage } from '@/components/cld-image'
 import { ConversionIntentForm } from '@/components/cta/conversion-intent-form'
 import Spinner from '@/components/spinner'
+import { confirmUrl } from '@/lib/confirm-address'
 import type { ConversionSurface } from '@/lib/cta/conversion-intent'
 import type { SubscribeFormResult } from '@/hooks/use-convertkit-form'
 import { api } from '@/trpc/react'
@@ -87,7 +88,9 @@ export function Root({
 				// `skills-newsletter-cta`.
 				void utils.ability.getSkillsCourseCtaState.invalidate()
 			} else if (result.reason === 'confirmation-required') {
-				window.location.assign(result.confirmationUrl)
+				window.location.assign(
+					confirmUrl(result.confirmationEmail, result.confirmationUrl),
+				)
 			} else if (result.reason === 'not-subscribed') {
 				setShowForm(true)
 			} else {

@@ -2,12 +2,23 @@
 
 import * as React from 'react'
 import { useSearchParams } from 'next/navigation'
+import { readConfirmAddress } from '@/lib/confirm-address'
+
+const unchanging = () => () => {}
 
 export const Email: React.FC = () => {
 	const searchParams = useSearchParams()
-	const email = searchParams.has('email')
-		? searchParams.get('email')
-		: 'your email address'
+	const sent = searchParams.get('sent')
+	const address = React.useSyncExternalStore(
+		unchanging,
+		() => readConfirmAddress(sent),
+		() => null,
+	)
 
-	return <strong>{email}</strong>
+	// Links from before the address moved into the tab still carry it.
+	return (
+		<strong>
+			{address ?? (searchParams.get('email') || 'your email address')}
+		</strong>
+	)
 }

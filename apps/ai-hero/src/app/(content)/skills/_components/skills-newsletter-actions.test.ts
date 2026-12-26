@@ -451,6 +451,7 @@ describe('tagSubscriberAsSkills', () => {
 				success: false,
 				reason: 'confirmation-required',
 				confirmationUrl: '/confirm',
+				confirmationEmail: 'contact',
 			})
 			expect(mocks.requestDoi).toHaveBeenCalledOnce()
 			expect(mocks.requestDoi).toHaveBeenCalledWith(
@@ -758,7 +759,8 @@ describe('tagSubscriberAsSkills for a returning unsubscriber (Kit tag 8244351)',
 		expect(result).toMatchObject({
 			success: false,
 			reason: 'confirmation-required',
-			confirmationUrl: '/confirm?email=person%40example.com',
+			confirmationUrl: '/confirm',
+			confirmationEmail: 'person@example.com',
 		})
 		expect(mocks.subscribeToList).not.toHaveBeenCalled()
 		expect(mocks.reconcile).not.toHaveBeenCalled()
