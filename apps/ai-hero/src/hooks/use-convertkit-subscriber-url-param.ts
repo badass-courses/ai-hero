@@ -2,9 +2,13 @@ import React from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { setSubscriberIdFromUrl } from '@/lib/convertkit'
 
+/** These pages check the link's id and hash each time they render. */
+const CHECKS_LINK = ['/unsubscribed', '/preferences']
+
 /**
  * Handles ConvertKit subscriber ID from URL parameters.
- * Extracts ck_subscriber_id from URL, sets it as a cookie, then cleans up the URL.
+ * Extracts ck_subscriber_id from URL, sets it as a cookie, then cleans up the URL,
+ * except on the pages that check the link.
  * Returns a boolean indicating when the cookie is ready for dependent queries.
  *
  * @returns {boolean} cookieReady - True when the subscriber cookie has been set or no URL param exists
@@ -22,8 +26,7 @@ export function useConvertkitSubscriberUrlParam(): boolean {
 			setSubscriberIdFromUrl(urlSubscriberId).then(() => {
 				// Mark cookie as ready so dependent queries can run
 				setCookieReady(true)
-				// The page checks the pair, and needs it again when it renders again.
-				if (searchParams.has('sh_kit')) return
+				if (CHECKS_LINK.includes(pathname)) return
 
 				// Clean up URL using Next router
 				const params = new URLSearchParams(searchParams.toString())

@@ -35,6 +35,9 @@ export function SurveyPageClient({
 	surveyConfig,
 	surveyId,
 }: SurveyPageClientProps) {
+	// Read the email-link params before the cookie hook strips ck_subscriber_id
+	// from the URL. sh_kit stays in the URL, and the server falls back to the
+	// cookie for the id on a reload.
 	const searchParams = useSearchParams()
 	const [link] = React.useState(() => ({
 		subscriberId: searchParams.get('ck_subscriber_id') || undefined,
