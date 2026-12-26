@@ -92,6 +92,7 @@ import { eventReminderBroadcast } from './functions/event-reminder-broadcast'
 import { postEventPurchase } from './functions/post-event-purchase'
 import { postPurchaseDiscordRole } from './functions/post-purchase-discord-role'
 import { postPurchaseWelcomeEmail } from './functions/post-purchase-welcome-email'
+import { closeOtherCheckoutsAfterPurchase } from './functions/close-other-checkouts'
 import { postPurchaseWorkflow } from './functions/post-purchase-workflow'
 import { includedProductEntitlementsRetry } from './functions/included-product-entitlements-retry'
 import { countPaidCouponUse } from './functions/count-paid-coupon-use'
@@ -173,6 +174,7 @@ const allFunctions = [
 	removePurchaseRoleDiscord,
 	postPurchaseWorkflow,
 	countPaidCouponUse,
+	closeOtherCheckoutsAfterPurchase,
 	includedProductEntitlementsRetry,
 	teamPurchaseFulfillmentWorkflow,
 	postPurchaseDiscordRole,
