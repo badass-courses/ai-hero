@@ -7,6 +7,7 @@ import {
 	merchantCoupon as merchantCouponTable,
 } from '@/db/schema'
 import { inngest } from '@/inngest/inngest.server'
+import { purchaseEarnsCredit } from '@/lib/account-credits'
 import {
 	crashCourseAlumniCreditId,
 	getCrashCourseAlumniEntitlementType,
@@ -21,7 +22,6 @@ import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
 import { newCouponId } from '@/lib/coupon-id'
-import { guid } from '@coursebuilder/adapter-drizzle/mysql'
 import { createPersonalOrganizationService } from '@coursebuilder/organizations'
 
 import {
@@ -233,13 +233,17 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 					() => db.insert(entitlements).values(values),
 				)
 			}
-			await db.insert(entitlements).values(values)
+			// A run that repeats, or meets another, finds the credit there already.
+			await db
+				.insert(entitlements)
+				.values(values)
+				.onDuplicateKeyUpdate({ set: { id: sql`${entitlements.id}` } })
 			return true
 		}
 		const paidEntitlementId = (couponId: string) =>
 			isCrashCourseAlumniCoupon(couponId)
 				? crashCourseAlumniCreditId(userId)
-				: `${couponId}-${guid()}`
+				: `credit-${purchaseId}`
 
 		// Step 5: Get user data
 		const user = await step.run('get user', async () => {
@@ -250,50 +254,32 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 			return { checked: true, error: 'User not found' }
 		}
 
-		// Step 6: Check if user already has entitlement for this product
-		const existingEntitlementCheck = await step.run(
-			'check existing entitlement for product',
+		// Step 6: One credit per purchase
+		const earnsCredit = await step.run(
+			'check whether the purchase earns a credit',
 			async () => {
-				const existingEntitlement = await db.query.entitlements.findFirst({
-					where: (entitlements, { and, eq, isNull, sql }) =>
-						and(
-							eq(entitlements.userId, userId),
-							eq(entitlements.sourceType, EntitlementSourceType.COUPON),
-							eq(entitlements.entitlementType, couponCreditEntitlementType.id),
-							sql`JSON_EXTRACT(${entitlements.metadata}, '$.eligibilityProductId') = ${productId}`,
-							isNull(entitlements.deletedAt),
-						),
+				const earns = await purchaseEarnsCredit(db, {
+					purchaseId,
+					userId,
+					productId,
+					entitlementTypeId: couponCreditEntitlementType.id,
 				})
-
-				if (existingEntitlement) {
-					await log.info('coupon.entitlements.already_exists_for_product', {
+				if (!earns) {
+					await log.info('coupon.entitlements.no_credit_for_purchase', {
 						userId,
 						productId,
-						existingEntitlementId: existingEntitlement.id,
-						existingEntitlementSourceId: existingEntitlement.sourceId,
-						reason:
-							'User already has an entitlement for this eligibility product',
+						purchaseId,
 					})
 				}
-
-				return {
-					exists: !!existingEntitlement,
-					entitlement: existingEntitlement
-						? {
-								id: existingEntitlement.id,
-								sourceId: existingEntitlement.sourceId,
-							}
-						: null,
-				}
+				return earns
 			},
 		)
 
-		if (existingEntitlementCheck.exists) {
+		if (!earnsCredit) {
 			return {
 				checked: true,
 				skipped: true,
-				reason: 'User already has an entitlement for this eligibility product',
-				existingEntitlementId: existingEntitlementCheck.entitlement?.id,
+				reason: 'This purchase does not earn a credit',
 			}
 		}
 
@@ -491,6 +477,7 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 						sourceId: merchantCouponResult.couponToGrant!.id,
 						metadata: {
 							eligibilityProductId: productId,
+							earnedByPurchaseId: purchaseId,
 						},
 					})
 
@@ -606,6 +593,7 @@ export const grantCouponEntitlementsForPurchase = inngest.createFunction(
 							sourceId: matchingCouponResult.matchingCoupon!.id,
 							metadata: {
 								eligibilityProductId: productId,
+								earnedByPurchaseId: purchaseId,
 							},
 						})
 

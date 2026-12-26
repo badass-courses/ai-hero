@@ -56,6 +56,8 @@ type AuthorizeExclusiveCouponSelectionInput = {
 	verifiedUserId?: string
 	productId: string
 	quantity: number
+	/** Seats for other people don't spend the buyer's own credits. */
+	team?: boolean
 	requestedMerchantCouponId?: string
 	requestedSiteCouponId?: string
 	now?: Date
@@ -87,8 +89,7 @@ const isActiveEntitlement = (
 export const couponPermitsProduct = (
 	coupon: SiteCouponRecord,
 	productId: string,
-) =>
-	!coupon.restrictedToProductId || coupon.restrictedToProductId === productId
+) => !coupon.restrictedToProductId || coupon.restrictedToProductId === productId
 
 export const couponIsActive = (coupon: SiteCouponRecord, now: Date) => {
 	if (coupon.status !== 1) return false
@@ -170,6 +171,7 @@ export async function authorizeExclusiveCouponSelection({
 	verifiedUserId,
 	productId,
 	quantity,
+	team = false,
 	requestedMerchantCouponId,
 	requestedSiteCouponId,
 	now = new Date(),
@@ -218,14 +220,16 @@ export async function authorizeExclusiveCouponSelection({
 			}
 		}
 		// Treat the exhausted link as absent when resolving independent credits.
-		const entitlement = await findEntitlementCoupon({
-			adapter,
-			getCoupon,
-			verifiedUserId,
-			productId,
-			quantity,
-			now,
-		})
+		const entitlement = team
+			? null
+			: await findEntitlementCoupon({
+					adapter,
+					getCoupon,
+					verifiedUserId,
+					productId,
+					quantity,
+					now,
+				})
 		return {
 			authorized: Boolean(entitlement),
 			protectedMerchantCoupon: Boolean(requestedMerchantCouponId),
@@ -301,7 +305,8 @@ export async function authorizeExclusiveCouponSelection({
 	if (
 		(requestedMerchantCouponId && requestedMerchantCoupon?.status !== 1) ||
 		!verifiedUserId ||
-		quantity !== 1
+		quantity !== 1 ||
+		team
 	) {
 		return {
 			authorized: false,

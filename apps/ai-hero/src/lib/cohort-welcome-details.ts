@@ -82,7 +82,9 @@ export function cohortWelcomeSubject(
 	quantity = 1,
 ) {
 	if (variant === 'team')
-		return `Manage your ${quantity} ${details.title} seats`
+		return quantity === 1
+			? `Your team seat for ${details.title}`
+			: `Manage your ${quantity} ${details.title} seats`
 	if (variant === 'seat') return `You've claimed your seat for ${details.title}`
 	return `Welcome to ${details.title}`
 }

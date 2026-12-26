@@ -288,9 +288,20 @@ async function PurchaseThanksPageLoaded({
 			description = seats(seatsPurchased, true)
 			break
 	}
+	const oneSeat = withInviteTeam && receiptPurchase.bulkCoupon?.maxUses === 1
+	const loginLink = withLoginLink ? (
+		<PurchaseCardSection>
+			<PostPurchaseLoginLink
+				email={maskEmail(email)}
+				supportEmail={env.NEXT_PUBLIC_SUPPORT_EMAIL}
+				{...(oneSeat && { toDo: 'claim the seat for yourself and start' })}
+			/>
+		</PurchaseCardSection>
+	) : null
 	return (
 		<PostPurchaseShell
 			step={withLoginLink ? 'email' : 'ready'}
+			teamSeat={oneSeat}
 			paymentConfirmed
 			handover
 		>
@@ -318,6 +329,8 @@ async function PurchaseThanksPageLoaded({
 						) : null}
 					</PurchaseHeading>
 				</PurchaseCardSection>
+				{/* One seat is often for the buyer, so their own way in comes first. */}
+				{oneSeat ? loginLink : null}
 				{withInviteTeam ? (
 					<PurchaseCardSection>
 						<PurchaseInviteTeam
@@ -326,14 +339,7 @@ async function PurchaseThanksPageLoaded({
 						/>
 					</PurchaseCardSection>
 				) : null}
-				{withLoginLink ? (
-					<PurchaseCardSection>
-						<PostPurchaseLoginLink
-							email={maskEmail(email)}
-							supportEmail={env.NEXT_PUBLIC_SUPPORT_EMAIL}
-						/>
-					</PurchaseCardSection>
-				) : null}
+				{oneSeat ? null : loginLink}
 			</PurchaseCard>
 			<PurchaseRows>
 				<PurchaseInvoiceRow

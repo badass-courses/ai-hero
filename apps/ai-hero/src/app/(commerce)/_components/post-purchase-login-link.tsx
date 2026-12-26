@@ -12,6 +12,7 @@ export function PostPurchaseLoginLink({
 	email,
 	supportEmail = process.env.NEXT_PUBLIC_SUPPORT_EMAIL,
 	signInTo,
+	toDo = 'start learning',
 }: {
 	email?: string | null
 	supportEmail?: string
@@ -20,6 +21,8 @@ export function PostPurchaseLoginLink({
 	 * land here after.
 	 */
 	signInTo?: string
+	/** What signing in lets them do. */
+	toDo?: string
 }) {
 	if (signInTo)
 		return (
@@ -71,7 +74,7 @@ export function PostPurchaseLoginLink({
 						</strong>
 					</>
 				) : null}
-				. It signs you in so you can start learning.
+				. It signs you in so you can {toDo}.
 			</p>
 		</PurchaseNextStep>
 	)

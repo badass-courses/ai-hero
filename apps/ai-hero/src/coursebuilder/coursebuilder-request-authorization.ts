@@ -8,6 +8,7 @@ import {
 	authorizeExclusiveCouponSelection,
 	type ExclusiveCouponAuthorizationAdapter,
 } from '@/lib/exclusive-coupon-authorization'
+import { isTeamCheckout } from '@/lib/purchase-guardrails'
 
 import { AUTHORITATIVE_PPP_OFFER_ID } from '@coursebuilder/commerce/authoritative-price'
 
@@ -15,6 +16,7 @@ type ProtectCourseBuilderRequestOptions = {
 	adapter: ExclusiveCouponAuthorizationAdapter & {
 		getPurchase?: (purchaseId: string) => Promise<{
 			userId?: string | null
+			productId?: string
 			status?: string
 		} | null>
 	}
@@ -191,6 +193,7 @@ const protectPricesFormattedRequest = async (
 		verifiedUserId,
 		productId,
 		quantity: numberValue(body.quantity),
+		team: body.bulk === true,
 		requestedMerchantCouponId: stringValue(merchantCoupon?.id),
 		requestedSiteCouponId:
 			stringValue(body.couponId) ??
@@ -266,6 +269,9 @@ const protectCheckoutRequest = async (
 	const productId = stringValue(url.searchParams.get('productId'))
 	if (!productId) return requestWithUrl(request, url)
 	const quantity = numberValue(url.searchParams.get('quantity') ?? 1)
+	const team = quantity >= 2 || isTeamCheckout(url.searchParams.get('bulk'))
+	// Seats for other people never replace a purchase of the buyer's own.
+	if (team) url.searchParams.delete('upgradeFromPurchaseId')
 
 	if (authoritativeProductIds?.has(productId)) {
 		// The hook re-prices server-side from the trusted country. Only the PPP
@@ -277,6 +283,8 @@ const protectCheckoutRequest = async (
 		// No upgrade path: the credit replaces the upgrade discount, and Course
 		// Builder refuses an authoritative upgrade outright.
 		url.searchParams.delete('upgradeFromPurchaseId')
+		// These teams start at two seats. One seat is priced as the buyer's own.
+		if (quantity < 2) url.searchParams.delete('bulk')
 		return requestWithUrl(request, url)
 	}
 
@@ -290,6 +298,7 @@ const protectCheckoutRequest = async (
 		verifiedUserId,
 		productId,
 		quantity,
+		team,
 		requestedMerchantCouponId: stringValue(url.searchParams.get('couponId')),
 		requestedSiteCouponId:
 			stringValue(url.searchParams.get('usedCouponId')) ??
@@ -336,23 +345,27 @@ const protectCheckoutRequest = async (
 	// Legacy checkout hardcodes autoApplyPPP and re-derives PPP from the query
 	// country (falling back to the trusted header), so without an explicit PPP
 	// selection pin the query country to a non-PPP value. The one exemption is
-	// upgrading the caller's own region-restricted (PPP) purchase, which
-	// legitimately re-applies PPP — a forged upgradeFromPurchaseId must not
-	// unpin the country.
-	if (!decision.requestedPPP) {
-		const upgradeFromPurchaseId = stringValue(
-			url.searchParams.get('upgradeFromPurchaseId'),
-		)
-		const upgradePurchase =
-			upgradeFromPurchaseId && verifiedUserId
-				? await adapter.getPurchase?.(upgradeFromPurchaseId)
-				: null
-		const upgradesOwnRestrictedPurchase =
-			upgradePurchase?.userId === verifiedUserId &&
-			upgradePurchase?.status === 'Restricted'
-		if (!upgradesOwnRestrictedPurchase) {
-			url.searchParams.set('country', 'US')
-		}
+	// upgrading the caller's own region-restricted (PPP) purchase to another
+	// product, which legitimately re-applies PPP — a forged
+	// upgradeFromPurchaseId must not unpin the country. Upgrading it to the same
+	// product lifts the restriction, so that is never sold at a PPP price.
+	const upgradeFromPurchaseId = stringValue(
+		url.searchParams.get('upgradeFromPurchaseId'),
+	)
+	const upgradePurchase =
+		upgradeFromPurchaseId && verifiedUserId
+			? await adapter.getPurchase?.(upgradeFromPurchaseId)
+			: null
+	const upgradesOwnRestrictedPurchase =
+		upgradePurchase?.userId === verifiedUserId &&
+		upgradePurchase?.status === 'Restricted'
+	const liftsRestriction =
+		upgradesOwnRestrictedPurchase && upgradePurchase?.productId === productId
+	if (
+		liftsRestriction ||
+		(!decision.requestedPPP && !upgradesOwnRestrictedPurchase)
+	) {
+		url.searchParams.set('country', 'US')
 	}
 
 	return requestWithUrl(request, url)

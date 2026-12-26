@@ -46,7 +46,7 @@ vi.mock('@/coursebuilder/coursebuilder-request-authorization', () => ({
 import { protectCourseBuilderRequest } from '@/coursebuilder/coursebuilder-request-authorization'
 import { PURCHASE_BLOCKED_ERROR_PATH } from '@/coursebuilder/purchase-block-checkout'
 import {
-	ALREADY_OWN_PATH,
+	alreadyOwnPath,
 	ENROLLMENT_CLOSED_PATH,
 	INVALID_QUANTITY_PATH,
 	REGIONAL_TEAM_NOT_ALLOWED_PATH,
@@ -63,6 +63,8 @@ const VALID = [{ status: 'Valid', bulk: false }]
 const RESTRICTED = [{ status: 'Restricted', bulk: false }]
 
 const C5 = 'product-s00zs'
+const C5_OWNED = alreadyOwnPath(C5)
+const OTHER_OWNED = alreadyOwnPath('product-other')
 const checkout = (productId: string, quantity = 1, couponId = 'forged') =>
 	new NextRequest(
 		`https://app.test/api/coursebuilder/checkout/stripe?productId=${productId}&priceId=price-1&quantity=${quantity}&couponId=${couponId}`,
@@ -220,7 +222,7 @@ describe('protectCommerceRequest', () => {
 			existingPurchases: async () => VALID,
 		})
 		const location = new URL((request as Response).headers.get('location')!)
-		expect(location.pathname + location.search).toBe(ALREADY_OWN_PATH)
+		expect(location.pathname + location.search).toBe(C5_OWNED)
 	})
 
 	it('also refuses the duplicate on a non-authoritative cohort product', async () => {
@@ -233,12 +235,12 @@ describe('protectCommerceRequest', () => {
 			},
 		)
 		const location = new URL((request as Response).headers.get('location')!)
-		expect(location.pathname + location.search).toBe(ALREADY_OWN_PATH)
+		expect(location.pathname + location.search).toBe(OTHER_OWNED)
 	})
 
 	it('does not refuse a duplicate of an unguarded product type', async () => {
 		mocks.product.mockResolvedValueOnce({
-			type: 'self-paced', status: 1, fields: { state: 'published', visibility: 'public' },
+			type: 'membership', status: 1, fields: { state: 'published', visibility: 'public' },
 		})
 		const { request } = await protectCommerceRequest(
 			checkout('product-ma254', 1),
@@ -391,7 +393,7 @@ describe('protectCommerceRequest', () => {
 			},
 		)
 		const location = new URL((request as Response).headers.get('location')!)
-		expect(location.pathname + location.search).toBe(ALREADY_OWN_PATH)
+		expect(location.pathname + location.search).toBe(C5_OWNED)
 	})
 
 	it('checks product availability but skips duplicate purchases on a team order', async () => {
@@ -462,6 +464,67 @@ describe('protectCommerceRequest', () => {
 		expect(mocks.authoritativePrice).not.toHaveBeenCalled()
 	})
 
+	describe('an order that names an upgrade', () => {
+		const upgrade = (named: string, more = '') => {
+			const input = checkout('product-ma254', 1, 'none')
+			return new NextRequest(
+				`${input.url}&upgradeFromPurchaseId=${named}${more}`,
+				{ method: 'POST' },
+			)
+		}
+		const loadPurchases = vi.fn(async () => [])
+
+		it.each(['purchase-1', 'not-a-purchase'])(
+			'sends someone signed out to sign in, whoever it belongs to (%s)',
+			async (named) => {
+				const { request } = await protectCommerceRequest(upgrade(named), {
+					session: async () => ({}),
+					existingPurchases: loadPurchases,
+				})
+				expect((request as Response).status).toBe(303)
+				const location = new URL(
+					(request as Response).headers.get('location')!,
+				)
+				expect(location.origin + location.pathname).toBe(
+					'https://app.test/subscribe/verify-login',
+				)
+				expect(Object.fromEntries(location.searchParams)).toEqual({
+					productId: 'product-ma254',
+					priceId: 'price-1',
+					quantity: '1',
+					couponId: 'none',
+					upgradeFromPurchaseId: named,
+				})
+				expect(loadPurchases).not.toHaveBeenCalled()
+			},
+		)
+
+		it('leaves a signed-in buyer to Course Builder', async () => {
+			const { request } = await protectCommerceRequest(upgrade('purchase-1'), {
+				session: async () => ({ userId: 'user-1' }),
+				isBlocked: async () => false,
+				existingPurchases: async () => [
+					{ id: 'purchase-1', status: 'Restricted', bulk: false },
+				],
+			})
+			expect(request).toBeInstanceOf(NextRequest)
+		})
+
+		it('leaves an empty one, and a price request, alone', async () => {
+			const session = async () => ({})
+			expect(
+				(await protectCommerceRequest(upgrade(''), { session })).request,
+			).toBeInstanceOf(NextRequest)
+			const prices = new NextRequest(
+				'https://app.test/api/coursebuilder/prices-formatted?upgradeFromPurchaseId=purchase-1',
+				{ method: 'POST' },
+			)
+			expect(
+				(await protectCommerceRequest(prices, { session })).request,
+			).toBeInstanceOf(NextRequest)
+		})
+	})
+
 	it('leaves an anonymous checkout for any other product to Course Builder', async () => {
 		const { request } = await protectCommerceRequest(
 			checkout('product-ma254'),
@@ -497,7 +560,7 @@ describe('protectCommerceRequest', () => {
 				checkout('product-other', 1, 'none'),
 				buyer(VALID),
 			)
-			expect(destination(request)).toBe(ALREADY_OWN_PATH)
+			expect(destination(request)).toBe(OTHER_OWNED)
 		})
 
 		it('refuses a signed-out buyer before sign-in', async () => {
