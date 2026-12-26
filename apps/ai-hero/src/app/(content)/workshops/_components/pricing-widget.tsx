@@ -140,6 +140,9 @@ export const PricingWidget = ({
 		couponFromCode,
 		validCoupon,
 	})
+	// `Pricing.Details` hides from anyone who has bought the product. On the
+	// team page they are buying for other people.
+	const Details = teamMode ? TeamDetails : Pricing.Details
 
 	return (
 		<Pricing.Root
@@ -156,7 +159,7 @@ export const PricingWidget = ({
 			{/* Mounted at the root: no early return or hidden card can skip the clear. */}
 			<RegionalQuantityClear />
 			<Pricing.Product className="w-full">
-				<Pricing.Details className="w-full items-stretch px-5 pt-6 text-left sm:px-6">
+				<Details className="w-full items-stretch px-5 pt-6 text-left sm:px-6">
 					<Pricing.Name className="mt-0 px-0 text-left text-base font-bold tracking-[-0.018em] sm:text-base" />
 					{nameMeta}
 					<Pricing.LiveQuantity className="mt-2 self-start" />
@@ -213,7 +216,7 @@ export const PricingWidget = ({
 						countdownRenderer={(props) => <SaleCountdownBox {...props} />}
 					/>
 					<RegionalPricingBox />
-				</Pricing.Details>
+				</Details>
 			</Pricing.Product>
 			{!hideFeatures && (
 				<ProductPricingFeatures
@@ -242,6 +245,18 @@ export const PricingWidget = ({
 		</Pricing.Root>
 	)
 }
+
+const TeamDetails = ({
+	children,
+	className,
+}: {
+	children: React.ReactNode
+	className?: string
+}) => (
+	<article className={cn('flex flex-col items-center pt-5', className)}>
+		{children}
+	</article>
+)
 
 /**
  * A bordered side-object under the card: an icon, a bold line with the

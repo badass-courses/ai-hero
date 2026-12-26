@@ -20,6 +20,8 @@ export interface WelcomeWorkshopEmailTeamProps {
 	/** Team invite link built from the purchase's bulk coupon. */
 	inviteUrl?: string
 	quantity: number
+	/** The buyer has a place of their own already. */
+	buyerHasPlace?: boolean
 	userFirstName?: string
 	supportEmail?: string
 }
@@ -29,6 +31,7 @@ export default function WelcomeWorkshopEmailForTeam({
 	url,
 	inviteUrl,
 	quantity,
+	buyerHasPlace,
 	userFirstName,
 	supportEmail = env.NEXT_PUBLIC_SUPPORT_EMAIL,
 }: WelcomeWorkshopEmailTeamProps) {
@@ -45,12 +48,18 @@ export default function WelcomeWorkshopEmailForTeam({
 	return (
 		<Html>
 			<Head />
-			<Preview>Welcome! Manage your {String(quantity)} cohort seats</Preview>
+			<Preview>
+				{quantity === 1
+					? `Your team seat for ${workshopTitle} is ready to claim`
+					: `Welcome! Manage your ${quantity} cohort seats`}
+			</Preview>
 			<Body style={main}>
 				<Container style={container}>
 					<Section style={section}>
 						<Heading style={heading}>
-							Your Team is Registered for {workshopTitle}! 🎉
+							{quantity === 1
+								? `Your team seat for ${workshopTitle}`
+								: `Your Team is Registered for ${workshopTitle}! 🎉`}
 						</Heading>
 
 						<Section style={contentSection}>
@@ -63,14 +72,18 @@ export default function WelcomeWorkshopEmailForTeam({
 							<TeamInviteSection
 								inviteUrl={inviteUrl}
 								teamUrl={teamDashboardUrl}
+								quantity={quantity}
+								buyerHasPlace={buyerHasPlace}
 								textStyle={text}
 								linkStyle={link}
 							/>
-							<Section style={{ textAlign: 'center', marginTop: '20px' }}>
-								<Link href={url} style={buttonStyle}>
-									Get Started with {workshopTitle}
-								</Link>
-							</Section>
+							{quantity === 1 ? null : (
+								<Section style={{ textAlign: 'center', marginTop: '20px' }}>
+									<Link href={url} style={buttonStyle}>
+										Get Started with {workshopTitle}
+									</Link>
+								</Section>
+							)}
 						</Section>
 
 						<Section style={contentSection}>

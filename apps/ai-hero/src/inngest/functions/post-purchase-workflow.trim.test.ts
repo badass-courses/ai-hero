@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => {
 		findEntitlementType: vi.fn(),
 		findMembership: vi.fn(),
 		findCoupon: vi.fn(),
+		reportOwned: vi.fn(async () => ({ reported: false })),
 		ensurePersonalOrg: vi.fn(async () => ({
 			organization: { id: 'personal_trim' },
 			membership: { id: 'personal_member' },
@@ -96,6 +97,9 @@ vi.mock('@coursebuilder/organizations', () => ({
 	createPersonalOrganizationService: () => ({
 		ensurePersonalOrganizationWithLearnerRole: mocks.ensurePersonalOrg,
 	}),
+}))
+vi.mock('@/lib/owned-places', () => ({
+	reportAlreadyOwnedSale: mocks.reportOwned,
 }))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 vi.mock('@coursebuilder/utils/resource-paths', () => ({
@@ -302,6 +306,16 @@ describe('post-purchase verify readback', () => {
 			},
 			1,
 		)
+	})
+
+	it('asks once whether the buyer already had the product', async () => {
+		await run({ productType: 'self-paced', checkoutSessionId: 'cs_test_a1b2c3' })
+		expect(mocks.reportOwned).toHaveBeenCalledOnce()
+		expect(mocks.reportOwned).toHaveBeenCalledWith({
+			purchase: expect.objectContaining({ id: 'purchase_trim' }),
+			productType: 'self-paced',
+			checkoutSessionId: 'cs_test_a1b2c3',
+		})
 	})
 
 	it('does not verify for non-checkout purchases', async () => {
