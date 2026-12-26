@@ -27,20 +27,28 @@ vi.mock('@/lib/next-offer', () => ({ getNextOfferSafe: async () => null }))
 vi.mock('./fonts/fonts', () => ({ geist: {}, geistMono: {}, sourceSerif: {} }))
 
 import { GuardedCouponProvider } from '@/components/guarded-coupon-provider'
+import { TIDY_ADDRESS_BOOTSTRAP } from '@/lib/tidy-address'
+import { MAGIC_LINK_FRAGMENT_BOOTSTRAP } from '@/server/magic-link-fragment'
 
 import RootLayout from './layout'
 
 type Props = React.ComponentProps<typeof GuardedCouponProvider>
 
-/** The props the layout hands the browser's claim dialog provider. */
-function providerProps(node: React.ReactNode): Props | undefined {
+function propsOf<P extends { children?: React.ReactNode }>(
+	type: unknown,
+	node: React.ReactNode,
+): P | undefined {
 	for (const child of React.Children.toArray(node)) {
-		if (!React.isValidElement<Props>(child)) continue
-		if (child.type === GuardedCouponProvider) return child.props
-		const found = providerProps(child.props.children)
+		if (!React.isValidElement<P>(child)) continue
+		if (child.type === type) return child.props
+		const found = propsOf<P>(type, child.props.children)
 		if (found) return found
 	}
 }
+
+/** The props the layout hands the browser's claim dialog provider. */
+const providerProps = (node: React.ReactNode) =>
+	propsOf<Props>(GuardedCouponProvider, node)
 
 /** Published, with an event attached that has text only attendees should read. */
 const product = {
@@ -78,6 +86,26 @@ const free = {
 	percentageDiscount: 1,
 	restrictedToProductId: 'product-1',
 }
+
+it('cleans the address before anything else in the head', async () => {
+	const head = propsOf<React.ComponentProps<'head'>>(
+		'head',
+		await RootLayout({ children: null }),
+	)
+	const scripts = React.Children.toArray(head?.children) as React.ReactElement<
+		React.ComponentProps<'script'>
+	>[]
+	expect(
+		scripts
+			.slice(0, 2)
+			.map(({ type, props }) => [type, props.dangerouslySetInnerHTML?.__html]),
+	).toEqual([
+		['script', MAGIC_LINK_FRAGMENT_BOOTSTRAP],
+		['script', TIDY_ADDRESS_BOOTSTRAP],
+	])
+	expect(scripts[1]?.props).not.toHaveProperty('async')
+	expect(scripts[1]?.props).not.toHaveProperty('defer')
+})
 
 describe('the product lookup the layout gives the browser', () => {
 	beforeEach(() => {

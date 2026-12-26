@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import Image from 'next/image'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -10,6 +11,8 @@ import { Gravatar } from '@coursebuilder/ui'
 import { cn } from '@coursebuilder/ui/utils/cn'
 
 import { achievements } from '../_components/achievements'
+
+export const metadata: Metadata = { referrer: 'no-referrer' }
 
 type Props = {
 	params: Promise<{ id: string }>
