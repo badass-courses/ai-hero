@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { revalidatePath, updateTag } from 'next/cache'
 import { notFound, redirect } from 'next/navigation'
 import { courseBuilderAdapter } from '@/db'
@@ -21,6 +22,13 @@ import {
 	TransferScreen,
 	type TransferView,
 } from './_components/transfer-screen'
+
+/**
+ * The next page learns our domain and no path. `no-referrer` would also send
+ * the Accept form without its origin when the page's script hasn't loaded yet,
+ * and Next refuses that.
+ */
+export const metadata: Metadata = { referrer: 'strict-origin' }
 
 /** States a transfer link can be opened in; AVAILABLE has not been sent yet. */
 const SENT = ['INITIATED', 'VERIFIED', 'COMPLETED', 'CANCELED', 'EXPIRED']

@@ -5,7 +5,8 @@ export const ID_PATH =
 /**
  * Links in emails can say who is reading. Google Analytics and Ads report the
  * address of every page, so this runs before them, and before Next reads the
- * address. Keep it first in the root head, inline and synchronous.
+ * address. Keep it first in the root head, inline and synchronous. An unknown
+ * page has no such head: see `instrumentation-client.ts`.
  *
  * - An old `/confirm?email=` link becomes today's: see `confirm-address.ts`.
  * - The reader's Kit id and hash leave the address, and
@@ -31,6 +32,7 @@ export const ID_PATH =
  * Any other address is left to Google, with its `utm` values and click ids.
  */
 export const TIDY_ADDRESS_BOOTSTRAP = `(function () {
+  window.aihAddressTidied = true;
   var here = new URL(location.href);
   var query = here.searchParams;
   var oldConfirm = here.pathname === '/confirm' && query.has('email');
@@ -50,9 +52,12 @@ export const TIDY_ADDRESS_BOOTSTRAP = `(function () {
   var reader = (id !== null || hash !== null) && !/^\\/(unsubscribed|preferences)$/.test(here.pathname);
   if (reader) {
     window.aihReaderId = id;
-    if (hash && here.pathname.indexOf('/survey/') === 0) {
+    if (here.pathname.indexOf('/survey/') === 0) {
+      var link = 'reader-link:' + here.pathname;
       try {
-        sessionStorage.setItem('reader-link:' + here.pathname, JSON.stringify({ subscriberId: id || undefined, shKit: hash }));
+        // A link without a hash can be another reader's.
+        if (hash) sessionStorage.setItem(link, JSON.stringify({ subscriberId: id || undefined, shKit: hash }));
+        else sessionStorage.removeItem(link);
       } catch (_) {}
     }
     query.delete('ck_subscriber_id');
@@ -151,6 +156,7 @@ export const TIDY_ADDRESS_BOOTSTRAP = `(function () {
 declare global {
 	interface Window {
 		aihReaderId?: string | null
+		aihAddressTidied?: boolean
 		/** An address of this site without anything personal in it. */
 		aihTidyAddress?: (address: string) => string
 	}

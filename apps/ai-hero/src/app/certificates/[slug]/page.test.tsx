@@ -72,6 +72,7 @@ describe('public certificate permalink', () => {
 		expect(metadata.title).toBe(
 			'Joel Hooks completed the AI Hero Skills Workflow',
 		)
+		expect(metadata.referrer).toBe('no-referrer')
 		expect(metadata.openGraph).toMatchObject({
 			title: 'Joel Hooks completed the AI Hero Skills Workflow',
 			url: `https://www.aihero.dev/certificates/${share.slug}`,

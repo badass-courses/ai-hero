@@ -5,14 +5,21 @@ import { TIDY_ADDRESS_BOOTSTRAP } from './tidy-address'
 const O = 'https://www.example.test'
 
 /** A tab opened at `path`, as far as the head script can see it. */
-function open(path: string, { referrer = '', storage = true } = {}) {
+function open(
+	path: string,
+	{ referrer = '', storage = true, stored = new Map<string, string>() } = {},
+) {
 	const location = new URL(path, O)
-	const stored = new Map<string, string>()
+	const listeners = new Map<string, () => void>()
 	const go = (_state: unknown, _title: string, to: string) => {
 		location.href = new URL(to, location.href).href
 	}
 	const history = { state: null, pushState: go, replaceState: go }
-	const window: { aihReaderId?: string; dataLayer: unknown[] } = {
+	const window: {
+		aihReaderId?: string
+		aihAddressTidied?: boolean
+		dataLayer: unknown[]
+	} = {
 		dataLayer: [],
 	}
 	const page = {
@@ -20,12 +27,14 @@ function open(path: string, { referrer = '', storage = true } = {}) {
 		location,
 		history,
 		document: { referrer },
-		addEventListener: () => {},
+		addEventListener: (type: string, listener: () => void) =>
+			listeners.set(type, listener),
 		sessionStorage: {
 			setItem: (key: string, value: string) => {
 				if (!storage) throw new Error('denied')
 				stored.set(key, value)
 			},
+			removeItem: (key: string) => stored.delete(key),
 		},
 	}
 	new Function(...Object.keys(page), TIDY_ADDRESS_BOOTSTRAP)(
@@ -37,6 +46,11 @@ function open(path: string, { referrer = '', storage = true } = {}) {
 		title: () => (window.dataLayer.at(-1) as IArguments)[1].page_title,
 		at: () => location.href.replace(O, ''),
 		go: (to: string) => history.pushState({}, '', to),
+		/** The browser's own back button: the address changes, then it says so. */
+		back: (to: string) => {
+			go({}, '', to)
+			listeners.get('popstate')?.()
+		},
 		/** The last address and referrer Google was told, if it was told any. */
 		told: () => {
 			const last = window.dataLayer.at(-1) as IArguments | undefined
@@ -48,6 +62,10 @@ function open(path: string, { referrer = '', storage = true } = {}) {
 		},
 	}
 }
+
+it('says it ran, for the page that has to run it itself', () => {
+	expect(open('/posts').window.aihAddressTidied).toBe(true)
+})
 
 describe('an old confirm link', () => {
 	it('hands the address over in the tab and keeps the rest', () => {
@@ -111,6 +129,17 @@ describe("the reader's id", () => {
 		expect([...open('/survey/one?sh_kit=abc').stored]).toEqual([
 			['reader-link:/survey/one', '{"shKit":"abc"}'],
 		])
+	})
+
+	it('replaces the one the tab kept for a survey, with or without a hash', () => {
+		const { stored } = open('/survey/one?ck_subscriber_id=12&sh_kit=abc')
+		open('/survey/one', { stored })
+		open('/survey/two?ck_subscriber_id=34', { stored })
+		expect([...stored]).toEqual([
+			['reader-link:/survey/one', '{"subscriberId":"12","shKit":"abc"}'],
+		])
+		open('/survey/one?ck_subscriber_id=34', { stored })
+		expect([...stored]).toEqual([])
 	})
 })
 
@@ -178,6 +207,17 @@ describe('a move inside the site', () => {
 		expect(tab.told()).toEqual(['/newsletter', '/unsubscribe'])
 		tab.go('/posts')
 		expect(tab.told()).toEqual(['/posts', '/newsletter'])
+	})
+})
+
+describe('going back', () => {
+	it('is told when either address had something personal', () => {
+		const tab = open('/unsubscribe?t=c1.a.b')
+		tab.go('/posts')
+		tab.back('/unsubscribe?t=c1.a.b')
+		expect(tab.told()).toEqual(['/unsubscribe', '/posts'])
+		tab.back('/newsletter')
+		expect(tab.told()).toEqual(['/newsletter', '/unsubscribe'])
 	})
 })
 
