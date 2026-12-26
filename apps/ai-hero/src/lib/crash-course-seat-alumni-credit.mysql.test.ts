@@ -187,6 +187,91 @@ suite('Crash Course alumni credit against the app MySQL schema', () => {
 		})
 	})
 
+	describe.each([
+		// The price of the product, or what was paid for a regional one.
+		['Valid', '200', 20_000],
+		['Restricted', '30', 3_000],
+	])('a %s purchase of a product that earns a credit', (status, paid, amount) => {
+		const productId = `product-earns-${status.toLowerCase()}`
+		const purchase = (userId: string, purchaseId: string): EventData => ({
+			purchaseId,
+			userId,
+			productId,
+			purchaseStatus: status,
+			totalAmount: paid,
+		})
+		const setStatus = (id: string, value: string) =>
+			db
+				.update(schema.purchases)
+				.set({ status: value })
+				.where(eq(schema.purchases.id, id))
+		const end = (id: string, metadata: Record<string, string>) =>
+			db
+				.update(schema.entitlements)
+				.set({ deletedAt: new Date(), metadata })
+				.where(eq(schema.entitlements.id, id))
+
+		beforeAll(async () => {
+			await db.insert(schema.coupon).values({
+				id: `coupon-${productId}`,
+				status: 1,
+				amountDiscount: amount,
+				maxUses: -1,
+				merchantCouponId: merchantId,
+				fields: {
+					stackable: true,
+					eligibilityCondition: { type: 'hasValidProductPurchase', productId },
+				},
+			})
+		})
+
+		it('gives one however often it runs, even at once', async () => {
+			const data = purchase(`repeat-${status}`, `repeat-1-${status}`)
+			await addUser(data.userId)
+			await addPurchase(data)
+			await Promise.all([grant(data), grant(data), grant(data)])
+			await grant(data)
+			const [held, ...rest] = await credits(data.userId)
+			expect(rest).toEqual([])
+			expect(held).toMatchObject({
+				sourceId: `coupon-${productId}`,
+				metadata: {
+					eligibilityProductId: productId,
+					earnedByPurchaseId: data.purchaseId,
+				},
+			})
+			// Spending it doesn't let the same purchase earn another.
+			await end(held!.id, { ...held!.metadata, spentOnPurchaseId: 'next' })
+			await grant(data)
+			expect(await credits(data.userId)).toHaveLength(1)
+		})
+
+		it.each([
+			['taken back', {}, 2],
+			['spent', { spentOnPurchaseId: 'next' }, 1],
+		])(
+			'buying again after a refund, the credit %s',
+			async (how, marks, total) => {
+				const user = `again-${how.replace(' ', '-')}-${status}`
+				const first = purchase(user, `${user}-1`)
+				const second = purchase(user, `${user}-2`)
+				await addUser(user)
+				await addPurchase(first)
+				await grant(first)
+				const [held] = await credits(user)
+				await end(held!.id, { ...held!.metadata, ...marks })
+				await setStatus(first.purchaseId, 'Refunded')
+				await addPurchase(second)
+				await grant(second)
+				await grant(second)
+				await grant(first)
+				const all = await credits(user)
+				expect(all).toHaveLength(total)
+				expect(all.filter((row) => !row.deletedAt)).toHaveLength(total - 1)
+			},
+		)
+	})
+
 	it('grants zero-dollar seats once across simultaneous deliveries and different cohorts', async () => {
 		const data = seat('seat-holder')
 		const another = seat(data.userId, 'seat-holder-second', c4)

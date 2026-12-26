@@ -464,6 +464,67 @@ describe('protectCommerceRequest', () => {
 		expect(mocks.authoritativePrice).not.toHaveBeenCalled()
 	})
 
+	describe('an order that names an upgrade', () => {
+		const upgrade = (named: string, more = '') => {
+			const input = checkout('product-ma254', 1, 'none')
+			return new NextRequest(
+				`${input.url}&upgradeFromPurchaseId=${named}${more}`,
+				{ method: 'POST' },
+			)
+		}
+		const loadPurchases = vi.fn(async () => [])
+
+		it.each(['purchase-1', 'not-a-purchase'])(
+			'sends someone signed out to sign in, whoever it belongs to (%s)',
+			async (named) => {
+				const { request } = await protectCommerceRequest(upgrade(named), {
+					session: async () => ({}),
+					existingPurchases: loadPurchases,
+				})
+				expect((request as Response).status).toBe(303)
+				const location = new URL(
+					(request as Response).headers.get('location')!,
+				)
+				expect(location.origin + location.pathname).toBe(
+					'https://app.test/subscribe/verify-login',
+				)
+				expect(Object.fromEntries(location.searchParams)).toEqual({
+					productId: 'product-ma254',
+					priceId: 'price-1',
+					quantity: '1',
+					couponId: 'none',
+					upgradeFromPurchaseId: named,
+				})
+				expect(loadPurchases).not.toHaveBeenCalled()
+			},
+		)
+
+		it('leaves a signed-in buyer to Course Builder', async () => {
+			const { request } = await protectCommerceRequest(upgrade('purchase-1'), {
+				session: async () => ({ userId: 'user-1' }),
+				isBlocked: async () => false,
+				existingPurchases: async () => [
+					{ id: 'purchase-1', status: 'Restricted', bulk: false },
+				],
+			})
+			expect(request).toBeInstanceOf(NextRequest)
+		})
+
+		it('leaves an empty one, and a price request, alone', async () => {
+			const session = async () => ({})
+			expect(
+				(await protectCommerceRequest(upgrade(''), { session })).request,
+			).toBeInstanceOf(NextRequest)
+			const prices = new NextRequest(
+				'https://app.test/api/coursebuilder/prices-formatted?upgradeFromPurchaseId=purchase-1',
+				{ method: 'POST' },
+			)
+			expect(
+				(await protectCommerceRequest(prices, { session })).request,
+			).toBeInstanceOf(NextRequest)
+		})
+	})
+
 	it('leaves an anonymous checkout for any other product to Course Builder', async () => {
 		const { request } = await protectCommerceRequest(
 			checkout('product-ma254'),
