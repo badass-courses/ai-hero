@@ -1,7 +1,8 @@
-import Script from 'next/script'
+import { Suspense } from 'react'
+import { GoogleAds } from '@/components/google-ads'
+import { GoogleAnalyticsTag } from '@/components/google-analytics-tag'
 import { env } from '@/env.mjs'
 import { isProductionDeployment } from '@/lib/preview-deployment.mjs'
-import { GoogleAnalytics } from '@next/third-parties/google'
 
 /**
  * Google Analytics and Ads tags, on the production deployment only. Preview
@@ -13,23 +14,14 @@ export function GoogleTags() {
 	return (
 		<>
 			{env.NEXT_PUBLIC_GOOGLE_ANALYTICS && (
-				<GoogleAnalytics gaId={env.NEXT_PUBLIC_GOOGLE_ANALYTICS} />
+				<Suspense fallback={null}>
+					<GoogleAnalyticsTag id={env.NEXT_PUBLIC_GOOGLE_ANALYTICS} />
+				</Suspense>
 			)}
 			{env.NEXT_PUBLIC_GOOGLE_ADS_ID && (
-				<>
-					<Script
-						src={`https://www.googletagmanager.com/gtag/js?id=${env.NEXT_PUBLIC_GOOGLE_ADS_ID}`}
-						strategy="afterInteractive"
-					/>
-					<Script id="google-ads-remarketing" strategy="afterInteractive">
-						{`
-							window.dataLayer = window.dataLayer || [];
-							function gtag(){window.dataLayer.push(arguments);}
-							gtag('js', new Date());
-							gtag('config', '${env.NEXT_PUBLIC_GOOGLE_ADS_ID}');
-						`}
-					</Script>
-				</>
+				<Suspense fallback={null}>
+					<GoogleAds id={env.NEXT_PUBLIC_GOOGLE_ADS_ID} />
+				</Suspense>
 			)}
 		</>
 	)

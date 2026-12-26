@@ -11,6 +11,7 @@ import { Providers } from '@/components/providers'
 import { ThemeProvider } from '@/components/theme-provider'
 import config from '@/config'
 import { MAGIC_LINK_FRAGMENT_BOOTSTRAP } from '@/server/magic-link-fragment'
+import { TIDY_ADDRESS_BOOTSTRAP } from '@/lib/tidy-address'
 import { courseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
 import { getClaimProduct } from '@/lib/claim-product.server'
@@ -81,6 +82,10 @@ export default async function RootLayout({
 					<script
 						id="magic-link-fragment-bootstrap"
 						dangerouslySetInnerHTML={{ __html: MAGIC_LINK_FRAGMENT_BOOTSTRAP }}
+					/>
+					<script
+						id="tidy-address-bootstrap"
+						dangerouslySetInnerHTML={{ __html: TIDY_ADDRESS_BOOTSTRAP }}
 					/>
 					{process.env.NODE_ENV === 'development' && (
 						<>

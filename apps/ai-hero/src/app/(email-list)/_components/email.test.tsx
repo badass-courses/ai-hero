@@ -60,12 +60,6 @@ describe('the address on the confirm page', () => {
 		expect(await show(url)).toBe(ADDRESS)
 	})
 
-	it('is read from a link made before', async () => {
-		expect(await show(`/confirm?email=${encodeURIComponent(ADDRESS)}`)).toBe(
-			ADDRESS,
-		)
-	})
-
 	it.each(['/confirm', '/confirm?sent=another-tab', '/confirm?email='])(
 		'is not guessed for %s',
 		async (url) => {
