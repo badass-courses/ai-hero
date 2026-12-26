@@ -218,6 +218,26 @@ index c282141c5a72ab3abd959767f098f6c54d27b9da..e46fb1e7415684600f676df374b4f73c
        }
        return null;
      }
+diff --git a/dist/chunk-JGTK6XYG.js b/dist/chunk-JGTK6XYG.js
+index 82d3fd5dd322b89ae1c31348e0a8ae9fcb2173ee..f1f82556dd2a5c94a93070a15b532385d4a32725 100644
+--- a/dist/chunk-JGTK6XYG.js
++++ b/dist/chunk-JGTK6XYG.js
+@@ -56,6 +56,15 @@ function createPurchasePort({ client, tables }) {
+       });
+       return purchase ? purchaseSchema.parse(purchase) : null;
+     },
++    async getActiveUpgrade(purchaseId) {
++      const upgrade = await client.query.purchases.findFirst({
++        where: and(eq(purchaseTable.upgradedFromId, purchaseId), inArray(purchaseTable.status, [
++          "Valid",
++          "Restricted"
++        ]))
++      });
++      return upgrade ? purchaseSchema.parse(upgrade) : null;
++    },
+     async createPurchase(options) {
+       const newPurchaseId = options.id || `purchase-${v4()}`;
+       await client.insert(purchaseTable).values({
 diff --git a/dist/chunk-TGWYGQGB.js b/dist/chunk-TGWYGQGB.js
 index f3b230c1b65fff8a83d15f788af02934621ddbe4..9e9dba48bce9f2469f68f45c0031ded050c3846a 100644
 --- a/dist/chunk-TGWYGQGB.js
@@ -239,20 +259,21 @@ index f3b230c1b65fff8a83d15f788af02934621ddbe4..9e9dba48bce9f2469f68f45c0031ded0
    const createEventWorkflowOperations = createEventWorkflow(context, {
      getEvent: contentResourcePort.getEvent,
 diff --git a/dist/chunk-WIDUB5FO.js b/dist/chunk-WIDUB5FO.js
-index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..ee7c7d57eafb570acdec5b73e7ad38bb1031ba16 100644
+index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..53405be103f2905530ea931275f4e68fd4902afd 100644
 --- a/dist/chunk-WIDUB5FO.js
 +++ b/dist/chunk-WIDUB5FO.js
-@@ -59,7 +59,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -59,7 +59,9 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
            if (existingPurchaseForCharge) {
              return {
                purchaseId: existingPurchaseForCharge.id,
 -              overLimitCoupon: void 0
 +              overLimitCoupon: void 0,
-+              guessedTeam: false
++              guessedTeam: false,
++              upgradeNotLinked: false
              };
            }
            const merchantChargeId = existingMerchantCharge?.id ?? `mc_${v4()}`;
-@@ -80,10 +81,12 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -80,10 +82,12 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
                "Restricted"
              ]))
            }) || null);
@@ -269,7 +290,7 @@ index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..ee7c7d57eafb570acdec5b73e7ad38bb
            let bulkCouponId = null;
            let couponToUpdate = null;
            const purchaseBenefitsTransport = options.purchaseBenefitsTransport?.trim() || void 0;
-@@ -103,15 +106,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -103,15 +107,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
              });
            }
            if (isBulkPurchase) {
@@ -303,23 +324,57 @@ index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..ee7c7d57eafb570acdec5b73e7ad38bb
                  ...organizationId ? {
                    organizationId
                  } : {}
-@@ -266,7 +281,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -171,6 +187,23 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+             where: and(eq(merchantCoupon.identifier, appliedPPPStripeCouponId), eq(merchantCoupon.type, "ppp"))
+           }) : null;
+           const newPurchaseStatus = accessRestriction === "region" || merchantCouponUsed?.type === "ppp" || pppMerchantCoupon ? "Restricted" : "Valid";
++          let upgradedFromId = upgradedFromPurchaseId || null;
++          if (upgradedFromId) {
++            await trx.select({
++              id: purchaseTable.id
++            }).from(purchaseTable).where(eq(purchaseTable.id, upgradedFromId)).for("update");
++            const [linked] = await trx.select({
++              id: purchaseTable.id,
++              status: purchaseTable.status
++            }).from(purchaseTable).where(eq(purchaseTable.upgradedFromId, upgradedFromId)).for("update");
++            if (linked?.status === "Refunded") {
++              await trx.update(purchaseTable).set({
++                upgradedFromId: null
++              }).where(eq(purchaseTable.id, linked.id));
++            } else if (linked) {
++              upgradedFromId = null;
++            }
++          }
+           await trx.insert(purchaseTable).values({
+             id: purchaseId2,
+             status: newPurchaseStatus,
+@@ -199,7 +232,7 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+                 globe
+               } : {}
+             },
+-            upgradedFromId: upgradedFromPurchaseId || null,
++            upgradedFromId,
+             couponId: usedCouponId || null,
+             ...organizationId ? {
+               organizationId
+@@ -266,7 +299,9 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
            });
            return {
              purchaseId: purchaseId2,
 -            overLimitCoupon: overLimitCoupon2
 +            overLimitCoupon: overLimitCoupon2,
-+            guessedTeam: guessedTeam2
++            guessedTeam: guessedTeam2,
++            upgradeNotLinked: Boolean(upgradedFromPurchaseId) && !upgradedFromId
            };
          } catch (error) {
            logger.error(toError(error), {
-@@ -280,16 +296,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -280,16 +315,36 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
            throw error;
          }
        });
 -      const { purchaseId, overLimitCoupon } = result;
 -      if (overLimitCoupon) {
-+      const { purchaseId, overLimitCoupon, guessedTeam } = result;
++      const { purchaseId, overLimitCoupon, guessedTeam, upgradeNotLinked } = result;
 +      const warn = /* @__PURE__ */ __name((message, attrs) => {
          try {
 -          void Promise.resolve(baseLogger.warn("paid_coupon_over_limit", {
@@ -337,6 +392,15 @@ index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..ee7c7d57eafb570acdec5b73e7ad38bb
 +          ...overLimitCoupon
 +        });
 +      }
++      if (upgradeNotLinked) {
++        warn("purchase.upgrade_not_linked", {
++          purchaseId,
++          upgradedFromPurchaseId: options.upgradedFromPurchaseId,
++          productId: options.productId,
++          userId: options.userId,
++          checkoutSessionId: options.checkoutSessionId
++        });
++      }
 +      if (guessedTeam) {
 +        warn("purchase.team_guessed", {
 +          purchaseId,
@@ -348,20 +412,37 @@ index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..ee7c7d57eafb570acdec5b73e7ad38bb
        const parsedPurchase = purchaseSchema.safeParse(await client.query.purchases.findFirst({
          where: eq(purchaseTable.id, purchaseId)
 diff --git a/dist/lib/mysql/index.cjs b/dist/lib/mysql/index.cjs
-index 59418f44f9a20e8bd86694737b4d60e545bf8013..5c668f3e85ce7b18737e1c421192ff03f89c5aba 100644
+index 59418f44f9a20e8bd86694737b4d60e545bf8013..6978c3d1edfe1d86c5f10b90f56b973e19e0ec89 100644
 --- a/dist/lib/mysql/index.cjs
 +++ b/dist/lib/mysql/index.cjs
-@@ -6501,7 +6501,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -5593,6 +5593,15 @@ function createPurchasePort({ client, tables }) {
+       });
+       return purchase ? import_schemas7.purchaseSchema.parse(purchase) : null;
+     },
++    async getActiveUpgrade(purchaseId) {
++      const upgrade = await client.query.purchases.findFirst({
++        where: (0, import_drizzle_orm57.and)((0, import_drizzle_orm57.eq)(purchaseTable.upgradedFromId, purchaseId), (0, import_drizzle_orm57.inArray)(purchaseTable.status, [
++          "Valid",
++          "Restricted"
++        ]))
++      });
++      return upgrade ? import_schemas7.purchaseSchema.parse(upgrade) : null;
++    },
+     async createPurchase(options) {
+       const newPurchaseId = options.id || `purchase-${(0, import_uuid6.v4)()}`;
+       await client.insert(purchaseTable).values({
+@@ -6501,7 +6510,9 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
            if (existingPurchaseForCharge) {
              return {
                purchaseId: existingPurchaseForCharge.id,
 -              overLimitCoupon: void 0
 +              overLimitCoupon: void 0,
-+              guessedTeam: false
++              guessedTeam: false,
++              upgradeNotLinked: false
              };
            }
            const merchantChargeId = existingMerchantCharge?.id ?? `mc_${(0, import_uuid7.v4)()}`;
-@@ -6522,10 +6523,12 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -6522,10 +6533,12 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
                "Restricted"
              ]))
            }) || null);
@@ -378,7 +459,7 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..5c668f3e85ce7b18737e1c421192ff03
            let bulkCouponId = null;
            let couponToUpdate = null;
            const purchaseBenefitsTransport = options.purchaseBenefitsTransport?.trim() || void 0;
-@@ -6545,15 +6548,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -6545,15 +6558,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
              });
            }
            if (isBulkPurchase) {
@@ -412,23 +493,57 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..5c668f3e85ce7b18737e1c421192ff03
                  ...organizationId ? {
                    organizationId
                  } : {}
-@@ -6708,7 +6723,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -6613,6 +6638,23 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+             where: (0, import_drizzle_orm61.and)((0, import_drizzle_orm61.eq)(merchantCoupon.identifier, appliedPPPStripeCouponId), (0, import_drizzle_orm61.eq)(merchantCoupon.type, "ppp"))
+           }) : null;
+           const newPurchaseStatus = accessRestriction === "region" || merchantCouponUsed?.type === "ppp" || pppMerchantCoupon ? "Restricted" : "Valid";
++          let upgradedFromId = upgradedFromPurchaseId || null;
++          if (upgradedFromId) {
++            await trx.select({
++              id: purchaseTable.id
++            }).from(purchaseTable).where((0, import_drizzle_orm57.eq)(purchaseTable.id, upgradedFromId)).for("update");
++            const [linked] = await trx.select({
++              id: purchaseTable.id,
++              status: purchaseTable.status
++            }).from(purchaseTable).where((0, import_drizzle_orm57.eq)(purchaseTable.upgradedFromId, upgradedFromId)).for("update");
++            if (linked?.status === "Refunded") {
++              await trx.update(purchaseTable).set({
++                upgradedFromId: null
++              }).where((0, import_drizzle_orm57.eq)(purchaseTable.id, linked.id));
++            } else if (linked) {
++              upgradedFromId = null;
++            }
++          }
+           await trx.insert(purchaseTable).values({
+             id: purchaseId2,
+             status: newPurchaseStatus,
+@@ -6641,7 +6683,7 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+                 globe
+               } : {}
+             },
+-            upgradedFromId: upgradedFromPurchaseId || null,
++            upgradedFromId,
+             couponId: usedCouponId || null,
+             ...organizationId ? {
+               organizationId
+@@ -6708,7 +6750,9 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
            });
            return {
              purchaseId: purchaseId2,
 -            overLimitCoupon: overLimitCoupon2
 +            overLimitCoupon: overLimitCoupon2,
-+            guessedTeam: guessedTeam2
++            guessedTeam: guessedTeam2,
++            upgradeNotLinked: Boolean(upgradedFromPurchaseId) && !upgradedFromId
            };
          } catch (error) {
            logger13.error(toError5(error), {
-@@ -6722,16 +6738,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -6722,16 +6766,36 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
            throw error;
          }
        });
 -      const { purchaseId, overLimitCoupon } = result;
 -      if (overLimitCoupon) {
-+      const { purchaseId, overLimitCoupon, guessedTeam } = result;
++      const { purchaseId, overLimitCoupon, guessedTeam, upgradeNotLinked } = result;
 +      const warn = /* @__PURE__ */ __name((message, attrs) => {
          try {
 -          void Promise.resolve(import_logger13.logger.warn("paid_coupon_over_limit", {
@@ -446,6 +561,15 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..5c668f3e85ce7b18737e1c421192ff03
 +          ...overLimitCoupon
 +        });
 +      }
++      if (upgradeNotLinked) {
++        warn("purchase.upgrade_not_linked", {
++          purchaseId,
++          upgradedFromPurchaseId: options.upgradedFromPurchaseId,
++          productId: options.productId,
++          userId: options.userId,
++          checkoutSessionId: options.checkoutSessionId
++        });
++      }
 +      if (guessedTeam) {
 +        warn("purchase.team_guessed", {
 +          purchaseId,
@@ -456,7 +580,7 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..5c668f3e85ce7b18737e1c421192ff03
        }
        const parsedPurchase = import_schemas8.purchaseSchema.safeParse(await client.query.purchases.findFirst({
          where: (0, import_drizzle_orm61.eq)(purchaseTable.id, purchaseId)
-@@ -6992,95 +7019,151 @@ var import_drizzle_orm63 = require("drizzle-orm");
+@@ -6992,95 +7056,151 @@ var import_drizzle_orm63 = require("drizzle-orm");
  var import_uuid8 = require("uuid");
  var import_logger15 = require("@coursebuilder/utils/logger");
  var import_validate_coupon = require("@coursebuilder/commerce/validate-coupon");
@@ -566,13 +690,13 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..5c668f3e85ce7b18737e1c421192ff03
 +          const purchasePort = createPurchasePort({
 +            client: tx,
 +            tables
-+          });
-+          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
-+            userId: user.id,
-+            productId
            });
 -          if (existingValidRedemption) {
 -            import_logger15.logger.info("adapter.coupon.redeem.duplicate_team_seat", {
++          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
++            userId: user.id,
++            productId
++          });
 +          if (existingPurchases.length > 0) {
 +            import_logger15.logger.info("adapter.coupon.redeem.already_purchased", {
                couponId: coupon.id,
@@ -666,7 +790,7 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..5c668f3e85ce7b18737e1c421192ff03
        }
        return null;
      }
-@@ -7404,14 +7487,9 @@ function mySqlDrizzleAdapter(client, tableFn = import_mysql_core52.mysqlTable, p
+@@ -7404,14 +7524,9 @@ function mySqlDrizzleAdapter(client, tableFn = import_mysql_core52.mysqlTable, p
    });
    const redeemFullPriceCouponWorkflow = createRedeemFullPriceCouponWorkflow(context, {
      getCouponWithBulkPurchases: couponPort.getCouponWithBulkPurchases,
@@ -682,21 +806,42 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..5c668f3e85ce7b18737e1c421192ff03
    });
    const createEventWorkflowOperations = createEventWorkflow(context, {
      getEvent: contentResourcePort.getEvent,
+diff --git a/dist/lib/mysql/ports/purchase.cjs b/dist/lib/mysql/ports/purchase.cjs
+index 4ad1bc3f1ea1c9fdfe68de89509a2d272ab50d47..820d51a0246b7ef9eae1838fb612b19a6516b5a9 100644
+--- a/dist/lib/mysql/ports/purchase.cjs
++++ b/dist/lib/mysql/ports/purchase.cjs
+@@ -77,6 +77,15 @@ function createPurchasePort({ client, tables }) {
+       });
+       return purchase ? import_schemas.purchaseSchema.parse(purchase) : null;
+     },
++    async getActiveUpgrade(purchaseId) {
++      const upgrade = await client.query.purchases.findFirst({
++        where: (0, import_drizzle_orm.and)((0, import_drizzle_orm.eq)(purchaseTable.upgradedFromId, purchaseId), (0, import_drizzle_orm.inArray)(purchaseTable.status, [
++          "Valid",
++          "Restricted"
++        ]))
++      });
++      return upgrade ? import_schemas.purchaseSchema.parse(upgrade) : null;
++    },
+     async createPurchase(options) {
+       const newPurchaseId = options.id || `purchase-${(0, import_uuid.v4)()}`;
+       await client.insert(purchaseTable).values({
 diff --git a/dist/lib/mysql/workflows/create-merchant-charge-and-purchase.cjs b/dist/lib/mysql/workflows/create-merchant-charge-and-purchase.cjs
-index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..fe457dd2b5fc04d87eaba50137fb5bae2a07c0ad 100644
+index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..2ac0cd3cb1339efd4c6aed18e9d837d35a22ddfe 100644
 --- a/dist/lib/mysql/workflows/create-merchant-charge-and-purchase.cjs
 +++ b/dist/lib/mysql/workflows/create-merchant-charge-and-purchase.cjs
-@@ -98,7 +98,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -98,7 +98,9 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
            if (existingPurchaseForCharge) {
              return {
                purchaseId: existingPurchaseForCharge.id,
 -              overLimitCoupon: void 0
 +              overLimitCoupon: void 0,
-+              guessedTeam: false
++              guessedTeam: false,
++              upgradeNotLinked: false
              };
            }
            const merchantChargeId = existingMerchantCharge?.id ?? `mc_${(0, import_uuid.v4)()}`;
-@@ -119,10 +120,12 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -119,10 +121,12 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
                "Restricted"
              ]))
            }) || null);
@@ -713,7 +858,7 @@ index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..fe457dd2b5fc04d87eaba50137fb5bae
            let bulkCouponId = null;
            let couponToUpdate = null;
            const purchaseBenefitsTransport = options.purchaseBenefitsTransport?.trim() || void 0;
-@@ -142,15 +145,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -142,15 +146,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
              });
            }
            if (isBulkPurchase) {
@@ -747,23 +892,57 @@ index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..fe457dd2b5fc04d87eaba50137fb5bae
                  ...organizationId ? {
                    organizationId
                  } : {}
-@@ -305,7 +320,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -210,6 +226,23 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+             where: (0, import_drizzle_orm2.and)((0, import_drizzle_orm2.eq)(merchantCoupon.identifier, appliedPPPStripeCouponId), (0, import_drizzle_orm2.eq)(merchantCoupon.type, "ppp"))
+           }) : null;
+           const newPurchaseStatus = accessRestriction === "region" || merchantCouponUsed?.type === "ppp" || pppMerchantCoupon ? "Restricted" : "Valid";
++          let upgradedFromId = upgradedFromPurchaseId || null;
++          if (upgradedFromId) {
++            await trx.select({
++              id: purchaseTable.id
++            }).from(purchaseTable).where((0, import_drizzle_orm2.eq)(purchaseTable.id, upgradedFromId)).for("update");
++            const [linked] = await trx.select({
++              id: purchaseTable.id,
++              status: purchaseTable.status
++            }).from(purchaseTable).where((0, import_drizzle_orm2.eq)(purchaseTable.upgradedFromId, upgradedFromId)).for("update");
++            if (linked?.status === "Refunded") {
++              await trx.update(purchaseTable).set({
++                upgradedFromId: null
++              }).where((0, import_drizzle_orm2.eq)(purchaseTable.id, linked.id));
++            } else if (linked) {
++              upgradedFromId = null;
++            }
++          }
+           await trx.insert(purchaseTable).values({
+             id: purchaseId2,
+             status: newPurchaseStatus,
+@@ -238,7 +271,7 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+                 globe
+               } : {}
+             },
+-            upgradedFromId: upgradedFromPurchaseId || null,
++            upgradedFromId,
+             couponId: usedCouponId || null,
+             ...organizationId ? {
+               organizationId
+@@ -305,7 +338,9 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
            });
            return {
              purchaseId: purchaseId2,
 -            overLimitCoupon: overLimitCoupon2
 +            overLimitCoupon: overLimitCoupon2,
-+            guessedTeam: guessedTeam2
++            guessedTeam: guessedTeam2,
++            upgradeNotLinked: Boolean(upgradedFromPurchaseId) && !upgradedFromId
            };
          } catch (error) {
            logger.error(toError(error), {
-@@ -319,16 +335,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -319,16 +354,36 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
            throw error;
          }
        });
 -      const { purchaseId, overLimitCoupon } = result;
 -      if (overLimitCoupon) {
-+      const { purchaseId, overLimitCoupon, guessedTeam } = result;
++      const { purchaseId, overLimitCoupon, guessedTeam, upgradeNotLinked } = result;
 +      const warn = /* @__PURE__ */ __name((message, attrs) => {
          try {
 -          void Promise.resolve(import_logger.logger.warn("paid_coupon_over_limit", {
@@ -779,6 +958,15 @@ index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..fe457dd2b5fc04d87eaba50137fb5bae
 +        warn("paid_coupon_over_limit", {
 +          purchaseId,
 +          ...overLimitCoupon
++        });
++      }
++      if (upgradeNotLinked) {
++        warn("purchase.upgrade_not_linked", {
++          purchaseId,
++          upgradedFromPurchaseId: options.upgradedFromPurchaseId,
++          productId: options.productId,
++          userId: options.userId,
++          checkoutSessionId: options.checkoutSessionId
 +        });
 +      }
 +      if (guessedTeam) {
@@ -1025,19 +1213,41 @@ index f6fbb8572fc12267641bf680521103de63b1ae45..c3447f97be930df85d59056c37f00826
  		},
  	)
  	const createEventWorkflowOperations = createEventWorkflow(context, {
+diff --git a/src/lib/mysql/ports/purchase.ts b/src/lib/mysql/ports/purchase.ts
+index 27459788f8699f909fbc257695ca679370b2c838..0de58a105e0881a6be3f3fb378f73bbb055ade82 100644
+--- a/src/lib/mysql/ports/purchase.ts
++++ b/src/lib/mysql/ports/purchase.ts
+@@ -119,6 +119,16 @@ export function createPurchasePort({
+ 
+ 			return purchase ? purchaseSchema.parse(purchase) : null
+ 		},
++		async getActiveUpgrade(purchaseId: string): Promise<Purchase | null> {
++			const upgrade = await client.query.purchases.findFirst({
++				where: and(
++					eq(purchaseTable.upgradedFromId, purchaseId),
++					inArray(purchaseTable.status, ['Valid', 'Restricted']),
++				),
++			})
++
++			return upgrade ? purchaseSchema.parse(upgrade) : null
++		},
+ 		async createPurchase(options): Promise<Purchase> {
+ 			const newPurchaseId = options.id || `purchase-${v4()}`
+ 			await client.insert(purchaseTable).values({
 diff --git a/src/lib/mysql/workflows/create-merchant-charge-and-purchase.ts b/src/lib/mysql/workflows/create-merchant-charge-and-purchase.ts
-index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..306036a07db232441ec9e35bca92c8d5647be103 100644
+index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..1a2cc8782d577f8f977eaea9bd478783514622b2 100644
 --- a/src/lib/mysql/workflows/create-merchant-charge-and-purchase.ts
 +++ b/src/lib/mysql/workflows/create-merchant-charge-and-purchase.ts
-@@ -169,6 +169,7 @@ export function createMerchantChargeAndPurchaseWorkflow({
+@@ -169,6 +169,8 @@ export function createMerchantChargeAndPurchaseWorkflow({
  						return {
  							purchaseId: existingPurchaseForCharge.id,
  							overLimitCoupon: undefined,
 +							guessedTeam: false,
++							upgradeNotLinked: false,
  						}
  					}
  
-@@ -196,31 +197,32 @@ export function createMerchantChargeAndPurchaseWorkflow({
+@@ -196,31 +198,32 @@ export function createMerchantChargeAndPurchaseWorkflow({
  						})) || null,
  					)
  
@@ -1093,7 +1303,7 @@ index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..306036a07db232441ec9e35bca92c8d5
  
  					let bulkCouponId: string | null = null
  					let couponToUpdate = null
-@@ -246,23 +248,36 @@ export function createMerchantChargeAndPurchaseWorkflow({
+@@ -246,23 +249,36 @@ export function createMerchantChargeAndPurchaseWorkflow({
  					}
  
  					if (isBulkPurchase) {
@@ -1141,16 +1351,63 @@ index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..306036a07db232441ec9e35bca92c8d5
  										purchaseBenefitExpansion,
  									),
  									...(organizationId ? { organizationId } : {}),
-@@ -528,7 +543,7 @@ export function createMerchantChargeAndPurchaseWorkflow({
+@@ -374,6 +390,32 @@ export function createMerchantChargeAndPurchaseWorkflow({
+ 							? 'Restricted'
+ 							: 'Valid'
+ 
++					// A purchase can be named as upgraded only once. A refunded upgrade
++					// gives up its link, and otherwise this one is saved without a link:
++					// a paid order is always saved. The upgraded purchase is locked
++					// first, so two upgrades of it are saved one after the other.
++					let upgradedFromId = upgradedFromPurchaseId || null
++					if (upgradedFromId) {
++						await trx
++							.select({ id: purchaseTable.id })
++							.from(purchaseTable)
++							.where(eq(purchaseTable.id, upgradedFromId))
++							.for('update')
++						const [linked] = await trx
++							.select({ id: purchaseTable.id, status: purchaseTable.status })
++							.from(purchaseTable)
++							.where(eq(purchaseTable.upgradedFromId, upgradedFromId))
++							.for('update')
++						if (linked?.status === 'Refunded') {
++							await trx
++								.update(purchaseTable)
++								.set({ upgradedFromId: null })
++								.where(eq(purchaseTable.id, linked.id))
++						} else if (linked) {
++							upgradedFromId = null
++						}
++					}
++
+ 					await trx.insert(purchaseTable).values({
+ 						id: purchaseId,
+ 						status: newPurchaseStatus,
+@@ -396,7 +438,7 @@ export function createMerchantChargeAndPurchaseWorkflow({
+ 								: {}),
+ 							...(globe ? { globe } : {}),
+ 						},
+-						upgradedFromId: upgradedFromPurchaseId || null,
++						upgradedFromId,
+ 						couponId: usedCouponId || null,
+ 						...(organizationId ? { organizationId } : {}),
+ 					})
+@@ -528,7 +570,12 @@ export function createMerchantChargeAndPurchaseWorkflow({
  					//
  					// console.log('result', { result })
  
 -					return { purchaseId, overLimitCoupon }
-+					return { purchaseId, overLimitCoupon, guessedTeam }
++					return {
++						purchaseId,
++						overLimitCoupon,
++						guessedTeam,
++						upgradeNotLinked: Boolean(upgradedFromPurchaseId) && !upgradedFromId,
++					}
  				} catch (error) {
  					logger.error(toError(error), {
  						checkoutSessionId: options.checkoutSessionId,
-@@ -544,19 +559,26 @@ export function createMerchantChargeAndPurchaseWorkflow({
+@@ -544,19 +591,36 @@ export function createMerchantChargeAndPurchaseWorkflow({
  				}
  			})
  
@@ -1158,7 +1415,8 @@ index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..306036a07db232441ec9e35bca92c8d5
 -			if (overLimitCoupon) {
 -				// The marker is committed. A site-provided logger must not fail
 -				// fulfillment, whether it rejects asynchronously or throws.
-+			const { purchaseId, overLimitCoupon, guessedTeam } = result
++			const { purchaseId, overLimitCoupon, guessedTeam, upgradeNotLinked } =
++				result
 +			// The purchase is committed. A site-provided logger must not fail
 +			// fulfillment, whether it rejects asynchronously or throws.
 +			const warn = (message: string, attrs: Record<string, unknown>) => {
@@ -1174,6 +1432,15 @@ index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..306036a07db232441ec9e35bca92c8d5
  			}
 +			if (overLimitCoupon) {
 +				warn('paid_coupon_over_limit', { purchaseId, ...overLimitCoupon })
++			}
++			if (upgradeNotLinked) {
++				warn('purchase.upgrade_not_linked', {
++					purchaseId,
++					upgradedFromPurchaseId: options.upgradedFromPurchaseId,
++					productId: options.productId,
++					userId: options.userId,
++					checkoutSessionId: options.checkoutSessionId,
++				})
 +			}
 +			if (guessedTeam) {
 +				// Once this has been quiet for a while, the guess can go.

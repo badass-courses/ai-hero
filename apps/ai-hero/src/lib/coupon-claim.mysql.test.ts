@@ -28,6 +28,7 @@ import { CourseBuilder } from '@coursebuilder/server/http'
 
 import { withPrivateCompClaim } from './coupon-batches/free-claim-request'
 import {
+	concurrentlyBehindRowLock,
 	createCouponFixturePool,
 	waitForFixtureLock,
 } from './coupon-batches/mysql-fixture'
@@ -59,6 +60,7 @@ vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: vi.fn() } }))
 const uri = process.env.AIH_COUPON_CLAIM_MYSQL_URL
 const suite = uri ? describe : describe.skip
 const GUESSED = 'purchase.team_guessed'
+const NOT_LINKED = 'purchase.upgrade_not_linked'
 
 function assertLoopbackTestDatabase(raw: string) {
 	const url = new URL(raw)
@@ -98,6 +100,11 @@ suite('claiming a free place, real MySQL', () => {
 	const email = (name: string) => `${name}-${run}@example.test`
 
 	beforeAll(async () => {
+		// The adapter logs through the real package, whichever test runs first.
+		const { setLogger } = await vi.importActual<
+			typeof import('@coursebuilder/utils/logger')
+		>('@coursebuilder/utils/logger')
+		setLogger(logger)
 		pool = createCouponFixturePool(assertLoopbackTestDatabase(uri!))
 		db = drizzle(pool, { schema, mode: 'planetscale' }) as any
 		adapter = createAppCommerceAdapter(
@@ -176,6 +183,7 @@ suite('claiming a free place, real MySQL', () => {
 			bulk?: boolean
 			organizationId?: string
 			purchaseBenefitsTransport?: string
+			upgradedFromPurchaseId?: string
 		} = {},
 	) =>
 		from.createMerchantChargeAndPurchase({
@@ -546,6 +554,137 @@ suite('claiming a free place, real MySQL', () => {
 				})
 			},
 		)
+
+		describe.each([
+			['ESM', () => adapter],
+			['CommonJS', commonjs],
+			['CommonJS files', commonjsFiles],
+		] as const)('full access for a regional place (%s)', (_build, from) => {
+			type Status = 'Valid' | 'Restricted' | 'Refunded' | 'Disputed'
+			const place = async (
+				name: string,
+				status: Status,
+				more: Partial<typeof schema.purchases.$inferInsert> = {},
+			) => {
+				const id = `${name}-${run}`
+				await db.insert(schema.purchases).values({
+					id,
+					userId: `buyer-${run}`,
+					productId: COURSE,
+					totalAmount: '149.5',
+					status,
+					...more,
+				})
+				return id
+			}
+			const link = async (id: string) =>
+				(
+					await db.query.purchases.findFirst({
+						where: eq(schema.purchases.id, id),
+					})
+				)?.upgradedFromId
+			const upgrade = (order: string, upgradedFromPurchaseId: string) =>
+				buy(order, 1, from(), { bulk: false, upgradedFromPurchaseId })
+			const notLinked = () =>
+				logger.warn.mock.calls.filter(([event]) => event === NOT_LINKED)
+
+			it('is linked to that place', async () => {
+				const mine = await place('mine', 'Restricted')
+				expect(await upgrade('first', mine)).toMatchObject({
+					status: 'Valid',
+					upgradedFromId: mine,
+				})
+				expect(notLinked()).toEqual([])
+			})
+
+			it('takes the link over from an upgrade that was refunded', async () => {
+				const mine = await place('mine', 'Restricted')
+				const before = await place('before', 'Refunded', {
+					upgradedFromId: mine,
+				})
+				expect(await upgrade('again', mine)).toMatchObject({
+					status: 'Valid',
+					upgradedFromId: mine,
+				})
+				expect(await link(before)).toBeNull()
+				expect(notLinked()).toEqual([])
+			})
+
+			it.each(['Valid', 'Restricted', 'Disputed'] as const)(
+				'is saved without a link when a %s purchase has it, and that is logged once',
+				async (status) => {
+					const mine = await place('mine', 'Restricted')
+					const other = await place('other', status, {
+						userId: `other-${run}`,
+						upgradedFromId: mine,
+					})
+					const bought = await upgrade('late', mine)
+					expect(bought).toMatchObject({
+						status: 'Valid',
+						upgradedFromId: null,
+					})
+					expect((await upgrade('late', mine)).id).toBe(bought.id)
+					expect(await link(other)).toBe(mine)
+					expect(notLinked()).toEqual([
+						[
+							NOT_LINKED,
+							{
+								purchaseId: bought.id,
+								upgradedFromPurchaseId: mine,
+								productId: COURSE,
+								userId: `buyer-${run}`,
+								checkoutSessionId: `cs_late_${run}`,
+							},
+						],
+					])
+				},
+			)
+
+			it('saves both when two are paid at once', async () => {
+				const mine = await place('mine', 'Restricted')
+				// New charges next to each other can lock each other out. One that
+				// sorts between them keeps that out of this test.
+				await db.insert(schema.merchantCharge).values({
+					id: `mc_middle_${run}`,
+					identifier: `ch_middle_${run}`,
+					userId: `other-${run}`,
+					merchantAccountId: 'merchant',
+					merchantProductId: 'merchant-product',
+					merchantCustomerId: 'merchant-customer',
+				})
+				const both = await concurrentlyBehindRowLock(
+					pool,
+					'SELECT id FROM AI_Purchase WHERE id = ? FOR UPDATE',
+					mine,
+					'AI_Purchase',
+					() => Promise.all([upgrade('left', mine), upgrade('right', mine)]),
+				)
+				expect(both.map(({ upgradedFromId }) => upgradedFromId).sort()).toEqual(
+					[mine, null].sort(),
+				)
+				expect(notLinked()).toHaveLength(1)
+			})
+
+			it('says which upgrade is active', async () => {
+				const mine = await place('mine', 'Restricted')
+				if (!('getActiveUpgrade' in from())) return
+				const active = () => from().getActiveUpgrade(mine)
+				expect(await active()).toBeNull()
+				await place('before', 'Refunded', { upgradedFromId: mine })
+				expect(await active()).toBeNull()
+				const { id } = await upgrade('again', mine)
+				expect(await active()).toMatchObject({ id })
+				for (const status of ['Restricted', 'Disputed'] as const) {
+					await db
+						.update(schema.purchases)
+						.set({ status })
+						.where(eq(schema.purchases.id, id))
+					expect((await active())?.id).toBe(
+						status === 'Restricted' ? id : undefined,
+					)
+				}
+			})
+		})
 
 		it.each([
 			['refunded team', 'Refunded', COURSE],
