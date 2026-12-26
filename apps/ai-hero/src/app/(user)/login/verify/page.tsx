@@ -2,6 +2,8 @@ import type { Metadata } from 'next'
 import { cookies } from 'next/headers'
 import LayoutClient from '@/components/layout-client'
 import { env } from '@/env.mjs'
+import { previewDeploymentOrigin } from '@/lib/preview-deployment.mjs'
+import { auth } from '@/server/auth'
 import {
 	MAGIC_LINK_CONFIRMATION_FORM_ACTION,
 	MAGIC_LINK_COOKIE_NAME,
@@ -47,7 +49,11 @@ export default async function VerifyMagicLinkPage() {
 				) : (
 					// No cookie: either the fragment link (read in the browser, the
 					// server never sees it) or an expired one.
-					<FragmentConfirmation action={MAGIC_LINK_CONFIRMATION_FORM_ACTION} />
+					<FragmentConfirmation
+						action={MAGIC_LINK_CONFIRMATION_FORM_ACTION}
+						signedInEmail={(await auth())?.user?.email}
+						siteUrl={previewDeploymentOrigin() ?? env.NEXT_PUBLIC_URL}
+					/>
 				)}
 			</main>
 		</LayoutClient>

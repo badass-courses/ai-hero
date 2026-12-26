@@ -3,7 +3,6 @@ import { PreviewDeploymentContext } from '@/components/preview-deployment-contex
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 
-import { withEventPricing } from './inline-mdx-pricing'
 import { WorkshopPricingWidgetContainer } from './workshop-pricing-widget-container'
 
 vi.mock('@/env.mjs', () => ({
@@ -49,10 +48,6 @@ vi.mock('./pricing-widget', () => ({
 	}) => <form data-cancel-url={pricingWidgetOptions.cancelUrl} />,
 }))
 
-const Inline = withEventPricing(({ pricingWidgetOptions }) => (
-	<form data-cancel-url={pricingWidgetOptions?.cancelUrl} />
-))
-
 const product = {
 	id: 'product',
 	status: 1,
@@ -66,18 +61,8 @@ it.each([
 	{ preview: true, expected: path },
 	{ preview: false, expected: override },
 ])(
-	'resolves inline and sidebar cancel URLs with preview=$preview',
+	'resolves the cancel URL with preview=$preview',
 	({ preview, expected }) => {
-		const inlineProps = {
-			resourceType: 'workshop',
-			resource: { fields: { slug: 'test-workshop' } },
-			pricingProps: {
-				products: [product],
-				hasPurchasedCurrentProduct: false,
-				hasPurchaseRecord: false,
-			},
-			pricingOptions: { cancelUrl: override },
-		} as unknown as React.ComponentProps<typeof Inline>
 		const sidebarProps = {
 			product,
 			hasPurchasedCurrentProduct: false,
@@ -88,18 +73,13 @@ it.each([
 			pricingWidgetOptions: { cancelUrl: override },
 		} as unknown as React.ComponentProps<typeof WorkshopPricingWidgetContainer>
 
-		for (const element of [
-			<Inline key="inline" {...inlineProps} />,
-			<WorkshopPricingWidgetContainer key="sidebar" {...sidebarProps} />,
-		]) {
-			const html = renderToStaticMarkup(
-				<PreviewDeploymentContext.Provider value={preview}>
-					{element}
-				</PreviewDeploymentContext.Provider>,
-			)
-			expect(html).toContain(`data-cancel-url="${expected}"`)
-			if (preview) expect(html).not.toContain(override)
-		}
+		const html = renderToStaticMarkup(
+			<PreviewDeploymentContext.Provider value={preview}>
+				<WorkshopPricingWidgetContainer {...sidebarProps} />
+			</PreviewDeploymentContext.Provider>,
+		)
+		expect(html).toContain(`data-cancel-url="${expected}"`)
+		if (preview) expect(html).not.toContain(override)
 	},
 )
 

@@ -90,7 +90,7 @@ vi.mock('@/utils/compile-mdx', () => ({
 }))
 
 import { EventBodyWithPricing } from '@/app/(content)/events/[slug]/_components/event-body-with-pricing'
-import { BuyButtonComponent } from '@/app/(content)/workshops/_components/inline-mdx-pricing'
+import { Buy } from '@/app/(content)/workshops/_components/inline-mdx-pricing'
 import { PricingWidget as WorkshopPricingWidget } from '@/app/(content)/workshops/_components/pricing-widget'
 
 import { CheckoutSurveyBuyButton } from './checkout-survey-buy-button'
@@ -247,17 +247,8 @@ const SURFACES: readonly [
 	],
 	['the checkout survey button', () => <CheckoutSurveyBuyButton />],
 	[
-		'inline MDX pricing',
-		() => (
-			<BuyButtonComponent
-				hasPurchasedCurrentProduct={false}
-				product={product}
-				quantityAvailable={-1}
-				commerceProps={{} as any}
-				pricingDataLoader={loader as any}
-				resourceType="cohort"
-			/>
-		),
+		'the buttons outside the card',
+		() => <Buy />,
 	],
 	['the event body <Enroll>', eventEnroll],
 	[

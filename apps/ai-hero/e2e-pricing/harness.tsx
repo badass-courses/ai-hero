@@ -1,12 +1,13 @@
-// Mounts the production workshop CTAs (sidebar card + inline MDX button) with
+// Mounts the production workshop CTAs (sidebar card + a button in the text) with
 // their real tRPC client, XState pricing actor and checkout form. The spec
 // answers every network request from an in-memory Playwright route fixture, so
 // this page needs no database, session, coupon row or Stripe account.
 import * as React from 'react'
 import {
-	WorkshopInlineBuyButton,
-	WorkshopPricingClient,
-} from '@/app/(content)/workshops/_components/workshop-pricing'
+	TextBuyButton,
+	TextBuySlots,
+} from '@/app/(content)/workshops/_components/text-buy-slots'
+import { WorkshopPricingClient } from '@/app/(content)/workshops/_components/workshop-pricing'
 import { WorkshopEvergreenOfferEndedNotice } from '@/app/(content)/workshops/_components/workshop-evergreen-offer-ended-notice'
 import { api } from '@/trpc/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -38,7 +39,7 @@ function Fixture() {
 	return (
 		<QueryClientProvider client={queryClient}>
 			<api.Provider client={trpcClient} queryClient={queryClient}>
-				<main>
+				<TextBuySlots>
 					<WorkshopEvergreenOfferEndedNotice
 						endpoint="/api/evergreen/offer-status"
 						productId={product.id}
@@ -55,18 +56,9 @@ function Fixture() {
 						/>
 					</section>
 					<section data-testid="inline-cta">
-						<WorkshopInlineBuyButton
-							pricingProps={{
-								products: [product],
-								hasPurchasedCurrentProduct: false,
-								hasPurchaseRecord: false,
-							}}
-							pricingDataLoader={pricingDataLoader}
-							resource={{ fields: { slug: 'crash-course' } } as never}
-							resourceType="workshop"
-						/>
+						<TextBuyButton />
 					</section>
-				</main>
+				</TextBuySlots>
 			</api.Provider>
 		</QueryClientProvider>
 	)

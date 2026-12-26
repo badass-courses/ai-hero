@@ -3,6 +3,7 @@ import { parse, serialize } from 'cookie'
 import { NextRequest } from 'next/server'
 import { transferPathOf } from '@/lib/acceptance-link-view'
 import type { SignInTries } from '@/lib/sign-in-tries'
+import { callbackPath, isSameEmail } from '@/server/magic-link-fragment'
 
 const MAGIC_LINK_CALLBACK_PATH = '/api/auth/callback/postmark'
 const MAGIC_LINK_CONFIRMATION_PATH = '/login/verify'
@@ -211,30 +212,6 @@ function readConfirmationFromCallback(request: Request) {
 	return confirmation
 }
 
-/**
- * Where a link may send the browser: a path on this site, never anywhere else.
- * An absolute callback on the site's own origin becomes its path, for the same
- * proxy reason as `confirmationRedirect`.
- */
-export function callbackPath(callbackUrl: string | null, siteUrl?: string) {
-	if (!callbackUrl) return '/'
-	try {
-		const site = new URL(siteUrl ?? 'https://site.invalid')
-		// Parsed the way a browser would, so a stray tab or backslash cannot
-		// turn a path into another host.
-		const target = new URL(callbackUrl, site)
-		if (target.origin === site.origin)
-			return `${target.pathname.replace(/^\/+/, '/')}${target.search}${target.hash}`
-	} catch {
-		// Not a URL: fall through to the home page.
-	}
-	return '/'
-}
-
-function isSameEmail(a: string | null | undefined, b: string) {
-	return Boolean(a) && a!.trim().toLowerCase() === b.trim().toLowerCase()
-}
-
 /** Auth.js ignores extra slashes in its paths, so this does too. */
 function isMagicLinkCallback(request: Request) {
 	const parts = new URL(request.url).pathname.split('/').filter(Boolean)
@@ -262,11 +239,12 @@ function alreadySignedInRedirect(callbackUrl: string | null, siteUrl?: string) {
 }
 
 /**
- * LEGACY LINK PATH. Emailed links now carry the token in a URL fragment
+ * LEGACY LINK PATH. Every link we email now carries the token in a URL fragment
  * (`/login/verify#token=...`, see `magic-link-fragment.ts`), which never
  * reaches a server. This GET handler only serves links already sitting in
- * inboxes, whose query string the platform request log has already seen.
- * Remove it, `readConfirmationFromCallback` and the cookie path only after
+ * inboxes and those the `create-magic-link` API returns, whose query string the platform request log has already seen.
+ * Remove it, `readConfirmationFromCallback` and the cookie path only once that
+ * API returns the new form too, and after
  * every query-string link already issued has expired, including welcome,
  * redemption and transfer links (the longest explicit expiresAt). One hour
  * after the login-lifetime change deploys covers only new self-requested login

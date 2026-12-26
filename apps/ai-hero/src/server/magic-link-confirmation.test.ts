@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 
 import {
 	MAGIC_LINK_COOKIE_NAME,
-	callbackPath,
 	createMagicLinkConfirmHandler,
 	createMagicLinkGetHandler,
 	readMagicLinkCookie,
 } from './magic-link-confirmation'
+import { callbackPath } from './magic-link-fragment'
 
 const secret = 'confirmation-cookie-secret'
 const now = 1_787_465_000_000

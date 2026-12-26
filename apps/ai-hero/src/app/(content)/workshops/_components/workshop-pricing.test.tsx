@@ -43,9 +43,6 @@ vi.mock('@coursebuilder/commerce-next/pricing/pricing-check-context', () => ({
 
 vi.mock('./inline-mdx-pricing', () => ({
 	PurchasedTicketInfo: () => <div>WORKSHOP_OWNER</div>,
-	InlineBuyButton: ({ pricingProps }: any) => (
-		<div data-inline-coupon={pricingProps.couponIdFromCoupon ?? 'none'} />
-	),
 }))
 
 vi.mock('./workshop-pricing-widget-container', () => ({
@@ -62,7 +59,6 @@ vi.mock('./workshop-pricing-widget-container', () => ({
 }))
 
 import {
-	WorkshopInlineBuyButton,
 	WorkshopPricingClient,
 	WorkshopPricingFallback,
 } from './workshop-pricing'
@@ -164,11 +160,6 @@ describe('WorkshopPricingClient', () => {
 			)
 			expect(pending).toContain('Checking your coupon')
 			expect(pending).not.toContain('data-coupon=')
-			const inlineProps = { pricingProps: { products: [product] } } as any
-			const inlinePending = renderToStaticMarkup(
-				<WorkshopInlineBuyButton {...inlineProps} />,
-			)
-			expect(inlinePending).not.toContain('data-inline-coupon')
 
 			mocks.personalized = {
 				products: [product],
@@ -180,10 +171,6 @@ describe('WorkshopPricingClient', () => {
 				<WorkshopPricingClient {...pricingProps} />,
 			)
 			expect(ready).toContain('data-coupon=')
-			const inlineReady = renderToStaticMarkup(
-				<WorkshopInlineBuyButton {...inlineProps} />,
-			)
-			expect(inlineReady).toContain('data-inline-coupon="coupon-valid"')
 		},
 	)
 })

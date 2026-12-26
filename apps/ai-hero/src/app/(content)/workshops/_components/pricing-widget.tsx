@@ -16,6 +16,7 @@ import { C5_PRODUCT_ID } from '@/lib/c5-pricing/products'
 import { APP_REASONS } from '@/lib/c5-pricing/reasons'
 import { EARLY_BIRD_CODE_REASONS } from '@/lib/c5-pricing/early-bird-code'
 import { formatDeadline } from '@/utils/discount-formatter'
+import { formatPrice } from '@/utils/format-price'
 import { ArrowUpRight, Mail, Minus, Plus, ShieldCheck } from 'lucide-react'
 import type { CountdownRenderProps } from 'react-countdown'
 
@@ -81,6 +82,8 @@ export type PricingWidgetProps = {
 	 * the side-links do too (this IS the team options page).
 	 */
 	teamMode?: boolean
+	/** Rendered inside Pricing.Root, outside the card's form: the other buy buttons. */
+	outsideCard?: React.ReactNode
 }
 
 // The card's CTA carries its price like the inline and mobile CTAs do. The
@@ -100,7 +103,7 @@ function WorkshopBuyButtonLabel({ product }: { product: Product }) {
 			{action}
 			{status === 'success' && formattedPrice && !isMembership && (
 				<span className="ml-1.5 font-mono tabular-nums">
-					{formatUsd(formattedPrice.calculatedPrice).dollars}
+					{formatPrice(formattedPrice.calculatedPrice)}
 				</span>
 			)}
 		</>
@@ -134,6 +137,7 @@ export const PricingWidget = ({
 	teamLetterHref,
 	teamOptionsHref,
 	teamMode = false,
+	outsideCard,
 }: PricingWidgetProps) => {
 	const couponFromCode = commerceProps?.couponFromCode
 	const { validCoupon } = useCoupon(couponFromCode)
@@ -160,6 +164,7 @@ export const PricingWidget = ({
 			<BuyPathPricingBeacon productId={product.id} />
 			{/* Mounted at the root: no early return or hidden card can skip the clear. */}
 			<RegionalQuantityClear />
+			{outsideCard}
 			<Pricing.Product className="w-full">
 				<Details className="w-full items-stretch px-5 pt-6 text-left sm:px-6">
 					<UnusedTeamSeat />
@@ -401,7 +406,7 @@ const CardPrice = ({
 							aria-hidden="true"
 							className="text-muted-foreground font-mono text-[15px] line-through"
 						>
-							{formatUsd(fullPrice).dollars}
+							{formatPrice(fullPrice)}
 						</span>
 						<span
 							aria-hidden="true"
@@ -413,7 +418,7 @@ const CardPrice = ({
 							Save {percentOff}%
 						</span>
 						<span className="sr-only">
-							{percentOff}% off of {formatUsd(fullPrice).dollars}
+							{percentOff}% off of {formatPrice(fullPrice)}
 						</span>
 					</>
 				)}

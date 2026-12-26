@@ -4,13 +4,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	cookies: vi.fn(),
+	auth: vi.fn(async (): Promise<unknown> => null),
+	fragment: vi.fn(),
 }))
+vi.mock('@/server/auth', () => ({ auth: mocks.auth }))
+vi.mock('./fragment-confirmation', async (importActual) => {
+	const actual = await importActual<typeof import('./fragment-confirmation')>()
+	mocks.fragment.mockImplementation(actual.FragmentConfirmation)
+	return { FragmentConfirmation: mocks.fragment }
+})
 
 vi.mock('next/headers', () => ({ cookies: mocks.cookies }))
 vi.mock('@/components/layout-client', () => ({
 	default: ({ children }: { children: ReactNode }) => children,
 }))
 
+import { env } from '@/env.mjs'
 import {
 	MAGIC_LINK_COOKIE_NAME,
 	createMagicLinkGetHandler,
@@ -64,5 +73,18 @@ describe('magic-link confirmation page', () => {
 		// the client decides between the confirm form and the expired message.
 		expect(markup).toContain('Checking your login link')
 		expect(markup).not.toContain('<form')
+	})
+
+	it('tells the fragment reader who is signed in, and which site this is', async () => {
+		for (const email of [undefined, 'learner@example.com']) {
+			mocks.fragment.mockClear()
+			mocks.auth.mockResolvedValueOnce(email ? { user: { email } } : null)
+			renderToStaticMarkup(await VerifyMagicLinkPage())
+			expect(mocks.fragment.mock.calls[0]![0]).toEqual({
+				action: '/api/auth/magic-link/confirm',
+				signedInEmail: email,
+				siteUrl: env.NEXT_PUBLIC_URL,
+			})
+		}
 	})
 })

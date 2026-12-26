@@ -20,9 +20,7 @@ export const addSubscriptionRoleDiscord = inngest.createFunction(
 		const user = await step.run('get user', async () => {
 			return db.query.users.findFirst({
 				where: eq(users.id, event.user.id),
-				with: {
-					accounts: true,
-				},
+				columns: { id: true },
 			})
 		})
 
@@ -36,6 +34,7 @@ export const addSubscriptionRoleDiscord = inngest.createFunction(
 						eq(accounts.userId, user.id),
 						eq(accounts.provider, 'discord'),
 					),
+					columns: { providerAccountId: true },
 				})
 			},
 		)

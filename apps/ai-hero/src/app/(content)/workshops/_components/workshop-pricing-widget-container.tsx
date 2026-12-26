@@ -18,6 +18,8 @@ import { useSession } from 'next-auth/react'
 import { cn } from '@coursebuilder/ui/utils/cn'
 
 import { PricingWidget } from './pricing-widget'
+import { InPageText } from './text-buy-slots'
+import { BuyOutsideCard, InMobileBar } from './workshop-mobile-bar'
 import type { WorkshopPageProps } from './workshop-page-props'
 
 /** Polling interval for seat availability (5 seconds) */
@@ -196,6 +198,15 @@ export const WorkshopPricingWidgetContainer: React.FC<
 	}
 
 	const enrollmentState = getEnrollmentState()
+	const whyNoButton = (
+		<p className={cn(TYPE.meta, 'text-muted-foreground')}>
+			{enrollmentState.type === 'sold-out'
+				? enrollmentState.badge
+				: enrollmentState.type === 'not-open'
+					? 'Enrollment isn’t open yet'
+					: 'Enrollment is closed'}
+		</p>
+	)
 
 	// The card's control, in the interest-cta's own vocabulary: 44px controls at
 	// 9px radius, gold submit, and a skeleton that holds the footprint while the
@@ -332,6 +343,9 @@ export const WorkshopPricingWidgetContainer: React.FC<
 						teamLetterHref={teamLetterHref}
 						teamOptionsHref={teamOptionsHref}
 						teamMode={teamMode}
+						outsideCard={
+							<BuyOutsideCard productId={product.id} coupon={couponFromCode} />
+						}
 						pricingWidgetOptions={{
 							withImage: false,
 							withGuaranteeBadge: true,
@@ -355,6 +369,8 @@ export const WorkshopPricingWidgetContainer: React.FC<
 						className,
 					)}
 				>
+					<InMobileBar>{whyNoButton}</InMobileBar>
+					<InPageText>{whyNoButton}</InPageText>
 					<div className="border-border flex flex-col gap-4 rounded-lg border bg-[color:var(--ah-band)] px-5 py-6 sm:px-6">
 						<div className="flex flex-col gap-1.5">
 							<p>

@@ -1,0 +1,53 @@
+diff --git a/dist/chunk-7GVFVWRB.js b/dist/chunk-7GVFVWRB.js
+index edbd4ac0e928a5a363e6a929d2fee0854b07c67d..299a24c5e34a2c3c46326a4aa4957dc683599507 100644
+--- a/dist/chunk-7GVFVWRB.js
++++ b/dist/chunk-7GVFVWRB.js
+@@ -38,6 +38,10 @@ async function createVerificationUrl({
+   const verificationUrl = `${baseUrl}/api/auth/callback/${emailProvider.id}?${params}`;
+   return { url: verificationUrl, token, expires };
+ }
++function emailedUrl(url) {
++  const { origin, searchParams } = new URL(url);
++  return `${origin}/login/verify#${searchParams}`;
++}
+ async function sendServerEmail({
+   email,
+   callbackUrl,
+@@ -69,7 +73,7 @@ async function sendServerEmail({
+     await sendVerificationRequest(
+       {
+         identifier: email,
+-        url,
++        url: emailedUrl(url),
+         theme: { colorScheme: "auto" },
+         provider: emailProvider,
+         token,
+diff --git a/src/send-server-email.ts b/src/send-server-email.ts
+index 5b2394223b67e95e1f97cd581aad6a1ca0f2d094..7dc835da0b8e96e5fe8dd5747ece8e0ef7670959 100644
+--- a/src/send-server-email.ts
++++ b/src/send-server-email.ts
+@@ -78,6 +78,15 @@ export async function createVerificationUrl({
+ 	return { url: verificationUrl, token, expires }
+ }
+ 
++/**
++ * The same link with its values after the `#`, for the app's confirmation page.
++ * A browser never sends that part, so the token and the address stay out of logs.
++ */
++function emailedUrl(url: string) {
++	const { origin, searchParams } = new URL(url)
++	return `${origin}/login/verify#${searchParams}`
++}
++
+ /**
+  * Creates a verification URL and delivers the corresponding server email.
+  *
+@@ -139,7 +148,7 @@ export async function sendServerEmail({
+ 		await sendVerificationRequest(
+ 			{
+ 				identifier: email,
+-				url,
++				url: emailedUrl(url),
+ 				theme: { colorScheme: 'auto' },
+ 				provider: emailProvider,
+ 				token: token as string,

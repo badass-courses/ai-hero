@@ -6,13 +6,14 @@ import { contentResource } from '@/db/schema'
 import { contentDurationLabel } from '@/lib/content-duration'
 import { getPricingData } from '@/lib/pricing-query'
 import { log } from '@/server/logger'
+import { formatPrice } from '@/utils/format-price'
 import { eq, or, sql } from 'drizzle-orm'
 
 import { getPPPDiscountPercent } from '@coursebuilder/commerce/parity-coupon'
 import { getResourcePath } from '@coursebuilder/utils/resource-paths'
 
 import { DiscountBadge } from './discount-badge'
-import { formatPriceUSD, formatStartsAt } from './format'
+import { formatStartsAt } from './format'
 import { ResourceCard } from './resource-card'
 import { ResourceLadderItem } from './resource-ladder-item'
 import { ResourceListItem } from './resource-list-item'
@@ -431,11 +432,11 @@ function PriceLine({
 		<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono">
 			<div className="flex items-baseline gap-2">
 				<span className="text-foreground text-base font-semibold">
-					{formatPriceUSD(Math.floor(calculated))}
+					{formatPrice(calculated)}
 				</span>
 				{isDiscounted && (
 					<span className="text-foreground/50 text-sm line-through">
-						{formatPriceUSD(Math.floor(original))}
+						{formatPrice(original)}
 					</span>
 				)}
 			</div>

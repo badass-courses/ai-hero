@@ -179,7 +179,7 @@ index c03b99b30557b3546451b6053e5fad789ed94d64..03f43b1d7d04257bc4f7bbc6db912ee2
      stackingPath,
      ...usedCoupon?.merchantCouponId === appliedMerchantCoupon?.id && {
 diff --git a/dist/chunk-AHCGH63D.js b/dist/chunk-AHCGH63D.js
-index 4db22e646fd19e7dfac1ec52a517bb5d1ba8520f..e388574b7be191d0b573b79d7a6d7a045cbfbb23 100644
+index 4db22e646fd19e7dfac1ec52a517bb5d1ba8520f..0dce09dee8f273c343ef8126e9afcbe8a76a3f3a 100644
 --- a/dist/chunk-AHCGH63D.js
 +++ b/dist/chunk-AHCGH63D.js
 @@ -12,6 +12,20 @@ var defaultPricingOptions = {
@@ -265,14 +265,46 @@ index 4db22e646fd19e7dfac1ec52a517bb5d1ba8520f..e388574b7be191d0b573b79d7a6d7a04
      allowPurchase: true,
      pricingData: input.pricingData || {
        formattedPrice: null,
-@@ -134,6 +133,7 @@ var pricingMachine = setup({
-           onDone: {
-             actions: assign({
-               isPreviouslyPurchased: ({ event }) => event.output.isPreviouslyPurchased,
-+              canUseTeamSeat: ({ event }) => event.output.canUseTeamSeat,
-               purchases: ({ event }) => event.output.purchases
-             })
-           }
+@@ -120,24 +119,25 @@ var pricingMachine = setup({
+     organizationId: input.organizationId
+   }),
+   id: "Pricing Display",
++  invoke: {
++    id: "load-purchases",
++    src: "loadPurchases",
++    input: ({ context }) => ({
++      userId: context.userId,
++      productId: context.product.id
++    }),
++    onDone: {
++      actions: assign({
++        isPreviouslyPurchased: ({ event }) => event.output.isPreviouslyPurchased,
++        canUseTeamSeat: ({ event }) => event.output.canUseTeamSeat,
++        purchases: ({ event }) => event.output.purchases
++      })
++    }
++  },
+   initial: "Loading Pricing Data",
+   states: {
+     "Loading Pricing Data": {
+       invoke: [
+-        {
+-          id: "load-purchases",
+-          src: "loadPurchases",
+-          input: ({ context }) => ({
+-            userId: context.userId,
+-            productId: context.product.id
+-          }),
+-          onDone: {
+-            actions: assign({
+-              isPreviouslyPurchased: ({ event }) => event.output.isPreviouslyPurchased,
+-              purchases: ({ event }) => event.output.purchases
+-            })
+-          }
+-        },
+         {
+           id: "load-prices",
+           input: ({
 @@ -147,7 +147,8 @@ var pricingMachine = setup({
                couponId,
                country,
@@ -1505,7 +1537,7 @@ index 37ffc89505d0ce79ae0bd510b99b59817312dbdb..8eab48296fb339b40ff55184d3601d8b
 +		: null
  }
 diff --git a/src/pricing-state-machine.ts b/src/pricing-state-machine.ts
-index 517d4b399b6dbba2bb0ef363cc53fb2ec731f730..094d85074edf74b0966c84aca63a68f9e4e933b8 100644
+index 517d4b399b6dbba2bb0ef363cc53fb2ec731f730..a96e9cd30fa32477e8e241267b7801253b2223bd 100644
 --- a/src/pricing-state-machine.ts
 +++ b/src/pricing-state-machine.ts
 @@ -23,6 +23,8 @@ export type PricingContextType = {
@@ -1628,15 +1660,51 @@ index 517d4b399b6dbba2bb0ef363cc53fb2ec731f730..094d85074edf74b0966c84aca63a68f9
  		allowPurchase: true,
  		pricingData: input.pricingData || {
  			formattedPrice: null,
-@@ -209,6 +217,7 @@ export const pricingMachine = setup({
- 						actions: assign({
- 							isPreviouslyPurchased: ({ event }) =>
- 								event.output.isPreviouslyPurchased,
-+							canUseTeamSeat: ({ event }) => event.output.canUseTeamSeat,
- 							purchases: ({ event }) => event.output.purchases,
- 						}),
- 					},
-@@ -223,6 +232,7 @@ export const pricingMachine = setup({
+@@ -194,25 +202,28 @@ export const pricingMachine = setup({
+ 		organizationId: input.organizationId,
+ 	}),
+ 	id: 'Pricing Display',
++	// Not part of loading the price: leaving that state would drop an answer that
++	// comes after it.
++	invoke: {
++		id: 'load-purchases',
++		src: 'loadPurchases',
++		input: ({ context }: any) => ({
++			userId: context.userId,
++			productId: context.product.id,
++		}),
++		onDone: {
++			actions: assign({
++				isPreviouslyPurchased: ({ event }) =>
++					event.output.isPreviouslyPurchased,
++				canUseTeamSeat: ({ event }) => event.output.canUseTeamSeat,
++				purchases: ({ event }) => event.output.purchases,
++			}),
++		},
++	},
+ 	initial: 'Loading Pricing Data',
+ 	states: {
+ 		'Loading Pricing Data': {
+ 			invoke: [
+-				{
+-					id: 'load-purchases',
+-					src: 'loadPurchases',
+-					input: ({ context }: any) => ({
+-						userId: context.userId,
+-						productId: context.product.id,
+-					}),
+-					onDone: {
+-						actions: assign({
+-							isPreviouslyPurchased: ({ event }) =>
+-								event.output.isPreviouslyPurchased,
+-							purchases: ({ event }) => event.output.purchases,
+-						}),
+-					},
+-				},
+ 				{
+ 					id: 'load-prices',
+ 					input: ({
+@@ -223,6 +234,7 @@ export const pricingMachine = setup({
  							country,
  							activeMerchantCoupon,
  							autoApplyPPP,
@@ -1644,7 +1712,7 @@ index 517d4b399b6dbba2bb0ef363cc53fb2ec731f730..094d85074edf74b0966c84aca63a68f9
  						},
  					}: any) => ({
  						productId: product.id,
-@@ -231,6 +241,7 @@ export const pricingMachine = setup({
+@@ -231,6 +243,7 @@ export const pricingMachine = setup({
  						country,
  						merchantCoupon: activeMerchantCoupon,
  						autoApplyPPP,

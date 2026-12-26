@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useRef } from 'react'
+import React, { useRef, useState } from 'react'
 import Link from 'next/link'
 import { LessonIntentLink } from '@/app/(content)/_components/lesson-intent-link'
 import { useModuleProgress } from '@/app/(content)/_components/module-progress-provider'
@@ -20,9 +20,8 @@ import { ArrowUpRight } from 'lucide-react'
 import { Button, ScrollArea } from '@coursebuilder/ui'
 import { cn } from '@coursebuilder/ui/utils/cn'
 
-import type { PricingComponentProps } from './inline-mdx-pricing'
 import { RegionalNoteSlot } from './regional-pricing-note'
-import { WorkshopInlineBuyButton } from './workshop-pricing'
+import { MobileBarSlot } from './workshop-mobile-bar'
 import { useWorkshopNavigation } from './workshop-navigation-provider'
 import { WORKSHOP_CTA_BUTTON } from './workshop-cta-button'
 import type { WorkshopPageProps } from './workshop-page-props'
@@ -48,6 +47,8 @@ export const WorkshopSidebar = ({
 }) => {
 	const buySectionRef = useRef<HTMLDivElement>(null)
 	const isInView = useInView(buySectionRef, { margin: '0px 0px 0% 0px' })
+	// The card fills the phone bar's buy button, so both place the same order.
+	const [barSlot, setBarSlot] = useState<HTMLElement | null>(null)
 
 	// The bottom fade says "there is more below", so it goes once the reader
 	// has scrolled to the end, or when everything fits.
@@ -55,7 +56,7 @@ export const WorkshopSidebar = ({
 	const hasMoreBelow = useHasMoreBelow(scrollRootRef)
 
 	return (
-		<>
+		<MobileBarSlot.Provider value={barSlot}>
 			<div
 				ref={buySectionRef}
 				id="buy"
@@ -121,8 +122,9 @@ export const WorkshopSidebar = ({
 				interestCapture={interestCapture}
 				purchased={purchased}
 				teamOptionsHref={teamOptionsHref}
+				buySlotRef={setBarSlot}
 			/>
-		</>
+		</MobileBarSlot.Provider>
 	)
 }
 
@@ -173,6 +175,7 @@ export const WorkshopSidebarMobile = ({
 	interestCapture = false,
 	purchased = false,
 	teamOptionsHref,
+	buySlotRef,
 }: {
 	workshop?: MinimalWorkshop | null
 	className?: string
@@ -180,6 +183,8 @@ export const WorkshopSidebarMobile = ({
 	interestCapture?: boolean
 	purchased?: boolean
 	teamOptionsHref?: string
+	/** Gets the element the pricing card puts the bar's buy button in. */
+	buySlotRef?: React.Ref<HTMLDivElement>
 }) => {
 	const { fields } = workshop ?? {}
 	// The team path. On the card it is the buy button's outline twin, but a
@@ -238,24 +243,7 @@ export const WorkshopSidebarMobile = ({
 					) : purchased && fields?.slug ? (
 						<ContinueLearningButton />
 					) : (
-						workshop &&
-						pricingProps && (
-							<React.Suspense fallback={null}>
-								<WorkshopInlineBuyButton
-									className="**:data-divider:mx-1 **:data-label:text-sm h-11 shrink-0 gap-2 px-5"
-									resource={workshop}
-									pricingDataLoader={pricingProps.pricingDataLoader}
-									pricingProps={pricingProps}
-									centered={false}
-									resourceType="workshop"
-									pricingOptions={{
-										withTitle: false,
-										withImage: false,
-									}}
-									regionalPricingNoteTargetId="buy"
-								/>
-							</React.Suspense>
-						)
+						workshop && pricingProps && <div ref={buySlotRef} />
 					)}
 				</div>
 			</div>

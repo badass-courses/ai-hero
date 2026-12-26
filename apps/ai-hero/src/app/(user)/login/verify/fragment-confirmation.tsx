@@ -3,7 +3,9 @@
 import * as React from 'react'
 import Link from 'next/link'
 import {
+	callbackPath,
 	consumeMagicLinkFragment,
+	isSameEmail,
 	type MagicLinkFragment,
 } from '@/server/magic-link-fragment'
 
@@ -13,8 +15,22 @@ import { Button } from '@coursebuilder/ui/primitives/button'
  * Confirm UI for the fragment login link (`/login/verify#token=...`). The
  * fragment is read once and removed from the address bar at once; confirming
  * posts the fields in the body, never in a URL.
+ *
+ * Somebody already signed in as the person it was sent to needs no link, so
+ * they go straight to where it points and it stays unused. The older links do
+ * the same on the server (see `createMagicLinkGetHandler`).
  */
-export function FragmentConfirmation({ action }: { action: string }) {
+export function FragmentConfirmation({
+	action,
+	signedInEmail,
+	siteUrl,
+	goTo = (path) => window.location.replace(path),
+}: {
+	action: string
+	signedInEmail?: string | null
+	siteUrl?: string
+	goTo?: (path: string) => void
+}) {
 	const [state, setState] = React.useState<
 		MagicLinkFragment | 'pending' | 'expired'
 	>('pending')
@@ -24,8 +40,11 @@ export function FragmentConfirmation({ action }: { action: string }) {
 		// Strict Mode replays effects; the sessionStorage handoff is one-shot.
 		if (consumed.current) return
 		consumed.current = true
-		setState(consumeMagicLinkFragment(window) ?? 'expired')
-	}, [])
+		const link = consumeMagicLinkFragment(window)
+		if (link && isSameEmail(signedInEmail, link.email))
+			return goTo(callbackPath(link.callbackUrl, siteUrl))
+		setState(link ?? 'expired')
+	}, [goTo, signedInEmail, siteUrl])
 
 	if (state === 'pending') {
 		return (
