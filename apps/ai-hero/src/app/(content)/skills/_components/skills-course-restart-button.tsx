@@ -42,7 +42,7 @@ export function LessonOneAnswer({ result }: { result: LessonOneResult }) {
 		case 'error':
 			return (
 				<p className="text-destructive w-full text-sm" role="alert">
-					We could not resend lesson one. Please try again.
+					We couldn&rsquo;t look up lesson one. Please try again.
 				</p>
 			)
 	}

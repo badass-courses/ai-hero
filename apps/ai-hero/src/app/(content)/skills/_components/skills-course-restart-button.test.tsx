@@ -45,5 +45,7 @@ it('lists every lesson once the course has finished', () => {
 
 it('promises lesson one only when it was asked for', () => {
 	expect(answer({ state: 'sent' })).toContain('Lesson one is on its way.')
-	expect(answer({ state: 'error' })).toContain('Please try again.')
+	expect(answer({ state: 'error' })).toContain(
+		'We couldn’t look up lesson one. Please try again.',
+	)
 })
