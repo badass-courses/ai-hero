@@ -937,13 +937,13 @@ async function previewPurchaseOwnerRehomeDecisions(
 }
 
 /** How long an opt-out stands for the same one coming in again. */
-const SAME_OPT_OUT_MS = 60 * 60 * 1000
+const SAME_OPT_OUT_MS = 60 * 1000
 
 /**
  * An opt-out is recorded once however often it is pressed or delivered, and
  * again after each new sign-up. drovr tells us about a sign-up some minutes
- * after it, so an opt-out long after the recorded one counts as new too, at
- * most once a day.
+ * after it, so an opt-out over a minute after the recorded one counts as new
+ * too, at most once a minute. One that changes nothing is harmless there.
  */
 async function previewContactUnsubscribedDecision(
 	repository: ContactEventPreviewRepository,
@@ -973,7 +973,7 @@ async function previewContactUnsubscribedDecision(
 				? buildContactUnsubscribedEvent(
 						row,
 						evidence,
-						`${after}:on:${new Date(at).toISOString().slice(0, 10)}`,
+						`${after}:at:${new Date(at).toISOString().slice(0, 16)}`,
 					)
 				: event
 		},

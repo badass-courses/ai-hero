@@ -940,29 +940,48 @@ describe('contact.unsubscribed lifecycle contact events', () => {
 			).toBe(4)
 		})
 
+		it('records each one when they come seconds apart', async () => {
+			const { optOut, signUpAgain, stopped, stops } = seed()
+
+			expect(await optOut('2026-10-01T00:00:00.000Z')).toBe(1)
+			await signUpAgain('2026-10-01T00:00:10.000Z')
+			expect(await optOut('2026-10-01T00:00:20.000Z')).toBe(1)
+			expect(await stopped()).toBe(true)
+			await signUpAgain('2026-10-01T00:00:30.000Z')
+			expect(await stopped()).toBe(false)
+			expect(await optOut('2026-10-01T00:00:40.000Z')).toBe(1)
+			expect(await stopped()).toBe(true)
+			expect(stops()).toHaveLength(3)
+		})
+
 		it('records one opt-out when it is pressed or delivered twice', async () => {
 			const { optOut, signUpAgain, stops } = seed()
 
 			await optOut('2026-10-01T00:00:00.000Z')
 			expect(await optOut('2026-10-01T00:00:00.000Z')).toBe(0)
-			expect(await optOut('2026-10-01T00:30:00.000Z')).toBe(0)
+			expect(await optOut('2026-10-01T00:00:50.000Z')).toBe(0)
 			await signUpAgain('2026-10-02T00:00:00.000Z')
 			await optOut('2026-10-03T00:00:00.000Z')
 			expect(await optOut('2026-10-03T00:00:00.000Z')).toBe(0)
-			expect(await optOut('2026-10-03T00:30:00.000Z')).toBe(0)
+			expect(await optOut('2026-10-03T00:00:50.000Z')).toBe(0)
 			expect(stops()).toHaveLength(2)
 		})
 
 		it('records an opt-out that comes in before the sign-up it follows', async () => {
 			const { optOut, signUpAgain, stopped, stops } = seed()
 
-			await optOut('2026-10-01T00:00:00.000Z')
-			// Signed up at 09:00 on the 5th, and drovr has yet to say so.
+			await optOut('2026-10-05T09:00:00.000Z')
+			// Signed up at 09:02, and drovr has yet to say so.
 			expect(await optOut('2026-10-05T09:03:00.000Z')).toBe(1)
 			expect(await optOut('2026-10-05T09:03:00.000Z')).toBe(0)
-			expect(await optOut('2026-10-05T11:00:00.000Z')).toBe(0)
-			await signUpAgain('2026-10-05T09:00:00.000Z')
+			expect(await optOut('2026-10-05T09:03:40.000Z')).toBe(0)
+			await signUpAgain('2026-10-05T09:02:00.000Z')
 			expect(stops()).toHaveLength(2)
+			expect(await stopped()).toBe(true)
+			// And again later that day.
+			for (const press of ['10:00', '11:00', '12:03'])
+				expect(await optOut(`2026-10-05T${press}:00.000Z`)).toBe(1)
+			await signUpAgain('2026-10-05T12:02:00.000Z')
 			expect(await stopped()).toBe(true)
 		})
 
@@ -984,10 +1003,10 @@ describe('contact.unsubscribed lifecycle contact events', () => {
 
 			await optOut('2026-10-01T00:00:00.000Z')
 			// The table rounds: a sign-up at 10.6 s is read back as 11 s.
-			await signUpAgain('2026-10-02T00:00:11.000Z')
-			expect(await optOut('2026-10-02T00:00:10.900Z')).toBe(1)
-			await signUpAgain('2026-10-03T00:00:10.000Z')
-			expect(await optOut('2026-10-03T00:00:10.000Z')).toBe(1)
+			await signUpAgain('2026-10-01T00:00:11.000Z')
+			expect(await optOut('2026-10-01T00:00:10.900Z')).toBe(1)
+			await signUpAgain('2026-10-01T00:00:30.000Z')
+			expect(await optOut('2026-10-01T00:00:30.000Z')).toBe(1)
 			expect(await stopped()).toBe(true)
 		})
 
