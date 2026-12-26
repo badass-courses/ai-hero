@@ -5,17 +5,18 @@ import { redirect } from "next/navigation";
 import LayoutClient from "@/components/layout-client";
 import { resolveUnsubscribePreference } from "@/coursebuilder/email-preferences";
 import {
-  getEmailPreferenceDefinition,
   getSearchParamValue,
   verifyKitPreferenceLinkLocally,
 } from "@/lib/email-preferences";
+import { readKnownOnNewsletter } from "@/lib/cohort-updates-stop.server";
 import { log } from "@/server/logger";
 
+import { CohortUnsubscribeForm } from "./cohort-unsubscribe-form";
 import { UnsubscribeForm } from "./unsubscribe-form";
 
 export const metadata: Metadata = {
-  title: "Unsubscribed",
-  description: "Unsubscribed",
+  title: "Unsubscribe",
+  description: "Unsubscribe from AI Hero emails.",
   robots: "noindex, nofollow",
 };
 
@@ -24,19 +25,7 @@ type UnsubscribedProps = {
 };
 
 /**
- * Returns the display name for the list the user unsubscribed from.
- */
-const getListName = (
-  searchParams: Awaited<UnsubscribedProps["searchParams"]>,
-) => {
-  const listName = searchParams.listName ?? searchParams.list;
-  const normalizedListName = Array.isArray(listName) ? listName[0] : listName;
-
-  return normalizedListName?.trim() || "the email list";
-};
-
-/**
- * Asks the user to confirm leaving a list. Writes nothing on GET.
+ * Asks the reader to confirm the stop. Writes nothing on GET.
  */
 const Unsubscribed = async (props: UnsubscribedProps) => {
   const searchParams = await props.searchParams;
@@ -44,11 +33,6 @@ const Unsubscribed = async (props: UnsubscribedProps) => {
   const resolution = resolveUnsubscribePreference(
     getSearchParamValue(searchParams.preference),
   );
-  if (resolution.kind === "cohort-updates") {
-    return (
-      <UnsubscribedMessage message="You've been removed from AI Hero cohort updates. You'll still get other AI Hero emails." />
-    );
-  }
   const subscriberId = getSearchParamValue(searchParams.ck_subscriber_id);
   const shKit = getSearchParamValue(searchParams.sh_kit);
   if (resolution.kind === "unknown") {
@@ -78,12 +62,6 @@ const Unsubscribed = async (props: UnsubscribedProps) => {
     );
   }
 
-  const preferenceKey = resolution.key;
-  const preferenceDefinition = getEmailPreferenceDefinition(preferenceKey);
-  const listName =
-    getListName(searchParams) === "the email list"
-      ? preferenceDefinition.name
-      : getListName(searchParams);
   const managePreferencesHref = `/preferences?${new URLSearchParams({
     ck_subscriber_id: subscriberId,
     sh_kit: shKit,
@@ -104,21 +82,24 @@ const Unsubscribed = async (props: UnsubscribedProps) => {
     redirect("/");
   }
 
-  const hiddenFields = {
-    preference: preferenceKey,
-    ck_subscriber_id: subscriberId,
-    sh_kit: shKit,
-  };
+  const identityFields = { ck_subscriber_id: subscriberId, sh_kit: shKit };
 
   return (
     <LayoutClient withContainer>
       <div className="flex min-h-[calc(100vh-96px)] flex-col p-0">
         <div className="flex grow flex-col items-center justify-center p-5 pb-16 text-center sm:pb-0">
-          <UnsubscribeForm
-            listName={listName}
-            hiddenFields={hiddenFields}
-            managePreferencesHref={managePreferencesHref}
-          />
+          {resolution.kind === "cohort-updates" ? (
+            <CohortUnsubscribeForm
+              hiddenFields={{ preference: "cohorts", ...identityFields }}
+              onNewsletter={await readKnownOnNewsletter(verification)}
+              managePreferencesHref={managePreferencesHref}
+            />
+          ) : (
+            <UnsubscribeForm
+              hiddenFields={{ preference: resolution.key, ...identityFields }}
+              managePreferencesHref={managePreferencesHref}
+            />
+          )}
         </div>
       </div>
     </LayoutClient>

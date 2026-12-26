@@ -5,16 +5,33 @@ import Link from "next/link";
 
 import { unsubscribeAction, type UnsubscribeActionState } from "./actions";
 
+/** True whichever button is pressed: these go out from this app. */
+export const STILL_COMES =
+  "Login, purchase and team emails still come. So do reminders for a class you've joined.";
+
+/** What everybody reads once all marketing mail is stopped. */
+export function AllStopped() {
+  return (
+    <>
+      <div className="font-heading max-w-xl pt-4 text-3xl">
+        You won&apos;t get any more marketing emails from AI Hero.
+      </div>
+      <p className="text-muted-foreground mt-3">{STILL_COMES}</p>
+    </>
+  );
+}
+
 /**
  * The confirm step for /unsubscribed. Shows the question until the button is
- * pressed, then the confirmation copy once the server action has written.
+ * pressed, then the confirmation copy once the server action has written. The
+ * stop covers all marketing mail, whichever list the link was for, and the
+ * mail drovr sends to course and cohort students. Only what this app sends
+ * itself still goes out.
  */
 export function UnsubscribeForm({
-  listName,
   hiddenFields,
   managePreferencesHref,
 }: {
-  listName: string;
   hiddenFields: Record<string, string>;
   managePreferencesHref: string;
 }) {
@@ -25,11 +42,18 @@ export function UnsubscribeForm({
 
   return (
     <>
-      <div className="font-heading max-w-xl pt-4 text-3xl">
-        {state.status === "done"
-          ? `You've been removed from ${listName} and won't receive any more emails.`
-          : `Stop ${listName} emails?`}
-      </div>
+      {state.status === "done" ? (
+        <AllStopped />
+      ) : (
+        <>
+          <div className="font-heading max-w-xl pt-4 text-3xl">
+            Stop all marketing emails from AI Hero?
+          </div>
+          <p className="text-muted-foreground mt-3">
+            This includes course and cohort emails. {STILL_COMES}
+          </p>
+        </>
+      )}
       {state.status !== "done" && (
         <form action={formAction} className="mt-6">
           {Object.entries(hiddenFields).map(([name, value]) => (

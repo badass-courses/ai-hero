@@ -304,7 +304,7 @@ describe('/unsubscribed with Kit unreachable', () => {
 				sh_kit: SH_KIT,
 				preference: 'newsletter',
 			}),
-		).resolves.toEqual({ status: 'done' })
+		).resolves.toEqual({ status: 'done', stopped: 'all-marketing' })
 
 		expect(mocks.rows).toMatchObject([
 			{ userId: 'user-1', preferenceTypeId: 'type-newsletter', active: false },
@@ -319,6 +319,52 @@ describe('/unsubscribed with Kit unreachable', () => {
 					email: EMAIL,
 					localSynced: true,
 				},
+			},
+		])
+	})
+
+	it.each(['cohorts', 'cohort-004', 'ohort-004'])(
+		'the first button on a %s link stops cohort mail and nothing else',
+		async (preference) => {
+			const link = { ck_subscriber_id: KIT_ID, sh_kit: SH_KIT, preference }
+			await Unsubscribed({ searchParams: Promise.resolve(link) })
+			expect(mocks.sent).toEqual([])
+
+			await expect(unsubscribe(link)).resolves.toEqual({
+				status: 'done',
+				stopped: 'cohort-updates',
+			})
+			expect(mocks.rows).toEqual([])
+			expect(mocks.sent).toEqual([
+				{
+					name: 'email-preferences/cohort-updates-stop-requested',
+					data: {
+						kitSubscriberId: KIT_ID,
+						shKit: SH_KIT,
+						email: EMAIL,
+						requestedAt: expect.any(String),
+					},
+				},
+			])
+		},
+	)
+
+	it('the second button on a cohort link stops all marketing mail', async () => {
+		await expect(
+			unsubscribe({
+				ck_subscriber_id: KIT_ID,
+				sh_kit: SH_KIT,
+				preference: 'cohorts',
+				stop: 'all-marketing',
+			}),
+		).resolves.toEqual({ status: 'done', stopped: 'all-marketing' })
+		expect(mocks.rows).toMatchObject([
+			{ preferenceTypeId: 'type-newsletter', active: false },
+		])
+		expect(mocks.sent).toMatchObject([
+			{
+				name: 'email-preferences/change-requested',
+				data: { preferenceKey: 'newsletter', subscribed: false },
 			},
 		])
 	})
@@ -358,7 +404,7 @@ describe('/unsubscribed with Kit unreachable', () => {
 
 		await expect(
 			unsubscribe({ ck_subscriber_id: '999', sh_kit: SH_KIT }),
-		).resolves.toEqual({ status: 'done' })
+		).resolves.toEqual({ status: 'done', stopped: 'all-marketing' })
 		expect(mocks.rows).toEqual([])
 		expect(mocks.sent).toHaveLength(1)
 		expect(mocks.sent[0]?.data).toMatchObject({
@@ -381,7 +427,7 @@ describe('/unsubscribed with Kit unreachable', () => {
 
 		await expect(
 			unsubscribe({ ck_subscriber_id: KIT_ID, sh_kit: SH_KIT }),
-		).resolves.toEqual({ status: 'done' })
+		).resolves.toEqual({ status: 'done', stopped: 'all-marketing' })
 		expect(mocks.sent).toHaveLength(1)
 		expect(mocks.sent[0]?.data).not.toHaveProperty('email')
 	})

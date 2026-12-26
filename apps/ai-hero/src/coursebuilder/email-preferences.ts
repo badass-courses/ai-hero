@@ -54,16 +54,26 @@ export function parseEmailPreferenceKey(
 }
 
 /**
- * Cohort-update opt-outs are handled by a Kit link rule that tags the
- * subscriber on click, so the unsubscribe page only confirms them. `ohort-004`
- * is the typo shipped in the Cohort 004 broadcast template. `cohort-005` and
- * later are deliberately not matched; add them here once decided.
+ * The unsubscribe links in cohort mail. They came from one template that went
+ * out for more than one cohort, so none says which cohort the mail was about.
+ * `ohort-004` is a typo that template shipped with. `cohort-005` and later
+ * are deliberately not matched; add them here once decided.
  */
 export const COHORT_UPDATES_PREFERENCES = [
 	'cohorts',
 	'cohort-004',
 	'ohort-004',
 ] as const
+
+/**
+ * The Kit tag for people who left cohort updates. A rule on the link itself
+ * tags most of them on the click; pressing the button on our page sets it too.
+ * drovr turns the tag into its own stop for cohort mail, never for all mail.
+ */
+export const COHORT_UPDATES_STOPPED_KIT_TAG_ID = '19562218'
+
+/** The last cohort these links went out for, as drovr names its mail. */
+export const LAST_COHORT_MAIL_SCOPE = 'course:aih-c5-launch'
 
 export type UnsubscribePreferenceResolution =
 	| { kind: 'cohort-updates' }
