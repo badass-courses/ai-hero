@@ -259,6 +259,14 @@ export type ContactSendStanding = {
 	/** Contact-level reasons, before any journey adds its own. */
 	reasons: string[]
 	flags: string[]
+	/**
+	 * Set when `stale-state` comes only from a missing ContactState: the
+	 * contact was never classified (a buyer born by ensureBuyerContact), not
+	 * classified and gone stale. The buyer-only profile names it honestly.
+	 */
+	noMarketingState?: true
+	/** The ContactState's lastEventId: which writer produced the state. */
+	stateEventId?: string
 }
 
 /**
@@ -307,6 +315,10 @@ export async function readContactSendStanding(args: {
 		firstName: contact.name?.trim().split(/\s+/)[0] || null,
 		reasons,
 		flags,
+		...(!state && contact.lifecycle !== 'stale'
+			? { noMarketingState: true as const }
+			: {}),
+		...(state ? { stateEventId: state.lastEventId } : {}),
 	}
 }
 
