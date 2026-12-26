@@ -13,15 +13,27 @@ import {
 const answer = (result: LessonOneResult) =>
 	renderToStaticMarkup(<LessonOneAnswer result={result} />)
 
+const sentOne = (running = true, sentAt = '2026-12-03T10:00:00Z') =>
+	answer({ state: 'already-sent', sentAt, running })
+
 it('says when lesson one went out, and what was in it', () => {
-	const markup = answer({
-		state: 'already-sent',
-		sentAt: '2026-12-03T10:00:00Z',
-	})
+	const markup = sentOne()
 	expect(markup).toContain('Lesson 1 already went out on December 3.')
 	expect(markup).toContain('spam or Promotions folder')
 	expect(markup).toContain('npx skills@latest add mattpocock/skills')
 	expect(markup).not.toContain('on its way')
+})
+
+it('says the rest are coming only while the course is running', () => {
+	expect(sentOne()).toContain('The rest come by themselves.')
+	expect(sentOne(false)).not.toContain('come by themselves')
+})
+
+it('gives the day where they are', () => {
+	const format = vi.spyOn(Intl, 'DateTimeFormat')
+	sentOne()
+	expect(format.mock.calls[0]![1]!.timeZone).toBeUndefined()
+	format.mockRestore()
 })
 
 it('lists every lesson once the course has finished', () => {

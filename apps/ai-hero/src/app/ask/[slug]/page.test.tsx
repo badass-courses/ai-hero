@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	findSkillsWorkflowCertificateShare: vi.fn(),
 	readSkillsCourseProgress: vi.fn(),
 	readSentLesson: vi.fn(),
+	isCourseRunning: vi.fn(),
 	inngestSend: vi.fn(),
 	logError: vi.fn(),
 	logInfo: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('@/server/logger', () => ({
 vi.mock('@/lib/skills-course/course-progress.server', () => ({
 	readSkillsCourseProgress: mocks.readSkillsCourseProgress,
 	readSentLesson: mocks.readSentLesson,
+	isCourseRunning: mocks.isCourseRunning,
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {},
@@ -168,6 +170,7 @@ beforeEach(() => {
 beforeEach(() => {
 	mocks.readSkillsCourseProgress.mockResolvedValue('not-finished')
 	mocks.readSentLesson.mockResolvedValue(undefined)
+	mocks.isCourseRunning.mockResolvedValue(true)
 	mocks.findSkillsWorkflowCertificateShare.mockResolvedValue({
 		slug: 'opaque-public-certificate-slug-123',
 		learnerName: 'Joel Hooks',
@@ -376,6 +379,14 @@ describe('what comes after an answer', () => {
 		expect(markup).not.toContain('data-skills-course="finished"')
 	})
 
+	it('promises no lesson when their course is not running', async () => {
+		mocks.isCourseRunning.mockResolvedValue(false)
+		const markup = await see()
+		expect(mocks.isCourseRunning).toHaveBeenCalledWith('contact-1')
+		expect(markup).toContain(lessonOne.fields.headline)
+		expect(markup).not.toContain(NOTICE)
+	})
+
 	it('shows a finished learner every lesson and promises no email', async () => {
 		finished()
 		const markup = await see()
@@ -454,6 +465,17 @@ describe('what comes after an answer', () => {
 			const markup = await see({ emailId })
 			expect(mocks.readSentLesson).toHaveBeenCalledWith('contact-1', number)
 			expect(markup).toContain(`Lesson ${number} already went out`)
+			expect(markup).not.toContain('keep getting')
+		})
+
+		it('says no more are coming by leaving it out', async () => {
+			sent()
+			mocks.isCourseRunning.mockResolvedValue(false)
+			const markup = await see({
+				nextEmailResourceId: `${TEAM}.team-email-1`,
+			})
+			expect(markup).toContain('Lesson 2 already went out on December 3.')
+			expect(markup).not.toContain('come by themselves')
 			expect(markup).not.toContain('keep getting')
 		})
 

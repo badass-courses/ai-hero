@@ -13,7 +13,7 @@ import { resendSkillsCourseLessonOne } from './skills-course-restart-actions'
 
 export type LessonOneResult =
 	| { state: 'sent' | 'finished' | 'error' }
-	| { state: 'already-sent'; sentAt: string }
+	| { state: 'already-sent'; sentAt: string; running: boolean }
 
 /** What the button found out. */
 export function LessonOneAnswer({ result }: { result: LessonOneResult }) {
@@ -27,7 +27,10 @@ export function LessonOneAnswer({ result }: { result: LessonOneResult }) {
 		case 'already-sent':
 			return (
 				<div className="w-full text-sm leading-relaxed" role="status">
-					<LessonAlreadySent lesson={{ number: 1, at: result.sentAt }} />
+					<LessonAlreadySent
+						lesson={{ number: 1, at: result.sentAt }}
+						running={result.running}
+					/>
 				</div>
 			)
 		case 'finished':
@@ -68,7 +71,8 @@ export function SkillsCourseRestartButton({
 			} else if (response.reason === 'finished') {
 				setResult({ state: 'finished' })
 			} else if (response.reason === 'already-sent') {
-				setResult({ state: 'already-sent', sentAt: response.sentAt })
+				const { sentAt, running } = response
+				setResult({ state: 'already-sent', sentAt, running })
 			} else if (response.reason === 'confirmation-required') {
 				window.location.assign(response.confirmationUrl)
 			} else {
@@ -94,7 +98,7 @@ export function SkillsCourseRestartButton({
 				) : result?.state === 'sent' ? (
 					'Lesson one sent'
 				) : (
-					'Send lesson one again'
+					"Can't find lesson one?"
 				)}
 			</button>
 			{result ? <LessonOneAnswer result={result} /> : null}

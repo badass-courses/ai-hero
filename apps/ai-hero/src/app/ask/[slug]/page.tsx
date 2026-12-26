@@ -12,6 +12,7 @@ import {
 } from '@/components/skills/course-lessons'
 import { COURSE_FINISHED } from '@/lib/skills-course/course-lessons'
 import {
+	isCourseRunning,
 	readSentLesson,
 	readSkillsCourseProgress,
 } from '@/lib/skills-course/course-progress.server'
@@ -306,7 +307,7 @@ export default async function ValuePathAnswerPage(props: {
  * The page's own line about the next lesson, for someone it is still coming to.
  * A finished learner gets the lessons instead, and someone who already has the
  * next one is told when it went out. Nobody is promised an email when their
- * answer wasn't saved or drovr can't say where they are.
+ * answer wasn't saved, or unless drovr says their course is still running.
  */
 async function whatComesNext({
 	answerPage,
@@ -322,14 +323,16 @@ async function whatComesNext({
 	if (isSyntheticPrincipalId(contactId)) return { finished: false, nextNotice }
 	// `email-0` asks about lesson 1, and lesson 2 comes next.
 	const question = Number(/^(?:team-)?email-(\d)$/.exec(emailId ?? '')?.[1])
-	const [progress, next] = await Promise.all([
+	const [progress, next, running] = await Promise.all([
 		readSkillsCourseProgress(contactId),
 		nextNotice ? readSentLesson(contactId, question + 2) : undefined,
+		nextNotice ? isCourseRunning(contactId) : false,
 	])
 	if (progress === 'finished') return { finished: true }
 	if (!nextNotice || progress === 'unknown' || next === 'unknown')
 		return { finished: false }
-	if (!next) return { finished: false, nextNotice: saved && nextNotice }
+	if (!next)
+		return { finished: false, nextNotice: saved && running && nextNotice }
 	const picked = nextEmailResourceId?.startsWith('ai-hero-skills-team-workflow')
 		? 'team'
 		: 'personal'
@@ -338,6 +341,8 @@ async function whatComesNext({
 		nextNotice: (
 			<LessonAlreadySent
 				lesson={next}
+				running={running}
+				timeZone="UTC"
 				staysOn={question === 0 && next.path !== picked ? next.path : undefined}
 			/>
 		),

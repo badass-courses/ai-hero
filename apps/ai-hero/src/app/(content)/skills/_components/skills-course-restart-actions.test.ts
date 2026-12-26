@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	standing: vi.fn(),
 	progress: vi.fn(),
 	lesson: vi.fn(),
+	running: vi.fn(),
 }))
 
 vi.mock('@/env.mjs', () => ({ env: mocks.env }))
@@ -27,6 +28,7 @@ vi.mock('@/lib/skills-course/recovery-standing', () => ({
 vi.mock('@/lib/skills-course/course-progress.server', () => ({
 	readSkillsCourseProgress: mocks.progress,
 	readSentLesson: mocks.lesson,
+	isCourseRunning: mocks.running,
 }))
 vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
 	createRecoveryStandingReader: () => ({}),
@@ -63,6 +65,7 @@ describe('resendSkillsCourseLessonOne', () => {
 		mocks.log.info.mockResolvedValue(undefined)
 		mocks.progress.mockResolvedValue('not-finished')
 		mocks.lesson.mockResolvedValue(undefined)
+		mocks.running.mockResolvedValue(true)
 		mocks.readRecoveryToken.mockResolvedValue({
 			valid: false,
 			reason: 'missing',
@@ -117,13 +120,16 @@ describe('resendSkillsCourseLessonOne', () => {
 			expect(mocks.inngestSend).not.toHaveBeenCalled()
 		})
 
-		it('says when drovr sent it', async () => {
+		it.each([true, false])('says when drovr sent it (%s)', async (running) => {
 			mocks.lesson.mockResolvedValue(lesson('drovr'))
+			mocks.running.mockResolvedValue(running)
 			expect(await resendSkillsCourseLessonOne()).toEqual({
 				success: false,
 				reason: 'already-sent',
 				sentAt: '2026-12-03T10:00:00Z',
+				running,
 			})
+			expect(mocks.running).toHaveBeenCalledWith('contact_41')
 			expect(mocks.progress).toHaveBeenCalledWith('contact_41')
 			expect(mocks.lesson).toHaveBeenCalledWith('contact_41', 1)
 			expect(mocks.inngestSend).not.toHaveBeenCalled()

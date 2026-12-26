@@ -159,7 +159,7 @@ describe('SkillsNewsletterCta course variant', () => {
 
 		expect(markup).toContain('Already enrolled in')
 		expect(markup).toContain('AI Skills for Real Engineers')
-		expect(markup).toContain('Send lesson one again')
+		expect(markup).toContain('Can&#x27;t find lesson one?')
 		expect(markup).not.toContain('name="email_address"')
 	})
 })

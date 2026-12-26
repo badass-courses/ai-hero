@@ -2,9 +2,12 @@ import 'server-only'
 
 import { db } from '@/db'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
+import { readDrovrContactActor } from '@/lib/subscriber-marketing/drovr-contact-actor'
 import { readDrovrEmailDelivery } from '@/lib/subscriber-marketing/drovr-email-delivery'
+import { readDrovrListState } from '@/lib/subscriber-marketing/drovr-list-state'
 import {
 	DROVR_AUTHORITY_TENANT_ID,
+	DROVR_SKILLS_COURSE_JOURNEY_ID,
 	drovrApiKeyForTenant,
 } from '@/lib/subscriber-marketing/drovr-shadow-emitter'
 import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubscribe-page'
@@ -51,6 +54,50 @@ export async function readSentLesson(
 	return { number, at, by, ...(number > 1 && { path }) }
 }
 
+/** drovr calls a send stuck once it has waited this long. */
+const STUCK_AFTER_MS = 60 * 60 * 1000
+
+/**
+ * Whether drovr is still sending someone the course, so more lessons really
+ * will come. False for anyone who stopped mail, whose address bounced or whose
+ * course is stuck, and when drovr doesn't answer. Read only, never throws.
+ */
+export async function isCourseRunning(contactId: string): Promise<boolean> {
+	try {
+		const { baseUrl, apiKey } = drovrConfig()
+		if (!baseUrl || !apiKey) return false
+		const [course, list] = await Promise.all([
+			readDrovrContactActor({
+				contactId,
+				journeyId: DROVR_SKILLS_COURSE_JOURNEY_ID,
+				config: { baseUrl, apiKey },
+				timeoutMs: 2_000,
+			}),
+			readDrovrListState({ contactId }, { baseUrl, apiKey }),
+		])
+		return (
+			course.ok &&
+			course.found &&
+			/^(email|teamEmail)\d\.(waiting|pending)$/.test(course.stateName) &&
+			Date.parse(course.dueAt ?? '') > Date.now() - STUCK_AFTER_MS &&
+			list?.state === 'confirmed' &&
+			!list.stops.some(({ scope }) =>
+				['all', DROVR_SKILLS_COURSE_JOURNEY_ID].includes(scope),
+			)
+		)
+	} catch {
+		return false
+	}
+}
+
+const drovrConfig = () => ({
+	baseUrl: resolveDrovrApiBaseUrl({
+		DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
+		DROVR_SHADOW_INGEST_URL: process.env.DROVR_SHADOW_INGEST_URL,
+	}),
+	apiKey: drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID),
+})
+
 /**
  * The first of these emails someone was sent.
  *
@@ -59,13 +106,7 @@ export async function readSentLesson(
  */
 async function findSentEmail(contactId: string, emails: string[]) {
 	try {
-		const config = {
-			baseUrl: resolveDrovrApiBaseUrl({
-				DROVR_API_BASE_URL: process.env.DROVR_API_BASE_URL,
-				DROVR_SHADOW_INGEST_URL: process.env.DROVR_SHADOW_INGEST_URL,
-			}),
-			apiKey: drovrApiKeyForTenant(DROVR_AUTHORITY_TENANT_ID),
-		}
+		const config = drovrConfig()
 		const reads = await Promise.all(
 			emails.map(async (email) => ({
 				email,

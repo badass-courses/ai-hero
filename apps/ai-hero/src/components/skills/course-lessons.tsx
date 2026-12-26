@@ -93,24 +93,32 @@ export function FinishedCourse({
 /** For someone still in the course, about a lesson they already have. */
 export function LessonAlreadySent({
 	lesson: { number, at },
+	running,
 	staysOn,
+	timeZone,
 }: {
 	lesson: SentLesson
+	/** More lessons really are coming. */
+	running: boolean
 	/** The path they are on, when they just picked the other one. */
 	staysOn?: SentLesson['path']
+	/** Theirs, where the browser draws this. */
+	timeZone?: string
 }) {
 	const day = new Intl.DateTimeFormat('en-US', {
 		month: 'long',
 		day: 'numeric',
-		timeZone: 'UTC',
+		timeZone,
 	}).format(new Date(at))
 	return (
 		<div className="w-full space-y-3" data-skills-course="already-sent">
 			<p>
 				Lesson {number} already went out on {day}.{' '}
-				{"If you can't find it, look in your spam or Promotions folder."} The
-				rest come by themselves.
-				{staysOn ? ` You'll keep getting the ${staysOn} lessons.` : null}
+				{"If you can't find it, look in your spam or Promotions folder."}
+				{running ? ' The rest come by themselves.' : null}
+				{running && staysOn
+					? ` You'll keep getting the ${staysOn} lessons.`
+					: null}
 			</p>
 			<p className="break-words">
 				Lesson {number} in short: <LessonLine number={number} />.

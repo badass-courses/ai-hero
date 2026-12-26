@@ -36,6 +36,33 @@ describe("drovr's contact actor read (GET /contacts)", () => {
 		)
 	})
 
+	it.each([
+		[
+			'its next timer',
+			{ wakes: [{ at: '2026-12-26T09:00:00Z', timerName: 'drip2' }] },
+			'2026-12-26T09:00:00Z',
+		],
+		[
+			'the oldest work it still owes',
+			{
+				wakes: [{ at: '2026-12-26T09:00:00Z', timerName: 'drip2' }],
+				owedSince: '2026-12-25T08:00:00.000Z',
+				undispatchedSince: '2026-12-25T09:30:00.000+02:00',
+			},
+			'2026-12-25T09:30:00.000+02:00',
+		],
+		['nothing', { wakes: [null, {}] }, undefined],
+	])('says when it was due: %s', async (_name, more, dueAt) => {
+		expect(
+			await readDrovrContactActor({
+				contactId: 'c1',
+				journeyId: 'value-path-skills-course',
+				config,
+				fetcher: answer({ stateName: 'email2.waiting', ...more }),
+			}),
+		).toEqual({ ok: true, found: true, stateName: 'email2.waiting', dueAt })
+	})
+
 	it('reads 404 contact-not-found as no actor snapshot', async () => {
 		await expect(
 			readDrovrContactActor({

@@ -13,6 +13,7 @@ import {
 } from '@/inngest/events/skills-newsletter'
 import { inngest } from '@/inngest/inngest.server'
 import {
+	isCourseRunning,
 	readSentLesson,
 	readSkillsCourseProgress,
 } from '@/lib/skills-course/course-progress.server'
@@ -108,6 +109,7 @@ export async function resendSkillsCourseLessonOne() {
 				success: false as const,
 				reason: 'already-sent' as const,
 				sentAt: lesson.at,
+				running: await isCourseRunning(contactId),
 			}
 		}
 		const requestId = randomUUID()

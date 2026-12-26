@@ -78,7 +78,13 @@ export type DrovrReadFailure = {
 }
 export type DrovrActorRead =
 	| { ok: true; found: false }
-	| { ok: true; found: true; stateName: string }
+	| {
+			ok: true
+			found: true
+			stateName: string
+			/** When the oldest thing drovr is waiting on was due, if it waits. */
+			dueAt?: string
+	  }
 	| DrovrReadFailure
 
 export type OwnerCursor = { occurredAt: string; id: string }
