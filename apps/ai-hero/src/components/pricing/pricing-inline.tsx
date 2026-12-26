@@ -1,6 +1,7 @@
 'use client'
 
 import { Suspense, use } from 'react'
+import { formatPrice } from '@/utils/format-price'
 
 import type { Purchase } from '@coursebuilder/core/schemas'
 import type { FormattedPrice } from '@coursebuilder/commerce/types'
@@ -50,5 +51,5 @@ function PricingInlineContent({
 
 	if (!price) return null
 
-	return <>${Math.floor(price)}</>
+	return <>{formatPrice(price)}</>
 }

@@ -40,8 +40,3 @@ export function formatStartsAt(
 		timeZone: timezone,
 	}).format(startsAt)
 }
-
-export function formatPriceUSD(dollars: number): string {
-	if (Number.isInteger(dollars)) return `$${dollars}`
-	return `$${dollars.toFixed(2)}`
-}
