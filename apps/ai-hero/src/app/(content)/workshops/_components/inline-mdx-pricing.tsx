@@ -37,7 +37,6 @@ import type {
 import { cn } from '@coursebuilder/ui/utils/cn'
 import { getResourcePath } from '@coursebuilder/utils/resource-paths'
 
-import { RegionalPricingNote } from './regional-pricing-note'
 import { WORKSHOP_CTA_BUTTON } from './workshop-cta-button'
 
 export type PricingData = {
@@ -56,13 +55,6 @@ export type PricingComponentProps = {
 	centered?: boolean
 	resourceType: string
 	className?: string
-	/**
-	 * When set, a slim regional-pricing strip renders alongside the buy button
-	 * (anchored to the nearest positioned ancestor — the mobile bottom bar) and
-	 * taps scroll to this element id. Mobile-bar only: on desktop the buy box
-	 * itself carries the regional-pricing checkbox.
-	 */
-	regionalPricingNoteTargetId?: string
 }
 
 /**
@@ -79,7 +71,6 @@ export const BuyButtonComponent: React.FC<
 	centered,
 	className,
 	resourceType,
-	regionalPricingNoteTargetId,
 }) => {
 	const couponFromCode = commerceProps?.couponFromCode
 	const { validCoupon } = useCoupon(couponFromCode)
@@ -106,9 +97,6 @@ export const BuyButtonComponent: React.FC<
 					className={className}
 					centered={centered}
 				/>
-				{regionalPricingNoteTargetId && (
-					<RegionalPricingNote targetId={regionalPricingNoteTargetId} />
-				)}
 			</Pricing.Product>
 			<WorkshopUsedCouponNotice
 				coupon={couponFromCode}
@@ -118,7 +106,7 @@ export const BuyButtonComponent: React.FC<
 	)
 }
 
-const Buy = ({
+export const Buy = ({
 	centered,
 	resourceType,
 	className,
@@ -195,7 +183,6 @@ export const withEventPricing = (
 		centered = false,
 		resourceType,
 		className,
-		regionalPricingNoteTargetId,
 		previewPurchase = false,
 	}: {
 		pricingProps: Omit<CommerceProps, 'purchases'> & WorkshopOwnership
@@ -205,7 +192,6 @@ export const withEventPricing = (
 		centered?: boolean
 		resourceType: string
 		className?: string
-		regionalPricingNoteTargetId?: string
 		/** The `allowPurchase` preview override. Checkout ignores it. */
 		previewPurchase?: boolean
 	}) {
@@ -293,7 +279,6 @@ export const withEventPricing = (
 						pricingDataLoader={pricingDataLoader}
 						pricingWidgetOptions={defaultPricingOptions}
 						className={className}
-						regionalPricingNoteTargetId={regionalPricingNoteTargetId}
 					/>
 				)}
 			</PriceCheckProvider>

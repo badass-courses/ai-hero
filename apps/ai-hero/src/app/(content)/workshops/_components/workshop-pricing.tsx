@@ -13,6 +13,7 @@ import {
 import { isProductForSale } from '@/lib/product-availability'
 import { InlineBuyButton, PurchasedTicketInfo } from './inline-mdx-pricing'
 import { useWorkshopNavigation } from './workshop-navigation-provider'
+import { InMobileBar } from './workshop-mobile-bar'
 import type { WorkshopPageProps } from './workshop-page-props'
 import { WorkshopPricingWidgetContainer } from './workshop-pricing-widget-container'
 
@@ -57,12 +58,18 @@ export function WorkshopPricingClient(props: WorkshopPricingProps) {
 	// This static shell renders before the uncached coupon read. Do not offer a
 	// full-price checkout while a URL coupon is still being verified.
 	if (checkingCoupon && !data) {
+		const checking = isError
+			? 'Could not check this coupon. Reload to try again.'
+			: 'Checking your coupon…'
 		return (
-			<p role="status" className="px-[18px] py-12 sm:px-11">
-				{isError
-					? 'Could not check this coupon. Reload to try again.'
-					: 'Checking your coupon…'}
-			</p>
+			<>
+				<p role="status" className="px-[18px] py-12 sm:px-11">
+					{checking}
+				</p>
+				<InMobileBar>
+					<p className="py-4">{checking}</p>
+				</InMobileBar>
+			</>
 		)
 	}
 	if (waitingForViewer || isError) return null
@@ -153,7 +160,14 @@ function WorkshopPricingView({
 		typeof hasPurchaseRecord !== 'boolean'
 	) return null
 	if (hasPurchasedCurrentProduct && !teamMode) {
-		return <PurchasedTicketInfo centered resourceType="workshop" />
+		return (
+			<>
+				<PurchasedTicketInfo centered resourceType="workshop" />
+				<InMobileBar>
+					<PurchasedTicketInfo resourceType="workshop" />
+				</InMobileBar>
+			</>
+		)
 	}
 
 	return (
