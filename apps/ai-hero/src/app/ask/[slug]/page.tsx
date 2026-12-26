@@ -6,9 +6,8 @@ import LayoutClient from '@/components/layout-client'
 import { isSyntheticPrincipalId } from '@/lib/synthetic-principal'
 import { allowedValuePathHelpUrl } from '@/lib/subscriber-marketing/value-path-answer-page'
 import {
-	finishedCourseNotice,
-	type FinishedCourseNotice,
-	type SkillsCoursePath,
+	COURSE_FINISHED,
+	SKILLS_COURSE_LESSONS,
 } from '@/lib/skills-course/course-lessons'
 import { readSkillsCourseProgress } from '@/lib/skills-course/course-progress.server'
 import { log } from '@/server/logger'
@@ -74,14 +73,15 @@ export default async function ValuePathAnswerPage(props: {
 
 	const isCertificateAnswer = isCertificateAnswerPage(answerPage)
 	const { finished, nextNotice } = isCertificateAnswer
-		? { finished: undefined, nextNotice: answerPage.fields.nextNotice }
+		? { finished: false, nextNotice: answerPage.fields.nextNotice }
 		: await whatComesNext({
 				answerPage,
 				saved: token.valid,
 				contactId: answerLinkContactId(searchParams.pt),
 			})
 	// Lesson 1's answers only say what the next lessons will do.
-	const startsCourse = /^(team-)?email-0$/.test(answerPage.fields.emailId ?? '')
+	const showsLessonsOnly =
+		finished && /^(team-)?email-0$/.test(answerPage.fields.emailId ?? '')
 	let certificateEligibilityUnavailable = false
 	// Read-only: the confirm POST creates the share. A synthetic principal
 	// never has one.
@@ -185,19 +185,17 @@ export default async function ValuePathAnswerPage(props: {
 								AI Hero Skills Workflow
 							</p>
 							<h1 className="font-heading text-balance text-4xl font-bold leading-tight md:text-5xl">
-								{finished && startsCourse
-									? finished.heading
+								{showsLessonsOnly
+									? COURSE_FINISHED.heading
 									: (answerPage.fields.headline ??
 										answerPage.fields.title ??
 										'Good answer.')}
 							</h1>
 						</div>
 
-						{finished && startsCourse ? (
-							<FinishedCourse notice={finished} />
-						) : null}
+						{showsLessonsOnly ? <FinishedCourse /> : null}
 
-						{answerPage.fields.body && !(finished && startsCourse) ? (
+						{answerPage.fields.body && !showsLessonsOnly ? (
 							<div className="whitespace-pre-wrap text-lg font-light leading-relaxed">
 								{answerPage.fields.body}
 							</div>
@@ -209,7 +207,7 @@ export default async function ValuePathAnswerPage(props: {
 							</a>
 						) : null}
 
-						{answerPage.fields.takeaway && !(finished && startsCourse) ? (
+						{answerPage.fields.takeaway && !showsLessonsOnly ? (
 							<section className="border-primary border-l-2 pl-5 text-lg font-light leading-relaxed">
 								{answerPage.fields.takeaway}
 							</section>
@@ -221,8 +219,8 @@ export default async function ValuePathAnswerPage(props: {
 							</p>
 						) : null}
 
-						{finished && !startsCourse ? (
-							<FinishedCourse notice={finished} withHeading />
+						{finished && !showsLessonsOnly ? (
+							<FinishedCourse withHeading />
 						) : null}
 
 						{isCertificateAnswer ? (
@@ -312,73 +310,60 @@ async function whatComesNext({
 	answerPage: AnswerPage
 	saved: boolean
 	contactId?: string
-}): Promise<{ finished?: FinishedCourseNotice; nextNotice?: string }> {
-	const { nextNotice, nextEmailResourceId, sequenceId } = answerPage.fields
-	if (!contactId) return {}
-	if (isSyntheticPrincipalId(contactId)) return { nextNotice }
+}): Promise<{ finished: boolean; nextNotice?: string }> {
+	const { nextNotice } = answerPage.fields
+	if (!contactId) return { finished: false }
+	if (isSyntheticPrincipalId(contactId)) return { finished: false, nextNotice }
 	const progress = await readSkillsCourseProgress(contactId)
-	if (progress.status === 'finished') {
-		const asked: SkillsCoursePath = (
-			nextEmailResourceId ??
-			sequenceId ??
-			''
-		).startsWith('ai-hero-skills-team-workflow')
-			? 'team'
-			: 'personal'
-		return { finished: finishedCourseNotice({ sent: progress.sent, asked }) }
+	return {
+		finished: progress === 'finished',
+		nextNotice: saved && progress === 'not-finished' ? nextNotice : undefined,
 	}
-	return saved && progress.status === 'not-finished' ? { nextNotice } : {}
 }
 
-function FinishedCourse({
-	notice: { heading, intro, lessons },
-	withHeading = false,
-}: {
-	notice: FinishedCourseNotice
-	withHeading?: boolean
-}) {
+function FinishedCourse({ withHeading = false }: { withHeading?: boolean }) {
 	return (
 		<section className="flex flex-col gap-6" data-skills-course="finished">
 			{withHeading ? (
 				<h2 className="font-heading text-balance text-2xl font-bold leading-tight">
-					{heading}
+					{COURSE_FINISHED.heading}
 				</h2>
 			) : null}
-			<p className="text-lg font-light leading-relaxed">{intro}</p>
+			<p className="text-lg font-light leading-relaxed">
+				{COURSE_FINISHED.intro}
+			</p>
 			<ol className="divide-border border-border divide-y border-y">
-				{lessons.map(({ number, title, command, links }) => (
-					<li key={number} className="flex gap-4 py-4">
-						<span className="text-muted-foreground w-4 shrink-0 tabular-nums leading-7">
-							{number}
+				{SKILLS_COURSE_LESSONS.map((parts, index) => (
+					<li key={index} className="flex gap-4 py-4 leading-7">
+						<span className="text-muted-foreground w-4 shrink-0 tabular-nums">
+							{index + 1}
 						</span>
-						<div className="min-w-0 space-y-1">
-							<p className="text-lg font-medium leading-7">{title}</p>
-							{command ? (
-								<p className="text-muted-foreground leading-7">
-									Install them with{' '}
-									<code className="text-foreground break-words text-sm">
-										{command}
+						<p className="min-w-0 break-words">
+							{parts.map((part, at) =>
+								typeof part === 'string' ? (
+									part
+								) : 'command' in part ? (
+									<code key={at} className="text-sm">
+										{part.command}
 									</code>
-								</p>
-							) : null}
-							{links.length > 0 ? (
-								<p className="flex flex-wrap gap-x-4 leading-7">
-									{links.map(({ label, href }) => (
-										<a
-											key={href}
-											href={href}
-											rel="noopener"
-											className="underline underline-offset-4"
-										>
-											{label}
-										</a>
-									))}
-								</p>
-							) : null}
-						</div>
+								) : (
+									<a
+										key={at}
+										href={part.href}
+										rel="noopener"
+										className="font-medium underline underline-offset-4"
+									>
+										{part.label}
+									</a>
+								),
+							)}
+						</p>
 					</li>
 				))}
 			</ol>
+			<p className="text-muted-foreground text-base leading-7">
+				{COURSE_FINISHED.originals}
+			</p>
 		</section>
 	)
 }

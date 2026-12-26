@@ -164,7 +164,7 @@ beforeEach(() => {
 })
 
 beforeEach(() => {
-	mocks.readSkillsCourseProgress.mockResolvedValue({ status: 'not-finished' })
+	mocks.readSkillsCourseProgress.mockResolvedValue('not-finished')
 	mocks.findSkillsWorkflowCertificateShare.mockResolvedValue({
 		slug: 'opaque-public-certificate-slug-123',
 		learnerName: 'Joel Hooks',
@@ -328,7 +328,6 @@ describe('answer link GET records nothing (mail gateways fetch links)', () => {
 
 describe('what comes after an answer', () => {
 	const NOTICE = 'Check your inbox in a few minutes for the next lesson.'
-	const TEAM = 'ai-hero-skills-team-workflow'
 	const lessonOne = {
 		...genericAnswerPage,
 		fields: {
@@ -352,11 +351,8 @@ describe('what comes after an answer', () => {
 		})
 		return render('lesson-one', { pt: 'signed-token', ...searchParams })
 	}
-	const finished = (...sent: string[]) =>
-		mocks.readSkillsCourseProgress.mockResolvedValue({
-			status: 'finished',
-			sent,
-		})
+	const finished = () =>
+		mocks.readSkillsCourseProgress.mockResolvedValue('finished')
 	const GUIDES = [
 		'grill-with-docs',
 		'skills-prototype',
@@ -377,11 +373,9 @@ describe('what comes after an answer', () => {
 	})
 
 	it('shows a finished learner every lesson and promises no email', async () => {
-		finished('personal')
+		finished()
 		const markup = await see()
-		expect(markup).toContain(
-			'You&#x27;ve already been sent every lesson in this course.',
-		)
+		expect(markup.split('Your course has already finished.')).toHaveLength(2)
 		for (const link of [
 			...GUIDES,
 			'href="https://github.com/mattpocock/sandcastle"',
@@ -394,56 +388,30 @@ describe('what comes after an answer', () => {
 	})
 
 	it('keeps what a later question teaches, above the lessons', async () => {
-		finished('personal')
+		finished()
 		const markup = await see({ emailId: 'email-3' })
 		expect(markup).toContain(lessonOne.fields.body)
 		expect(markup).toContain(lessonOne.fields.takeaway)
-		expect(markup).toContain('data-skills-course="finished"')
+		expect(markup.split('Your course has already finished.')).toHaveLength(2)
+		expect(markup.indexOf('data-skills-course="finished"')).toBeGreaterThan(
+			markup.indexOf(lessonOne.fields.takeaway),
+		)
 		expect(markup).not.toContain(NOTICE)
 	})
 
-	it.each([
-		[
-			'team lessons, after the personal ones',
-			{ nextEmailResourceId: `${TEAM}.team-email-1` },
-			'personal',
-			'The team lessons won&#x27;t arrive by email.',
-			'every lesson in the personal one',
-			'Your team needs shared words before shared agents',
-		],
-		[
-			'personal lessons, after the team ones',
-			{},
-			'team',
-			'The personal lessons won&#x27;t arrive by email.',
-			'every lesson in the team one',
-			'Do not let the agent build from fog',
-		],
-	])(
-		'says so when they pick the %s',
-		async (_, fields, sent, heading, why, title) => {
-			finished(sent)
-			const markup = await see(fields)
-			for (const line of [heading, why, title, ...GUIDES])
-				expect(markup).toContain(line)
-			// Not the two lessons that exist only as emails they never got.
-			expect(markup.match(/<li/g)).toHaveLength(5)
-			expect(markup).not.toContain('already been sent every lesson in this')
-		},
-	)
-
-	it('knows a team question from its path', async () => {
-		finished('team')
+	it('says the same after a team question', async () => {
+		finished()
 		const markup = await see({
-			emailId: 'team-email-5',
-			sequenceId: TEAM,
-			nextEmailResourceId: undefined,
+			emailId: 'team-email-0',
+			nextEmailResourceId: 'ai-hero-skills-team-workflow.team-email-1',
 		})
-		expect(markup).toContain('Share the workflow with your teammates')
+		expect(markup).toContain('Your course has already finished.')
+		expect(markup).not.toContain(lessonOne.fields.body)
+		for (const link of GUIDES) expect(markup).toContain(link)
 	})
 
 	it("promises nothing when drovr can't say", async () => {
-		mocks.readSkillsCourseProgress.mockResolvedValue({ status: 'unknown' })
+		mocks.readSkillsCourseProgress.mockResolvedValue('unknown')
 		const markup = await see()
 		expect(markup).toContain(lessonOne.fields.headline)
 		expect(markup).not.toContain(NOTICE)
@@ -460,7 +428,7 @@ describe('what comes after an answer', () => {
 
 		it('still shows a finished learner the lessons when it expired', async () => {
 			link('expired')
-			finished('personal')
+			finished()
 			const markup = await see({}, {})
 			expect(markup).toContain('data-skills-course="finished"')
 			expect(markup).not.toContain('<form')

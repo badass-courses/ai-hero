@@ -193,7 +193,7 @@ describe('skills course lesson-one recovery', () => {
 			},
 		})
 		mocks.readDelivery.mockResolvedValue({ found: false })
-		mocks.readProgress.mockResolvedValue({ status: 'not-finished' })
+		mocks.readProgress.mockResolvedValue('not-finished')
 		mocks.sendDelivery.mockResolvedValue({ messageId: 'message-1' })
 		mocks.log.error.mockResolvedValue(undefined)
 		mocks.log.info.mockResolvedValue(undefined)
@@ -288,17 +288,17 @@ describe('skills course lesson-one recovery', () => {
 
 	it.each([
 		[
-			{ status: 'not-finished' },
+			'not-finished',
 			'Your first AI Skills lesson, sent again',
 			'send the next lesson in a few minutes',
 		],
 		[
-			{ status: 'finished', sent: ['personal'] },
+			'finished',
 			'Every AI Skills lesson, in one place',
-			"You've already been sent every lesson",
+			'Your course has already finished.',
 		],
 	])(
-		'writes the mail for where they are: %o',
+		'writes the mail for where they are: %s',
 		async (progress, subject, line) => {
 			mocks.readProgress.mockResolvedValue(progress)
 			await fn.handler({ event, step: createDurableStep().step })

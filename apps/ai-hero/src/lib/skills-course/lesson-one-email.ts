@@ -1,4 +1,4 @@
-import { finishedCourseNotice, type SkillsCoursePath } from './course-lessons'
+import { COURSE_FINISHED, SKILLS_COURSE_LESSONS } from './course-lessons'
 import type { SkillsCourseProgress } from './course-progress.server'
 
 type AnswerLink = {
@@ -19,8 +19,8 @@ export function buildSkillsCourseLessonOneEmail(
 	fields: Record<string, string>,
 	progress: SkillsCourseProgress,
 ) {
-	if (progress.status === 'finished') return finishedCourseEmail(progress.sent)
-	const promise = progress.status === 'not-finished'
+	if (progress === 'finished') return finishedCourseEmail()
+	const promise = progress === 'not-finished'
 	const links = parseAnswerLinks(fields.aih_value_path_answer_links_json)
 	const personalUrl = answerUrl(links, 'personal')
 	const teamUrl = answerUrl(links, 'team')
@@ -57,27 +57,27 @@ Choose the path that best fits what you are trying to do.${
 	}
 }
 
-function finishedCourseEmail(sent: readonly SkillsCoursePath[]) {
-	const { heading, lessons } = finishedCourseNotice({
-		sent,
-		asked: sent.includes('personal') ? 'personal' : 'team',
-	})
-	const list = lessons.map(({ number, title, command, links }) =>
-		[
-			`**${number}. ${title}**`,
-			command && `Install them with \`${command}\``,
-			links.map(({ label, href }) => `[${label}](${href})`).join(' and '),
-			number === lessons.length && 'This one was only ever an email.',
-		]
-			.filter(Boolean)
-			.join('\n\n'),
+function finishedCourseEmail() {
+	const lessons = SKILLS_COURSE_LESSONS.map(
+		(parts, index) =>
+			`**Lesson ${index + 1}:** ${parts
+				.map((part) =>
+					typeof part === 'string'
+						? part
+						: 'command' in part
+							? `\`${part.command}\``
+							: `[${part.label}](${part.href})`,
+				)
+				.join('')}`,
 	)
 	return {
 		subject: 'Every AI Skills lesson, in one place',
 		preview: 'You asked for lesson 1 again. Here is the whole course.',
-		body: `You asked for lesson 1 again. ${heading} Here they all are.
-
-${list.join('\n\n')}`,
+		body: [
+			`You asked for lesson 1 again. ${COURSE_FINISHED.heading} ${COURSE_FINISHED.intro}`,
+			...lessons,
+			COURSE_FINISHED.originals,
+		].join('\n\n'),
 	}
 }
 

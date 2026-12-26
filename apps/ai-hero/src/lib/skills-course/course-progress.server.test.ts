@@ -41,16 +41,13 @@ beforeEach(() => {
 })
 
 it.each([
-	['delivered', 'pending', ['personal']],
-	['pending', 'delivered', ['team']],
-	['delivered', 'delivered', ['personal', 'team']],
-	['delivered', null, ['personal']],
-])('is finished when drovr sent a last email (%s, %s)', async (a, b, sent) => {
+	['delivered', 'pending'],
+	['pending', 'delivered'],
+	['delivered', 'delivered'],
+	['delivered', null],
+])('is finished when drovr sent a last email (%s, %s)', async (a, b) => {
 	drovrSays(a, b)
-	expect(await readSkillsCourseProgress('c')).toEqual({
-		status: 'finished',
-		sent,
-	})
+	expect(await readSkillsCourseProgress('c')).toBe('finished')
 	expect(mocks.delivery.mock.calls.map(([args]) => args.timeoutMs)).toEqual([
 		2_000, 2_000,
 	])
@@ -64,9 +61,7 @@ it.each([
 	async (a, b) => {
 		drovrSays(a, b)
 		mocks.emails.mockResolvedValue([ourRecord(PERSONAL)])
-		expect(await readSkillsCourseProgress('c')).toEqual({
-			status: 'not-finished',
-		})
+		expect(await readSkillsCourseProgress('c')).toBe('not-finished')
 	},
 )
 
@@ -77,16 +72,13 @@ it.each([
 ])('is unknown when drovr does not answer (%s, %s)', async (a, b) => {
 	drovrSays(a, b)
 	mocks.emails.mockResolvedValue([ourRecord(PERSONAL)])
-	expect(await readSkillsCourseProgress('c')).toEqual({ status: 'unknown' })
+	expect(await readSkillsCourseProgress('c')).toBe('unknown')
 })
 
 it('uses our own record for someone drovr never sent the course', async () => {
 	drovrSays('not-started', 'not-started')
 	mocks.emails.mockResolvedValue([ourRecord(TEAM)])
-	expect(await readSkillsCourseProgress('c')).toEqual({
-		status: 'finished',
-		sent: ['team'],
-	})
+	expect(await readSkillsCourseProgress('c')).toBe('finished')
 	expect(mocks.emails).toHaveBeenCalledWith('c')
 })
 
@@ -97,15 +89,13 @@ it.each([
 ])('is not finished with only %s on our record', async (_, email) => {
 	drovrSays('not-started', 'not-started')
 	mocks.emails.mockResolvedValue([email])
-	expect(await readSkillsCourseProgress('c')).toEqual({
-		status: 'not-finished',
-	})
+	expect(await readSkillsCourseProgress('c')).toBe('not-finished')
 })
 
 it('never throws', async () => {
 	drovrSays('not-started', 'not-started')
 	mocks.emails.mockRejectedValue(new Error('down'))
-	expect(await readSkillsCourseProgress('c')).toEqual({ status: 'unknown' })
+	expect(await readSkillsCourseProgress('c')).toBe('unknown')
 	mocks.delivery.mockRejectedValue(new Error('down'))
-	expect(await readSkillsCourseProgress('c')).toEqual({ status: 'unknown' })
+	expect(await readSkillsCourseProgress('c')).toBe('unknown')
 })
