@@ -273,6 +273,35 @@ const SURFACES: readonly [
 	],
 ]
 
+it.each(
+	SURFACES.filter(([name]) =>
+		['the workshop and cohort pricing widget', 'the home team card'].includes(
+			name,
+		),
+	),
+)('says under the price that an unused credit stays (%s)', async (_, surface) => {
+	const price = {
+		...decisionWith('priced').formattedPrice,
+		authoritative: undefined,
+	}
+	mocks.pricing = {
+		...decisionWith('priced'),
+		isPreviouslyPurchased: false,
+		formattedPrice: {
+			...price,
+			unusedCredit: {
+				amount: 100,
+				discountType: 'fixed',
+				reason: 'lower-without',
+			},
+		},
+	}
+	const words = 'The credit stays on your account.'
+	expect((await render(surface)).split(words)).toHaveLength(2)
+	mocks.pricing = { ...mocks.pricing, formattedPrice: price }
+	expect(await render(surface)).not.toContain('credit')
+})
+
 const render = async (
 	surface: () => Promise<React.ReactNode> | React.ReactNode,
 ) => renderToStaticMarkup(<>{await surface()}</>)

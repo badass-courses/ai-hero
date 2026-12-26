@@ -7,6 +7,7 @@ import {
 	type ProductPricingFeature,
 } from '@/components/commerce/product-pricing-features'
 import { GatedBuyButton } from '@/components/commerce/gated-buy-button'
+import { UnusedCreditNote } from '@/components/commerce/unused-credit-note'
 import { UnusedTeamSeat } from '@/components/commerce/unused-team-seat'
 import { WorkshopUsedCouponNotice } from '@/components/commerce/used-coupon-notice'
 import { RegionalQuantityClear } from '@/components/commerce/regional-toggle-gate'
@@ -174,6 +175,7 @@ export const PricingWidget = ({
 							billingInterval={product.fields?.billingInterval}
 						/>
 					</Pricing.Price>
+					<UnusedCreditNote className="mt-3" />
 					<WorkshopUsedCouponNotice
 						coupon={couponFromCode}
 						productId={product.id}
