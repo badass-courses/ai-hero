@@ -15,6 +15,7 @@ import { C5_PRODUCT_ID } from '@/lib/c5-pricing/products'
 import { APP_REASONS } from '@/lib/c5-pricing/reasons'
 import { EARLY_BIRD_CODE_REASONS } from '@/lib/c5-pricing/early-bird-code'
 import { formatDeadline } from '@/utils/discount-formatter'
+import { formatPrice } from '@/utils/format-price'
 import { ArrowUpRight, Mail, Minus, Plus, ShieldCheck } from 'lucide-react'
 import type { CountdownRenderProps } from 'react-countdown'
 
@@ -99,7 +100,7 @@ function WorkshopBuyButtonLabel({ product }: { product: Product }) {
 			{action}
 			{status === 'success' && formattedPrice && !isMembership && (
 				<span className="ml-1.5 font-mono tabular-nums">
-					{formatUsd(formattedPrice.calculatedPrice).dollars}
+					{formatPrice(formattedPrice.calculatedPrice)}
 				</span>
 			)}
 		</>
@@ -399,7 +400,7 @@ const CardPrice = ({
 							aria-hidden="true"
 							className="text-muted-foreground font-mono text-[15px] line-through"
 						>
-							{formatUsd(fullPrice).dollars}
+							{formatPrice(fullPrice)}
 						</span>
 						<span
 							aria-hidden="true"
@@ -411,7 +412,7 @@ const CardPrice = ({
 							Save {percentOff}%
 						</span>
 						<span className="sr-only">
-							{percentOff}% off of {formatUsd(fullPrice).dollars}
+							{percentOff}% off of {formatPrice(fullPrice)}
 						</span>
 					</>
 				)}
