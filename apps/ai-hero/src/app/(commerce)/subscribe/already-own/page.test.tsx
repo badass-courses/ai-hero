@@ -44,7 +44,8 @@ const page = async (
 it('sends the owner to the course, or to a team seat for someone else', async () => {
 	const html = await page('self-paced', 'workshop')
 	expect(html).toContain('Nothing was charged')
-	expect(html).not.toContain('support@example.test')
+	expect(html).toContain('Buy it as a team seat. If you wanted something else')
+	expect(html).toContain('mailto:support@example.test')
 	expect(html).toContain('href="/workshops/the-course"')
 	expect(html).toContain('Go to The Course')
 	expect(html).toContain('href="/workshops/the-course/for-teams"')
