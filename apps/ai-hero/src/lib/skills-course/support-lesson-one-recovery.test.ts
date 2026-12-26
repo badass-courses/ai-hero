@@ -28,7 +28,7 @@ const EMAIL = buildSkillsCourseLessonOneEmail({
 		{ optionValue: 'team', href: 'https://example.com/team' },
 		{ optionValue: 'unsure', href: 'https://example.com/unsure' },
 	]),
-})
+}, 'not-finished')
 
 type Harness = ReturnType<typeof createHarness>
 
