@@ -31,6 +31,8 @@ vi.mock('@coursebuilder/commerce/stripe-provider', () => ({
 		}
 	},
 }))
+import { withQuotedTotal } from '@/lib/checkout-quoted-total'
+
 import { stripeProvider } from './stripe-provider'
 
 beforeEach(() => {
@@ -52,6 +54,21 @@ it('observes the successful server receipt without changing Stripe inputs or ret
 	expect(mocks.create).toHaveBeenCalledOnce()
 	expect(mocks.create).toHaveBeenCalledWith(params, options)
 	expect(mocks.schedule).toHaveBeenCalledWith(session, 4)
+})
+it('creates nothing at Stripe when the order costs more than the price clicked', async () => {
+	const onHigher = vi.fn()
+	const order = { metadata: { expectedTotalCents: '100000' } }
+	const start = (quotedCents: number) =>
+		withQuotedTotal(quotedCents, onHigher, () =>
+			stripeProvider.options.paymentsAdapter!.createCheckoutSession(order),
+		)
+	await expect(start(25_000)).rejects.toThrow('price-went-up')
+	expect(onHigher).toHaveBeenCalledWith(100_000)
+	expect(mocks.gift).not.toHaveBeenCalled()
+
+	mocks.gift.mockResolvedValue({ id: 'cs_test' })
+	await expect(start(100_000)).resolves.toEqual({ id: 'cs_test' })
+	expect(onHigher).toHaveBeenCalledOnce()
 })
 it('does not report a refused or failed checkout', async () => {
 	mocks.gift.mockRejectedValueOnce(new Error('synthetic refusal'))

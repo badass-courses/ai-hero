@@ -1,6 +1,7 @@
 import { ParsedUrlQuery } from 'querystring'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
+import { PriceWentUp } from '@/app/(commerce)/_components/price-went-up'
 import { stripeProvider } from '@/coursebuilder/stripe-provider'
 import { courseBuilderAdapter } from '@/db'
 import { env } from '@/env.mjs'
@@ -189,6 +190,14 @@ export default async function LoginPage({
 		checkoutParams: authorizedCheckoutParams,
 		trustedCountry: pricing.country,
 	})
+	// They choose again from the course page, which knows them now.
+	if (providerResult.priceWentUp)
+		return (
+			<PriceWentUp
+				{...providerResult.priceWentUp}
+				backHref={authorizedCheckoutParams.cancelUrl}
+			/>
+		)
 	if (providerResult.kind === 'failure') {
 		return redirect(
 			authoritativeWindowRefusalPath(providerResult.failure.code) ??

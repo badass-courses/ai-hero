@@ -909,6 +909,62 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		)
 
 		it.each([
+			['full price', 'US', false, {}],
+			['a sale', 'US', true, {}],
+			['full price, where there is a regional one', 'TR', false, {}],
+			['a sale, where there is a regional price', 'TR', true, {}],
+			["the region's price", 'TR', false, { region: true }],
+			["the region's price in a sale", 'TR', true, { region: true }],
+			['a link coupon', 'US', false, { couponId: 'coupon-bypass' }],
+			['a link coupon in a sale', 'US', true, { couponId: 'coupon-bypass' }],
+		])(
+			'match what is remembered through sign-in for %s',
+			async (_, country, sale, { region, couponId }: any) => {
+				state.verifiedUserId = undefined
+				state.country = country
+				state.bypassCoupon = {}
+				state.saleCents = 5_000
+				if (!sale) noSale()
+				let page = await pagePrice()
+				if (region)
+					page = await pagePrice(
+						page.availableCoupons.find((c: any) => c?.type === 'ppp'),
+					)
+				if (couponId) {
+					const response = await post('/api/coursebuilder/prices-formatted', {
+						productId: PRODUCT_ID,
+						quantity: 1,
+						couponId,
+						autoApplyPPP: false,
+					})
+					page = await response.json()
+				}
+				expect(page.appliedMerchantCoupon?.type === 'ppp').toBe(Boolean(region))
+				const { quoteBeforeSignIn } = await import('@/lib/checkout-login-quote')
+				const cents = await quoteBeforeSignIn({
+					productId: PRODUCT_ID,
+					quantity: 1,
+					country,
+					couponId: page.appliedMerchantCoupon?.id,
+					usedCouponId: page.usedCouponId,
+				})
+				expect(cents).toBe(Math.round(page.calculatedPrice * 100))
+				expect((await buyFrom(page)).expectedTotalCents).toBe(String(cents))
+			},
+		)
+
+		it('remember no price for an upgrade, or one that cannot be told', async () => {
+			const { quoteBeforeSignIn } = await import('@/lib/checkout-login-quote')
+			const order = { productId: PRODUCT_ID, quantity: 1, country: 'US' }
+			expect(
+				await quoteBeforeSignIn({ ...order, upgradeFromPurchaseId: 'mine' }),
+			).toBeUndefined()
+			expect(
+				await quoteBeforeSignIn({ ...order, productId: 'nothing' }),
+			).toBeUndefined()
+		})
+
+		it.each([
 			['this product', PRODUCT_ID, 19_900],
 			['another product', 'prod-other', 24_900],
 			['any product', null, 19_900],

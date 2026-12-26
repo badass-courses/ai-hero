@@ -18,6 +18,8 @@ export type CheckoutLoginHandoffPayload = {
 	nonce: string
 	issuedAt: number
 	expiresAt: number
+	/** The price the buyer clicked, in cents. */
+	quotedTotalCents?: number
 }
 
 type CheckoutLoginHandoffExpected = Pick<
@@ -46,6 +48,7 @@ type CreateCheckoutLoginHandoffInput = {
 	pppSelected: boolean
 	productId: string
 	quantity: number
+	quotedTotalCents?: number
 	nonce?: string
 	now?: Date
 }
@@ -56,6 +59,7 @@ export function createCheckoutLoginHandoffEnvelope({
 	pppSelected,
 	productId,
 	quantity,
+	quotedTotalCents,
 	nonce = randomUUID(),
 	now = new Date(),
 }: CreateCheckoutLoginHandoffInput) {
@@ -71,6 +75,7 @@ export function createCheckoutLoginHandoffEnvelope({
 		nonce,
 		issuedAt,
 		expiresAt: issuedAt + HANDOFF_TTL_MS,
+		...(quotedTotalCents !== undefined && { quotedTotalCents }),
 	}
 	if (!isCheckoutLoginHandoffPayload(payload)) {
 		throw new Error('invalid-checkout-login-handoff-payload')
@@ -191,6 +196,9 @@ function isCheckoutLoginHandoffPayload(
 		payload.nonce.length > 0 &&
 		Number.isSafeInteger(payload.issuedAt) &&
 		Number.isSafeInteger(payload.expiresAt) &&
-		Number(payload.expiresAt) - Number(payload.issuedAt) === HANDOFF_TTL_MS
+		Number(payload.expiresAt) - Number(payload.issuedAt) === HANDOFF_TTL_MS &&
+		(payload.quotedTotalCents === undefined ||
+			(Number.isSafeInteger(payload.quotedTotalCents) &&
+				Number(payload.quotedTotalCents) > 0))
 	)
 }

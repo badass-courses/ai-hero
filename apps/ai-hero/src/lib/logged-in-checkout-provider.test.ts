@@ -6,6 +6,7 @@ import type {
 	CheckoutLoginHandoffClaim,
 	CheckoutLoginHandoffStore,
 } from '@/lib/checkout-login-handoff-store'
+import { stopIfPriceWentUp } from '@/lib/checkout-quoted-total'
 import { createLoggedInCheckoutSession } from '@/lib/logged-in-checkout-provider'
 
 vi.mock('@/lib/purchase-disputes', () => ({
@@ -133,6 +134,60 @@ function checkoutSession(
 }
 
 describe('logged-in checkout provider boundary', () => {
+	it.each([
+		['a lower price', 25_000, undefined, true],
+		['one cent less', 29_899, undefined, true],
+		['the same price', 29_900, undefined, false],
+		['a higher price', 100_000, undefined, false],
+		['no price', undefined, undefined, false],
+		['a lower price, holding a limited coupon', 25_000, 'hold', false],
+	])(
+		'after a click on %s, for a $299 order',
+		async (_, quotedTotalCents, checkoutCouponReservationId, stops) => {
+			const handoffStore = store()
+			const atStripe = vi.fn()
+			const result = await createLoggedInCheckoutSession({
+				trustedCountry: 'US',
+				provider: provider({
+					...mockStripeAdapter,
+					getPrice: vi.fn(async () => ({ recurring: null }) as never),
+					// As the app's own payments adapter does.
+					createCheckoutSession: async (params) => {
+						stopIfPriceWentUp({
+							...params.metadata,
+							...(checkoutCouponReservationId && {
+								checkoutCouponReservationId,
+							}),
+						})
+						atStripe()
+						return checkoutSession(params)
+					},
+				}),
+				adapter: courseAdapter(),
+				handoffStore,
+				claim,
+				handoffPayload: { ...handoffPayload, quotedTotalCents },
+				checkoutParams,
+			})
+			if (!stops) {
+				expect(result).toMatchObject({ kind: 'success' })
+				expect(result).not.toHaveProperty('priceWentUp')
+				expect(atStripe).toHaveBeenCalledOnce()
+				expect(handoffStore.complete).toHaveBeenCalledOnce()
+				return
+			}
+			expect(result).toMatchObject({
+				kind: 'failure',
+				priceWentUp: { quotedCents: quotedTotalCents, totalCents: 29_900 },
+			})
+			expect(atStripe).not.toHaveBeenCalled()
+			// Reloading the page shows the same thing again.
+			expect(handoffStore.failRetryable).toHaveBeenCalledWith({ claim })
+			expect(handoffStore.failTerminal).not.toHaveBeenCalled()
+			expect(handoffStore.complete).not.toHaveBeenCalled()
+		},
+	)
+
 	it('refuses a synthetic test principal before Stripe and closes its handoff', async () => {
 		const handoffStore = store()
 		const createCheckoutSession = vi.fn()

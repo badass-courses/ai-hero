@@ -1,4 +1,5 @@
 import { env } from '@/env.mjs'
+import { stopIfPriceWentUp } from '@/lib/checkout-quoted-total'
 import { requireLiveEffect } from '@/lib/preview-effects'
 import { CHECKOUT_UNAVAILABLE_PATH } from '@/lib/purchase-guardrails'
 import { scheduleCheckoutProductEvents } from '@/lib/subscriber-marketing/product-events-live'
@@ -37,6 +38,7 @@ class GiftPaymentAdapter extends StripePaymentAdapter {
 
 	async createCheckoutSession(...[params, options]: Parameters<StripePaymentAdapter['createCheckoutSession']>) {
 		requireLiveEffect('checkout')
+		stopIfPriceWentUp(params.metadata)
 		const { createGiftCheckout } = await import('@/lib/c5-pricing/gift-checkout')
 		const session = await createGiftCheckout({
 			params,

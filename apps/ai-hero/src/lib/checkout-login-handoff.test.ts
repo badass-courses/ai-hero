@@ -38,6 +38,24 @@ describe('checkout login handoff', () => {
 		)
 	})
 
+	it('carries the price the buyer clicked, when there is one', () => {
+		const read = (quotedTotalCents?: number) =>
+			verifyCheckoutLoginHandoff({
+				token: createToken({ quotedTotalCents }),
+				secret,
+				expected,
+				now: issuedAt,
+			})
+		expect(read(25_000)).toMatchObject({
+			valid: true,
+			payload: { quotedTotalCents: 25_000 },
+		})
+		expect(read()).toMatchObject({ valid: true })
+		expect(read()).not.toHaveProperty('payload.quotedTotalCents')
+		for (const wrong of [0, -1, 1.5, Number.NaN])
+			expect(() => createToken({ quotedTotalCents: wrong })).toThrow()
+	})
+
 	it('accepts an authentic short-lived Turkey PPP handoff', () => {
 		const token = createToken()
 
