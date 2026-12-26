@@ -11,6 +11,7 @@ import {
 	type TeamManagerActionState,
 } from '@/app/(user)/team/actions'
 import type { TeamPageData } from '@/app/(user)/team/page'
+import { ClaimOwnSeat } from '@/app/(commerce)/_components/claim-own-seat'
 import { CldImage } from '@/components/cld-image'
 import { TeamProgressSection } from '@/components/team-progress/team-progress-section'
 import type { TeamCardState } from '@/lib/team-purchases'
@@ -326,7 +327,7 @@ function TeamPurchases({
 				</div>
 			) : (
 				<div className="border-border bg-border grid gap-px border-y md:grid-cols-2">
-					{bulkPurchases.map(({ purchase, bulkCoupon, state }) => {
+					{bulkPurchases.map(({ purchase, bulkCoupon, state, canTakeSeat }) => {
 						const organizationName = organizations.find(
 							({ id }) => id === purchase.organizationId,
 						)?.name
@@ -359,6 +360,15 @@ function TeamPurchases({
 
 								{state === 'active' ? (
 									<>
+										{canTakeSeat && bulkCoupon && viewer?.email ? (
+											<ClaimOwnSeat
+												email={viewer.email}
+												couponId={bulkCoupon.id}
+												productId={purchase.productId}
+												seatsLeft={bulkCoupon.maxUses - bulkCoupon.usedCount}
+												openWelcome
+											/>
+										) : null}
 										<InviteTeamRoot
 											purchase={purchaseWithCoupon}
 											existingPurchase={null}

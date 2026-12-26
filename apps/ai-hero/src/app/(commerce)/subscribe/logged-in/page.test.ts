@@ -527,6 +527,23 @@ describe('logged-in checkout coupon authorization', () => {
 		},
 	)
 
+	it.each([
+		['true', true],
+		['false', false],
+		[undefined, undefined],
+	])(
+		'passes on who the order is for, or that nobody said (%s)',
+		async (bulk, expected) => {
+			await LoginPage({
+				searchParams: Promise.resolve({ ...searchParams, bulk }),
+			})
+			const [params] = mocks.createCheckoutSession.mock.lastCall as unknown as [
+				{ bulk?: boolean },
+			]
+			expect(params.bulk).toBe(expected)
+		},
+	)
+
 	it('sells a regional owner full access, not another regional place', async () => {
 		const { checkoutHandoff: _, ...params } = searchParams as Record<
 			string,

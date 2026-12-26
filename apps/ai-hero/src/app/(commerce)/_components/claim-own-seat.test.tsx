@@ -4,9 +4,13 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ redeem: vi.fn(), refresh: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+	redeem: vi.fn(),
+	refresh: vi.fn(),
+	push: vi.fn(),
+}))
 vi.mock('next/navigation', () => ({
-	useRouter: () => ({ refresh: mocks.refresh }),
+	useRouter: () => ({ refresh: mocks.refresh, push: mocks.push }),
 }))
 vi.mock('@coursebuilder/commerce-next/utils/redeem-full-price-coupon', () => ({
 	redeemFullPriceCoupon: mocks.redeem,
@@ -79,6 +83,41 @@ describe('claiming the one seat for yourself', () => {
 		expect(host.textContent).not.toContain('raw-reason')
 		expect(button().disabled).toBe(false)
 		expect(mocks.refresh).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		[1, 'Is this seat for you?'],
+		[2, 'Is one of these seats for you?'],
+	])('asks about the seats that are left (%i)', async (seatsLeft, question) => {
+		await act(async () =>
+			root.render(
+				<ClaimOwnSeat
+					email="buyer@example.test"
+					couponId="team"
+					productId="course"
+					seatsLeft={seatsLeft}
+				/>,
+			),
+		)
+		expect(host.querySelector('h2')?.textContent).toBe(question)
+	})
+
+	it('opens the welcome page of the new seat when asked', async () => {
+		await act(async () =>
+			root.render(
+				<ClaimOwnSeat
+					email="buyer@example.test"
+					couponId="team"
+					productId="course"
+					openWelcome
+				/>,
+			),
+		)
+		mocks.redeem.mockResolvedValue({ purchase: { id: 'seat' } })
+		await click()
+		expect(mocks.push).toHaveBeenCalledWith('/welcome?purchaseId=seat')
+		expect(mocks.refresh).not.toHaveBeenCalled()
+		expect(button().disabled).toBe(true)
 	})
 
 	it('still reloads when the session update fails', async () => {

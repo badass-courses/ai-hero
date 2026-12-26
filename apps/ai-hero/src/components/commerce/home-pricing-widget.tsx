@@ -17,6 +17,7 @@ import type {
 
 import { GatedPPPToggle } from './regional-toggle-gate'
 import { GatedBuyButton } from './gated-buy-button'
+import { UnusedTeamSeat } from './unused-team-seat'
 import { UsedCouponNotice } from './used-coupon-notice'
 import { CheckoutSurveyBuyButton } from './checkout-survey-buy-button'
 import { ProductPricingFeatures } from './product-pricing-features'
@@ -84,6 +85,7 @@ export const PricingWidget: React.FC<{
 					<Pricing.BuyMoreSeatsToggle className="text-primary h-12 w-full px-5 py-3 text-base" />
 				</Pricing.Purchased>
 				<Pricing.Details className="px-0 pt-0">
+					<UnusedTeamSeat />
 					<Pricing.ProductImage />
 					<Pricing.Name />
 					<Pricing.LiveQuantity />

@@ -1,3 +1,24 @@
+diff --git a/dist/post-purchase/buy-more-seats.js b/dist/post-purchase/buy-more-seats.js
+index c7292d45e3bed9968fc9c04987fbd387545e9570..1ba3a40c86f136ba018ef2ed6f8d68bed7a2cee4 100644
+--- a/dist/post-purchase/buy-more-seats.js
++++ b/dist/post-purchase/buy-more-seats.js
+@@ -29,6 +29,7 @@ export const BuyMoreSeats = ({ productId, userId, buttonLabel = 'Buy', className
+                 body: JSON.stringify({
+                     productId,
+                     quantity: debouncedQuantity,
++                    bulk: true,
+                 }),
+             }).then(async (res) => {
+                 return (await res.json());
+@@ -39,7 +40,7 @@ export const BuyMoreSeats = ({ productId, userId, buttonLabel = 'Buy', className
+             userId,
+             quantity: debouncedQuantity,
+             productId,
+-            bulk: Boolean(formattedPrice?.bulk),
++            bulk: true,
+             couponId: formattedPrice?.appliedMerchantCoupon?.id,
+             cancelUrl,
+         }), method: "POST", className: className, children: _jsxs("fieldset", { id: "team-upgrade-pricing-inline", children: [_jsxs("div", { "data-seats-form": "", children: [_jsx("label", { children: "Seats" }), _jsx("button", { type: "button", "aria-label": "decrease seat quantity by one", onClick: () => {
 diff --git a/dist/pricing/redeem-dialog.js b/dist/pricing/redeem-dialog.js
 index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..93e0ce2410f0771d055a5fd87542bbe1e6652795 100644
 --- a/dist/pricing/redeem-dialog.js
@@ -132,6 +153,27 @@ index 014fa96e947a613414b3ea40748d71c8cdcc5adc..b78cfe0449147324c233fd7150f095d1
          },
      })
          .then((response) => {
+diff --git a/src/post-purchase/buy-more-seats.tsx b/src/post-purchase/buy-more-seats.tsx
+index 4717ae1f91cc8737c78cabea3da549b83f176139..0be11f4c4d8e8a6b333bf302d6b1c5638b265f32 100644
+--- a/src/post-purchase/buy-more-seats.tsx
++++ b/src/post-purchase/buy-more-seats.tsx
+@@ -43,6 +43,7 @@ export const BuyMoreSeats = ({
+ 					body: JSON.stringify({
+ 						productId,
+ 						quantity: debouncedQuantity,
++						bulk: true,
+ 					}),
+ 				},
+ 			).then(async (res) => {
+@@ -58,7 +59,7 @@ export const BuyMoreSeats = ({
+ 				userId,
+ 				quantity: debouncedQuantity,
+ 				productId,
+-				bulk: Boolean(formattedPrice?.bulk),
++				bulk: true,
+ 				couponId: formattedPrice?.appliedMerchantCoupon?.id,
+ 				cancelUrl,
+ 			})}
 diff --git a/src/pricing/redeem-dialog.tsx b/src/pricing/redeem-dialog.tsx
 index 69d389835fe0e9df2920da59ab3420eb755c2ee7..af2a7dd4e8fb2663c475a96ebf80e513f7e23faa 100644
 --- a/src/pricing/redeem-dialog.tsx

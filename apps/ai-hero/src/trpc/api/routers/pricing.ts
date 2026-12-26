@@ -352,9 +352,11 @@ export const pricingRouter = createTRPCRouter({
 				? couponAuthorization.entitlementCouponId || couponId
 				: undefined
 
+			// Seats they bought for a team aren't theirs, so they aren't a place
+			// they have, or one to upgrade.
 			const purchases = getValidPurchases(
 				await courseBuilderAdapter.getPurchasesForUser(verifiedUserId),
-			)
+			).filter(({ bulkCouponId }) => !bulkCouponId)
 
 			const country =
 				(await headers()).get('x-vercel-ip-country') ||

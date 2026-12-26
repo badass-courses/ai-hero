@@ -12,18 +12,23 @@ import {
 } from './post-purchase-parts'
 
 /**
- * The buyer of one team seat takes it themselves. They bought it signed in, so
- * one click claims it, and the page reloads with the way into the course.
+ * The buyer of a team seat takes it themselves. They bought it signed in, so one
+ * click claims it. Then the page reloads with the way into the course, or
+ * `openWelcome` goes to the page that has it.
  */
 export function ClaimOwnSeat({
 	email,
 	couponId,
 	productId,
+	seatsLeft = 1,
+	openWelcome = false,
 	supportEmail = process.env.NEXT_PUBLIC_SUPPORT_EMAIL,
 }: {
 	email: string
 	couponId: string
 	productId: string
+	seatsLeft?: number
+	openWelcome?: boolean
 	supportEmail?: string
 }) {
 	const router = useRouter()
@@ -46,7 +51,8 @@ export function ClaimOwnSeat({
 			return
 		}
 		await fetch('/api/auth/session?update').catch(() => null)
-		router.refresh()
+		if (openWelcome) router.push(`/welcome?purchaseId=${result.purchase.id}`)
+		else router.refresh()
 	}
 
 	return (
@@ -59,7 +65,11 @@ export function ClaimOwnSeat({
 					<User className="size-4" />
 				</span>
 			}
-			title="Is this seat for you?"
+			title={
+				seatsLeft > 1
+					? 'Is one of these seats for you?'
+					: 'Is this seat for you?'
+			}
 			action={
 				<button
 					type="button"

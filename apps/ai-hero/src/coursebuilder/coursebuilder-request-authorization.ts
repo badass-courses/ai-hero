@@ -284,7 +284,7 @@ const protectCheckoutRequest = async (
 		// Builder refuses an authoritative upgrade outright.
 		url.searchParams.delete('upgradeFromPurchaseId')
 		// These teams start at two seats. One seat is priced as the buyer's own.
-		if (quantity < 2) url.searchParams.delete('bulk')
+		if (quantity < 2) url.searchParams.set('bulk', 'false')
 		return requestWithUrl(request, url)
 	}
 

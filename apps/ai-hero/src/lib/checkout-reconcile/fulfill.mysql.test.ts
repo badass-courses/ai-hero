@@ -467,6 +467,58 @@ integration('checkout reconciler direct fulfillment on disposable MySQL', () => 
 			expect((await purchasesById()).get(id)?.bulkCouponId).toBeNull()
 		})
 
+		it.each([
+			['their own place', { bulk: 'false' }, null, 1],
+			['their own place at a regional price', { bulk: 'false', appliedPPPStripeCouponId: 'ppp' }, null, 1],
+			['their own place, by an upgrade nobody described', { bulk: 'false', bulkNotStated: 'true', upgradedFromPurchaseId: 'purch_own' }, null, 1],
+			['a team seat', { bulk: 'true' }, 'team', 2],
+			['a team seat, if the page did not say', { bulk: 'false', bulkNotStated: 'true' }, 'team', 2],
+			['a team seat, if an older order has no word on it', { bulk: '' }, 'team', 2],
+		])('sells a buyer who has a team %s', async (_, more, saved, maxUses) => {
+			await grantOutOfBand('purch_own', '2026-01-01 00:00:00.000')
+			const team = await pay(order())
+			const { bulkCouponId } = (await purchasesById()).get(team)!
+			const id = await pay(order(more))
+			const rows = await purchasesById()
+			expect(rows.get(id)?.bulkCouponId).toBe(saved && bulkCouponId)
+			expect(rows.get(team)).toMatchObject({ bulkCouponId, maxUses })
+		})
+
+		// An invoice has no page behind it, so one seat still goes by what they have.
+		it.each([
+			[1, false, false],
+			[1, true, true],
+			[2, false, true],
+		])('saves an invoice for %i with a team already (%s) for a team: %s', async (quantity, hasTeam, forTeam) => {
+			const team = hasTeam ? await pay(order()) : undefined
+			const invoiceHandler = courseBuilderCoreFunctions.find(
+				({ config }) => config.id === 'stripe-invoice-payment-succeeded',
+			)!.handler as unknown as (input: unknown) => Promise<unknown>
+			const invoice = {
+				id: 'in_one',
+				status: 'paid',
+				amount_paid: 29_900 * quantity,
+				charge: 'ch_invoice',
+				customer: { id: STRIPE_CUSTOMER, email: 'buyer@example.test', name: 'Fixture Buyer' },
+				metadata: {},
+				lines: {
+					data: [
+						{ id: 'il_one', amount: 29_900 * quantity, quantity, price: { product: { id: 'prod_reconcile', name: 'Crash Course' } } },
+					],
+				},
+			}
+			await invoiceHandler({
+				event: { name: 'stripe/invoice-payment-succeeded', data: { stripeEvent: { data: { object: invoice } } } },
+				step: inngestLikeStep().step,
+				db: adapter,
+				paymentProvider: { options: { paymentsAdapter: { getInvoice: async () => invoice } } },
+			})
+			const saved = await purchasesById()
+			const [bought] = [...saved.values()].filter(({ id }) => id !== team)
+			expect(Boolean(bought?.bulkCouponId)).toBe(forTeam)
+			if (team) expect(bought?.bulkCouponId).toBe(saved.get(team)?.bulkCouponId)
+		})
+
 		it('does not turn an order saved as a place into a team on replay', async () => {
 			const session = order({ bulk: 'false' })
 			const id = await pay(session)

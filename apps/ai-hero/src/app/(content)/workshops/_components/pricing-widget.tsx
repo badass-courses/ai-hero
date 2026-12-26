@@ -7,6 +7,7 @@ import {
 	type ProductPricingFeature,
 } from '@/components/commerce/product-pricing-features'
 import { GatedBuyButton } from '@/components/commerce/gated-buy-button'
+import { UnusedTeamSeat } from '@/components/commerce/unused-team-seat'
 import { WorkshopUsedCouponNotice } from '@/components/commerce/used-coupon-notice'
 import { RegionalQuantityClear } from '@/components/commerce/regional-toggle-gate'
 import { TYPE } from '@/components/landing/type'
@@ -160,6 +161,7 @@ export const PricingWidget = ({
 			<RegionalQuantityClear />
 			<Pricing.Product className="w-full">
 				<Details className="w-full items-stretch px-5 pt-6 text-left sm:px-6">
+					<UnusedTeamSeat />
 					<Pricing.Name className="mt-0 px-0 text-left text-base font-bold tracking-[-0.018em] sm:text-base" />
 					{nameMeta}
 					<Pricing.LiveQuantity className="mt-2 self-start" />

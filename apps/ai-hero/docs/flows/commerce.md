@@ -290,6 +290,9 @@ A team order takes no upgrade, regional price or credit of the buyer's own. An
 open one-seat checkout that was already priced with one of those is saved as the
 buyer's own place. The buyer of one seat can claim it in one click on `/welcome`.
 The team page sells seats to people who own the course too.
+Seats bought for a team are not the buyer's own place: they can still buy one, and
+if they have a regional place they still get what they paid for it off full access.
+Someone without a full place who has a team seat left is pointed to `/team` first.
 One-seat C5 orders are always the buyer's own: those teams start at two.
 
 ---
