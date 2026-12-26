@@ -130,6 +130,10 @@ describe('what Google is told', () => {
 		],
 		['/welcome?purchaseId=p', '/welcome'],
 		[
+			'/welcome?purchaseId=p&buyPathId=cs_1&buyPathWaited=0',
+			'/welcome?buyPathWaited=0',
+		],
+		[
 			'/subscribe/verify-login?productId=a&couponId=b&usedCouponId=c&upgradeFromPurchaseId=d&cancelUrl=%2Fx%3Fcoupon%3De&checkoutUrl=https%3A%2F%2Felsewhere.example%2Ff&ip_address=192.0.2.1&organizationId=g',
 			'/subscribe/verify-login?productId=a',
 		],
