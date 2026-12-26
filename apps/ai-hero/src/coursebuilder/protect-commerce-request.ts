@@ -2,8 +2,7 @@ import { protectCourseBuilderRequest } from '@/coursebuilder/coursebuilder-reque
 import { purchaseBlockedCheckoutRefusal } from '@/coursebuilder/purchase-block-checkout'
 import { resolveServerComputedCheckoutCoupon } from '@/coursebuilder/server-computed-checkout-coupon'
 import { syntheticCheckoutRefusal } from '@/coursebuilder/synthetic-checkout'
-import { courseBuilderAdapter, db } from '@/db'
-import { purchases } from '@/db/schema'
+import { courseBuilderAdapter } from '@/db'
 import { AUTHORITATIVE_PRODUCT_IDS } from '@/lib/c5-pricing/decision'
 import { checkoutEnrollmentRefusal } from '@/lib/checkout-enrollment'
 import {
@@ -11,17 +10,19 @@ import {
 	readCouponRequestBody,
 } from '@/lib/coupon-batches/coupon-request-fields'
 import { REGIONAL_UPGRADE_PATH } from '@/lib/c5-pricing/products'
+import { loadOwnedPlaces } from '@/lib/owned-places'
 import { getSaleProduct } from '@/lib/product-sale'
 import {
-	ALREADY_OWN_PATH,
+	alreadyOwnPath,
 	duplicatePurchaseGuard,
 	INVALID_QUANTITY_PATH,
 	isRegionalCoupon,
+	isTeamCheckout,
 	parseCheckoutQuantity,
 	REGIONAL_TEAM_NOT_ALLOWED_PATH,
+	type OwnedPlace,
 } from '@/lib/purchase-guardrails'
 import { getServerAuthSession } from '@/server/auth'
-import { and, eq, inArray } from 'drizzle-orm'
 import type { NextRequest } from 'next/server'
 
 import { AUTHORITATIVE_PPP_OFFER_ID } from '@coursebuilder/commerce/authoritative-price'
@@ -56,25 +57,6 @@ export const authoritativeCheckoutProduct = (request: NextRequest) => {
 	return productId && AUTHORITATIVE_PRODUCT_IDS.has(productId)
 		? productId
 		: null
-}
-
-type ExistingPurchase = { status: string; bulk: boolean }
-
-const loadExistingPurchases = async (
-	userId: string,
-	productId: string,
-): Promise<ExistingPurchase[]> => {
-	const rows = await db.query.purchases.findMany({
-		where: and(
-			eq(purchases.userId, userId),
-			eq(purchases.productId, productId),
-			inArray(purchases.status, ['Valid', 'Restricted']),
-		),
-	})
-	return rows.map((row) => ({
-		status: row.status,
-		bulk: Boolean(row.bulkCouponId),
-	}))
 }
 
 /**
@@ -114,7 +96,7 @@ export const protectCommerceRequest = async (
 		existingPurchases?: (
 			userId: string,
 			productId: string,
-		) => Promise<ExistingPurchase[]>
+		) => Promise<OwnedPlace[]>
 		couponType?: (couponId: string) => Promise<string | null | undefined>
 	} = {},
 ): Promise<{
@@ -190,8 +172,10 @@ export const protectCommerceRequest = async (
 			// The coupon on the final request, not the raw one: authorization
 			// may have dropped it, and the server may have attached its own.
 			const couponId = param('couponId')
+			const team = quantity >= 2 || isTeamCheckout(param('bulk'))
+			const upgradeFromPurchaseId = param('upgradeFromPurchaseId')
 			const regionalCouponApplied =
-				quantity >= 2 &&
+				(team || Boolean(upgradeFromPurchaseId)) &&
 				isRegionalCoupon({
 					couponId,
 					couponType: await finalCouponType(
@@ -201,30 +185,28 @@ export const protectCommerceRequest = async (
 					),
 				})
 			// Team orders still require a saleable product, but skip the duplicate guard.
-			const single = quantity < 2
 			const existing =
-				single && userId
-					? await (deps.existingPurchases ?? loadExistingPurchases)(
-							userId,
-							productId,
-						)
+				!team && userId
+					? await (deps.existingPurchases ?? loadOwnedPlaces)(userId, productId)
 					: []
 			const decision = duplicatePurchaseGuard({
 				productType: product.type,
 				quantity,
+				team,
 				existing,
 				regionalCouponApplied,
+				upgradeFromPurchaseId,
 			})
 			if (decision === 'regional-team-not-allowed')
 				return redirectTo(REGIONAL_TEAM_NOT_ALLOWED_PATH)
 			if (decision === 'already-own') {
-				// No upgrade path: a regional holder reaches unrestricted access
+				// No upgrade path here: a regional holder reaches unrestricted access
 				// through support instead of a checkout error.
 				return redirectTo(
 					authoritativeProduct &&
 						existing.some((purchase) => purchase.status === 'Restricted')
 						? REGIONAL_UPGRADE_PATH
-						: ALREADY_OWN_PATH,
+						: alreadyOwnPath(productId),
 				)
 			}
 			// The page's buy button is only a hint. This decides.
@@ -241,8 +223,12 @@ export const protectCommerceRequest = async (
 	}
 	// An authoritative product is priced from the signed-in buyer's facts.
 	// Nobody signed in goes to sign-in first; no Stripe session is created
-	// for an anonymous upper-bound price.
-	if (!userId && authoritativeProduct) {
+	// for an anonymous upper-bound price. An upgrade's price also depends on
+	// whose purchase it is, which only sign-in can answer.
+	const namesUpgrade =
+		isCheckoutRequest(request) &&
+		guarded.nextUrl.searchParams.getAll('upgradeFromPurchaseId').at(-1)
+	if (!userId && (authoritativeProduct || namesUpgrade)) {
 		return {
 			request: Response.redirect(
 				new URL(

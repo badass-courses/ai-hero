@@ -40,6 +40,19 @@ export async function resolveAnswerLanding(input: {
 	return { token, answerPage }
 }
 
+/**
+ * Whose link this is, also after it expires. For reading only: an expired link
+ * can't record an answer.
+ */
+export function answerLinkContactId(pt?: string) {
+	const token = verifyValuePathToken({
+		token: pt,
+		secret: getPathTokenSecret(),
+		expirationPolicy: 'allow-expired',
+	})
+	return token.valid ? token.payload.contactId : undefined
+}
+
 export type AnswerPage = NonNullable<
 	Awaited<ReturnType<typeof resolveAnswerLanding>>['answerPage']
 >

@@ -40,6 +40,7 @@ import {
 export function PostPurchaseShell({
 	step = 'processing',
 	paymentConfirmed = false,
+	teamSeat,
 	handover = false,
 	title,
 	image,
@@ -51,6 +52,7 @@ export function PostPurchaseShell({
 }: {
 	step?: PurchaseStep
 	paymentConfirmed?: boolean
+	teamSeat?: boolean
 	handover?: boolean
 	title?: string
 	image?: string | null
@@ -72,6 +74,7 @@ export function PostPurchaseShell({
 			slow: 'Taking longer than usual. We are still waiting for your purchase to finish processing.',
 			opening: 'Payment confirmed. Opening your purchase.',
 			ready: 'Ready. Your access is set up.',
+			claim: 'One last step. Claim the seat, or give it to someone else.',
 			email: 'One last step. Check your email for your login link.',
 			failed:
 				'We could not finish checking your access. Please check your email for a login link or contact support. Do not pay again.',
@@ -102,7 +105,11 @@ export function PostPurchaseShell({
 				<style>{CROSS_DOCUMENT_FADE}</style>
 				<PurchaseColumn>
 					<div className="flex flex-col">
-						<PostPurchaseProgress step={step} paymentConfirmed={paymentConfirmed} />
+						<PostPurchaseProgress
+							step={step}
+							paymentConfirmed={paymentConfirmed}
+							teamSeat={teamSeat}
+						/>
 						<p
 							role="status"
 							aria-live="polite"

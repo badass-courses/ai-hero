@@ -25,6 +25,8 @@ export interface WelcomeCohortEmailTeamProps {
 	/** Team invite link built from the purchase's bulk coupon. */
 	inviteUrl?: string
 	quantity: number
+	/** The buyer has a place of their own already. */
+	buyerHasPlace?: boolean
 	userFirstName?: string
 	supportEmail?: string
 	availableNow?: WorkshopSummary[]
@@ -39,6 +41,7 @@ export default function WelcomeCohortEmailForTeam({
 	url,
 	inviteUrl,
 	quantity,
+	buyerHasPlace,
 	userFirstName,
 	supportEmail = process.env.NEXT_PUBLIC_SUPPORT_EMAIL,
 	availableNow = [],
@@ -50,6 +53,7 @@ export default function WelcomeCohortEmailForTeam({
 				details={welcomeDetails}
 				variant="team"
 				quantity={quantity}
+				buyerHasPlace={buyerHasPlace}
 				url={url}
 				inviteUrl={inviteUrl}
 				userFirstName={userFirstName}
@@ -68,12 +72,18 @@ export default function WelcomeCohortEmailForTeam({
 	return (
 		<Html>
 			<Head />
-			<Preview>Welcome! Manage your {String(quantity)} cohort seats</Preview>
+			<Preview>
+				{quantity === 1
+					? `Your team seat for ${cohortTitle} is ready to claim`
+					: `Welcome! Manage your ${quantity} cohort seats`}
+			</Preview>
 			<Body style={main}>
 				<Container style={container}>
 					<Section style={section}>
 						<Heading style={heading}>
-							Your Team is Registered for {cohortTitle}! 🎉
+							{quantity === 1
+								? `Your team seat for ${cohortTitle}`
+								: `Your Team is Registered for ${cohortTitle}! 🎉`}
 						</Heading>
 
 						<Section style={contentSection}>
@@ -86,14 +96,18 @@ export default function WelcomeCohortEmailForTeam({
 							<TeamInviteSection
 								inviteUrl={inviteUrl}
 								teamUrl={teamDashboardUrl}
+								quantity={quantity}
+								buyerHasPlace={buyerHasPlace}
 								textStyle={text}
 								linkStyle={link}
 							/>
-							<Section style={{ textAlign: 'center', marginTop: '20px' }}>
-								<Link href={url} style={buttonStyle}>
-									Get Started with {cohortTitle}
-								</Link>
-							</Section>
+							{quantity === 1 ? null : (
+								<Section style={{ textAlign: 'center', marginTop: '20px' }}>
+									<Link href={url} style={buttonStyle}>
+										Get Started with {cohortTitle}
+									</Link>
+								</Section>
+							)}
 						</Section>
 
 						{availableNow.length > 0 && (

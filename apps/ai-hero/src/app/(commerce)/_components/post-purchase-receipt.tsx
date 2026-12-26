@@ -162,6 +162,7 @@ export function PurchaseInviteTeam({
 	disabled: boolean
 	canClaim?: boolean
 }) {
+	const oneSeat = purchase.bulkCoupon?.maxUses === 1
 	return (
 		<InviteTeam.Root
 			disabled={disabled}
@@ -178,10 +179,18 @@ export function PurchaseInviteTeam({
 						<Users className="size-4" />
 					</span>
 				}
-				title="Invite your team"
+				title={
+					oneSeat ? 'Give the seat to someone else' : 'Invite your team'
+				}
 			>
-				<InviteTeam.SeatsAvailable className="[&_span]:text-foreground [&_span]:font-semibold" />
-				<p>Send this link to your colleagues so they can claim a seat.</p>
+				{oneSeat ? (
+					<p>Send them this link so they can claim it.</p>
+				) : (
+					<>
+						<InviteTeam.SeatsAvailable className="[&_span]:text-foreground [&_span]:font-semibold" />
+						<p>Send this link to your colleagues so they can claim a seat.</p>
+					</>
+				)}
 			</PurchaseNextStep>
 			<div className="mt-4 flex flex-col gap-2 sm:flex-row sm:pl-14">
 				<label htmlFor="inviteLink" className="sr-only">
@@ -196,17 +205,20 @@ export function PurchaseInviteTeam({
 					</button>
 				</InviteTeam.CopyInviteLinkButton>
 			</div>
-			<div className="mt-3 sm:pl-14">
-				{canClaim ? (
-					// The kit puts `className` on a wrapper and swaps its label while
-					// claiming, so the button is styled from the wrapper.
-					<InviteTeam.SelfRedeemButton className="items-start [&>button]:border-input [&>button]:text-foreground [&>button]:hover:bg-foreground/[0.04] [&>button]:h-10 [&>button]:w-auto [&>button]:rounded-[9px] [&>button]:bg-transparent [&>button]:px-4 [&>button]:text-sm [&>button]:font-bold [&>button]:shadow-none" />
-				) : (
-					<p className={cn(TYPE.metaSm, 'text-muted-foreground')}>
-						You can claim a seat for yourself once you sign in.
-					</p>
-				)}
-			</div>
+			{/* One seat asks the buyer first, in a step of its own. */}
+			{oneSeat ? null : (
+				<div className="mt-3 sm:pl-14">
+					{canClaim ? (
+						// The kit puts `className` on a wrapper and swaps its label while
+						// claiming, so the button is styled from the wrapper.
+						<InviteTeam.SelfRedeemButton className="items-start [&>button]:border-input [&>button]:text-foreground [&>button]:hover:bg-foreground/[0.04] [&>button]:h-10 [&>button]:w-auto [&>button]:rounded-[9px] [&>button]:bg-transparent [&>button]:px-4 [&>button]:text-sm [&>button]:font-bold [&>button]:shadow-none" />
+					) : (
+						<p className={cn(TYPE.metaSm, 'text-muted-foreground')}>
+							You can claim a seat for yourself once you sign in.
+						</p>
+					)}
+				</div>
+			)}
 		</InviteTeam.Root>
 	)
 }

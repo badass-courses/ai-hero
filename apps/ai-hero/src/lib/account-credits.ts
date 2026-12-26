@@ -1,6 +1,8 @@
-import { coupon, entitlements } from '@/db/schema'
+import { coupon, entitlements, purchases } from '@/db/schema'
 import { EntitlementSourceType } from '@/lib/entitlement-source-type'
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+
+const LIVE = ['Valid', 'Restricted']
 
 type Db = Pick<typeof import('@/db').db, 'select' | 'update'>
 
@@ -93,4 +95,63 @@ export async function hasHadAccountCredit(
 		)
 		.limit(1)
 	return Boolean(had)
+}
+
+/**
+ * Whether a purchase earns its buyer a credit now. A purchase earns one, however
+ * often this is asked. Buying the same product again earns another only when the
+ * earlier purchase was refunded and its credit taken back, not spent.
+ */
+export async function purchaseEarnsCredit(
+	db: Pick<Db, 'select'>,
+	{
+		purchaseId,
+		userId,
+		productId,
+		entitlementTypeId,
+	}: {
+		purchaseId: string
+		userId: string
+		productId: string
+		entitlementTypeId: string
+	},
+) {
+	const bought = await db
+		.select({
+			id: purchases.id,
+			status: purchases.status,
+			createdAt: purchases.createdAt,
+		})
+		.from(purchases)
+		.where(
+			and(eq(purchases.userId, userId), eq(purchases.productId, productId)),
+		)
+	const live = bought.filter(({ status }) => LIVE.includes(status))
+	const purchase = live.find(({ id }) => id === purchaseId)
+	if (!purchase) return false
+
+	const credits = await db
+		.select({
+			metadata: entitlements.metadata,
+			createdAt: entitlements.createdAt,
+			deletedAt: entitlements.deletedAt,
+		})
+		.from(entitlements)
+		.where(
+			and(
+				heldCredits(userId, entitlementTypeId),
+				sql`${entitlements.metadata}->>'$.eligibilityProductId' = ${productId}`,
+			),
+		)
+	// A refund leaves the credit alone while another purchase of the product is
+	// live, so a credit that is gone then was spent.
+	return credits.every(
+		({ metadata, createdAt, deletedAt }) =>
+			deletedAt &&
+			!metadata?.spentOnPurchaseId &&
+			live.length === 1 &&
+			(metadata?.earnedByPurchaseId
+				? metadata.earnedByPurchaseId !== purchaseId
+				: createdAt < purchase.createdAt),
+	)
 }
