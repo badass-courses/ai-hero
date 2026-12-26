@@ -15,17 +15,5 @@
 	"engines": {
 		"node": ">=24.22.1 <25"
 	},
-	"packageManager": "pnpm@11.29.1",
-	"pnpm": {
-		"packageExtensions": {
-			"@coursebuilder/ui@*": {
-				"dependencies": {
-					"@internationalized/date": "3.12.2"
-				}
-			}
-		},
-		"overrides": {
-			"@internationalized/date": "3.12.2"
-		}
-	}
+	"packageManager": "pnpm@11.29.1"
 }
