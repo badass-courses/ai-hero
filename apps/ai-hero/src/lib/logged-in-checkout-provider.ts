@@ -4,6 +4,7 @@ import {
 	checkoutLoginHandoffProviderIdempotencyKey,
 	type CheckoutLoginHandoffPayload,
 } from '@/lib/checkout-login-handoff'
+import { withQuotedTotal } from '@/lib/checkout-quoted-total'
 import type {
 	CheckoutLoginHandoffClaim,
 	CheckoutLoginHandoffStore,
@@ -66,7 +67,12 @@ export async function createLoggedInCheckoutSession({
 	 */
 	trustedCountry: string
 	isPurchaseBlocked?: (userId: string) => Promise<boolean>
-}): Promise<CheckoutSessionResult> {
+}): Promise<
+	/** The totals when the order costs more than the price the buyer clicked. */
+	CheckoutSessionResult & {
+		priceWentUp?: { quotedCents: number; totalCents: number }
+	}
+> {
 	if (claim && !handoffPayload) {
 		throw new Error('missing-checkout-login-handoff-payload')
 	}
@@ -113,18 +119,27 @@ export async function createLoggedInCheckoutSession({
 	}
 
 	// The block above runs first: a refused buyer never reaches the pricing hook.
+	const quotedCents = handoffPayload?.quotedTotalCents
+	let higherCents: number | undefined
 	const result = await withTrustedPricingCountry(trustedCountry, () =>
-		claim
-			? provider.createCheckoutSessionResult(checkoutParams, adapter, {
-					idempotencyKey: checkoutLoginHandoffProviderIdempotencyKey(
-						claim.nonceHash,
-					),
-					operationStartedAt: new Date(handoffPayload!.issuedAt),
-					trustedCountry,
-				})
-			: provider.createCheckoutSessionResult(checkoutParams, adapter, {
-					trustedCountry,
-				}),
+		withQuotedTotal(
+			quotedCents,
+			(totalCents) => {
+				higherCents = totalCents
+			},
+			() =>
+				claim
+					? provider.createCheckoutSessionResult(checkoutParams, adapter, {
+							idempotencyKey: checkoutLoginHandoffProviderIdempotencyKey(
+								claim.nonceHash,
+							),
+							operationStartedAt: new Date(handoffPayload!.issuedAt),
+							trustedCountry,
+						})
+					: provider.createCheckoutSessionResult(checkoutParams, adapter, {
+							trustedCountry,
+						}),
+		),
 	)
 
 	if (result.kind === 'failure') {
@@ -139,7 +154,9 @@ export async function createLoggedInCheckoutSession({
 				throw new Error('checkout-login-handoff-failure-write-failed')
 			}
 		}
-		return result
+		return quotedCents !== undefined && higherCents !== undefined
+			? { ...result, priceWentUp: { quotedCents, totalCents: higherCents } }
+			: result
 	}
 
 	if (!verifiedStripeCheckoutReceipt(result)) {

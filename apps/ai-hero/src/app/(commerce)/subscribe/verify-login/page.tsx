@@ -16,6 +16,7 @@ import {
 	hashCheckoutLoginHandoffNonce,
 } from '@/lib/checkout-login-handoff'
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
+import { quoteBeforeSignIn } from '@/lib/checkout-login-quote'
 import { couponTryRefused } from '@/lib/coupon-tries'
 import { authorizeExclusiveCouponSelection } from '@/lib/exclusive-coupon-authorization'
 import { loadOwnedPlaces } from '@/lib/owned-places'
@@ -76,7 +77,12 @@ export default async function VerifyLoginPage({
 		return redirect('/login')
 	}
 
-	const { usedCouponId } = parsedCheckoutParams.data
+	// A refused coupon is read by nothing here. Sign-in still carries it on.
+	const usedCouponId = (await couponTryRefused(
+		parsedCheckoutParams.data.usedCouponId,
+	))
+		? undefined
+		: parsedCheckoutParams.data.usedCouponId
 	const couponAuthorization = await authorizeExclusiveCouponSelection({
 		adapter: courseBuilderAdapter,
 		verifiedUserId: user?.id,
@@ -84,9 +90,7 @@ export default async function VerifyLoginPage({
 		quantity: checkoutQuantity,
 		team: parsedCheckoutParams.data.bulk,
 		requestedMerchantCouponId: parsedCheckoutParams.data.couponId,
-		requestedSiteCouponId: (await couponTryRefused(usedCouponId))
-			? undefined
-			: usedCouponId,
+		requestedSiteCouponId: usedCouponId,
 	})
 	const regionalCouponApplied = isRegionalCoupon({
 		couponId: parsedCheckoutParams.data.couponId,
@@ -202,6 +206,17 @@ export default async function VerifyLoginPage({
 		pppSelected,
 		productId: parsedCheckoutParams.data.productId,
 		quantity: checkoutQuantity,
+		quotedTotalCents: user
+			? undefined
+			: await quoteBeforeSignIn({
+					productId: parsedCheckoutParams.data.productId,
+					quantity: checkoutQuantity,
+					country: trustedCountry,
+					couponId: parsedCheckoutParams.data.couponId,
+					usedCouponId,
+					upgradeFromPurchaseId:
+						parsedCheckoutParams.data.upgradeFromPurchaseId,
+				}),
 		now,
 	})
 	await checkoutLoginHandoffStore.issue({
