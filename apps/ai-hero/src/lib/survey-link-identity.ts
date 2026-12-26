@@ -10,8 +10,7 @@ import { KIT_ATTRIBUTION_COOKIE } from '@/lib/kit-attribution-cookie'
  * from the URL or the `ck_subscriber_id` cookie anyone can set, never returns
  * an address (security desk, 2026-11-20).
  *
- * The survey strips `ck_subscriber_id` from the URL once it has set the
- * cookie, but leaves `sh_kit`, so the id falls back to that cookie.
+ * A link without the id falls back to the cookie an earlier link set.
  */
 export async function readVerifiedLinkSubscriber({
 	subscriberId,

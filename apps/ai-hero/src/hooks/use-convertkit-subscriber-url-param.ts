@@ -22,6 +22,8 @@ export function useConvertkitSubscriberUrlParam(): boolean {
 			setSubscriberIdFromUrl(urlSubscriberId).then(() => {
 				// Mark cookie as ready so dependent queries can run
 				setCookieReady(true)
+				// The page checks the pair, and needs it again when it renders again.
+				if (searchParams.has('sh_kit')) return
 
 				// Clean up URL using Next router
 				const params = new URLSearchParams(searchParams.toString())
