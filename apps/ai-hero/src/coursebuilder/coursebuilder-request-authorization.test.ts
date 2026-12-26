@@ -491,7 +491,8 @@ describe('protectCourseBuilderRequest', () => {
 		expect(params.get('quantity')).toBe('2')
 		expect(params.get('userId')).toBe(entitlement.userId)
 		expect(params.get('bulk')).toBe('true')
-		expect(params.get('upgradeFromPurchaseId')).toBe('purchase-two')
+		// A team order never upgrades the buyer's own purchase.
+		expect(params.has('upgradeFromPurchaseId')).toBe(false)
 		expect(params.has('couponId')).toBe(false)
 		expect(params.has('usedCouponId')).toBe(false)
 		for (const key of [
@@ -601,9 +602,9 @@ describe('protectCourseBuilderRequest', () => {
 		)
 	})
 
-	it('strips an exclusive credit from a team checkout', async () => {
+	it.each(['quantity=2', 'quantity=1&bulk=true'])('strips an exclusive credit from a team checkout (%s)', async (seats) => {
 		const request = new NextRequest(
-			`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=product-crash-course&quantity=2&cancelUrl=%2F&couponId=${protectedMerchantCoupon.id}&usedCouponId=${protectedCoupon.id}`,
+			`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=product-crash-course&${seats}&cancelUrl=%2F&couponId=${protectedMerchantCoupon.id}&usedCouponId=${protectedCoupon.id}`,
 			{ method: 'POST' },
 		)
 
@@ -697,6 +698,31 @@ describe('protectCourseBuilderRequest', () => {
 		expect(protectedRequest.nextUrl.searchParams.get('couponId')).toBe(
 			publicMerchantCoupon.id,
 		)
+	})
+
+	it('never sells a lifted region limit at a regional price', async () => {
+		for (const couponId of ['', '&couponId=merchant-ppp']) {
+			const protectedRequest = await protectCourseBuilderRequest(
+				new NextRequest(
+					`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=product-crash-course&quantity=1&cancelUrl=%2F&upgradeFromPurchaseId=purchase-ppp${couponId}`,
+					{ method: 'POST', headers: { 'x-vercel-ip-country': 'CZ' } },
+				),
+				{
+					adapter: {
+						...createAdapter({}),
+						getPurchase: async () => ({
+							userId: 'user-owner',
+							productId: 'product-crash-course',
+							status: 'Restricted',
+						}),
+					} as never,
+					verifiedUserId: 'user-owner',
+				},
+			)
+			expect(protectedRequest.nextUrl.searchParams.getAll('country')).toEqual([
+				'US',
+			])
+		}
 	})
 
 	it('keeps the real country when upgrading an owned restricted purchase', async () => {
@@ -909,6 +935,19 @@ describe('protectCourseBuilderRequest', () => {
 				quantity: 1,
 				userId: 'user-entitled',
 			})
+		})
+
+		it.each([
+			[1, null],
+			[2, 'true'],
+		])('sells %i seat(s) with the team choice as bulk=%s', async (quantity, bulk) => {
+			const { nextUrl } = await protectC5(
+				new NextRequest(
+					`https://aihero.dev/api/coursebuilder/checkout/stripe?productId=${C5}&quantity=${quantity}&bulk=true`,
+					{ method: 'POST' },
+				),
+			)
+			expect(nextUrl.searchParams.get('bulk')).toBe(bulk)
 		})
 
 		it('keeps only the PPP consent at checkout and attaches no server coupon', async () => {

@@ -73,7 +73,7 @@ import {
 } from '@/lib/checkout-login-handoff'
 
 import {
-	ALREADY_OWN_PATH,
+	alreadyOwnPath,
 	INVALID_QUANTITY_PATH,
 	REGIONAL_TEAM_NOT_ALLOWED_PATH,
 } from '@/lib/purchase-guardrails'
@@ -184,6 +184,28 @@ describe('verify-login checkout handoff', () => {
 		expect(callbackUrl.searchParams.get('usedCouponId')).toBe('coupon_known')
 	})
 
+	it.each([
+		[
+			{ upgradeFromPurchaseId: 'purchase-1' },
+			'Log in to get your upgrade price',
+			'Use the email you bought with.',
+		],
+		[
+			{},
+			'Log in to join',
+			'We’ll create an account for you if you don’t already have one.',
+		],
+	])('says why to log in (%o)', async (more, title, subtitle) => {
+		const page = (await VerifyLoginPage({
+			searchParams: Promise.resolve({ ...checkoutParams, ...more }),
+		})) as ReactElement<{ children: ReactElement }>
+		expect(page.props.children.props).toMatchObject({ title, subtitle })
+		expect(
+			Object.fromEntries(callbackUrlFrom(page).searchParams),
+		).toMatchObject(more)
+		expect(mocks.findPurchases).not.toHaveBeenCalled()
+	})
+
 	it('bootstraps an HttpOnly browser session before issuing a handoff', async () => {
 		mocks.cookies.mockResolvedValue({
 			get: vi.fn(
@@ -226,14 +248,32 @@ describe('verify-login checkout handoff', () => {
 			})
 		const NOT_PPP = { authorized: true, requestedPPP: false }
 
-		it('q1 Valid holder is sent to invoices with the reason', async () => {
+		it('q1 Valid holder is told they already have it', async () => {
 			signedIn()
 			mocks.authorizeExclusiveCouponSelection.mockResolvedValue(NOT_PPP)
 			mocks.findPurchases.mockResolvedValue([
 				{ status: 'Valid', bulkCouponId: null },
 			])
 			expect(await run({ quantity: '1', couponId: '' })).toBe(
-				ALREADY_OWN_PATH,
+				alreadyOwnPath(checkoutParams.productId),
+			)
+		})
+
+		it.each([
+			['one seat for a team', 'Valid', { bulk: 'true' }],
+			[
+				'a regional holder lifting the limit',
+				'Restricted',
+				{ upgradeFromPurchaseId: 'purchase-1' },
+			],
+		])('lets through %s', async (_, status, more) => {
+			signedIn()
+			mocks.authorizeExclusiveCouponSelection.mockResolvedValue(NOT_PPP)
+			mocks.findPurchases.mockResolvedValue([
+				{ id: 'purchase-1', status, bulkCouponId: null },
+			])
+			expect(await run({ quantity: '1', couponId: '', ...more })).toBe(
+				stripeUrl,
 			)
 		})
 

@@ -5,7 +5,11 @@ import { drizzle } from 'drizzle-orm/mysql2'
 import type { Pool } from 'mysql2/promise'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { hasHadAccountCredit, spendAccountCredits } from './account-credits'
+import {
+	hasHadAccountCredit,
+	purchaseEarnsCredit,
+	spendAccountCredits,
+} from './account-credits'
 import { createCouponFixturePool } from './coupon-batches/mysql-fixture'
 
 const uri = process.env.AIH_COUPON_CLAIM_MYSQL_URL
@@ -170,6 +174,113 @@ suite('credits held on an account, real MySQL', () => {
 			expect((await row(credit)).metadata).toEqual({
 				spentOnPurchaseId: 'first',
 			})
+		})
+	})
+
+	describe('earning one', () => {
+		const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute))
+		async function buy(
+			minute: number,
+			status = 'Valid',
+			more: Partial<typeof schema.purchases.$inferInsert> = {},
+		) {
+			const id = `purchase-${randomUUID()}`
+			await db.insert(schema.purchases).values({
+				id,
+				userId,
+				productId: OLD,
+				totalAmount: '50',
+				status,
+				createdAt: at(minute),
+				...more,
+			})
+			return id
+		}
+		const credit = async (
+			minute: number,
+			gone: boolean,
+			marks: Record<string, string> = {},
+		) =>
+			hold(await code(), {
+				createdAt: at(minute),
+				deletedAt: gone ? at(minute + 1) : null,
+				metadata: { eligibilityProductId: OLD, ...marks },
+			})
+		const earns = (purchaseId: string) =>
+			purchaseEarnsCredit(db, {
+				purchaseId,
+				userId,
+				productId: OLD,
+				entitlementTypeId: CREDIT,
+			})
+
+		it.each([
+			['Valid', true],
+			['Restricted', true],
+			['Refunded', false],
+			['Transferred', false],
+		])('a first purchase that is %s: %s', async (status, expected) => {
+			expect(await earns(await buy(0, status))).toBe(expected)
+		})
+
+		it('not for a purchase that belongs to somebody else', async () => {
+			expect(await earns(await buy(0, 'Valid', { userId: 'other' }))).toBe(
+				false,
+			)
+		})
+
+		it('not while a credit for the product is held', async () => {
+			const first = await buy(0, 'Refunded')
+			await credit(1, false, { earnedByPurchaseId: first })
+			expect(await earns(await buy(10))).toBe(false)
+		})
+
+		it.each([
+			['held', false],
+			['gone', true],
+		])('not twice for one purchase, its credit %s', async (_, gone) => {
+			const named = await buy(0)
+			await credit(1, gone, { earnedByPurchaseId: named })
+			expect(await earns(named)).toBe(false)
+			// Older credits don't name their purchase, but come after it.
+			userId = `user-${randomUUID()}`
+			const unnamed = await buy(0)
+			await credit(1, gone)
+			expect(await earns(unnamed)).toBe(false)
+		})
+
+		it.each([
+			['names its purchase', true],
+			['is an older one', false],
+		])(
+			'again after a refund took the credit back, when it %s',
+			async (_, named) => {
+				const first = await buy(0, 'Refunded')
+				await credit(1, true, named ? { earnedByPurchaseId: first } : {})
+				expect(await earns(await buy(10))).toBe(true)
+			},
+		)
+
+		it('not after a refund when the credit was spent first', async () => {
+			const first = await buy(0, 'Refunded')
+			await credit(1, true, {
+				earnedByPurchaseId: first,
+				spentOnPurchaseId: 'purchase-next',
+			})
+			expect(await earns(await buy(10))).toBe(false)
+		})
+
+		it('not while the earlier purchase is still good', async () => {
+			await buy(0)
+			await credit(1, true)
+			expect(await earns(await buy(10))).toBe(false)
+		})
+
+		it('whatever happened to credits for other products', async () => {
+			await hold(await code(), { metadata: { eligibilityProductId: NEXT } })
+			await hold(await code(), { entitlementType: 'type-other' })
+			await buy(0, 'Valid', { productId: NEXT })
+			expect(await earns(await buy(10))).toBe(true)
 		})
 	})
 

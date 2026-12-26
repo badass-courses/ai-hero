@@ -1,6 +1,8 @@
 import { env } from '@/env.mjs'
 import { SKILLS_COURSE_LESSON_ONE_RECOVERY_REQUESTED_EVENT } from '@/inngest/events/skills-newsletter'
 import { inngest } from '@/inngest/inngest.server'
+import { readSkillsCourseProgress } from '@/lib/skills-course/course-progress.server'
+import { buildSkillsCourseLessonOneEmail } from '@/lib/skills-course/lesson-one-email'
 import {
 	firstActiveStop,
 	readActiveContactStops,
@@ -42,11 +44,6 @@ export const SKILLS_COURSE_RECOVERY_DELIVERY_RETRY_MS = 5 * 60 * 1000
 // (12,521 s), so pending waits 12 × 30 min = 6 h. Bring it back down once
 // drovr's per-provider send lanes drain Microsoft in minutes.
 export const SKILLS_COURSE_RECOVERY_DROVR_PENDING_RETRY_MS = 30 * 60 * 1000
-
-type AnswerLink = {
-	optionValue?: string
-	href: string
-}
 
 /**
  * Resolves the Kit identity created by canonical path entry before sending.
@@ -216,13 +213,10 @@ export const skillsCourseLessonOneRecovery = inngest.createFunction(
 				throw new Error('Course recovery personalization is unavailable')
 			}
 
-			const answerLinksJson =
-				'aih_value_path_answer_links_json' in personalization.fields &&
-				typeof personalization.fields.aih_value_path_answer_links_json ===
-					'string'
-					? personalization.fields.aih_value_path_answer_links_json
-					: undefined
-			const links = parseAnswerLinks(answerLinksJson)
+			const email = buildSkillsCourseLessonOneEmail(
+				personalization.fields as Record<string, string>,
+				await readSkillsCourseProgress(contact.id),
+			)
 			const postmarkToken = process.env.POSTMARK_API_KEY ?? ''
 			let readback
 			try {
@@ -259,13 +253,7 @@ export const skillsCourseLessonOneRecovery = inngest.createFunction(
 				const delivery = await sendSkillsCourseRecoveryDelivery({
 					correlationId: event.data.requestId,
 					to: contact.email,
-					subject: 'Your first AI Skills lesson — sent again',
-					body: lessonOneBody({
-						personalUrl: answerUrl(links, 'personal'),
-						teamUrl: answerUrl(links, 'team'),
-						unsureUrl: answerUrl(links, 'unsure'),
-					}),
-					preview: 'Choose the AI workflow path that fits your work.',
+					...email,
 					replyTo: env.NEXT_PUBLIC_SUPPORT_EMAIL,
 					from: `${env.NEXT_PUBLIC_SITE_TITLE} <${env.NEXT_PUBLIC_SUPPORT_EMAIL}>`,
 					postmarkToken,
@@ -375,57 +363,4 @@ function deliveryRetry() {
 		'Skills course recovery delivery needs provider readback',
 		SKILLS_COURSE_RECOVERY_DELIVERY_RETRY_MS,
 	)
-}
-
-function parseAnswerLinks(value?: string): AnswerLink[] {
-	if (!value) throw new Error('Course recovery links are missing')
-	const parsed: unknown = JSON.parse(value)
-	if (!Array.isArray(parsed)) {
-		throw new Error('Course recovery links are invalid')
-	}
-	return parsed.filter((link): link is AnswerLink =>
-		Boolean(
-			link &&
-			typeof link === 'object' &&
-			'href' in link &&
-			typeof link.href === 'string' &&
-			(!('optionValue' in link) || typeof link.optionValue === 'string'),
-		),
-	)
-}
-
-function answerUrl(links: AnswerLink[], optionValue: string) {
-	const href = links.find((link) => link.optionValue === optionValue)?.href
-	if (!href) throw new Error(`Course recovery link is missing: ${optionValue}`)
-	return href
-}
-
-function lessonOneBody({
-	personalUrl,
-	teamUrl,
-	unsureUrl,
-}: {
-	personalUrl: string
-	teamUrl: string
-	unsureUrl: string
-}) {
-	return `Agents work best when you are not just collecting prompts.
-
-Prompts are disposable. Workflows are reusable.
-
-That is what skills give you: a way to teach your agent how you want work done, then reuse that instruction again and again.
-
-This email course gives you a repeatable workflow for working with agents, not a pile of one-off prompts.
-
-Choose the path that best fits what you are trying to do. Your next email will start with the skill and practice step that matches your goal.
-
-**Choose your path:**
-
-[My Own AI Agent Workflows](${personalUrl})
-
-[Team Agent Workflows](${teamUrl})
-
-[Help me choose the right workflow.](${unsureUrl})
-
-Pick one and I will send the next lesson in a few minutes.`
 }

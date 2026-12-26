@@ -38,6 +38,9 @@ const state = vi.hoisted(() => ({
 	bypassCoupon: {} as Record<string, unknown>,
 	seatsTaken: vi.fn(async () => 0),
 	logError: vi.fn(async () => undefined),
+	/** What the signed-in buyer bought before. */
+	owned: [] as Array<Record<string, unknown>>,
+	readOwned: vi.fn(),
 }))
 
 const stripeFakes = vi.hoisted(() => ({
@@ -280,8 +283,9 @@ const fakeDbAdapter = vi.hoisted(() => {
 			merchantAccountId: 'ma-stripe-1',
 			userId: 'user-buyer-1',
 		}),
-		getPurchasesForUser: async () => [],
-		getPurchase: async () => null,
+		getPurchasesForUser: async (userId?: string) => (userId ? state.owned : []),
+		getPurchase: async (id: string) =>
+			state.owned.find((purchase) => purchase.id === id) ?? null,
 		getUpgradableProducts: async () => [],
 		getEntitlementTypeByName: async (name: string) =>
 			name === 'apply_special_credit'
@@ -329,7 +333,7 @@ vi.mock('@/db', () => ({
 	rawCourseBuilderAdapter: fakeDbAdapter,
 	db: {
 		query: {
-			purchases: { findMany: vi.fn(async () => []) },
+			purchases: { findMany: state.readOwned },
 			products: { findFirst: () => fakeDbAdapter.getProduct('prod-cohort-1') },
 		},
 	},
@@ -439,6 +443,10 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		state.creditCents = 10_000
 		state.country = undefined
 		state.seatsTaken.mockResolvedValue(0)
+		state.owned = []
+		state.readOwned.mockImplementation(async () =>
+			state.owned.filter(({ productId }) => productId === PRODUCT_ID),
+		)
 		state.saleCouponExpires = new Date('2026-12-21T08:00:00.000Z')
 		state.entitlementCouponExpires = new Date('2026-12-21T08:00:00.000Z')
 
@@ -794,6 +802,42 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			},
 		)
 
+		it.each([
+			['stackable', { stackable: true }],
+			['exclusive', { exclusive: true }],
+			['link-only', {}],
+		])('leave the credit alone for one team seat (%s)', async (_, fields) => {
+			noSale()
+			state.entitlementCoupon = { maxUses: -1, fields }
+			for (const named of [
+				{},
+				{
+					merchantCoupon: { id: ENTITLEMENT_MERCHANT_COUPON_ID },
+					couponId: ENTITLEMENT_SITE_COUPON_ID,
+				},
+			]) {
+				const page = await post('/api/coursebuilder/prices-formatted', {
+					productId: PRODUCT_ID,
+					quantity: 1,
+					bulk: true,
+					autoApplyPPP: false,
+					...named,
+				})
+				expect((await page.json()).calculatedPrice).toBe(299)
+			}
+			for (const coupons of [
+				{},
+				{
+					couponId: ENTITLEMENT_MERCHANT_COUPON_ID,
+					usedCouponId: ENTITLEMENT_SITE_COUPON_ID,
+				},
+			]) {
+				const session = await charge({ bulk: 'true', ...coupons })
+				expect(session.expectedTotalCents).toBe('29900')
+				expect(session.usedEntitlementCouponIds).toBeFalsy()
+			}
+		})
+
 		it('take off a held credit that only works from its link', async () => {
 			noSale()
 			state.entitlementCoupon = { maxUses: -1, fields: {} }
@@ -845,6 +889,190 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			})
 			expect(response.status).toBe(400)
 		})
+	})
+
+	describe('somebody who already has the product', () => {
+		const SITE = 'https://www.aihero.dev'
+		const MINE = { upgradeFromPurchaseId: 'mine' }
+		const OWNED = `/subscribe/already-own?product=${PRODUCT_ID}`
+		const own = (status: string, more: Record<string, unknown> = {}) => ({
+			id: `purchase-${state.owned.length}`,
+			userId: 'user-buyer-1',
+			productId: PRODUCT_ID,
+			status,
+			totalAmount: 299,
+			bulkCouponId: null,
+			createdAt: new Date('2026-12-02T00:00:00.000Z'),
+			fields: {},
+			...more,
+		})
+		const post = (path: string, body?: unknown) =>
+			postCheckoutThroughProductionWiring(
+				new NextRequest(`${SITE}${path}`, {
+					method: 'POST',
+					headers: {
+						...(state.country ? { 'x-vercel-ip-country': state.country } : {}),
+						...(body ? { 'content-type': 'application/json' } : {}),
+					},
+					...(body ? { body: JSON.stringify(body) } : {}),
+				}),
+			)
+		const pagePrice = async (bulk = false) =>
+			(
+				await post('/api/coursebuilder/prices-formatted', {
+					productId: PRODUCT_ID,
+					quantity: 1,
+					autoApplyPPP: false,
+					bulk,
+				})
+			).json()
+		const buy = async (more: Record<string, string> = {}) => {
+			const response = await post(
+				`/api/coursebuilder/checkout/stripe?${new URLSearchParams({
+					productId: PRODUCT_ID,
+					priceId: PRICE_ID,
+					quantity: '1',
+					bulk: 'false',
+					cancelUrl: SITE,
+					...more,
+				})}`,
+			)
+			const session = stripeFakes.createCheckoutSession.mock.calls[0]?.[0]
+			const location = new URL(response.headers.get('location')!)
+			return session ?? location.pathname + location.search
+		}
+		beforeEach(() => {
+			vi.setSystemTime(new Date('2026-12-22T00:00:00.000Z'))
+			state.verifiedUserId = 'user-buyer-1'
+			state.entitlementCoupon = { status: 0 }
+			state.product = { type: 'self-paced' }
+		})
+
+		it.each([
+			['self-paced', 'Valid', {}],
+			['self-paced', 'Restricted', {}],
+			['self-paced', 'Valid', { totalAmount: 0, redeemedBulkCouponId: 'team' }],
+			['cohort', 'Valid', {}],
+			['cohort-archive', 'Valid', {}],
+			['live', 'Valid', {}],
+			['source-code-access', 'Valid', {}],
+		])('is not charged again (%s, %s, %o)', async (type, status, more) => {
+			state.product = { type }
+			state.owned = [own(status, more)]
+			expect(await buy()).toBe(OWNED)
+			expect(stripeFakes.createCheckoutSession).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			['refunded', 'Refunded', {}],
+			['moved away', 'Transferred', {}],
+			['bought for a team', 'Valid', { bulkCouponId: 'team' }],
+			['of another product', 'Valid', { productId: 'product-other' }],
+		])('may buy when the earlier purchase was %s', async (_, status, more) => {
+			state.owned = [own(status, more)]
+			expect((await buy()).metadata.expectedTotalCents).toBe('29900')
+		})
+
+		it('may subscribe again', async () => {
+			state.product = { type: 'membership' }
+			state.owned = [own('Valid')]
+			expect(await buy()).not.toBe(OWNED)
+		})
+
+		it('may buy signed out: checkout cannot know, and must not say', async () => {
+			state.owned = [own('Valid')]
+			state.verifiedUserId = undefined
+			expect((await buy()).metadata.expectedTotalCents).toBe('29900')
+			expect(state.readOwned).not.toHaveBeenCalled()
+		})
+
+		it('may buy when the purchases cannot be read, and that is logged', async () => {
+			state.readOwned.mockRejectedValueOnce(new Error('no database'))
+			expect((await buy()).metadata.expectedTotalCents).toBe('29900')
+			expect(state.logError).toHaveBeenCalledWith(
+				'checkout.owned_places_unreadable',
+				expect.objectContaining({ userId: 'user-buyer-1' }),
+			)
+		})
+
+		it.each([
+			['Valid', '1'],
+			['Restricted', '1'],
+			['Valid', '3'],
+			['Restricted', '3'],
+		])('may buy team seats (%s, %s seats)', async (status, quantity) => {
+			state.country = 'IN'
+			state.owned = [own(status, { id: 'mine', totalAmount: 74.75 })]
+			// The page names the regional purchase even while it sells team seats.
+			const session = await buy({
+				quantity,
+				bulk: 'true',
+				upgradeFromPurchaseId: 'mine',
+			})
+			const { metadata } = session
+			expect(metadata.bulk).toBe('true')
+			expect(metadata.expectedTotalCents).toBe(String(29900 * Number(quantity)))
+			expect(metadata.upgradedFromPurchaseId).toBeUndefined()
+			expect(metadata.appliedPPPStripeCouponId).toBeUndefined()
+		})
+
+		it('is quoted the team price for one team seat', async () => {
+			state.country = 'IN'
+			state.owned = [own('Restricted', { totalAmount: 74.75 })]
+			expect((await pagePrice(true)).calculatedPrice).toBe(299)
+			expect((await pagePrice(false)).calculatedPrice).toBe(224.25)
+		})
+
+		it.each([
+			['IN', 74.75, 224.25],
+			['BH', 149.5, 149.5],
+			['CZ', 179.4, 119.6],
+		])(
+			'pays the rest for full access, as the page says (%s)',
+			async (country, paid, rest) => {
+				state.country = country
+				state.owned = [own('Restricted', { id: 'mine', totalAmount: paid })]
+				const quote = await pagePrice()
+				expect(quote).toMatchObject({
+					calculatedPrice: rest,
+					upgradeFromPurchaseId: 'mine',
+				})
+				const { metadata } = await buy({ upgradeFromPurchaseId: 'mine' })
+				expect(metadata).toMatchObject({
+					expectedTotalCents: String(Math.round(rest * 100)),
+					upgradedFromPurchaseId: 'mine',
+					country: 'US',
+				})
+				// This is what would make the new purchase regional.
+				expect(metadata.appliedPPPStripeCouponId).toBeUndefined()
+			},
+		)
+
+		it.each([
+			['names nothing', ['Restricted'], {}],
+			[
+				'names another purchase',
+				['Restricted'],
+				{ upgradeFromPurchaseId: 'other' },
+			],
+			['comes after full access', ['Restricted', 'Valid'], MINE],
+			[
+				'asks for the regional price',
+				['Restricted'],
+				{ ...MINE, couponId: 'mc-ppp-75' },
+			],
+		])(
+			'cannot lift a regional limit when the order %s',
+			async (_, statuses, more) => {
+				state.country = 'IN'
+				state.owned = statuses.map((status, i) =>
+					own(status, { id: i ? `mine-${i}` : 'mine', totalAmount: 74.75 }),
+				)
+				// Asking for the price makes the regional coupon exist.
+				await pagePrice()
+				expect(await buy(more)).toBe(OWNED)
+			},
+		)
 	})
 
 	describe('enrollment window and seats', () => {

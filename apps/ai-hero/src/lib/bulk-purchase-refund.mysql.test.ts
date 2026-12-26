@@ -124,6 +124,7 @@ suite('team refund on a shared bulk coupon, real MySQL', () => {
 			stripeChargeId: `ch_${id(name)}`,
 			stripeChargeAmount: seats * 10_000,
 			quantity: seats,
+			bulk: true,
 			merchantAccountId: 'merchant',
 			merchantProductId: 'merchant-product',
 			merchantCustomerId: 'merchant-customer',
@@ -609,6 +610,43 @@ suite('team refund on a shared bulk coupon, real MySQL', () => {
 		expect(await live(seats)).toEqual(only(1, 2))
 		expect(await deliver(ten)).toMatchObject({ success: true })
 		expect(await live(seats)).toEqual(only(1))
+	})
+
+	it('one team seat, refunded: that seat ends and the buyer keeps their own place', async () => {
+		const own = id('own')
+		await db.insert(schema.purchases).values({
+			id: own,
+			userId: id('buyer'),
+			productId: PRODUCT,
+			status: 'Valid',
+			totalAmount: '100',
+		})
+		await db.insert(schema.entitlements).values({
+			id: id('own-grant'),
+			userId: id('buyer'),
+			entitlementType: 'content',
+			sourceType: 'PURCHASE',
+			sourceId: own,
+		})
+		const one = await buy(1, 'one')
+		const couponId = one.bulkCouponId!
+		expect(await readCoupon(couponId)).toMatchObject({ maxUses: 1 })
+		const seats = await claimMany(couponId, 1)
+
+		const result = await refund(one)
+
+		expect(result).toMatchObject({ success: true, couponRevoked: true })
+		expect(await live(seats)).toEqual(only())
+		expect((await readCoupon(couponId)).status).toBe(0)
+		expect(await claim(couponId, 2)).toBeNull()
+		const [place, grant] = await Promise.all([
+			db.query.purchases.findFirst({ where: eq(schema.purchases.id, own) }),
+			db.query.entitlements.findFirst({
+				where: eq(schema.entitlements.sourceId, own),
+			}),
+		])
+		expect(place!.status).toBe('Valid')
+		expect(grant!.deletedAt).toBeNull()
 	})
 
 	it('the last live purchase still takes the full refund: every seat ends and the coupon is off', async () => {
