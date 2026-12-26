@@ -1,7 +1,14 @@
 import { courseBuilderCoreFunctions } from '@coursebuilder/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import {
+	transferEmailHtml,
+	transferEmailText,
+} from '@/purchase-transfer/transfer-email'
+import { readMagicLinkFragment } from '@/server/magic-link-fragment'
+
 import { emailProvider, loginEmailProvider } from './email-provider'
+import { sendServerEmail } from './send-email'
 
 const siteRootUrl = 'https://aihero.example.test'
 const email = 'buyer@example.test'
@@ -9,6 +16,7 @@ const from = 'support@example.test'
 const invoice = `${siteRootUrl}/invoices/charge-test`
 const user = { id: 'user-test', email }
 
+vi.mock('@/lib/preview-effects', () => ({ requireLiveEffect: () => {} }))
 vi.mock('./signin-limits', () => ({ signInLimited: async () => false }))
 vi.mock('@/db', () => ({
 	rawCourseBuilderAdapter: { getUserByEmail: async () => ({ id: 'user-test' }) },
@@ -60,6 +68,28 @@ function expectDelivery(subject: string, link: string) {
 	return payload
 }
 
+/**
+ * Every sign-in link in the mail, in both forms. What stands before the `#`
+ * reaches a server and its logs, so neither the token nor the address may.
+ */
+function expectPrivateLinks(payload: unknown, callbackUrl: string) {
+	const { HtmlBody, TextBody } = payload as Record<string, string>
+	for (const body of [HtmlBody!.replaceAll('&amp;', '&'), TextBody!]) {
+		const links = body.match(/https?:\/\/[^\s"'<>\])]*token=[^\s"'<>\])]*/g) ?? []
+		expect(links.length).toBeGreaterThan(0)
+		for (const link of links) {
+			const [seen, hidden] = link.split('#')
+			expect(seen).toBe(`${siteRootUrl}/login/verify`)
+			expect(readMagicLinkFragment(hidden ?? '')).toEqual({
+				token: expect.stringMatching(/.{16,}/),
+				email,
+				callbackUrl,
+			})
+		}
+		expect(body).not.toContain('/api/auth/callback')
+	}
+}
+
 it('renders and submits the login magic link to Postmark', async () => {
 	const request = new Request(`${siteRootUrl}/api/auth/signin/postmark`)
 	const send = loginEmailProvider.options.sendVerificationRequest
@@ -104,7 +134,43 @@ it('renders and submits the registered purchase receipt with its invoice link', 
 	})
 	expect(createVerificationToken).toHaveBeenCalledOnce()
 	const receiptBody = expectDelivery('Thank you for Purchasing AI Hero', invoice)
-	expect(receiptBody).toMatchObject({
-		HtmlBody: expect.stringContaining('/api/auth/callback/postmark'),
-	})
+	expectPrivateLinks(
+		receiptBody,
+		`${siteRootUrl}/welcome?purchaseId=purchase-test`,
+	)
 })
+
+const transfer = `${siteRootUrl}/transfer/transfer-test`
+it.each([
+	[
+		'transfer',
+		'Accept Your Seat for AI Hero',
+		transfer,
+		{
+			type: 'transfer' as const,
+			html: transferEmailHtml,
+			text: transferEmailText,
+			expiresAt: new Date('2035-01-01'),
+		},
+	],
+	['team seat', 'Log in to AI Hero', `${siteRootUrl}/welcome?purchaseId=p`, {}],
+])(
+	'keeps the token and the address in the %s mail out of the address bar',
+	async (_, subject, callbackUrl, more) => {
+		const createVerificationToken = vi.fn()
+		await sendServerEmail({
+			email,
+			callbackUrl,
+			baseUrl: siteRootUrl,
+			authOptions: { secret: 'fixture-auth' } as never,
+			adapter: {
+				getUserByEmail: async () => user,
+				createVerificationToken,
+			} as never,
+			emailProvider,
+			...more,
+		})
+		expect(createVerificationToken).toHaveBeenCalledOnce()
+		expectPrivateLinks(expectDelivery(subject, '/login/verify#'), callbackUrl)
+	},
+)
