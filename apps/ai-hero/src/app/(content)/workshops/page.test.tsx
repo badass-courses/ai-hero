@@ -169,7 +169,10 @@ it('strips lessons from cached cohort pricing before passing it to the widget', 
 				fields: { slug: 'ai-hero-catalog-access', state: 'draft', visibility: 'unlisted' },
 			}],
 		},
-		pricingData: { formattedPrice: { ...product, calculatedPrice: 89 } },
+		pricingData: {
+			formattedPrice: { ...product, calculatedPrice: 89 },
+			quantityAvailable: -1,
+		},
 	})
 
 	renderToStaticMarkup(await Workshops())
@@ -180,8 +183,14 @@ it('strips lessons from cached cohort pricing before passing it to the widget', 
 		purchasedHref: '/cohorts/live',
 		product: { id: 'ticket', resources: [] },
 		initialCommerceProps: { products: [{ resources: [] }] },
-		pricingData: { formattedPrice: { calculatedPrice: 89, resources: [] } },
+		quantityAvailable: -1,
 	})
+	const price = await (props as { pricingDataLoader: Promise<unknown> })
+		.pricingDataLoader
+	expect(price).toMatchObject({
+		formattedPrice: { calculatedPrice: 89, resources: [] },
+	})
+	expect(JSON.stringify(price)).not.toMatch(/body|courseSync|Lesson text/)
 	expect(JSON.stringify(props)).not.toContain('ai-hero-catalog-access')
 	expect(JSON.stringify(props)).not.toMatch(/body|courseSync|Lesson text/)
 })

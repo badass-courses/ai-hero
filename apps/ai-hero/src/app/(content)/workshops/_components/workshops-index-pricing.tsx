@@ -14,7 +14,9 @@ type WorkshopsIndexPricingProps = {
 	purchasedHref?: string
 	product: ClientProduct
 	initialCommerceProps: CommerceProps
-	pricingData: PricingData
+	/** Made once, on the server. A promise made in render is new every time, and React can't wait for it. */
+	pricingDataLoader: Promise<PricingData>
+	quantityAvailable: number
 	initialAllowPurchase?: boolean
 }
 
@@ -22,7 +24,8 @@ export function WorkshopsIndexPricing({
 	purchasedHref,
 	product,
 	initialCommerceProps,
-	pricingData,
+	pricingDataLoader,
+	quantityAvailable,
 	initialAllowPurchase = true,
 }: WorkshopsIndexPricingProps) {
 	const searchParams = useSearchParams()
@@ -56,7 +59,8 @@ export function WorkshopsIndexPricing({
 	return (
 		<WorkshopsIndexPricingView
 			product={product}
-			pricingData={pricingData}
+			pricingDataLoader={pricingDataLoader}
+			quantityAvailable={quantityAvailable}
 			purchasedHref={purchasedHref}
 			commerceProps={commerceProps}
 			hasPurchased={personalizedCommerceProps?.hasPurchaseRecord ?? false}
@@ -69,7 +73,8 @@ export function WorkshopsIndexPricingFallback({
 	purchasedHref,
 	product,
 	initialCommerceProps,
-	pricingData,
+	pricingDataLoader,
+	quantityAvailable,
 	initialAllowPurchase = true,
 }: WorkshopsIndexPricingProps) {
 	if (!initialAllowPurchase) return null
@@ -77,7 +82,8 @@ export function WorkshopsIndexPricingFallback({
 	return (
 		<WorkshopsIndexPricingView
 			product={product}
-			pricingData={pricingData}
+			pricingDataLoader={pricingDataLoader}
+			quantityAvailable={quantityAvailable}
 			purchasedHref={purchasedHref}
 			commerceProps={initialCommerceProps}
 			hasPurchased={false}
@@ -89,7 +95,8 @@ export function WorkshopsIndexPricingFallback({
 function WorkshopsIndexPricingView({
 	purchasedHref,
 	product,
-	pricingData,
+	pricingDataLoader,
+	quantityAvailable,
 	commerceProps,
 	hasPurchased,
 	ownsProduct,
@@ -98,7 +105,8 @@ function WorkshopsIndexPricingView({
 	ownsProduct: boolean
 	purchasedHref?: string
 	product: ClientProduct
-	pricingData: PricingData
+	pricingDataLoader: Promise<PricingData>
+	quantityAvailable: number
 	commerceProps: CommerceProps
 }) {
 	return (
@@ -117,8 +125,8 @@ function WorkshopsIndexPricingView({
 					) : (
 						<PricingWidget
 							purchasedHref={purchasedHref}
-							quantityAvailable={pricingData.quantityAvailable}
-							pricingDataLoader={Promise.resolve(pricingData)}
+							quantityAvailable={quantityAvailable}
+							pricingDataLoader={pricingDataLoader}
 							commerceProps={commerceProps}
 							product={product}
 						/>

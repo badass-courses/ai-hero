@@ -50,6 +50,9 @@ export default async function Workshops() {
 		getCachedPublicWorkshops(),
 		getPublicPricingProps(),
 	])
+	const pricingDataLoader = pricing
+		? Promise.resolve(pricing.pricingData)
+		: null
 	const cohortWorkshops = products.flatMap((product) =>
 		product.resource.resources
 			// Cohort workshops can be unlisted.
@@ -75,14 +78,15 @@ export default async function Workshops() {
 					</div>
 					<div className="relative w-full">
 						<WorkshopsIndexList initialWorkshops={workshops} />
-						{pricing && (
+						{pricing && pricingDataLoader && (
 							<Suspense
 								fallback={
 									<WorkshopsIndexPricingFallback
 										purchasedHref={pricing.purchasedHref}
 										product={pricing.product}
 										initialCommerceProps={pricing.commerceProps}
-										pricingData={pricing.pricingData}
+										pricingDataLoader={pricingDataLoader}
+										quantityAvailable={pricing.pricingData.quantityAvailable}
 										initialAllowPurchase={pricing.allowPurchase}
 									/>
 								}
@@ -91,7 +95,8 @@ export default async function Workshops() {
 									purchasedHref={pricing.purchasedHref}
 									product={pricing.product}
 									initialCommerceProps={pricing.commerceProps}
-									pricingData={pricing.pricingData}
+									pricingDataLoader={pricingDataLoader}
+									quantityAvailable={pricing.pricingData.quantityAvailable}
 									initialAllowPurchase={pricing.allowPurchase}
 								/>
 							</Suspense>

@@ -46,11 +46,11 @@ import {
 } from './workshops-index-pricing'
 
 const product = { id: 'product-1', fields: { slug: 'course' } } as any
-const pricingData = {
+const pricingDataLoader = Promise.resolve({
 	formattedPrice: null,
 	purchaseToUpgrade: null,
 	quantityAvailable: -1,
-} as any
+} as any)
 const initialCommerceProps = { products: [product] } as any
 
 describe('WorkshopsIndexPricing', () => {
@@ -66,14 +66,16 @@ describe('WorkshopsIndexPricing', () => {
 		const markup = renderToStaticMarkup(
 			<WorkshopsIndexPricing
 				product={product}
-				pricingData={pricingData}
+				pricingDataLoader={pricingDataLoader}
+				quantityAvailable={-1}
 				initialCommerceProps={initialCommerceProps}
 			/>,
 		)
 		const fallbackMarkup = renderToStaticMarkup(
 			<WorkshopsIndexPricingFallback
 				product={product}
-				pricingData={pricingData}
+				pricingDataLoader={pricingDataLoader}
+				quantityAvailable={-1}
 				initialCommerceProps={initialCommerceProps}
 			/>,
 		)
@@ -96,7 +98,8 @@ describe('WorkshopsIndexPricing', () => {
 		const markup = renderToStaticMarkup(
 			<WorkshopsIndexPricing
 				product={product}
-				pricingData={pricingData}
+				pricingDataLoader={pricingDataLoader}
+				quantityAvailable={-1}
 				initialCommerceProps={initialCommerceProps}
 			/>,
 		)
@@ -123,7 +126,8 @@ describe('WorkshopsIndexPricing', () => {
 		const markup = renderToStaticMarkup(
 			<WorkshopsIndexPricing
 				product={product}
-				pricingData={pricingData}
+				pricingDataLoader={pricingDataLoader}
+				quantityAvailable={-1}
 				initialCommerceProps={initialCommerceProps}
 			/>,
 		)
@@ -140,7 +144,8 @@ describe('WorkshopsIndexPricing', () => {
 		const markup = renderToStaticMarkup(
 			<WorkshopsIndexPricing
 				product={product}
-				pricingData={pricingData}
+				pricingDataLoader={pricingDataLoader}
+				quantityAvailable={-1}
 				initialCommerceProps={initialCommerceProps}
 				initialAllowPurchase={false}
 			/>,
