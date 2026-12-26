@@ -80,6 +80,8 @@ export type PricingWidgetProps = {
 	 * the side-links do too (this IS the team options page).
 	 */
 	teamMode?: boolean
+	/** Rendered inside Pricing.Root, outside the card's form: the phone bar's button. */
+	mobileBar?: React.ReactNode
 }
 
 // The card's CTA carries its price like the inline and mobile CTAs do. The
@@ -133,6 +135,7 @@ export const PricingWidget = ({
 	teamLetterHref,
 	teamOptionsHref,
 	teamMode = false,
+	mobileBar,
 }: PricingWidgetProps) => {
 	const couponFromCode = commerceProps?.couponFromCode
 	const { validCoupon } = useCoupon(couponFromCode)
@@ -159,6 +162,7 @@ export const PricingWidget = ({
 			<BuyPathPricingBeacon productId={product.id} />
 			{/* Mounted at the root: no early return or hidden card can skip the clear. */}
 			<RegionalQuantityClear />
+			{mobileBar}
 			<Pricing.Product className="w-full">
 				<Details className="w-full items-stretch px-5 pt-6 text-left sm:px-6">
 					<UnusedTeamSeat />
