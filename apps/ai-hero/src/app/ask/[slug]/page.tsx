@@ -5,6 +5,11 @@ import { Logo } from '@/components/brand/logo'
 import LayoutClient from '@/components/layout-client'
 import { isSyntheticPrincipalId } from '@/lib/synthetic-principal'
 import { allowedValuePathHelpUrl } from '@/lib/subscriber-marketing/value-path-answer-page'
+import {
+	COURSE_FINISHED,
+	SKILLS_COURSE_LESSONS,
+} from '@/lib/skills-course/course-lessons'
+import { readSkillsCourseProgress } from '@/lib/skills-course/course-progress.server'
 import { log } from '@/server/logger'
 import { checkSkillsWorkflowValuePathCertificateEligibility } from '@/lib/subscriber-marketing/value-path-certificates'
 import {
@@ -17,6 +22,7 @@ import { Download, Plus } from 'lucide-react'
 
 import {
 	answerLandingPath,
+	answerLinkContactId,
 	errorMessage,
 	isCertificateAnswer as isCertificateAnswerPage,
 	resolveAnswerLanding,
@@ -66,6 +72,16 @@ export default async function ValuePathAnswerPage(props: {
 	}
 
 	const isCertificateAnswer = isCertificateAnswerPage(answerPage)
+	const { finished, nextNotice } = isCertificateAnswer
+		? { finished: false, nextNotice: answerPage.fields.nextNotice }
+		: await whatComesNext({
+				answerPage,
+				saved: token.valid,
+				contactId: answerLinkContactId(searchParams.pt),
+			})
+	// Lesson 1's answers only say what the next lessons will do.
+	const showsLessonsOnly =
+		finished && /^(team-)?email-0$/.test(answerPage.fields.emailId ?? '')
 	let certificateEligibilityUnavailable = false
 	// Read-only: the confirm POST creates the share. A synthetic principal
 	// never has one.
@@ -169,13 +185,17 @@ export default async function ValuePathAnswerPage(props: {
 								AI Hero Skills Workflow
 							</p>
 							<h1 className="font-heading text-balance text-4xl font-bold leading-tight md:text-5xl">
-								{answerPage.fields.headline ??
-									answerPage.fields.title ??
-									'Good answer.'}
+								{showsLessonsOnly
+									? COURSE_FINISHED.heading
+									: (answerPage.fields.headline ??
+										answerPage.fields.title ??
+										'Good answer.')}
 							</h1>
 						</div>
 
-						{answerPage.fields.body ? (
+						{showsLessonsOnly ? <FinishedCourse /> : null}
+
+						{answerPage.fields.body && !showsLessonsOnly ? (
 							<div className="whitespace-pre-wrap text-lg font-light leading-relaxed">
 								{answerPage.fields.body}
 							</div>
@@ -187,16 +207,20 @@ export default async function ValuePathAnswerPage(props: {
 							</a>
 						) : null}
 
-						{answerPage.fields.takeaway ? (
+						{answerPage.fields.takeaway && !showsLessonsOnly ? (
 							<section className="border-primary border-l-2 pl-5 text-lg font-light leading-relaxed">
 								{answerPage.fields.takeaway}
 							</section>
 						) : null}
 
-						{answerPage.fields.nextNotice ? (
+						{nextNotice ? (
 							<p className="text-muted-foreground text-base leading-7">
-								{answerPage.fields.nextNotice}
+								{nextNotice}
 							</p>
+						) : null}
+
+						{finished && !showsLessonsOnly ? (
+							<FinishedCourse withHeading />
 						) : null}
 
 						{isCertificateAnswer ? (
@@ -270,6 +294,77 @@ export default async function ValuePathAnswerPage(props: {
 				<div className="hidden h-full w-full sm:flex" />
 			</div>
 		</LayoutClient>
+	)
+}
+
+/**
+ * The page's own line about the next lesson, for someone who will get one. A
+ * finished learner gets the lessons instead. Nobody is promised an email when
+ * their answer wasn't saved or drovr can't say where they are.
+ */
+async function whatComesNext({
+	answerPage,
+	saved,
+	contactId,
+}: {
+	answerPage: AnswerPage
+	saved: boolean
+	contactId?: string
+}): Promise<{ finished: boolean; nextNotice?: string }> {
+	const { nextNotice } = answerPage.fields
+	if (!contactId) return { finished: false }
+	if (isSyntheticPrincipalId(contactId)) return { finished: false, nextNotice }
+	const progress = await readSkillsCourseProgress(contactId)
+	return {
+		finished: progress === 'finished',
+		nextNotice: saved && progress === 'not-finished' ? nextNotice : undefined,
+	}
+}
+
+function FinishedCourse({ withHeading = false }: { withHeading?: boolean }) {
+	return (
+		<section className="flex flex-col gap-6" data-skills-course="finished">
+			{withHeading ? (
+				<h2 className="font-heading text-balance text-2xl font-bold leading-tight">
+					{COURSE_FINISHED.heading}
+				</h2>
+			) : null}
+			<p className="text-lg font-light leading-relaxed">
+				{COURSE_FINISHED.intro}
+			</p>
+			<ol className="divide-border border-border divide-y border-y">
+				{SKILLS_COURSE_LESSONS.map((parts, index) => (
+					<li key={index} className="flex gap-4 py-4 leading-7">
+						<span className="text-muted-foreground w-4 shrink-0 tabular-nums">
+							{index + 1}
+						</span>
+						<p className="min-w-0 break-words">
+							{parts.map((part, at) =>
+								typeof part === 'string' ? (
+									part
+								) : 'command' in part ? (
+									<code key={at} className="text-sm">
+										{part.command}
+									</code>
+								) : (
+									<a
+										key={at}
+										href={part.href}
+										rel="noopener"
+										className="font-medium underline underline-offset-4"
+									>
+										{part.label}
+									</a>
+								),
+							)}
+						</p>
+					</li>
+				))}
+			</ol>
+			<p className="text-muted-foreground text-base leading-7">
+				{COURSE_FINISHED.originals}
+			</p>
+		</section>
 	)
 }
 
