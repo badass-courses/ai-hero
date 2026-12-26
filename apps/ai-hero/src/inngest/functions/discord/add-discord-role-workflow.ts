@@ -117,13 +117,11 @@ export const addDiscordRoleWorkflow = inngest.createFunction(
 			return 'No discord role id found'
 		}
 
-		// Get user with accounts
+		// Step results are kept with the run, so read only what the job needs.
 		const user = await step.run('get user', async () => {
 			return db.query.users.findFirst({
 				where: eq(users.id, userId),
-				with: {
-					accounts: true,
-				},
+				columns: { id: true },
 			})
 		})
 
@@ -138,6 +136,7 @@ export const addDiscordRoleWorkflow = inngest.createFunction(
 						eq(accounts.userId, user.id),
 						eq(accounts.provider, 'discord'),
 					),
+					columns: { providerAccountId: true },
 				})
 			},
 		)

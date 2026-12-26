@@ -44,9 +44,7 @@ export const discordAccountLinked = inngest.createFunction(
 		const user = await step.run('get user', async () => {
 			return await db.query.users.findFirst({
 				where: eq(users.id, event.user.id),
-				with: {
-					purchases: true,
-				},
+				columns: { id: true },
 			})
 		})
 
@@ -94,7 +92,11 @@ export const discordAccountLinked = inngest.createFunction(
 						const userRes = await fetch(userUrl.toString(), {
 							headers: { authorization: `Bearer ${accessToken}` },
 						})
-						return userRes.json()
+						const { id, verified } = await userRes.json()
+						return {
+							id,
+							verified: typeof verified === 'boolean' ? verified : null,
+						}
 					},
 				}),
 		)
@@ -111,15 +113,17 @@ export const discordAccountLinked = inngest.createFunction(
 					eventProviderAccountId: account.providerAccountId,
 					findCurrentAccount,
 					onDenied: recordOwnershipMoved,
-					callProvider: (accessToken) =>
-						fetchAsDiscordBot(
+					callProvider: async (accessToken) => {
+						const added = await fetchAsDiscordBot(
 							`guilds/${env.DISCORD_GUILD_ID}/members/${discordUser.id}`,
 							{
 								method: 'PUT',
 								body: JSON.stringify({ access_token: accessToken }),
 								headers: { 'Content-Type': 'application/json' },
 							},
-						),
+						)
+						return { status: added.status }
+					},
 				}),
 		)
 		if (addMemberBoundary.status === 'denied') {
@@ -137,6 +141,7 @@ export const discordAccountLinked = inngest.createFunction(
 						eq(accounts.provider, 'discord'),
 						eq(accounts.providerAccountId, account.providerAccountId),
 					),
+					columns: { providerAccountId: true },
 				})
 			},
 		)
