@@ -259,6 +259,15 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 					</p>
 				) : null}
 
+				{error === 'TooManyLinks' ? (
+					<p data-verification-error="">
+						<Balancer>
+							Too many sign-in links didn’t work just now. Wait 10 minutes, then
+							ask for a new link below.
+						</Balancer>
+					</p>
+				) : null}
+
 				<div data-providers-container="">
 					{discordProvider ? (
 						<Button

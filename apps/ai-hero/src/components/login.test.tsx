@@ -6,8 +6,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signIn } from 'next-auth/react'
 
+const search = vi.hoisted(() => ({ query: '' }))
 vi.mock('next/navigation', () => ({
-	useSearchParams: () => new URLSearchParams(),
+	useSearchParams: () => new URLSearchParams(search.query),
 }))
 
 vi.mock('next-auth/react', () => ({
@@ -31,6 +32,16 @@ import { authErrorView } from '@/lib/auth-error-view'
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	search.query = ''
+})
+
+it('says when too many links did not work, above the form', () => {
+	const page = () => renderToStaticMarkup(<Login providers={{}} />)
+	const sentence =
+		'Too many sign-in links didn’t work just now. Wait 10 minutes, then ask for a new link below.'
+	expect(page()).not.toContain(sentence)
+	search.query = 'error=TooManyLinks'
+	expect(page()).toContain(sentence)
 })
 
 describe('inline email sign-in result', () => {

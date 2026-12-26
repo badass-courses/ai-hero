@@ -157,6 +157,14 @@ sequenceDiagram
     end
 ```
 
+### Links that don't work
+
+One network (an IPv4 address or an IPv6 /64) gets 20 sign-in links that don't work in 10 minutes. After that no link is tried from there: a browser goes to `/login` with a sentence that says so, anything else gets a 429. The same count covers `/api/auth/magic-link/confirm` and a POST to `/api/auth/callback/postmark`.
+
+- **What counts:** a wrong, expired or used link, and a request that is malformed or doesn't say it comes from this site.
+- **What doesn't:** a link that signs somebody in, a second press on it, a failure on our side, and anything another site makes a browser send.
+- **When Redis can't be read,** everybody is let through. The count is in `src/lib/sign-in-tries.ts`.
+
 ### Email Types
 
 ```mermaid

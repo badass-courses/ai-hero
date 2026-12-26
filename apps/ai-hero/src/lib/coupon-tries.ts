@@ -6,15 +6,19 @@ import { headers } from 'next/headers'
 import { unstable_rethrow } from 'next/navigation'
 import { coupon } from '@/db/schema'
 import { isLongRandomCode } from '@/lib/coupon-id'
-import { requestIp } from '@/lib/learner-agent/rate-limit'
 import { redeemVisitor } from '@/lib/redeem-visitor'
+import {
+	failureReason,
+	network,
+	requestNetwork,
+	TRIES as UNKNOWN_CODES,
+	TRIES_WINDOW_MS as WINDOW_MS,
+	withinBudget,
+} from '@/lib/visitor-tries'
 import { log } from '@/server/logger'
 import { redis } from '@/server/redis-client'
 import { eq, or } from 'drizzle-orm'
 
-const UNKNOWN_CODES = 20
-const WINDOW_MS = 10 * 60 * 1000
-const REDIS_BUDGET_MS = 500
 const PREFIX = 'coupon:unknown-codes'
 
 // Take a place for a code, in one step, so codes sent together can't share the
@@ -34,21 +38,6 @@ redis.call('PEXPIRE', KEYS[1], window)
 return 1
 `
 
-/** One person can hold a whole IPv6 /64, so count that as one address. */
-function network(address: string) {
-	if (isIP(address) !== 6) return address
-	const full = new URL(`http://[${address.split('%')[0]}]`).hostname.slice(1, -1)
-	if (full.startsWith('::ffff:')) return full // an IPv4 address in IPv6 form
-	const [head = '', tail] = full.split('::')
-	const groups = head.split(':').filter(Boolean)
-	if (tail !== undefined) {
-		const last = tail.split(':').filter(Boolean)
-		while (groups.length + last.length < 8) groups.push('0')
-		groups.push(...last)
-	}
-	return groups.slice(0, 4).join(':')
-}
-
 /** The visitor's network, or null when there is nobody we can fairly count. */
 async function visitorNetwork() {
 	let from: Headers
@@ -58,7 +47,8 @@ async function visitorNetwork() {
 		unstable_rethrow(error)
 		return null // a job or script, not a request
 	}
-	const address = redeemVisitor(from) ?? requestIp({ headers: from })
+	const address = redeemVisitor(from)
+	if (address === null) return requestNetwork({ headers: from })
 	return isIP(address) ? network(address) : null
 }
 
@@ -75,20 +65,6 @@ async function couponExists(key: string) {
 		.where(or(eq(coupon.id, key), eq(coupon.code, key)))
 		.limit(1)
 	return row !== undefined
-}
-
-async function withinBudget<T>(work: Promise<T>): Promise<T> {
-	let timer: ReturnType<typeof setTimeout> | undefined
-	try {
-		return await Promise.race([
-			work,
-			new Promise<never>((_, reject) => {
-				timer = setTimeout(() => reject(new Error('timeout')), REDIS_BUDGET_MS)
-			}),
-		])
-	} finally {
-		clearTimeout(timer)
-	}
 }
 
 /**
@@ -134,10 +110,7 @@ export async function couponTryRefused(key: unknown): Promise<boolean> {
 		}
 	} catch (error) {
 		void log.error('coupon.unknown_code_limit_failed', {
-			reason:
-				error instanceof Error && error.message === 'timeout'
-					? 'timeout'
-					: 'unavailable',
+			reason: failureReason(error),
 		})
 	}
 	return false

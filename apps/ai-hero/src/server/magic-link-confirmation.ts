@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { parse, serialize } from 'cookie'
 import { NextRequest } from 'next/server'
 import { transferPathOf } from '@/lib/acceptance-link-view'
+import type { SignInTries } from '@/lib/sign-in-tries'
 
 const MAGIC_LINK_CALLBACK_PATH = '/api/auth/callback/postmark'
 const MAGIC_LINK_CONFIRMATION_PATH = '/login/verify'
@@ -36,6 +37,8 @@ type MagicLinkOptions = {
 	now?: Clock
 	/** The site's own origin, the only absolute callback it may follow. */
 	siteUrl?: string
+	/** Counts the links this visitor's network was refused. */
+	tries?: (request: Request) => SignInTries
 }
 
 type MagicLinkGetOptions = MagicLinkOptions & {
@@ -232,8 +235,10 @@ function isSameEmail(a: string | null | undefined, b: string) {
 	return Boolean(a) && a!.trim().toLowerCase() === b.trim().toLowerCase()
 }
 
+/** Auth.js ignores extra slashes in its paths, so this does too. */
 function isMagicLinkCallback(request: Request) {
-	return new URL(request.url).pathname === MAGIC_LINK_CALLBACK_PATH
+	const parts = new URL(request.url).pathname.split('/').filter(Boolean)
+	return `/${parts.join('/')}` === MAGIC_LINK_CALLBACK_PATH
 }
 
 /**
@@ -317,6 +322,8 @@ function callbackRequest(request: Request, confirmation: MagicLinkConfirmation) 
 	if (remainingCookies) headers.set('cookie', remainingCookies)
 	else headers.delete('cookie')
 	headers.delete('content-length')
+	// Asks Auth.js for JSON instead of a redirect. The redirect is the answer we read.
+	headers.delete('x-auth-return-redirect')
 	return new NextRequest(url, { method: 'POST', headers })
 }
 
@@ -330,14 +337,7 @@ function spentTokenTransferPath(
 	confirmation: MagicLinkConfirmation,
 	siteUrl?: string,
 ) {
-	const location = response.headers.get('location')
-	if (!location) return null
-	let error: string | null
-	try {
-		error = new URL(location, 'https://site.invalid').searchParams.get('error')
-	} catch {
-		return null
-	}
+	const error = authErrorOf(response)
 	// Auth.js reports a spent or unknown email token as Verification, and some
 	// adapter failures on it as Configuration; the person holding the link sees
 	// the same thing either way.
@@ -345,6 +345,80 @@ function spentTokenTransferPath(
 	return transferPathOf(
 		callbackPath(confirmation.callbackUrl, siteUrl).split(/[?#]/, 1)[0]!,
 	)
+}
+
+/** The error Auth.js sends the browser away with, if it refused the request. */
+function authErrorOf(response: Response) {
+	try {
+		return new URL(
+			response.headers.get('location') ?? '',
+			'https://site.invalid',
+		).searchParams.get('error')
+	} catch {
+		return null
+	}
+}
+
+/**
+ * Where a POST says it comes from: a form on this site, another site, or
+ * nowhere, which no current browser does. Another site can make a visitor's
+ * browser post here, so what it sends never counts against that visitor.
+ */
+function postSource(request: Request, siteUrl?: string) {
+	const origin = request.headers.get('origin')
+	const fetchSite = request.headers.get('sec-fetch-site')
+	if (origin === new URL(siteUrl ?? request.url).origin) return 'own'
+	// A no-referrer document can serialize a same-origin form's Origin as null.
+	// Trust browser fetch metadata only when Origin is absent or opaque, never
+	// to override an explicitly foreign Origin.
+	if ((origin === null || origin === 'null') && fetchSite === 'same-origin')
+		return 'own'
+	return origin === null && fetchSite === null ? 'unknown' : 'other-site'
+}
+
+const refusal = (status: 400 | 403) =>
+	new Response(null, { status, headers: { 'cache-control': 'no-store' } })
+
+/** Nothing was tried, so the link they hold still works later. */
+function tooManyTries(request: Request, callbackUrl: string) {
+	const headers = {
+		'cache-control': 'no-store',
+		'referrer-policy': 'no-referrer',
+	}
+	const isPageLoad =
+		request.headers.get('sec-fetch-mode') === 'navigate' ||
+		(request.headers.get('accept') ?? '').includes('text/html')
+	if (!isPageLoad)
+		return new Response(null, {
+			status: 429,
+			headers: { ...headers, 'retry-after': '600' },
+		})
+	const query = new URLSearchParams({ error: 'TooManyLinks', callbackUrl })
+	return new Response(null, {
+		status: 303,
+		headers: { ...headers, location: `/login?${query}` },
+	})
+}
+
+/**
+ * Try a link, unless this network was refused too often. Only Auth.js saying the
+ * link is wrong, spent or expired counts; a failure on our side does not.
+ */
+async function tryLink(
+	request: Request,
+	confirmation: MagicLinkConfirmation,
+	options: MagicLinkOptions,
+	signIn: () => Response | Promise<Response>,
+) {
+	const tries = options.tries?.(request)
+	if (tries && !(await tries.left())) return null
+	const response = await signIn()
+	const error = authErrorOf(response)
+	const link = `${confirmation.email}\n${confirmation.token}`
+	if (error === 'Verification') await tries?.refused(link)
+	else if (!error && response.headers.has('location'))
+		await tries?.accepted(link)
+	return response
 }
 
 type BodyConfirmation =
@@ -403,17 +477,10 @@ async function readConfirmationFromBody(
 	}
 	if (raw.token === undefined) return { kind: 'none' }
 
-	const expectedOrigin = new URL(options.siteUrl ?? request.url).origin
-	const origin = request.headers.get('origin')
-	// A no-referrer document can serialize a same-origin form's Origin as null.
-	// Trust browser fetch metadata only when Origin is absent or opaque, never
-	// to override an explicitly foreign Origin.
-	const sameOriginFetch =
-		(origin === null || origin === 'null') &&
-		request.headers.get('sec-fetch-site') === 'same-origin'
-	if (origin !== expectedOrigin && !sameOriginFetch) {
+	if (postSource(request, options.siteUrl) !== 'own') {
 		return { kind: 'rejected', status: 403 }
 	}
+	const expectedOrigin = new URL(options.siteUrl ?? request.url).origin
 
 	const candidate = {
 		token: raw.token,
@@ -445,10 +512,12 @@ export function createMagicLinkConfirmHandler(
 	return async function handleMagicLinkConfirmation(request: Request) {
 		const body = await readConfirmationFromBody(request, options)
 		if (body.kind === 'rejected') {
-			return new Response(null, {
-				status: body.status,
-				headers: { 'cache-control': 'no-store' },
-			})
+			const source = postSource(request, options.siteUrl)
+			const tries =
+				source === 'other-site' ? undefined : options.tries?.(request)
+			if (tries && !(await tries.left())) return tooManyTries(request, '/')
+			await tries?.refused('')
+			return refusal(body.status)
 		}
 		const cookies = parse(request.headers.get('cookie') ?? '')
 		const confirmation =
@@ -466,7 +535,15 @@ export function createMagicLinkConfirmHandler(
 			)
 		}
 
-		const response = await authHandler(callbackRequest(request, confirmation))
+		const response = await tryLink(request, confirmation, options, () =>
+			authHandler(callbackRequest(request, confirmation)),
+		)
+		if (!response) {
+			return tooManyTries(
+				request,
+				callbackPath(confirmation.callbackUrl, options.siteUrl),
+			)
+		}
 		const transferPath = spentTokenTransferPath(
 			response,
 			confirmation,
@@ -486,6 +563,38 @@ export function createMagicLinkConfirmHandler(
 			)
 		}
 		return withSetCookie(response, clearedMagicLinkCookie())
+	}
+}
+
+/**
+ * Every other Auth.js POST. The callback signs in from a POST too. Our own form
+ * never uses it (it goes through the confirm route), but a link can be tried
+ * here, so the same limit holds.
+ */
+export function createMagicLinkPostHandler(
+	authHandler: AuthHandler<NextRequest>,
+	options: MagicLinkOptions,
+) {
+	return async function handleMagicLinkPost(request: NextRequest) {
+		if (!isMagicLinkCallback(request)) return authHandler(request)
+		if (postSource(request, options.siteUrl) === 'other-site')
+			return refusal(403)
+		const { searchParams } = new URL(request.url)
+		const confirmation = {
+			token: searchParams.get('token') ?? '',
+			email: searchParams.get('email') ?? '',
+			callbackUrl: searchParams.get('callbackUrl'),
+		} satisfies MagicLinkConfirmation
+		const response = await tryLink(request, confirmation, options, () =>
+			authHandler(callbackRequest(request, confirmation)),
+		)
+		return (
+			response ??
+			tooManyTries(
+				request,
+				callbackPath(confirmation.callbackUrl, options.siteUrl),
+			)
+		)
 	}
 }
 
