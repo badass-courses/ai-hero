@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
 	saleCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	entitlementCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	entitlementCoupon: {} as Record<string, unknown>,
+	hasCredit: true,
 	saleCents: 15_000,
 	/** A share of the price, for a percentage sale. */
 	salePercent: 0,
@@ -125,8 +126,8 @@ const fakeDbAdapter = vi.hoisted(() => {
 		type: string
 		percentageDiscount: number
 	}) => {
-		if (type !== 'ppp') return null
-		const id = `mc-ppp-${Math.round(percentageDiscount * 100)}`
+		if (type !== 'ppp' && type !== 'bulk') return null
+		const id = `mc-${type}-${Math.round(percentageDiscount * 100)}`
 		return (merchantCoupons[id] ??= {
 			id,
 			identifier: `stripe_${id}`,
@@ -292,7 +293,7 @@ const fakeDbAdapter = vi.hoisted(() => {
 				? { id: 'ent-type-special-credit' }
 				: null,
 		getEntitlementsForUser: async ({ userId }: { userId: string }) =>
-			userId === 'user-buyer-1'
+			state.hasCredit && userId === 'user-buyer-1'
 				? [
 						{
 							userId: 'user-buyer-1',
@@ -438,6 +439,7 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		state.productFields = {}
 		state.bypassCoupon = {}
 		state.entitlementCoupon = {}
+		state.hasCredit = true
 		state.saleCents = 15_000
 		state.salePercent = 0
 		state.creditCents = 10_000
@@ -946,25 +948,26 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 					...(body ? { body: JSON.stringify(body) } : {}),
 				}),
 			)
-		const pagePrice = async (bulk = false) =>
+		const pagePrice = async (bulk = false, quantity = 1) =>
 			(
 				await post('/api/coursebuilder/prices-formatted', {
 					productId: PRODUCT_ID,
-					quantity: 1,
+					quantity,
 					autoApplyPPP: false,
 					bulk,
 				})
 			).json()
-		const buy = async (more: Record<string, string> = {}) => {
+		const buy = async (more: Record<string, string | undefined> = {}) => {
+			const said = Object.entries({
+				productId: PRODUCT_ID,
+				priceId: PRICE_ID,
+				quantity: '1',
+				bulk: 'false',
+				cancelUrl: SITE,
+				...more,
+			}).filter((entry): entry is [string, string] => entry[1] !== undefined)
 			const response = await post(
-				`/api/coursebuilder/checkout/stripe?${new URLSearchParams({
-					productId: PRODUCT_ID,
-					priceId: PRICE_ID,
-					quantity: '1',
-					bulk: 'false',
-					cancelUrl: SITE,
-					...more,
-				})}`,
+				`/api/coursebuilder/checkout/stripe?${new URLSearchParams(said)}`,
 			)
 			const session = stripeFakes.createCheckoutSession.mock.calls[0]?.[0]
 			const location = new URL(response.headers.get('location')!)
@@ -1025,6 +1028,29 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		})
 
 		it.each([
+			['the page says it is their own', '1', 'false', { bulk: 'false' }],
+			['the page says it is for a team', '1', 'true', { bulk: 'true' }],
+			[
+				'the page does not say',
+				'1',
+				undefined,
+				{ bulk: 'false', bulkNotStated: 'true' },
+			],
+			['they take more seats', '3', 'false', { bulk: 'true' }],
+		])(
+			'tells Stripe who the order is for when %s',
+			async (_, quantity, bulk, said) => {
+				const { metadata } = await buy({ quantity, bulk })
+				expect({
+					bulk: metadata.bulk,
+					...(metadata.bulkNotStated && {
+						bulkNotStated: metadata.bulkNotStated,
+					}),
+				}).toEqual(said)
+			},
+		)
+
+		it.each([
 			['Valid', '1'],
 			['Restricted', '1'],
 			['Valid', '3'],
@@ -1052,6 +1078,14 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			expect((await pagePrice(false)).calculatedPrice).toBe(224.25)
 		})
 
+		it('is quoted no credit on several seats, even when the page does not say who they are for', async () => {
+			state.country = 'IN'
+			state.owned = [own('Restricted', { totalAmount: 74.75 })]
+			const quote = await pagePrice(false, 3)
+			expect(quote.calculatedPrice).toBe(897)
+			expect(quote.upgradeFromPurchaseId).toBeUndefined()
+		})
+
 		it.each([
 			['IN', 74.75, 224.25],
 			['BH', 149.5, 149.5],
@@ -1076,6 +1110,76 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				expect(metadata.appliedPPPStripeCouponId).toBeUndefined()
 			},
 		)
+
+		// 149.50 is what they paid for their regional place.
+		const team = (seats: number, more = {}) =>
+			own('Valid', {
+				id: 'team',
+				totalAmount: 299 * seats,
+				bulkCouponId: 'team',
+				bulkCoupon: { id: 'team', status: 1, maxUses: seats, usedCount: 1 },
+				...more,
+			})
+		const regionalPlace = () =>
+			own('Restricted', { id: 'mine', totalAmount: 149.5 })
+		const SALE_DAY = new Date('2026-12-21T07:00:00.000Z')
+
+		it.each(
+			[3, 12].flatMap((seats) =>
+				[0, 5_000].flatMap((sale) =>
+					['before', 'after'].flatMap((when) =>
+						[false, true].map(
+							(withCredit) => [seats, when, sale, withCredit] as const,
+						),
+					),
+				),
+			),
+		)(
+			'takes off what they paid for a regional place when they also have %i team seats, bought %s it (sale of %i cents, a credit that is off: %s)',
+			async (seats, when, sale, withCredit) => {
+				state.country = 'BH'
+				state.saleCents = sale
+				state.hasCredit = withCredit
+				if (sale) vi.setSystemTime(SALE_DAY)
+				const order = async () => {
+					const quote = await pagePrice()
+					const { metadata } = await buy({
+						upgradeFromPurchaseId: quote.upgradeFromPurchaseId,
+						couponId: quote.appliedMerchantCoupon?.id,
+						usedCouponId: quote.usedCouponId,
+					})
+					expect(metadata.expectedTotalCents).toBe(
+						String(Math.round(quote.calculatedPrice * 100)),
+					)
+					expect(metadata.upgradedFromPurchaseId).toBe('mine')
+					expect(metadata.bulk).toBe('false')
+					stripeFakes.createCheckoutSession.mockClear()
+					// Only a regional coupon keeps the place regional.
+					expect(quote.appliedMerchantCoupon?.type).not.toBe('ppp')
+					return quote.calculatedPrice
+				}
+				state.owned = [regionalPlace()]
+				const alone = await order()
+				expect(alone).toBe(sale && withCredit ? 99.5 : 149.5)
+				state.owned =
+					when === 'before'
+						? [team(seats), regionalPlace()]
+						: [regionalPlace(), team(seats)]
+				// Twelve seats bring 25% off, which beats the sale.
+				expect(await order()).toBe(seats === 12 ? 112.12 : 149.5)
+			},
+		)
+
+		it('sells their own place to somebody who has a team, at the price on the page', async () => {
+			state.owned = [team(3)]
+			const quote = await pagePrice()
+			expect(quote.upgradeFromPurchaseId).toBeUndefined()
+			const { metadata } = await buy()
+			expect(metadata.expectedTotalCents).toBe(
+				String(Math.round(quote.calculatedPrice * 100)),
+			)
+			expect(metadata.bulk).toBe('false')
+		})
 
 		it.each([
 			['names nothing', ['Restricted'], {}],

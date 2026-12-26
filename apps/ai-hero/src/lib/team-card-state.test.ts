@@ -5,6 +5,7 @@ import {
 	getTeamPurchaseLink,
 	getUnlinkedBulkPurchases,
 	getUnlinkedBulkPurchasesForUser,
+	purchasesWithOwnSeat,
 	type TeamCardState,
 	type TeamPurchaseDataSource,
 	type TeamPurchaseLink,
@@ -163,5 +164,43 @@ describe('getUnlinkedBulkPurchasesForUser', () => {
 			'not-a-manager',
 			'no-membership',
 		])
+	})
+})
+
+describe('taking a seat yourself', () => {
+	const card = (id: string, more: object = {}, code: object | null = {}) =>
+		({
+			purchase: { id, userId: 'me', productId: 'course', ...more },
+			bulkCoupon: code && { status: 1, maxUses: 3, usedCount: 2, ...code },
+		}) as unknown as Parameters<typeof purchasesWithOwnSeat>[1][number]
+	const own = (status: string, bulkCouponId: string | null = null) =>
+		({ productId: 'course', status, bulkCouponId }) as Parameters<
+			typeof purchasesWithOwnSeat
+		>[2][number]
+	const team = own('Valid', 'code')
+
+	it.each([
+		['only has the team', [card('a')], [team], ['a']],
+		['has a regional place', [card('a')], [team, own('Restricted')], ['a']],
+		['got their money back', [card('a')], [team, own('Refunded')], ['a']],
+		['has a full place', [card('a')], [team, own('Valid')], []],
+		['has no seat left', [card('a', {}, { usedCount: 3 })], [team], []],
+		['has a card that offers no seats', [card('a', {}, null)], [team], []],
+		['only manages the team', [card('a', { userId: 'other' })], [], []],
+		['added seats later', [card('a'), card('b')], [team, team], ['a']],
+		[
+			'filled the first team',
+			[card('a', {}, { usedCount: 3 }), card('b')],
+			[team, team],
+			['b'],
+		],
+		[
+			'has teams on two courses',
+			[card('a'), card('b', { productId: 'other' })],
+			[team],
+			['a', 'b'],
+		],
+	])('when the buyer %s', (_, cards, owned, offered) => {
+		expect([...purchasesWithOwnSeat('me', cards, owned)]).toEqual(offered)
 	})
 })

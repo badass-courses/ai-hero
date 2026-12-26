@@ -938,7 +938,7 @@ describe('protectCourseBuilderRequest', () => {
 		})
 
 		it.each([
-			[1, null],
+			[1, 'false'],
 			[2, 'true'],
 		])('sells %i seat(s) with the team choice as bulk=%s', async (quantity, bulk) => {
 			const { nextUrl } = await protectC5(

@@ -239,10 +239,20 @@ index f3b230c1b65fff8a83d15f788af02934621ddbe4..9e9dba48bce9f2469f68f45c0031ded0
    const createEventWorkflowOperations = createEventWorkflow(context, {
      getEvent: contentResourcePort.getEvent,
 diff --git a/dist/chunk-WIDUB5FO.js b/dist/chunk-WIDUB5FO.js
-index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..77a4167825d3597c3c3fa2502d786efe68b0c372 100644
+index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..ee7c7d57eafb570acdec5b73e7ad38bb1031ba16 100644
 --- a/dist/chunk-WIDUB5FO.js
 +++ b/dist/chunk-WIDUB5FO.js
-@@ -80,10 +80,11 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -59,7 +59,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+           if (existingPurchaseForCharge) {
+             return {
+               purchaseId: existingPurchaseForCharge.id,
+-              overLimitCoupon: void 0
++              overLimitCoupon: void 0,
++              guessedTeam: false
+             };
+           }
+           const merchantChargeId = existingMerchantCharge?.id ?? `mc_${v4()}`;
+@@ -80,10 +81,12 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
                "Restricted"
              ]))
            }) || null);
@@ -254,11 +264,12 @@ index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..77a4167825d3597c3c3fa2502d786efe
 +            id: coupon.id,
 +            status: coupon.status
 +          }).from(coupon).leftJoin(purchaseTable, and(eq(coupon.id, purchaseTable.bulkCouponId), eq(purchaseTable.userId, userId))).where(and(eq(coupon.restrictedToProductId, productId), eq(purchaseTable.userId, userId), eq(purchaseTable.status, "Valid")));
-+          const isBulkPurchase = quantity > 1 || teamCoupons.length > 0 || Boolean(options.bulk);
++          const guessedTeam2 = quantity <= 1 && options.bulk === void 0 && teamCoupons.length > 0;
++          const isBulkPurchase = quantity > 1 || guessedTeam2 || Boolean(options.bulk);
            let bulkCouponId = null;
            let couponToUpdate = null;
            const purchaseBenefitsTransport = options.purchaseBenefitsTransport?.trim() || void 0;
-@@ -103,15 +104,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -103,15 +106,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
              });
            }
            if (isBulkPurchase) {
@@ -292,11 +303,65 @@ index 1e730b3092b10de35c63ee61a8c348dec3e4ae6e..77a4167825d3597c3c3fa2502d786efe
                  ...organizationId ? {
                    organizationId
                  } : {}
+@@ -266,7 +281,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+           });
+           return {
+             purchaseId: purchaseId2,
+-            overLimitCoupon: overLimitCoupon2
++            overLimitCoupon: overLimitCoupon2,
++            guessedTeam: guessedTeam2
+           };
+         } catch (error) {
+           logger.error(toError(error), {
+@@ -280,16 +296,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+           throw error;
+         }
+       });
+-      const { purchaseId, overLimitCoupon } = result;
+-      if (overLimitCoupon) {
++      const { purchaseId, overLimitCoupon, guessedTeam } = result;
++      const warn = /* @__PURE__ */ __name((message, attrs) => {
+         try {
+-          void Promise.resolve(baseLogger.warn("paid_coupon_over_limit", {
+-            purchaseId,
+-            ...overLimitCoupon
+-          })).catch(() => {
++          void Promise.resolve(baseLogger.warn(message, attrs)).catch(() => {
+           });
+         } catch {
+         }
++      }, "warn");
++      if (overLimitCoupon) {
++        warn("paid_coupon_over_limit", {
++          purchaseId,
++          ...overLimitCoupon
++        });
++      }
++      if (guessedTeam) {
++        warn("purchase.team_guessed", {
++          purchaseId,
++          productId: options.productId,
++          userId: options.userId,
++          checkoutSessionId: options.checkoutSessionId
++        });
+       }
+       const parsedPurchase = purchaseSchema.safeParse(await client.query.purchases.findFirst({
+         where: eq(purchaseTable.id, purchaseId)
 diff --git a/dist/lib/mysql/index.cjs b/dist/lib/mysql/index.cjs
-index 59418f44f9a20e8bd86694737b4d60e545bf8013..8b3713fd2becfb3e12f93f7b7f1193b8617e6b6b 100644
+index 59418f44f9a20e8bd86694737b4d60e545bf8013..5c668f3e85ce7b18737e1c421192ff03f89c5aba 100644
 --- a/dist/lib/mysql/index.cjs
 +++ b/dist/lib/mysql/index.cjs
-@@ -6522,10 +6522,11 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -6501,7 +6501,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+           if (existingPurchaseForCharge) {
+             return {
+               purchaseId: existingPurchaseForCharge.id,
+-              overLimitCoupon: void 0
++              overLimitCoupon: void 0,
++              guessedTeam: false
+             };
+           }
+           const merchantChargeId = existingMerchantCharge?.id ?? `mc_${(0, import_uuid7.v4)()}`;
+@@ -6522,10 +6523,12 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
                "Restricted"
              ]))
            }) || null);
@@ -308,11 +373,12 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..8b3713fd2becfb3e12f93f7b7f1193b8
 +            id: coupon.id,
 +            status: coupon.status
 +          }).from(coupon).leftJoin(purchaseTable, (0, import_drizzle_orm61.and)((0, import_drizzle_orm61.eq)(coupon.id, purchaseTable.bulkCouponId), (0, import_drizzle_orm61.eq)(purchaseTable.userId, userId))).where((0, import_drizzle_orm61.and)((0, import_drizzle_orm61.eq)(coupon.restrictedToProductId, productId), (0, import_drizzle_orm61.eq)(purchaseTable.userId, userId), (0, import_drizzle_orm61.eq)(purchaseTable.status, "Valid")));
-+          const isBulkPurchase = quantity > 1 || teamCoupons.length > 0 || Boolean(options.bulk);
++          const guessedTeam2 = quantity <= 1 && options.bulk === void 0 && teamCoupons.length > 0;
++          const isBulkPurchase = quantity > 1 || guessedTeam2 || Boolean(options.bulk);
            let bulkCouponId = null;
            let couponToUpdate = null;
            const purchaseBenefitsTransport = options.purchaseBenefitsTransport?.trim() || void 0;
-@@ -6545,15 +6546,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -6545,15 +6548,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
              });
            }
            if (isBulkPurchase) {
@@ -346,7 +412,51 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..8b3713fd2becfb3e12f93f7b7f1193b8
                  ...organizationId ? {
                    organizationId
                  } : {}
-@@ -6992,95 +7005,151 @@ var import_drizzle_orm63 = require("drizzle-orm");
+@@ -6708,7 +6723,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+           });
+           return {
+             purchaseId: purchaseId2,
+-            overLimitCoupon: overLimitCoupon2
++            overLimitCoupon: overLimitCoupon2,
++            guessedTeam: guessedTeam2
+           };
+         } catch (error) {
+           logger13.error(toError5(error), {
+@@ -6722,16 +6738,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+           throw error;
+         }
+       });
+-      const { purchaseId, overLimitCoupon } = result;
+-      if (overLimitCoupon) {
++      const { purchaseId, overLimitCoupon, guessedTeam } = result;
++      const warn = /* @__PURE__ */ __name((message, attrs) => {
+         try {
+-          void Promise.resolve(import_logger13.logger.warn("paid_coupon_over_limit", {
+-            purchaseId,
+-            ...overLimitCoupon
+-          })).catch(() => {
++          void Promise.resolve(import_logger13.logger.warn(message, attrs)).catch(() => {
+           });
+         } catch {
+         }
++      }, "warn");
++      if (overLimitCoupon) {
++        warn("paid_coupon_over_limit", {
++          purchaseId,
++          ...overLimitCoupon
++        });
++      }
++      if (guessedTeam) {
++        warn("purchase.team_guessed", {
++          purchaseId,
++          productId: options.productId,
++          userId: options.userId,
++          checkoutSessionId: options.checkoutSessionId
++        });
+       }
+       const parsedPurchase = import_schemas8.purchaseSchema.safeParse(await client.query.purchases.findFirst({
+         where: (0, import_drizzle_orm61.eq)(purchaseTable.id, purchaseId)
+@@ -6992,95 +7019,151 @@ var import_drizzle_orm63 = require("drizzle-orm");
  var import_uuid8 = require("uuid");
  var import_logger15 = require("@coursebuilder/utils/logger");
  var import_validate_coupon = require("@coursebuilder/commerce/validate-coupon");
@@ -456,13 +566,13 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..8b3713fd2becfb3e12f93f7b7f1193b8
 +          const purchasePort = createPurchasePort({
 +            client: tx,
 +            tables
-           });
--          if (existingValidRedemption) {
--            import_logger15.logger.info("adapter.coupon.redeem.duplicate_team_seat", {
++          });
 +          const existingPurchases = await purchasePort.getExistingNonBulkValidPurchasesOfProduct({
 +            userId: user.id,
 +            productId
-+          });
+           });
+-          if (existingValidRedemption) {
+-            import_logger15.logger.info("adapter.coupon.redeem.duplicate_team_seat", {
 +          if (existingPurchases.length > 0) {
 +            import_logger15.logger.info("adapter.coupon.redeem.already_purchased", {
                couponId: coupon.id,
@@ -541,14 +651,14 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..8b3713fd2becfb3e12f93f7b7f1193b8
 -          metadata: {
 -            couponUsedId: bulkCouponRedemption ? null : coupon.id
 -          }
--        });
+         });
 -        const newPurchase = await operations.getPurchase(purchaseId);
 -        await operations.incrementCouponUsedCount(coupon.id);
 -        await operations.createPurchaseTransfer({
 -          sourceUserId: user.id,
 -          purchaseId,
 -          expiresAt: new Date(Date.now() + 1e3 * 60 * 60 * 24 * 7)
-         });
+-        });
 -        return {
 -          purchase: newPurchase,
 -          redeemingForCurrentUser
@@ -556,7 +666,7 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..8b3713fd2becfb3e12f93f7b7f1193b8
        }
        return null;
      }
-@@ -7404,14 +7473,9 @@ function mySqlDrizzleAdapter(client, tableFn = import_mysql_core52.mysqlTable, p
+@@ -7404,14 +7487,9 @@ function mySqlDrizzleAdapter(client, tableFn = import_mysql_core52.mysqlTable, p
    });
    const redeemFullPriceCouponWorkflow = createRedeemFullPriceCouponWorkflow(context, {
      getCouponWithBulkPurchases: couponPort.getCouponWithBulkPurchases,
@@ -573,10 +683,20 @@ index 59418f44f9a20e8bd86694737b4d60e545bf8013..8b3713fd2becfb3e12f93f7b7f1193b8
    const createEventWorkflowOperations = createEventWorkflow(context, {
      getEvent: contentResourcePort.getEvent,
 diff --git a/dist/lib/mysql/workflows/create-merchant-charge-and-purchase.cjs b/dist/lib/mysql/workflows/create-merchant-charge-and-purchase.cjs
-index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..1a22f4082f5f444324fb7cbeba97838670e0b26f 100644
+index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..fe457dd2b5fc04d87eaba50137fb5bae2a07c0ad 100644
 --- a/dist/lib/mysql/workflows/create-merchant-charge-and-purchase.cjs
 +++ b/dist/lib/mysql/workflows/create-merchant-charge-and-purchase.cjs
-@@ -119,10 +119,11 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -98,7 +98,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+           if (existingPurchaseForCharge) {
+             return {
+               purchaseId: existingPurchaseForCharge.id,
+-              overLimitCoupon: void 0
++              overLimitCoupon: void 0,
++              guessedTeam: false
+             };
+           }
+           const merchantChargeId = existingMerchantCharge?.id ?? `mc_${(0, import_uuid.v4)()}`;
+@@ -119,10 +120,12 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
                "Restricted"
              ]))
            }) || null);
@@ -588,11 +708,12 @@ index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..1a22f4082f5f444324fb7cbeba978386
 +            id: coupon.id,
 +            status: coupon.status
 +          }).from(coupon).leftJoin(purchaseTable, (0, import_drizzle_orm2.and)((0, import_drizzle_orm2.eq)(coupon.id, purchaseTable.bulkCouponId), (0, import_drizzle_orm2.eq)(purchaseTable.userId, userId))).where((0, import_drizzle_orm2.and)((0, import_drizzle_orm2.eq)(coupon.restrictedToProductId, productId), (0, import_drizzle_orm2.eq)(purchaseTable.userId, userId), (0, import_drizzle_orm2.eq)(purchaseTable.status, "Valid")));
-+          const isBulkPurchase = quantity > 1 || teamCoupons.length > 0 || Boolean(options.bulk);
++          const guessedTeam2 = quantity <= 1 && options.bulk === void 0 && teamCoupons.length > 0;
++          const isBulkPurchase = quantity > 1 || guessedTeam2 || Boolean(options.bulk);
            let bulkCouponId = null;
            let couponToUpdate = null;
            const purchaseBenefitsTransport = options.purchaseBenefitsTransport?.trim() || void 0;
-@@ -142,15 +143,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+@@ -142,15 +145,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
              });
            }
            if (isBulkPurchase) {
@@ -626,6 +747,50 @@ index 92d199d48e2d67dfe4de1f4111db6a35d50552bb..1a22f4082f5f444324fb7cbeba978386
                  ...organizationId ? {
                    organizationId
                  } : {}
+@@ -305,7 +320,8 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+           });
+           return {
+             purchaseId: purchaseId2,
+-            overLimitCoupon: overLimitCoupon2
++            overLimitCoupon: overLimitCoupon2,
++            guessedTeam: guessedTeam2
+           };
+         } catch (error) {
+           logger.error(toError(error), {
+@@ -319,16 +335,27 @@ function createMerchantChargeAndPurchaseWorkflow({ client, tables }) {
+           throw error;
+         }
+       });
+-      const { purchaseId, overLimitCoupon } = result;
+-      if (overLimitCoupon) {
++      const { purchaseId, overLimitCoupon, guessedTeam } = result;
++      const warn = /* @__PURE__ */ __name((message, attrs) => {
+         try {
+-          void Promise.resolve(import_logger.logger.warn("paid_coupon_over_limit", {
+-            purchaseId,
+-            ...overLimitCoupon
+-          })).catch(() => {
++          void Promise.resolve(import_logger.logger.warn(message, attrs)).catch(() => {
+           });
+         } catch {
+         }
++      }, "warn");
++      if (overLimitCoupon) {
++        warn("paid_coupon_over_limit", {
++          purchaseId,
++          ...overLimitCoupon
++        });
++      }
++      if (guessedTeam) {
++        warn("purchase.team_guessed", {
++          purchaseId,
++          productId: options.productId,
++          userId: options.userId,
++          checkoutSessionId: options.checkoutSessionId
++        });
+       }
+       const parsedPurchase = import_schemas.purchaseSchema.safeParse(await client.query.purchases.findFirst({
+         where: (0, import_drizzle_orm2.eq)(purchaseTable.id, purchaseId)
 diff --git a/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs b/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
 index 8ecf145a1c4adad7f0724d88efbd49a068d232c5..a0173197fb6e1ba2e7dd32525df214a95356bdd9 100644
 --- a/dist/lib/mysql/workflows/redeem-full-price-coupon.cjs
@@ -861,10 +1026,18 @@ index f6fbb8572fc12267641bf680521103de63b1ae45..c3447f97be930df85d59056c37f00826
  	)
  	const createEventWorkflowOperations = createEventWorkflow(context, {
 diff --git a/src/lib/mysql/workflows/create-merchant-charge-and-purchase.ts b/src/lib/mysql/workflows/create-merchant-charge-and-purchase.ts
-index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..121ac199c7cc2b3186d85ea03401be1c44b48452 100644
+index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..306036a07db232441ec9e35bca92c8d5647be103 100644
 --- a/src/lib/mysql/workflows/create-merchant-charge-and-purchase.ts
 +++ b/src/lib/mysql/workflows/create-merchant-charge-and-purchase.ts
-@@ -196,31 +196,26 @@ export function createMerchantChargeAndPurchaseWorkflow({
+@@ -169,6 +169,7 @@ export function createMerchantChargeAndPurchaseWorkflow({
+ 						return {
+ 							purchaseId: existingPurchaseForCharge.id,
+ 							overLimitCoupon: undefined,
++							guessedTeam: false,
+ 						}
+ 					}
+ 
+@@ -196,31 +197,32 @@ export function createMerchantChargeAndPurchaseWorkflow({
  						})) || null,
  					)
  
@@ -908,13 +1081,19 @@ index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..121ac199c7cc2b3186d85ea03401be1c
 +							),
 +						)
  
++					// If the order doesn't say who it is for, someone with a team is taken
++					// to be buying for it, whether its code is on or off.
++					const guessedTeam =
++						quantity <= 1 &&
++						options.bulk === undefined &&
++						teamCoupons.length > 0
  					const isBulkPurchase =
 -						quantity > 1 || Boolean(existingBulkCoupon) || Boolean(options.bulk)
-+						quantity > 1 || teamCoupons.length > 0 || Boolean(options.bulk)
++						quantity > 1 || guessedTeam || Boolean(options.bulk)
  
  					let bulkCouponId: string | null = null
  					let couponToUpdate = null
-@@ -246,23 +241,36 @@ export function createMerchantChargeAndPurchaseWorkflow({
+@@ -246,23 +248,36 @@ export function createMerchantChargeAndPurchaseWorkflow({
  					}
  
  					if (isBulkPurchase) {
@@ -962,6 +1141,52 @@ index 3c3e206b882fd6a2dde41ba6e26a9bd4dead8670..121ac199c7cc2b3186d85ea03401be1c
  										purchaseBenefitExpansion,
  									),
  									...(organizationId ? { organizationId } : {}),
+@@ -528,7 +543,7 @@ export function createMerchantChargeAndPurchaseWorkflow({
+ 					//
+ 					// console.log('result', { result })
+ 
+-					return { purchaseId, overLimitCoupon }
++					return { purchaseId, overLimitCoupon, guessedTeam }
+ 				} catch (error) {
+ 					logger.error(toError(error), {
+ 						checkoutSessionId: options.checkoutSessionId,
+@@ -544,19 +559,26 @@ export function createMerchantChargeAndPurchaseWorkflow({
+ 				}
+ 			})
+ 
+-			const { purchaseId, overLimitCoupon } = result
+-			if (overLimitCoupon) {
+-				// The marker is committed. A site-provided logger must not fail
+-				// fulfillment, whether it rejects asynchronously or throws.
++			const { purchaseId, overLimitCoupon, guessedTeam } = result
++			// The purchase is committed. A site-provided logger must not fail
++			// fulfillment, whether it rejects asynchronously or throws.
++			const warn = (message: string, attrs: Record<string, unknown>) => {
+ 				try {
+-					void Promise.resolve(
+-						baseLogger.warn('paid_coupon_over_limit', {
+-							purchaseId,
+-							...overLimitCoupon,
+-						}),
+-					).catch(() => {})
++					void Promise.resolve(baseLogger.warn(message, attrs)).catch(() => {})
+ 				} catch {}
+ 			}
++			if (overLimitCoupon) {
++				warn('paid_coupon_over_limit', { purchaseId, ...overLimitCoupon })
++			}
++			if (guessedTeam) {
++				// Once this has been quiet for a while, the guess can go.
++				warn('purchase.team_guessed', {
++					purchaseId,
++					productId: options.productId,
++					userId: options.userId,
++					checkoutSessionId: options.checkoutSessionId,
++				})
++			}
+ 
+ 			const parsedPurchase = purchaseSchema.safeParse(
+ 				await client.query.purchases.findFirst({
 diff --git a/src/lib/mysql/workflows/redeem-full-price-coupon.ts b/src/lib/mysql/workflows/redeem-full-price-coupon.ts
 index 379485ac1ba33359bbc74f0f8afd35dc7243ba1c..5207a6c7205b71caa8fd12c54bc77a4eb3123ae1 100644
 --- a/src/lib/mysql/workflows/redeem-full-price-coupon.ts

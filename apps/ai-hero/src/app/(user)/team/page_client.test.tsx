@@ -26,11 +26,15 @@ vi.mock('@coursebuilder/commerce-next/team/invite-team', () => ({
 	SeatsAvailable: () => null,
 }))
 
+vi.mock('@/app/(commerce)/_components/claim-own-seat', () => ({
+	ClaimOwnSeat: (props: object) => <p data-claim="">{JSON.stringify(props)}</p>,
+}))
+
 import { TeamPageTemplate } from './page_client'
 
 let root: Root
 /** The team page, as the server sends it with this many of two seats taken. */
-const show = (usedCount: number) =>
+const show = (usedCount: number, canTakeSeat = false) =>
 	act(async () =>
 		root.render(
 			<TeamPageTemplate
@@ -48,8 +52,13 @@ const show = (usedCount: number) =>
 					bulkPurchases: [
 						{
 							state: 'active',
-							purchase: { id: 'purchase-1', organizationId: 'org-1' },
-							bulkCoupon: { status: 1, maxUses: 2, usedCount },
+							canTakeSeat,
+							purchase: {
+								id: 'purchase-1',
+								productId: 'course',
+								organizationId: 'org-1',
+							},
+							bulkCoupon: { id: 'code', status: 1, maxUses: 2, usedCount },
 						},
 					],
 				} as unknown as React.ComponentProps<typeof TeamPageTemplate>)}
@@ -129,3 +138,22 @@ it('empties the box once the addresses are added', async () => {
 	expect(text()).toContain('one@example.test')
 	expect(box()!.value).toBe('')
 })
+
+it.each([
+	[0, 2],
+	[1, 1],
+])(
+	'lets the buyer take a seat, when the server says they may (%i taken)',
+	async (taken, seatsLeft) => {
+		const claim = () => document.querySelector('[data-claim]')
+		expect(claim()).toBeNull()
+		await show(taken, true)
+		expect(JSON.parse(claim()!.textContent!)).toEqual({
+			email: 'manager@example.test',
+			couponId: 'code',
+			productId: 'course',
+			seatsLeft,
+			openWelcome: true,
+		})
+	},
+)

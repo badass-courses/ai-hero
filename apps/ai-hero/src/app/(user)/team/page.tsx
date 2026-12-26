@@ -9,6 +9,7 @@ import {
 	getTeamCardState,
 	getTeamPurchasesForMember,
 	getUnlinkedBulkPurchasesForUser,
+	purchasesWithOwnSeat,
 	type TeamCardState,
 	type TeamPurchaseLink,
 } from '@/lib/team-purchases'
@@ -32,6 +33,8 @@ export type TeamPageData = {
 		purchase: Purchase
 		bulkCoupon: Coupon | null
 		state: TeamCardState
+		/** Whether the viewer may take one of these seats themselves. */
+		canTakeSeat: boolean
 	}[]
 	/** PII for managed teams; the viewer's own row elsewhere. */
 	teamProgress: TeamProgressBlock[]
@@ -60,7 +63,7 @@ async function teamPageDataLoader(): Promise<TeamPageData> {
 		user.id,
 		teamPurchases,
 	)
-	const bulkPurchases = await Promise.all(
+	const cards = await Promise.all(
 		[
 			...teamPurchases.map((purchase) => ({
 				purchase,
@@ -89,6 +92,16 @@ async function teamPageDataLoader(): Promise<TeamPageData> {
 					}
 		}),
 	)
+
+	const ownSeats = purchasesWithOwnSeat(
+		user.id,
+		cards,
+		await courseBuilderAdapter.getPurchasesForUser(user.id),
+	)
+	const bulkPurchases = cards.map((card) => ({
+		...card,
+		canTakeSeat: ownSeats.has(card.purchase.id),
+	}))
 
 	// Check the canonical pool even when an add-seat purchase has no organization.
 	const managedIds = new Set(

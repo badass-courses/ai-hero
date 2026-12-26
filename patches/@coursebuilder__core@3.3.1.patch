@@ -1,3 +1,15 @@
+diff --git a/dist/chunk-3S5OF7IK.js b/dist/chunk-3S5OF7IK.js
+index 4377c7cf2db4a432ca793dc25ce24a0b1a269aed..fb914ed4ebc9db71fd4839b2598d186fcc7113ea 100644
+--- a/dist/chunk-3S5OF7IK.js
++++ b/dist/chunk-3S5OF7IK.js
+@@ -11,6 +11,7 @@ var CheckoutSessionMetadataSchema = z.object({
+     "true",
+     "false"
+   ]),
++  bulkNotStated: z.literal("true").optional(),
+   appliedPPPStripeCouponId: z.string().optional(),
+   upgradedFromPurchaseId: z.string().optional(),
+   country: z.string().default("US"),
 diff --git a/dist/chunk-WOZ7KHH5.js b/dist/chunk-WOZ7KHH5.js
 index 78e1cdd37bc7b54a2ac2169e5eaba717de7fd47b..2def3cfb150ef11eb6fd1f87735de942c52e3f1a 100644
 --- a/dist/chunk-WOZ7KHH5.js
@@ -89,6 +101,42 @@ index 75829bd2fc36c60726e86ed57a0f381314aa1d71..ae3da22ea53549e674fce90689d84f8e
    emailVerified: import_zod7.z.coerce.date().nullish(),
    image: import_zod7.z.string().max(255).optional().nullable(),
    createdAt: import_zod7.z.coerce.date().nullish(),
+diff --git a/dist/schemas/stripe/checkout-session-metadata.cjs b/dist/schemas/stripe/checkout-session-metadata.cjs
+index 9f1a23cb8e02f1f0625b192325c1d4542a11b438..5b3c803b7813d9dd08b6a9065dc30fa0ae530b9f 100644
+--- a/dist/schemas/stripe/checkout-session-metadata.cjs
++++ b/dist/schemas/stripe/checkout-session-metadata.cjs
+@@ -76,6 +76,7 @@ var CheckoutSessionMetadataSchema = import_zod2.z.object({
+     "true",
+     "false"
+   ]),
++  bulkNotStated: import_zod2.z.literal("true").optional(),
+   appliedPPPStripeCouponId: import_zod2.z.string().optional(),
+   upgradedFromPurchaseId: import_zod2.z.string().optional(),
+   country: import_zod2.z.string().default("US"),
+diff --git a/dist/schemas/stripe/checkout-session-metadata.d.cts b/dist/schemas/stripe/checkout-session-metadata.d.cts
+index d16333d61aba90206401d0922ebe9775fce7de8f..c40d596f322528eafdf2b1c9e2148ab2a624873b 100644
+--- a/dist/schemas/stripe/checkout-session-metadata.d.cts
++++ b/dist/schemas/stripe/checkout-session-metadata.d.cts
+@@ -7,6 +7,7 @@ declare const CheckoutSessionMetadataSchema: z.ZodObject<{
+         true: "true";
+         false: "false";
+     }>;
++    bulkNotStated: z.ZodOptional<z.ZodLiteral<"true">>;
+     appliedPPPStripeCouponId: z.ZodOptional<z.ZodString>;
+     upgradedFromPurchaseId: z.ZodOptional<z.ZodString>;
+     country: z.ZodDefault<z.ZodString>;
+diff --git a/dist/schemas/stripe/checkout-session-metadata.d.ts b/dist/schemas/stripe/checkout-session-metadata.d.ts
+index d16333d61aba90206401d0922ebe9775fce7de8f..c40d596f322528eafdf2b1c9e2148ab2a624873b 100644
+--- a/dist/schemas/stripe/checkout-session-metadata.d.ts
++++ b/dist/schemas/stripe/checkout-session-metadata.d.ts
+@@ -7,6 +7,7 @@ declare const CheckoutSessionMetadataSchema: z.ZodObject<{
+         true: "true";
+         false: "false";
+     }>;
++    bulkNotStated: z.ZodOptional<z.ZodLiteral<"true">>;
+     appliedPPPStripeCouponId: z.ZodOptional<z.ZodString>;
+     upgradedFromPurchaseId: z.ZodOptional<z.ZodString>;
+     country: z.ZodDefault<z.ZodString>;
 diff --git a/dist/schemas/user-schema.cjs b/dist/schemas/user-schema.cjs
 index db846a53b6f86cb3b2f090c027b517687970832f..3a561252b04311803bbb39fd7397001eb17c625c 100644
 --- a/dist/schemas/user-schema.cjs
@@ -102,6 +150,61 @@ index db846a53b6f86cb3b2f090c027b517687970832f..3a561252b04311803bbb39fd7397001e
    emailVerified: import_zod.z.coerce.date().nullish(),
    image: import_zod.z.string().max(255).optional().nullable(),
    createdAt: import_zod.z.coerce.date().nullish(),
+diff --git a/dist/types-DIlU3GOb.d.ts b/dist/types-DIlU3GOb.d.ts
+index 6f22e4b27aae9f37247f5bcd02ab98d0d53858ee..a4c70ba96c470b276e06d4005f90a3b75a6844eb 100644
+--- a/dist/types-DIlU3GOb.d.ts
++++ b/dist/types-DIlU3GOb.d.ts
+@@ -173,7 +173,7 @@ type RuntimeAdapter = PaymentPersistence & ContentResourcePort & ProgressPort &
+ type CheckoutParams = {
+     productId: string;
+     quantity: number;
+-    bulk: boolean;
++    bulk?: boolean;
+     cancelUrl: string;
+     ip_address?: string;
+     country?: string;
+diff --git a/dist/types-qtcaL-4k.d.cts b/dist/types-qtcaL-4k.d.cts
+index 9c0364e64de84ae7605384de000c224cb951b599..854728f37b3235eedec2a62cb67cf02ce3155e27 100644
+--- a/dist/types-qtcaL-4k.d.cts
++++ b/dist/types-qtcaL-4k.d.cts
+@@ -173,7 +173,7 @@ type RuntimeAdapter = PaymentPersistence & ContentResourcePort & ProgressPort &
+ type CheckoutParams = {
+     productId: string;
+     quantity: number;
+-    bulk: boolean;
++    bulk?: boolean;
+     cancelUrl: string;
+     ip_address?: string;
+     country?: string;
+diff --git a/src/ports/purchase.ts b/src/ports/purchase.ts
+index 388ee6d8ed929854360dd673172fc2e69f4e9fb2..954789cf0daa32d5a36ab2a4f1b74524863c8359 100644
+--- a/src/ports/purchase.ts
++++ b/src/ports/purchase.ts
+@@ -70,6 +70,11 @@ export interface PurchasePort {
+ 		merchantCustomerId: string
+ 		stripeChargeAmount: number
+ 		quantity?: number
++		/**
++		 * Whether one seat is for a team (`true`) or is the buyer's own place
++		 * (`false`). If it's missing, a buyer who has a team gets a team seat, and
++		 * the guess is logged. More than one seat is always for a team.
++		 */
+ 		bulk?: boolean
+ 		checkoutSessionId: string
+ 		appliedPPPStripeCouponId: string | undefined
+diff --git a/src/schemas/stripe/checkout-session-metadata.ts b/src/schemas/stripe/checkout-session-metadata.ts
+index c7ac19a93c7e3e0921ca3b57cd3af7c62f95b66d..9206e887a34b580810735a433dab73ae4d1b0596 100644
+--- a/src/schemas/stripe/checkout-session-metadata.ts
++++ b/src/schemas/stripe/checkout-session-metadata.ts
+@@ -7,6 +7,8 @@ export const CB_PRICING_CONTRACT_VERSION = 'v1'
+ export const CheckoutSessionMetadataSchema = z.object({
+ 	upgradeFromPurchaseId: z.string().optional(),
+ 	bulk: z.enum(['true', 'false']),
++	/** The page didn't say who the order is for, so `bulk` is only a default. */
++	bulkNotStated: z.literal('true').optional(),
+ 	appliedPPPStripeCouponId: z.string().optional(),
+ 	upgradedFromPurchaseId: z.string().optional(),
+ 	country: z.string().default('US'),
 diff --git a/src/schemas/user-schema.ts b/src/schemas/user-schema.ts
 index be9ba3a988aefbcbb077c23e20c71c997a55efd7..97bd957970c7cfdda3bf21f63ed21d9f2d8e11c9 100644
 --- a/src/schemas/user-schema.ts
@@ -115,3 +218,17 @@ index be9ba3a988aefbcbb077c23e20c71c997a55efd7..97bd957970c7cfdda3bf21f63ed21d9f
  	emailVerified: z.coerce.date().nullish(),
  	image: z.string().max(255).optional().nullable(),
  	createdAt: z.coerce.date().nullish(),
+diff --git a/src/types.ts b/src/types.ts
+index cca9c887779285712be5a6e5a66a8eef1b8b6763..37302fd31d56283602f745f0b4f34bb976df8c5c 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -46,7 +46,8 @@ type RuntimeAdapter = PaymentPersistence &
+ export type CheckoutParams = {
+ 	productId: string
+ 	quantity: number
+-	bulk: boolean
++	/** Whether the buyer chose to buy for a team. Missing if the page didn't say. */
++	bulk?: boolean
+ 	cancelUrl: string
+ 	ip_address?: string
+ 	country?: string

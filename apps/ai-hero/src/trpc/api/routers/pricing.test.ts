@@ -247,6 +247,27 @@ it.each([
 	})
 })
 
+it.each([
+	['a regional place', [['place', 'ticket', 'Restricted']], 'place'],
+	['a regional place and a team', [['team', 'ticket', 'Valid', 'code'], ['place', 'ticket', 'Restricted']], 'place'],
+	['a team at a regional price', [['team', 'ticket', 'Restricted', 'code']], undefined],
+	['a place on an earlier course', [['earlier', 'earlier', 'Valid']], 'earlier'],
+	['a team on an earlier course', [['team', 'earlier', 'Valid', 'code']], undefined],
+	['a team, and a place on an earlier course', [['team', 'ticket', 'Valid', 'code'], ['earlier', 'earlier', 'Valid']], 'earlier'],
+])('prices one seat as an upgrade only from their own place: %s', async (_, owned, upgradeFromPurchaseId) => {
+	mocks.getServerAuthSession.mockResolvedValue({ session: { user: { id: 'viewer' } } })
+	mocks.getEntitlementsForUser.mockResolvedValue([])
+	mocks.adapter.getPurchasesForUser.mockResolvedValueOnce(
+		owned.map(([id, productId, status, bulkCouponId = null]) => ({ id, productId, status, bulkCouponId })) as never,
+	)
+	mocks.adapter.availableUpgradesForProduct.mockResolvedValueOnce([
+		{ upgradableFrom: { id: 'earlier' }, upgradableTo: { id: 'ticket' } },
+	] as never)
+	mocks.formatPricesForProduct.mockReset().mockResolvedValue({})
+	await caller().formatted({ productId: 'ticket', quantity: 1 })
+	expect(mocks.formatPricesForProduct.mock.calls[0]![0].upgradeFromPurchaseId).toBe(upgradeFromPurchaseId)
+})
+
 it('projects the products and purchases returned by pricing.propsForCommerce', async () => {
 	mocks.getServerAuthSession.mockResolvedValue({ session: null })
 	const product = {

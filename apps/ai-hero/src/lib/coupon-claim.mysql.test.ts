@@ -58,6 +58,7 @@ vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: vi.fn() } }))
 
 const uri = process.env.AIH_COUPON_CLAIM_MYSQL_URL
 const suite = uri ? describe : describe.skip
+const GUESSED = 'purchase.team_guessed'
 
 function assertLoopbackTestDatabase(raw: string) {
 	const url = new URL(raw)
@@ -171,7 +172,11 @@ suite('claiming a free place, real MySQL', () => {
 		order: string,
 		quantity: number,
 		from: Pick<typeof adapter, 'createMerchantChargeAndPurchase'> = adapter,
-		more: { organizationId?: string; purchaseBenefitsTransport?: string } = {},
+		more: {
+			bulk?: boolean
+			organizationId?: string
+			purchaseBenefitsTransport?: string
+		} = {},
 	) =>
 		from.createMerchantChargeAndPurchase({
 			userId: `buyer-${run}`,
@@ -464,6 +469,81 @@ suite('claiming a free place, real MySQL', () => {
 					bulkCouponId: null,
 				})
 				if (id) expect(await seats(id)).toEqual({ status: ON, maxUses: 5 })
+			},
+		)
+
+		describe.each([
+			['ESM', () => adapter],
+			['CommonJS', commonjs],
+			['CommonJS files', commonjsFiles],
+		] as const)(
+			'one more order from a buyer with a team (%s)',
+			(_build, from) => {
+				const guesses = () =>
+					logger.warn.mock.calls.filter(([event]) => event === GUESSED)
+
+				it.each([ON, OFF])(
+					'is their own place when they say so (code status %i)',
+					async (status) => {
+						const id = await teamCode(status, 'Valid', 3)
+						const bought = await buy('own', 1, from(), { bulk: false })
+						expect(bought).toMatchObject({
+							status: 'Valid',
+							bulkCouponId: null,
+						})
+						expect(await seats(id)).toEqual({ status, maxUses: 3 })
+						expect(guesses()).toEqual([])
+					},
+				)
+
+				it('is a team seat when they say so', async () => {
+					const id = await teamCode(ON, 'Valid', 3)
+					const bought = await buy('seat', 1, from(), { bulk: true })
+					expect(bought.bulkCouponId).toBe(id)
+					expect(await seats(id)).toEqual({ status: ON, maxUses: 4 })
+					expect(guesses()).toEqual([])
+				})
+
+				it('is for the team when it has two seats, whatever they say', async () => {
+					const id = await teamCode(ON, 'Valid', 3)
+					const bought = await buy('two', 2, from(), { bulk: false })
+					expect(bought.bulkCouponId).toBe(id)
+					expect(await seats(id)).toEqual({ status: ON, maxUses: 5 })
+					expect(guesses()).toEqual([])
+				})
+
+				it('is taken to be a team seat when nobody says, and that is logged', async () => {
+					const id = await teamCode(ON, 'Valid', 3)
+					const bought = await buy('unsaid', 1, from())
+					expect(bought.bulkCouponId).toBe(id)
+					expect(await seats(id)).toEqual({ status: ON, maxUses: 4 })
+					expect(guesses()).toEqual([
+						[
+							GUESSED,
+							{
+								purchaseId: bought.id,
+								productId: COURSE,
+								userId: `buyer-${run}`,
+								checkoutSessionId: `cs_unsaid_${run}`,
+							},
+						],
+					])
+
+					// The same payment again changes nothing and guesses nothing.
+					expect((await buy('unsaid', 1, from())).id).toBe(bought.id)
+					expect(await seats(id)).toEqual({ status: ON, maxUses: 4 })
+					expect(guesses()).toHaveLength(1)
+				})
+
+				it('is saved even when the log breaks', async () => {
+					const id = await teamCode(ON, 'Valid', 3)
+					logger.warn.mockImplementationOnce(() => {
+						throw new Error('log down')
+					})
+					expect((await buy('unsaid', 1, from())).bulkCouponId).toBe(id)
+					logger.warn.mockRejectedValueOnce(new Error('log down'))
+					expect((await buy('unsaid-2', 1, from())).bulkCouponId).toBe(id)
+				})
 			},
 		)
 

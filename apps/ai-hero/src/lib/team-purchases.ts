@@ -11,6 +11,7 @@ import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm'
 
 import {
 	purchaseSchema,
+	type Coupon,
 	type Purchase,
 } from '@coursebuilder/core/schemas'
 
@@ -69,6 +70,36 @@ export function getTeamCardState({
 	if (link === 'not-a-manager') return 'managed-by-admin'
 	if (link === 'no-membership') return 'setting-up'
 	return couponActive ? 'active' : 'coupon-inactive'
+}
+
+/**
+ * The team purchases whose buyer may take a seat themselves: a seat is left, and
+ * they have no full place yet. A regional place doesn't stop them. Asks once for
+ * each product.
+ */
+export function purchasesWithOwnSeat(
+	viewerId: string,
+	cards: { purchase: Purchase; bulkCoupon: Coupon | null }[],
+	owned: Pick<Purchase, 'productId' | 'status' | 'bulkCouponId'>[],
+): Set<string> {
+	const settled = new Set(
+		owned
+			.filter(({ status, bulkCouponId }) => status === 'Valid' && !bulkCouponId)
+			.map(({ productId }) => productId),
+	)
+	const offers = new Set<string>()
+	for (const { purchase, bulkCoupon } of cards) {
+		if (
+			purchase.userId !== viewerId ||
+			settled.has(purchase.productId) ||
+			!bulkCoupon ||
+			bulkCoupon.maxUses <= bulkCoupon.usedCount
+		)
+			continue
+		settled.add(purchase.productId)
+		offers.add(purchase.id)
+	}
+	return offers
 }
 
 /** Classify a bulk purchase the viewer owns but no managed organization holds. */

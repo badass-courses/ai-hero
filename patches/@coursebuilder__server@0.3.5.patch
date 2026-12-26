@@ -1,7 +1,16 @@
 diff --git a/dist/chunk-5XKSLVVV.js b/dist/chunk-5XKSLVVV.js
-index 17b07a7e16379535e8088b22078bded30e59b44d..2c4b617dd18b59c9e57775d144017d000f9f16bd 100644
+index 17b07a7e16379535e8088b22078bded30e59b44d..134d44ddb7390864ad30ae0024e7a1ce1d931071 100644
 --- a/dist/chunk-5XKSLVVV.js
 +++ b/dist/chunk-5XKSLVVV.js
+@@ -162,7 +162,7 @@ async function getPricesFormatted(request, cookies, options) {
+     return { status: 400, body: "Adapter not found" };
+   const purchases = getValidPurchases(
+     await options.adapter.getPurchasesForUser(userId)
+-  );
++  ).filter(({ bulkCouponId }) => !bulkCouponId);
+   const country = request.headers?.["x-vercel-ip-country"] || request.body?.country || process.env.DEFAULT_COUNTRY || "US";
+   let upgradeFromPurchaseId = await checkForAnyAvailableUpgrades({
+     upgradeFromPurchaseId: _upgradeFromPurchaseId,
 @@ -182,6 +182,8 @@ async function getPricesFormatted(request, cookies, options) {
        upgradeFromPurchaseId = restrictedPurchase.id;
      }
@@ -20,10 +29,23 @@ index 17b07a7e16379535e8088b22078bded30e59b44d..2c4b617dd18b59c9e57775d144017d00
      ctx: options.adapter
    });
 diff --git a/src/actions/prices-formatted.ts b/src/actions/prices-formatted.ts
-index ac1774e8302759b641027272f92fe40a830e9a0f..d143afba438472acea604a5ccd639b861377bf2f 100644
+index ac1774e8302759b641027272f92fe40a830e9a0f..47a0dcb4bb29d2f645d76cc5d7a904a49e00e685 100644
 --- a/src/actions/prices-formatted.ts
 +++ b/src/actions/prices-formatted.ts
-@@ -285,6 +285,10 @@ export async function getPricesFormatted(
+@@ -254,9 +254,11 @@ export async function getPricesFormatted(
+ 
+ 	if (!options.adapter) return { status: 400, body: 'Adapter not found' }
+ 
++	// Seats they bought for a team aren't theirs, so they aren't a place they
++	// have, or one to upgrade.
+ 	const purchases = getValidPurchases(
+ 		await options.adapter.getPurchasesForUser(userId),
+-	)
++	).filter(({ bulkCouponId }) => !bulkCouponId)
+ 
+ 	const country =
+ 		request.headers?.['x-vercel-ip-country'] ||
+@@ -285,6 +287,10 @@ export async function getPricesFormatted(
  			upgradeFromPurchaseId = restrictedPurchase.id
  		}
  	}
@@ -34,7 +56,7 @@ index ac1774e8302759b641027272f92fe40a830e9a0f..d143afba438472acea604a5ccd639b86
  
  	const { activeMerchantCoupon, defaultCoupon, usedCouponId } =
  		await checkForAvailableCoupons({
-@@ -306,6 +310,7 @@ export async function getPricesFormatted(
+@@ -306,6 +312,7 @@ export async function getPricesFormatted(
  		...(upgradeFromPurchaseId && { upgradeFromPurchaseId }),
  		userId,
  		autoApplyPPP,
