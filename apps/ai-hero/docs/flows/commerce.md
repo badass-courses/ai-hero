@@ -294,6 +294,8 @@ Seats bought for a team are not the buyer's own place: they can still buy one, a
 if they have a regional place they still get what they paid for it off full access.
 That comes off once: while an upgrade of the place is active, even with somebody else,
 the place takes nothing more off. If the upgrade was refunded, it does again.
+The price box asks for the price and for what the visitor owns side by side, and uses
+both answers in any order.
 A paid upgrade is always saved. When an active upgrade already has the link to the
 place, the new one is saved without it and `purchase.upgrade_not_linked` is logged.
 Someone without a full place who has a team seat left is pointed to `/team` first.
