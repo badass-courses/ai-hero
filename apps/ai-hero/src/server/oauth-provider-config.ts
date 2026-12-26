@@ -1,3 +1,37 @@
+type GithubEmail = { email?: unknown; primary?: unknown; verified?: unknown }
+
+/**
+ * GitHub's profile does not say whether its address is verified, so ask for the
+ * list that does. Uses the public address when there is one, else the primary.
+ */
+async function readGithubProfile({
+	tokens,
+}: {
+	tokens: { access_token?: string }
+}) {
+	const read = (path: string) =>
+		fetch(`https://api.github.com/${path}`, {
+			headers: {
+				Authorization: `Bearer ${tokens.access_token}`,
+				'User-Agent': 'authjs',
+			},
+		})
+	const profile = await (await read('user')).json()
+	const response = await read('user/emails?per_page=100').catch(() => null)
+	const listed: unknown = response?.ok
+		? await response.json().catch(() => null)
+		: null
+	const emails: GithubEmail[] = Array.isArray(listed) ? listed : []
+	const address = profile.email
+		? emails.find(({ email }) => email === profile.email)
+		: emails.find(({ primary }) => primary === true)
+	return {
+		...profile,
+		email: profile.email || address?.email || null,
+		email_verified: address?.verified === true,
+	}
+}
+
 export function getGithubProviderConfig({
 	clientId,
 	clientSecret,
@@ -9,7 +43,12 @@ export function getGithubProviderConfig({
 		clientId,
 		clientSecret,
 		issuer: 'https://github.com/login/oauth',
+		// Safe only with the verified-address check in the sign-in callback.
 		allowDangerousEmailAccountLinking: true,
+		userinfo: {
+			url: 'https://api.github.com/user',
+			request: readGithubProfile,
+		},
 	}
 }
 
@@ -26,6 +65,7 @@ export function getDiscordProviderConfig({
 		// Discord may return an ID token even for OAuth. Auth.js validates its
 		// issuer before our sign-in callback; its fallback is https://authjs.dev.
 		issuer: 'https://discord.com',
+		// Safe only with the verified-address check in the sign-in callback.
 		allowDangerousEmailAccountLinking: true,
 		authorization:
 			'https://discord.com/api/oauth2/authorize?scope=identify+email+guilds.join+guilds',

@@ -7,6 +7,7 @@ import { HeroShader } from '@/components/landing/hero-shader'
 import { env } from '@/env.mjs'
 import { useLoginCsrfToken } from '@/hooks/use-login-csrf-token'
 import { authErrorView } from '@/lib/auth-error-view'
+import { oauthAddressProblemMessage } from '@/lib/oauth-address-problem'
 import {
 	INVALID_LOGIN_EMAIL_MESSAGE,
 	isPlausibleLoginEmail,
@@ -109,6 +110,11 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 	const error = searchParams.get('error')
 		? (searchParams.get('error') as string)
 		: null
+
+	const addressProblem = oauthAddressProblemMessage(
+		error,
+		searchParams.get('provider'),
+	)
 
 	React.useEffect(() => {
 		if (message) {
@@ -265,6 +271,12 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 							Too many sign-in links didn’t work just now. Wait 10 minutes, then
 							ask for a new link below.
 						</Balancer>
+					</p>
+				) : null}
+
+				{addressProblem ? (
+					<p data-verification-error="">
+						<Balancer>{addressProblem}</Balancer>
 					</p>
 				) : null}
 
