@@ -97,6 +97,7 @@ vi.mock('../_components/post-purchase-parts', () => ({
 vi.mock('../_components/post-purchase-receipt', () => ({
 	PurchaseInviteTeam: () => <p data-invite="" />,
 	PurchaseInvoiceRow: () => null,
+	PurchaseSeatTaken: () => <p data-taken="" />,
 	PurchaseShareRow: () => null,
 	PurchaseTransferRow: () => null,
 }))
@@ -183,12 +184,14 @@ describe('welcome page for a buyer of team seats', () => {
 	async function renderTeam(
 		bulkCoupon: { maxUses: number; usedCount: number },
 		existingPurchase: object | null = null,
+		status = 'Valid',
 	) {
 		const user = { id: 'owner-1', email: 'owner@example.test' }
 		const purchase = {
 			id: 'purchase-1',
 			userId: user.id,
 			user,
+			status,
 			productId: 'course',
 			product: { name: 'Course' },
 			bulkCoupon: { id: 'team', ...bulkCoupon },
@@ -215,12 +218,25 @@ describe('welcome page for a buyer of team seats', () => {
 		)
 		expect(html).toContain('Your team seat for')
 		expect(html).toContain('data-step="claim"')
+		expect(html).not.toContain('data-taken')
 		// Discord is for people in the course.
 		expect(html).not.toContain('data-discord')
 	})
 
+	it('says the seat is taken once somebody else has it', async () => {
+		const html = await renderTeam({ maxUses: 1, usedCount: 1 })
+		expect(html).toContain('data-step="taken"')
+		expect(html).toContain('data-taken')
+		expect(html).toContain('Your team seat for')
+		expect(html).not.toMatch(/data-claim|data-invite|data-discord/)
+	})
+
+	it('says nothing about a claim on a refunded seat', async () => {
+		const html = await renderTeam({ maxUses: 1, usedCount: 1 }, null, 'Refunded')
+		expect(html).not.toContain('data-taken')
+	})
+
 	it.each([
-		['somebody else has the seat', { maxUses: 1, usedCount: 1 }, null, false],
 		[
 			'the seat is claimed',
 			{ maxUses: 1, usedCount: 1 },
@@ -234,9 +250,10 @@ describe('welcome page for a buyer of team seats', () => {
 			true,
 		],
 		['there are more seats', { maxUses: 5, usedCount: 0 }, null, true],
+		['a whole team is claimed', { maxUses: 5, usedCount: 5 }, null, false],
 	])('does not once %s', async (_, coupon, existing, invite) => {
 		const html = await renderTeam(coupon, existing)
-		expect(html).not.toContain('data-claim')
+		expect(html).not.toMatch(/data-claim|data-taken/)
 		expect(html).toContain('data-step="ready"')
 		expect(html.includes('data-invite')).toBe(invite)
 		expect(html).toContain('data-discord')

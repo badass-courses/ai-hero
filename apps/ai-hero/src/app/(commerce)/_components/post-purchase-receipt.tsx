@@ -145,6 +145,17 @@ export function PurchaseTransferRow({
 	)
 }
 
+function TeamIcon() {
+	return (
+		<span
+			aria-hidden="true"
+			className="bg-muted text-foreground inline-flex size-10 shrink-0 items-center justify-center rounded-full"
+		>
+			<Users className="size-4" />
+		</span>
+	)
+}
+
 /**
  * Seats for the team: how many are left and the link that hands them out.
  * `canClaim` adds the buyer's own seat, which needs a session.
@@ -171,14 +182,7 @@ export function PurchaseInviteTeam({
 			userEmail={userEmail}
 		>
 			<PurchaseNextStep
-				icon={
-					<span
-						aria-hidden="true"
-						className="bg-muted text-foreground inline-flex size-10 shrink-0 items-center justify-center rounded-full"
-					>
-						<Users className="size-4" />
-					</span>
-				}
+				icon={<TeamIcon />}
 				title={
 					oneSeat ? 'Give the seat to someone else' : 'Invite your team'
 				}
@@ -220,6 +224,23 @@ export function PurchaseInviteTeam({
 				</div>
 			)}
 		</InviteTeam.Root>
+	)
+}
+
+/** The buyer's one team seat, once somebody else has it. */
+export function PurchaseSeatTaken() {
+	return (
+		<PurchaseNextStep
+			icon={<TeamIcon />}
+			title="Your team seat has been claimed"
+			action={
+				<a href="/team" className={PURCHASE_GHOST_BUTTON}>
+					View your team
+				</a>
+			}
+		>
+			<p>You can see who has it on your team page.</p>
+		</PurchaseNextStep>
 	)
 }
 

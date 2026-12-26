@@ -29,6 +29,15 @@ describe('post-purchase shell', () => {
 		expect(html).not.toContain('data-purchase-icon="ready"')
 	})
 
+	it('does not promise the buyer access once somebody else has the seat', () => {
+		const html = renderToStaticMarkup(<PostPurchaseShell step="taken" />)
+		expect(html).toContain('Your team seat has been claimed.')
+		expect(html).toContain('Payment confirmed')
+		expect(html).toContain('Seat claimed')
+		expect(html).not.toMatch(/access|ready\./i)
+		expect(html).not.toContain('data-purchase-icon="ready"')
+	})
+
 	it('says so before the buyer of one seat has signed in, too', () => {
 		const html = renderToStaticMarkup(
 			<PostPurchaseShell step="email" teamSeat />,

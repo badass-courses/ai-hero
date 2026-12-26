@@ -230,8 +230,12 @@ vi.mock('@coursebuilder/commerce/checkout-attribution', () => ({
 
 const couponTryRefused = vi.hoisted(() => vi.fn(async (_code: unknown) => false))
 vi.mock('@/lib/coupon-tries', () => ({ couponTryRefused }))
+vi.mock('@/lib/c5-pricing/server-checkout', () => ({
+	expireC5SiblingSessions: vi.fn(),
+}))
 
 import { courseBuilderAdapter } from '@/db'
+import { C5_PRODUCT_ID } from '@/lib/c5-pricing/products'
 import { hashCheckoutLoginBrowserSession } from '@/lib/checkout-login-browser-session'
 import { createCheckoutLoginHandoff } from '@/lib/checkout-login-handoff'
 
@@ -475,6 +479,45 @@ describe('logged-in checkout coupon authorization', () => {
 				sells ? 'checkout.stripe.com' : '/subscribe/already-own?product=',
 			)
 			expect(mocks.createCheckoutSession).toHaveBeenCalledTimes(sells ? 1 : 0)
+		},
+	)
+
+	it.each([
+		['1', false],
+		[undefined, false],
+		['2', true],
+	])(
+		'reads a team order as checkout does, for a product whose teams start at two (%s)',
+		async (quantity, team) => {
+			const params = {
+				...searchParams,
+				productId: C5_PRODUCT_ID,
+				quantity,
+				bulk: 'true',
+			}
+			await LoginPage({ searchParams: Promise.resolve(params) })
+			expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
+				expect.objectContaining({ bulk: team }),
+				expect.anything(),
+				expect.anything(),
+			)
+
+			mocks.product.mockResolvedValueOnce({
+				type: 'cohort',
+				status: 1,
+				fields: { state: 'published', visibility: 'unlisted' },
+			})
+			mocks.findPurchases.mockResolvedValueOnce([
+				{ id: 'mine', status: 'Valid', bulkCouponId: undefined },
+			])
+			mocks.redirect.mockImplementationOnce((url: string) => {
+				throw new Error(url)
+			})
+			await expect(
+				LoginPage({ searchParams: Promise.resolve(params) }),
+			).rejects.toThrow(
+				team ? 'checkout.stripe.com' : '/subscribe/already-own?product=',
+			)
 		},
 	)
 

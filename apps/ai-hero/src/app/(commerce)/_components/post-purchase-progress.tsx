@@ -13,7 +13,8 @@ import styles from './post-purchase-motion.module.css'
  * `opening` is the hand-over: the purchase has landed and the page that knows
  * whether this buyer is signed in is loading. It claims payment and access,
  * and leaves the last step to that page. `claim` is one team seat that nobody
- * has taken yet: nobody has access until somebody does.
+ * has taken yet: nobody has access until somebody does. `taken` is that seat
+ * once somebody other than the buyer has it.
  */
 export type PurchaseStep =
 	| 'processing'
@@ -21,6 +22,7 @@ export type PurchaseStep =
 	| 'opening'
 	| 'ready'
 	| 'claim'
+	| 'taken'
 	| 'email'
 	| 'failed'
 
@@ -44,6 +46,7 @@ export function PostPurchaseProgress({
 		step === 'opening' ||
 		step === 'ready' ||
 		step === 'claim' ||
+		step === 'taken' ||
 		step === 'email'
 	const paid = paymentConfirmed || accessReady
 	const working = step === 'processing' || step === 'slow' || step === 'opening'
@@ -51,7 +54,9 @@ export function PostPurchaseProgress({
 		paid ? 'Payment confirmed' : 'Confirming payment',
 		step === 'failed'
 			? 'Needs a hand'
-			: step === 'claim' || (teamSeat && step === 'email')
+			: step === 'claim' ||
+				  step === 'taken' ||
+				  (teamSeat && step === 'email')
 				? 'Team seat ready'
 				: accessReady
 					? 'Access set up'
@@ -62,12 +67,14 @@ export function PostPurchaseProgress({
 				? 'Getting ready'
 				: step === 'claim'
 					? 'Claim the seat'
-					: 'Ready',
+					: step === 'taken'
+						? 'Seat claimed'
+						: 'Ready',
 	]
 	const values = [
 		paid ? 100 : 50,
 		accessReady ? 100 : paid && step !== 'failed' ? 50 : 0,
-		step === 'ready' ? 100 : 0,
+		step === 'ready' || step === 'taken' ? 100 : 0,
 	]
 	// While opening, the last step turns without filling: the email screen
 	// leaves it empty, and a bar should never empty in front of the buyer.

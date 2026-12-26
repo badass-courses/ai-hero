@@ -55,6 +55,12 @@ export default async function LoginPage({
 				? rawSearchParams.cancelUrl
 				: '',
 	})
+	// Checkout's rule too: these teams start at two seats, so one is the buyer's.
+	if (
+		AUTHORITATIVE_PRODUCT_IDS.has(checkoutParams.productId) &&
+		checkoutParams.quantity < 2
+	)
+		checkoutParams.bulk = false
 	const { session } = await getServerAuthSession()
 	const user = session?.user
 	const headersList = await headers()
