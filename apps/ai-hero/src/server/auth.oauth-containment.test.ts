@@ -325,7 +325,12 @@ describe('Auth.js OAuth containment policy', () => {
 		const result = await runWithOAuthContainmentRequest(
 			authCallbackRequest('discord'),
 			async () => {
-				await expect(callback({ account: harness.account })).resolves.toBe(true)
+				await expect(
+					callback({
+						account: harness.account,
+						profile: { ...harness.profile, verified: true },
+					}),
+				).resolves.toBe(true)
 				return handleLoginOrRegister(
 					'',
 					harness.profile,
@@ -386,7 +391,12 @@ describe('Auth.js OAuth containment policy', () => {
 		const result = await runWithOAuthContainmentRequest(
 			authCallbackRequest('discord'),
 			async () => {
-				await expect(callback({ account: harness.account })).resolves.toBe(true)
+				await expect(
+					callback({
+						account: harness.account,
+						profile: { ...harness.profile, verified: true },
+					}),
+				).resolves.toBe(true)
 				return handleLoginOrRegister(
 					'active-session',
 					harness.profile,

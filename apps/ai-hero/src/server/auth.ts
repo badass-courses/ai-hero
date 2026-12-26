@@ -116,6 +116,9 @@ const oauthContainmentSignInCallback = withLoginEmailGuard(
 		getAuthenticatedSession: getAuthenticatedOAuthLinkSession,
 		consumeLinkIntent: (input) => oauthLinkIntentService.consume(input),
 		observe: observeOAuthLinkCanary,
+		onAddressRefused: (event) => {
+			void log.info('auth.oauth.address_refused', event)
+		},
 	}),
 )
 
