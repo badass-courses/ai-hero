@@ -5,7 +5,7 @@
 			"schedule": "0 5 * * *"
 		}
 	],
-"buildCommand": "npx -y pnpm@11.1.2 exec turbo run build",
+"buildCommand": "npx -y pnpm@11.29.1 exec turbo run build",
 "ignoreCommand": "node scripts/ignore-build.mjs",
-"installCommand": "npx -y pnpm@11.1.2 install --frozen-lockfile && node ../../scripts/check-patches.mjs --repair"
+"installCommand": "npx -y pnpm@11.29.1 install --frozen-lockfile && node ../../scripts/check-patches.mjs --repair"
 }
