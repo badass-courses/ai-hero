@@ -427,7 +427,7 @@ erDiagram
 | `workshop_content_access` | Access to self-paced workshop content | Purchase, Transfer | `contentIds: [resourceId]` |
 | `cohort_discord_role` | Discord role for cohort participants | Purchase | `discordRoleId` |
 | `workshop_discord_role` | Discord role for workshop participants | Purchase | `discordRoleId` |
-| `apply_special_credit` | Stackable coupon credit for future purchases | Coupon eligibility | `eligibilityProductId`, `spentOnPurchaseId` |
+| `apply_special_credit` | Stackable coupon credit for future purchases | Coupon eligibility | `eligibilityProductId`, `earnedByPurchaseId`, `spentOnPurchaseId` |
 | `subscription_tier` | Subscription-based access | Subscription | Tier details |
 
 ---
@@ -525,6 +525,7 @@ finalPrice = basePrice
 - **A link that names an exclusive credit uses that credit**, even when the current sale is bigger. On a $299 product with $150 off, a link naming a $100 exclusive credit charges $199, not $149. Without the link, the buyer gets the lower price.
 - **A credit is spent when the payment arrives**, not when checkout opens. The spent entitlement records the purchase in `metadata.spentOnPurchaseId`. If the credit was already gone, the buyer keeps the price they paid and `checkout.credit.already_gone` is logged.
 - **Credits for past buyers are given once** per product bought, product they are for and amount, even after the credit is spent or its coupon is replaced.
+- **A purchase earns one credit**, recorded as `metadata.earnedByPurchaseId`. Buying the same product again earns another only if the earlier purchase was refunded and its credit was taken back unspent.
 
 ---
 
