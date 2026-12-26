@@ -1,5 +1,9 @@
 import { NextRequest } from 'next/server'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
 
 const PRODUCT_ID = 'prod-cohort-1'
 const PRICE_ID = 'price-cohort-1'
@@ -27,6 +31,7 @@ const state = vi.hoisted(() => ({
 	entitlementCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	entitlementCoupon: {} as Record<string, unknown>,
 	hasCredit: true,
+	quote: undefined as unknown,
 	saleCents: 15_000,
 	/** A share of the price, for a percentage sale. */
 	salePercent: 0,
@@ -320,6 +325,17 @@ const fakeDbAdapter = vi.hoisted(() => {
 	}
 })
 
+// The published module imports an extensionless sibling Vitest can't resolve.
+vi.mock('@coursebuilder/commerce-next/coupons/coupon-context', async () => ({
+	CouponContext: (await import('react')).createContext({}),
+}))
+vi.mock('@coursebuilder/commerce-next/pricing/pricing-context', () => ({
+	usePricing: () => ({
+		formattedPrice: state.quote,
+		status: 'success',
+		product: { type: 'self-paced' },
+	}),
+}))
 vi.mock('next/headers', () => ({
 	headers: vi.fn(
 		async () =>
@@ -1177,6 +1193,175 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				state.others = [upgradeOfMine('Valid', theirs)]
 				expect(await order()).toBe(149)
 			})
+
+			// What they paid, a sale in cents or a share, and the total in cents.
+			describe.each([
+				['the account', { couponId: undefined, usedCouponId: undefined }],
+				[
+					'a link that names it',
+					{
+						couponId: ENTITLEMENT_MERCHANT_COUPON_ID,
+						usedCouponId: ENTITLEMENT_SITE_COUPON_ID,
+					},
+				],
+			])('with a $100 credit from %s', (_, link) => {
+				it.each([
+					['comes off when it fits', 149.5, 0, 4_950, true],
+					['comes off down to the last dollar', 198, 0, 100, true],
+					['stays when nothing would be left to pay', 199, 0, 10_000, false],
+					['stays when it is more than what is left', 200, 0, 9_900, false],
+					['stays when a sale leaves too little', 149.5, 5_000, 14_950, false],
+					['stays when half price does', 149.5, 0.5, 7_475, false],
+				])('the credit %s', async (_, totalAmount, sale, totalCents, taken) => {
+					vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+					state.entitlementCoupon = {
+						maxUses: -1,
+						fields: { stackable: true },
+					}
+					state.saleCouponExpires = new Date(
+						sale ? '2026-12-22T00:00:00.000Z' : '2026-12-20T00:00:00.000Z',
+					)
+					state.saleCents = sale > 1 ? sale : 0
+					state.salePercent = sale > 1 ? 0 : sale
+					state.owned = [mine({ totalAmount })]
+
+					const response = await post('/api/coursebuilder/prices-formatted', {
+						productId: PRODUCT_ID,
+						quantity: 1,
+						autoApplyPPP: false,
+						couponId: link.usedCouponId,
+					})
+					const quote = await response.json()
+					expect(Math.round(quote.calculatedPrice * 100)).toBe(totalCents)
+					expect(
+						(quote.stackableDiscounts ?? []).some(
+							({ source }: { source: string }) => source === 'entitlement',
+						),
+					).toBe(taken)
+					state.quote = quote
+					const drawn = renderToStaticMarkup(createElement(Pricing.Price))
+					expect(drawn).toContain(`$${Math.floor(totalCents / 100)}`)
+					expect(drawn.includes('special credit')).toBe(taken)
+					const { metadata } = await buy({
+						upgradeFromPurchaseId: quote.upgradeFromPurchaseId,
+						couponId: link.couponId ?? quote.appliedMerchantCoupon?.id,
+						usedCouponId: link.usedCouponId ?? quote.usedCouponId,
+					})
+					expect(metadata.expectedTotalCents).toBe(String(totalCents))
+					expect(metadata.upgradedFromPurchaseId).toBe('mine')
+					expect(metadata.usedEntitlementCouponIds || undefined).toBe(
+						taken ? ENTITLEMENT_SITE_COUPON_ID : undefined,
+					)
+					if (taken) return
+					// A credit that stays leaves the price of somebody without one.
+					state.hasCredit = false
+					expect((await pagePrice()).calculatedPrice * 100).toBe(totalCents)
+				})
+			})
+
+			describe.each([
+				['switched off', { status: 0 }],
+				[
+					'for another product',
+					{
+						maxUses: -1,
+						restrictedToProductId: 'prod-other',
+						fields: { stackable: true },
+					},
+				],
+				['exclusive', { maxUses: -1, fields: { exclusive: true } }],
+			])('during a sale, with a credit that is %s', (_, credit) => {
+				it.each([
+					[149.5, 15_000, 14_900],
+					[149.5, 0.5, 7_475],
+					[280, 15_000, 1_900],
+					[280, 0.5, 950],
+				])(
+					'paid %s, sale %s: the price of somebody without a credit',
+					async (totalAmount, sale, totalCents) => {
+						vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+						state.saleCents = sale > 1 ? sale : 0
+						state.salePercent = sale > 1 ? 0 : sale
+						state.entitlementCoupon = credit
+						state.owned = [mine({ totalAmount })]
+						const quote = await pagePrice()
+						expect(Math.round(quote.calculatedPrice * 100)).toBe(totalCents)
+						const { metadata } = await buy({
+							upgradeFromPurchaseId: quote.upgradeFromPurchaseId,
+							couponId: quote.appliedMerchantCoupon?.id,
+							usedCouponId: quote.usedCouponId,
+						})
+						expect(metadata.expectedTotalCents).toBe(String(totalCents))
+						expect(metadata.usedEntitlementCouponIds).toBeFalsy()
+						state.hasCredit = false
+						expect((await pagePrice()).calculatedPrice).toBe(
+							quote.calculatedPrice,
+						)
+					},
+				)
+			})
+
+			it.each([
+				['is used when it beats what they paid', 50, 0, 19_900, true],
+				['stays when they paid the same', 100, 0, 19_900, false],
+				['stays when they paid more', 149.5, 0, 14_950, false],
+				['stays in a sale worth less', 149.5, 5_000, 14_950, false],
+				['stays in a 25% sale, which counts', 149.5, 0.25, 11_212, false],
+			])(
+				'an exclusive $100 credit %s',
+				async (_, totalAmount, sale, totalCents, taken) => {
+					vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+					state.saleCouponExpires = new Date(
+						sale ? '2026-12-22T00:00:00.000Z' : '2026-12-20T00:00:00.000Z',
+					)
+					state.saleCents = sale > 1 ? sale : 0
+					state.salePercent = sale > 1 ? 0 : sale
+					state.entitlementCoupon = { maxUses: -1, fields: { exclusive: true } }
+					state.owned = [mine({ totalAmount })]
+					const quote = await pagePrice()
+					expect(Math.round(quote.calculatedPrice * 100)).toBe(totalCents)
+					const { metadata } = await buy({
+						upgradeFromPurchaseId: quote.upgradeFromPurchaseId,
+						couponId: quote.appliedMerchantCoupon?.id,
+						usedCouponId: quote.usedCouponId,
+					})
+					expect(metadata.expectedTotalCents).toBe(String(totalCents))
+					expect(metadata.usedEntitlementCouponIds || undefined).toBe(
+						taken ? ENTITLEMENT_SITE_COUPON_ID : undefined,
+					)
+				},
+			)
+
+			it.each([
+				['no credit', { status: 0 }],
+				['a credit', { expires: null }],
+				['an exclusive credit', { maxUses: -1, fields: { exclusive: true } }],
+			])(
+				'is refused when they paid the full $299 and hold %s',
+				async (_, credit) => {
+					state.entitlementCoupon = credit
+					const paid = mine()
+					let reads = 0
+					Object.defineProperty(paid, 'totalAmount', {
+						enumerable: true,
+						get: () => {
+							// Fail here, not hang, if the price is worked out over and over.
+							if (++reads > 200) throw new Error('priced without end')
+							return 299
+						},
+					})
+					state.owned = [paid]
+					const page = await post('/api/coursebuilder/prices-formatted', {
+						productId: PRODUCT_ID,
+						quantity: 1,
+						autoApplyPPP: false,
+					})
+					expect(page.status).toBe(400)
+					expect(await page.text()).toContain('pricing-total-not-positive')
+					expect(await buy({ upgradeFromPurchaseId: 'mine' })).toBe('/error')
+					expect(stripeFakes.createCheckoutSession).not.toHaveBeenCalled()
+				},
+			)
 
 			it('is what they paid once that upgrade is refunded', async () => {
 				state.owned = [mine(), upgradeOfMine('Refunded')]
