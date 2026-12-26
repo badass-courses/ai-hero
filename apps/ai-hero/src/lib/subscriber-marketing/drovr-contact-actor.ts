@@ -9,6 +9,18 @@ import type { DrovrActorRead } from './owner-birth-guard'
  */
 const CONTACT_NOT_FOUND = 'urn:drovr:problem:contact-not-found'
 
+/** A timer's own time, or when drovr took on a send that isn't done yet. */
+function oldestDue({
+	wakes,
+	owedSince,
+	undispatchedSince,
+}: Record<string, unknown>) {
+	const timers = Array.isArray(wakes) ? wakes.map((wake) => wake?.at) : []
+	return [...timers, owedSince, undispatchedSince]
+		.filter((at) => typeof at === 'string')
+		.sort((a, b) => Date.parse(a) - Date.parse(b))[0]
+}
+
 export async function readDrovrContactActor(args: {
 	contactId: string
 	journeyId: string
@@ -64,7 +76,13 @@ export async function readDrovrContactActor(args: {
 			return { ok: false, reason: `drovr answered ${response.status}` }
 		if (typeof record.stateName !== 'string')
 			return { ok: false, reason: 'drovr answered an unknown actor shape' }
-		return { ok: true, found: true, stateName: record.stateName }
+		const dueAt = oldestDue(record)
+		return {
+			ok: true,
+			found: true,
+			stateName: record.stateName,
+			...(dueAt && { dueAt }),
+		}
 	} catch (error) {
 		return {
 			ok: false,

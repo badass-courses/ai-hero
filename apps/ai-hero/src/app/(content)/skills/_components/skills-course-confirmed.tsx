@@ -18,12 +18,12 @@ export function SkillsCourseConfirmed({
 				{variant === 'just-enrolled' ? (
 					<>
 						You&rsquo;re in. Lesson one is on its way to your inbox. If it
-						doesn&rsquo;t arrive, send a fresh copy.
+						doesn&rsquo;t arrive, we&rsquo;ll help you find it.
 					</>
 				) : (
 					<>
 						You&rsquo;re already enrolled. If lesson one isn&rsquo;t in your
-						inbox, send a fresh copy.
+						inbox, we&rsquo;ll help you find it.
 					</>
 				)}
 			</p>

@@ -231,7 +231,8 @@ export function RestartCourse({ source }: { source: string }) {
 	return (
 		<div className="flex flex-col items-start gap-3">
 			<p className="text-muted-foreground text-sm">
-				Already enrolled? Send lesson one again without re-entering your email.
+				Already enrolled? If lesson one isn&rsquo;t in your inbox, we&rsquo;ll
+				help you find it.
 			</p>
 			<SkillsCourseRestartButton source={source} />
 		</div>

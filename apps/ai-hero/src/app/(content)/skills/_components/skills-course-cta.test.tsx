@@ -38,7 +38,7 @@ describe('skill changelog course CTA', () => {
 		)
 
 		expect(markup).toContain('Already enrolled in')
-		expect(markup).toContain('Send lesson one again')
+		expect(markup).toContain('Can&#x27;t find lesson one?')
 		expect(markup).not.toContain('Start the course')
 	})
 })

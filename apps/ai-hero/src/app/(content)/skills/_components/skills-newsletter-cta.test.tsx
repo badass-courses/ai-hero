@@ -62,6 +62,7 @@ vi.mock('./skills-course-restart-actions', () => ({
 	resendSkillsCourseLessonOne: vi.fn(),
 }))
 
+import { RestartCourse } from './skills-newsletter'
 import { SkillsNewsletterCta } from './skills-newsletter-cta'
 
 describe('SkillsNewsletterCta course variant', () => {
@@ -148,6 +149,14 @@ describe('SkillsNewsletterCta course variant', () => {
 		expect(markup).toContain('Start the free course')
 	})
 
+	it('offers to help find lesson one, and promises no copy', () => {
+		const markup = renderToStaticMarkup(<RestartCourse source="newsletter" />)
+		expect(markup).toContain(
+			'Already enrolled? If lesson one isn’t in your inbox, we’ll help you find it.',
+		)
+		expect(markup).toContain('Can&#x27;t find lesson one?')
+	})
+
 	it('offers already-enrolled readers a one-click restart', () => {
 		const markup = renderToStaticMarkup(
 			<SkillsNewsletterCta
@@ -159,7 +168,7 @@ describe('SkillsNewsletterCta course variant', () => {
 
 		expect(markup).toContain('Already enrolled in')
 		expect(markup).toContain('AI Skills for Real Engineers')
-		expect(markup).toContain('Send lesson one again')
+		expect(markup).toContain('Can&#x27;t find lesson one?')
 		expect(markup).not.toContain('name="email_address"')
 	})
 })
