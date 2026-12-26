@@ -35,6 +35,18 @@ test('the owned listener forwards invoice fulfillment, reservation expiry and di
   for (const event of ['invoice.payment_succeeded', 'checkout.session.expired', 'charge.dispute.created', 'charge.dispute.closed']) assert.ok(events.includes(event), `Listener must forward ${event}`)
 })
 
+test('no process the rig starts has the Stripe key on its command line', async () => {
+  const source = await readFile(new URL('./serve.mjs', import.meta.url), 'utf8')
+  const commands = source.split('\n').filter(line => /child\('/.test(line))
+  assert.ok(commands.length >= 4)
+  for (const line of commands) assert.doesNotMatch(line, /api-key|\bkey\b/)
+  assert.match(source, /const stripeEnv = \{[^}]*STRIPE_API_KEY: key/)
+})
+
+test('the app and its visitors use one host name', () => {
+  assert.equal(new URL(origin).hostname, 'localhost')
+})
+
 test('Pay is pressed again only when no payment request left the page', async () => {
   const confirm = { method: () => 'POST', url: () => 'https://api.stripe.com/v1/payment_pages/cs_test_fixture/confirm' }
   const other = { method: () => 'POST', url: () => 'https://api.stripe.com/v1/consumers/sessions/lookup' }
@@ -197,6 +209,13 @@ test('every seeded product is one checkout will sell', async () => {
   const { productRow } = await import('./seed.mjs')
   const { isProductForSale } = await import('../../src/lib/product-availability.ts')
   for (const product of catalog) assert.ok(isProductForSale(productRow(product)), product.key)
+})
+test('the app can read every seeded resource, and finds a coupon for every regional discount', async () => {
+  const { discountTiers, resourceFields } = await import('./seed.mjs')
+  const { getPPPDiscountPercent } = await import('@coursebuilder/commerce/parity-coupon')
+  assert.equal(resourceFields('Rig', 'rig').visibility, 'public')
+  for (const country of ['IN', 'BR', 'LT']) assert.ok(discountTiers.ppp.includes(getPPPDiscountPercent(country)), country)
+  assert.ok(discountTiers.bulk.length > 0)
 })
 test('private key files accept raw and operator assignment; reject public files and symlinks', async () => {
   const raw = join(temp, 'raw.key'), envFile = join(temp, 'operator.env'), link = join(temp, 'link.key')

@@ -1,7 +1,7 @@
 import React from 'react'
 import Spinner from '@/components/spinner'
 import { useConvertkitForm, type SubscribeFormResult } from '@/hooks/use-convertkit-form'
-import queryString from 'query-string'
+import { confirmUrl } from '@/lib/confirm-address'
 import * as Yup from 'yup'
 
 import { Button, Input, Label } from '@coursebuilder/ui'
@@ -218,13 +218,4 @@ export const redirectUrlBuilder = (
 	queryParams?: {
 		[key: string]: string
 	},
-) => {
-	const url = queryString.stringifyUrl({
-		url: path,
-		query: {
-			email: subscriber.email_address,
-			...queryParams,
-		},
-	})
-	return url
-}
+) => confirmUrl(subscriber.email_address, path, queryParams)

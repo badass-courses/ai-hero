@@ -128,6 +128,7 @@ const publicTutorial = {
 						resourceId: publicLesson.id,
 						resourceOfId: 'section_1',
 						position: 0,
+						metadata: { tier: 'free' },
 						resource: {
 							id: publicLesson.id,
 							type: publicLesson.type,
@@ -289,7 +290,7 @@ describe('markdown route handlers', () => {
 		await expect(response.text()).resolves.not.toContain('updatedAt')
 	})
 
-	it('serves published public tutorial lessons as markdown', async () => {
+	it('serves free published public tutorial lessons as markdown', async () => {
 		getTutorialMock.mockResolvedValue(publicTutorial)
 		getLessonMock.mockResolvedValue(publicLesson)
 
@@ -308,6 +309,39 @@ describe('markdown route handlers', () => {
 			'text/markdown; charset=utf-8',
 		)
 		await expect(response.text()).resolves.toContain('title: "Public Lesson"')
+	})
+
+	it('answers for a tutorial lesson only when it is marked free', async () => {
+		const [section] = publicTutorial.resources
+		const [lesson] = section!.resource.resources
+		for (const metadata of [undefined, null, {}, { tier: 'pro' }]) {
+			getTutorialMock.mockResolvedValue({
+				...publicTutorial,
+				resources: [
+					{
+						...section,
+						resource: {
+							...section!.resource,
+							resources: [{ ...lesson, metadata }],
+						},
+					},
+				],
+			})
+			getLessonMock.mockResolvedValue(publicLesson)
+
+			const response = await getTutorialLessonMarkdown(
+				new Request('http://localhost') as any,
+				{
+					params: Promise.resolve({
+						module: publicTutorial.fields.slug,
+						lesson: publicLesson.fields.slug,
+					}),
+				},
+			)
+
+			expect(response.status).toBe(404)
+			expect(getLessonMock).not.toHaveBeenCalled()
+		}
 	})
 
 	it('hides non-public tutorial lessons from markdown', async () => {

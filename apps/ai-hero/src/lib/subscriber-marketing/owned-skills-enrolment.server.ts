@@ -68,7 +68,8 @@ export async function requestOwnedSkillsEnrolment(args: {
 		return {
 			success: false as const,
 			reason: 'confirmation-required' as const,
-			confirmationUrl: `/confirm?email=${encodeURIComponent(args.email)}`,
+			confirmationUrl: '/confirm',
+			confirmationEmail: args.email,
 		}
 	}
 	// Both allowed and unavailable requests are durable. The worker must read

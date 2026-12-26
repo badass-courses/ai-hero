@@ -3,7 +3,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
-import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, symlink, unlink } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, rm, symlink, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -189,6 +189,8 @@ async function up() {
   const { key } = await step(keyStep(), () => sandbox(state))
   const env = cleanEnv({ key, state, home: join(state, 'home') })
   await privateDirectory(env.HOME)
+  // Start without npm's logs from earlier runs.
+  await rm(join(env.HOME, '.npm', '_logs'), { recursive: true, force: true })
   // db:push and Next never read the original checkout's .env files.
   await privateWrite(join(mirror, '.env.local'), Object.entries(env).map(([name, value]) => `${name}=${value}`).join('\n') + '\n')
   env.NODE_OPTIONS = `--require=${JSON.stringify(join(dir, 'network-guard.cjs'))}`
