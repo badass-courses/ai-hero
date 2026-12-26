@@ -61,7 +61,7 @@ export const TIDY_ADDRESS_BOOTSTRAP = `(function () {
   if (oldConfirm || reader)
     history.replaceState(history.state, '', here.pathname + here.search + here.hash);
 
-  var personal = /^(email|t|pt|token|ticket|code|coupon|couponId|usedCouponId|claim|user_code|userId|purchaseId|upgradeFromPurchaseId|subscriptionId|session_id|checkoutHandoff|checkoutUrl|ip_address|organizationId|callbackUrl|cancelUrl|sh_kit|subscriber_id|subscriber_hash|email_sha256|(ck|kit)_(subscriber_id|email_sha256))$/;
+  var personal = /^(email|t|pt|token|ticket|code|coupon|couponId|usedCouponId|claim|user_code|userId|purchaseId|upgradeFromPurchaseId|subscriptionId|session_id|buyPathId|checkoutHandoff|checkoutUrl|ip_address|organizationId|callbackUrl|cancelUrl|sh_kit|subscriber_id|subscriber_hash|email_sha256|(ck|kit)_(subscriber_id|email_sha256))$/;
   function tidyShare(address) {
     if (!/^https?:/.test(address)) return address;
     try {
