@@ -1004,6 +1004,19 @@ describe('AI Hero single-seat pricing contract', () => {
 				})
 				expect(pricing.country).toBe(country)
 			})
+
+			it.each([false, true])(
+				'lifts the limit on their own regional purchase without a regional price (box ticked: %s)',
+				async (ticked) => {
+					const { pricing } = await signIn({
+						ticked,
+						upgradeFromPurchaseId: 'purchase_prior',
+						getPurchase: async (id) =>
+							({ id, userId: USER_ID, status: 'Restricted', productId }) as never,
+					})
+					expect(pricing).toMatchObject({ country: 'US', couponId: undefined })
+				},
+			)
 		},
 	)
 

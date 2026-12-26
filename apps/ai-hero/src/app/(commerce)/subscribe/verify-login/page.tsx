@@ -225,6 +225,18 @@ export default async function VerifyLoginPage({
 		}),
 	)
 
+	// The same for any purchase named, so it says nothing about whose it is.
+	const words = parsedCheckoutParams.data.upgradeFromPurchaseId
+		? {
+				title: 'Log in to get your upgrade price',
+				subtitle: 'Use the email you bought with.',
+			}
+		: {
+				title: 'Log in to join',
+				subtitle:
+					'We’ll create an account for you if you don’t already have one.',
+			}
+
 	return (
 		<LayoutClient
 			withFooter={false}
@@ -235,9 +247,8 @@ export default async function VerifyLoginPage({
 				image={
 					<Logo className="text-muted-foreground mx-auto mb-5 flex w-full items-center justify-center opacity-90" />
 				}
-				title="Log in to join"
+				{...words}
 				providers={providers}
-				subtitle={`We’ll create an account for you if you don’t already have one.`}
 				callbackUrl={`${callbackUrl}?${checkoutSearchParams.toString()}`}
 			/>
 		</LayoutClient>

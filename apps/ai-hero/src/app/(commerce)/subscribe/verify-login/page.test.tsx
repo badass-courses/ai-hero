@@ -184,6 +184,28 @@ describe('verify-login checkout handoff', () => {
 		expect(callbackUrl.searchParams.get('usedCouponId')).toBe('coupon_known')
 	})
 
+	it.each([
+		[
+			{ upgradeFromPurchaseId: 'purchase-1' },
+			'Log in to get your upgrade price',
+			'Use the email you bought with.',
+		],
+		[
+			{},
+			'Log in to join',
+			'We’ll create an account for you if you don’t already have one.',
+		],
+	])('says why to log in (%o)', async (more, title, subtitle) => {
+		const page = (await VerifyLoginPage({
+			searchParams: Promise.resolve({ ...checkoutParams, ...more }),
+		})) as ReactElement<{ children: ReactElement }>
+		expect(page.props.children.props).toMatchObject({ title, subtitle })
+		expect(
+			Object.fromEntries(callbackUrlFrom(page).searchParams),
+		).toMatchObject(more)
+		expect(mocks.findPurchases).not.toHaveBeenCalled()
+	})
+
 	it('bootstraps an HttpOnly browser session before issuing a handoff', async () => {
 		mocks.cookies.mockResolvedValue({
 			get: vi.fn(
