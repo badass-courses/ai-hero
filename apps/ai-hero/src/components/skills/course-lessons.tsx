@@ -107,8 +107,9 @@ export function LessonAlreadySent({
 	return (
 		<div className="w-full space-y-3" data-skills-course="already-sent">
 			<p>
-				Lesson {number} already went out on {day}. If you can&rsquo;t find it,
-				look in your spam or Promotions folder. The rest come by themselves.
+				Lesson {number} already went out on {day}.{' '}
+				{"If you can't find it, look in your spam or Promotions folder."} The
+				rest come by themselves.
 				{staysOn ? ` You'll keep getting the ${staysOn} lessons.` : null}
 			</p>
 			<p className="break-words">
