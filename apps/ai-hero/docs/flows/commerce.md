@@ -529,9 +529,9 @@ finalPrice = basePrice
 
 ### Rules worth knowing
 - **The regional price is a choice.** Checkout charges it only when the buyer picked it, before or after signing in. The exception is an upgrade of the buyer's own `Restricted` purchase.
-- **A link that names an exclusive credit uses that credit**, even when the current sale is bigger. On a $299 product with $150 off, a link naming a $100 exclusive credit charges $199, not $149. Without the link, the buyer gets the lower price.
+- **A link that names an exclusive credit uses that credit**, even when the current sale is bigger. On a $299 product with $150 off, a link naming a $100 exclusive credit charges $199, not $149. Without the link, the buyer gets the lower price. An upgrade is the exception: there the link changes nothing.
 - **A credit is spent when the payment arrives**, not when checkout opens. The spent entitlement records the purchase in `metadata.spentOnPurchaseId`. If the credit was already gone, the buyer keeps the price they paid and `checkout.credit.already_gone` is logged.
-- **A credit counts as used only if it took something off.** An exclusive credit doesn't add to an upgrade: the bigger one counts. If that is the upgrade, the credit stays on the account and any sale still counts.
+- **A credit is used only if it makes the order cheaper.** An exclusive credit doesn't add to an upgrade. If the order costs the same or less without it, with any sale, the credit stays on the account.
 - **A credit comes off whole or not at all.** If it would leave nothing to pay on a regional order or an upgrade, it stays on the buyer's account, and they pay what somebody without a credit would. The same goes for an upgrade during a sale when the buyer holds a credit they can't use on it.
 - **Credits for past buyers are given once** per product bought, product they are for and amount, even after the credit is spent or its coupon is replaced.
 - **A purchase earns one credit**, recorded as `metadata.earnedByPurchaseId`. Buying the same product again earns another only if the earlier purchase was refunded and its credit was taken back unspent.

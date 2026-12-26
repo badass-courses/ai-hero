@@ -31,6 +31,8 @@ const state = vi.hoisted(() => ({
 	entitlementCouponExpires: new Date('2026-12-21T08:00:00.000Z'),
 	entitlementCoupon: {} as Record<string, unknown>,
 	hasCredit: true,
+	/** The buyer also holds a second, equal credit. */
+	secondCredit: false,
 	quote: undefined as unknown,
 	saleCents: 15_000,
 	/** A share of the price, for a percentage sale. */
@@ -113,6 +115,17 @@ const fakeDbAdapter = vi.hoisted(() => {
 				return state.saleCents
 			},
 		},
+		'mc-credit-2': {
+			id: 'mc-credit-2',
+			identifier: 'stripe_coupon_credit_2',
+			merchantAccountId: 'ma-stripe-1',
+			type: 'special credit',
+			status: 1,
+			percentageDiscount: 0,
+			get amountDiscount() {
+				return state.creditCents
+			},
+		},
 		'mc-credit-100': {
 			id: 'mc-credit-100',
 			identifier: 'stripe_coupon_credit',
@@ -146,6 +159,37 @@ const fakeDbAdapter = vi.hoisted(() => {
 		})
 	}
 
+	const credit = () => ({
+		id: 'coupon-credit-100',
+		code: null,
+		merchantCouponId: 'mc-credit-100',
+		restrictedToProductId: 'prod-cohort-1',
+		status: 1,
+		default: false,
+		expires: state.entitlementCouponExpires,
+		maxUses: 1,
+		usedCount: 0,
+		percentageDiscount: 0,
+		amountDiscount: 10_000,
+		fields: { exclusive: true },
+		createdAt: new Date('2026-12-01T00:00:00.000Z'),
+		...state.entitlementCoupon,
+	})
+
+	/** A smaller course that can be upgraded to this one. */
+	const smallCourse = {
+		...product,
+		id: 'prod-small',
+		price: {
+			...product.price,
+			id: 'price-small',
+			productId: 'prod-small',
+			unitAmount: 199,
+		},
+	}
+	const ownsSmallCourse = () =>
+		state.owned.some(({ productId }) => productId === 'prod-small')
+
 	const buildSiteCoupons = (): Record<string, any> => ({
 		'coupon-bypass': {
 			id: 'coupon-bypass',
@@ -178,21 +222,11 @@ const fakeDbAdapter = vi.hoisted(() => {
 			fields: {},
 			createdAt: new Date('2026-12-01T00:00:00.000Z'),
 		},
-		'coupon-credit-100': {
-			id: 'coupon-credit-100',
-			code: null,
-			merchantCouponId: 'mc-credit-100',
-			restrictedToProductId: 'prod-cohort-1',
-			status: 1,
-			default: false,
-			expires: state.entitlementCouponExpires,
-			maxUses: 1,
-			usedCount: 0,
-			percentageDiscount: 0,
-			amountDiscount: 10_000,
-			fields: { exclusive: true },
-			createdAt: new Date('2026-12-01T00:00:00.000Z'),
-			...state.entitlementCoupon,
+		'coupon-credit-100': credit(),
+		'coupon-credit-2': {
+			...credit(),
+			id: 'coupon-credit-2',
+			merchantCouponId: 'mc-credit-2',
 		},
 	})
 
@@ -200,7 +234,11 @@ const fakeDbAdapter = vi.hoisted(() => {
 		// Standard cohort product: authoritative hook returns null -> legacy path.
 		authoritativePrice: async () => null,
 		getProduct: async (id: string) =>
-			id === 'prod-cohort-1' ? currentProduct() : null,
+			id === 'prod-cohort-1'
+				? currentProduct()
+				: id === 'prod-small'
+					? smallCourse
+					: null,
 		getPriceForProduct: async (productId: string, priceId?: string) => {
 			if (productId !== 'prod-cohort-1') return null
 			if (priceId && priceId !== 'price-cohort-1') return null
@@ -260,7 +298,19 @@ const fakeDbAdapter = vi.hoisted(() => {
 				? { ...row, merchantCoupon: merchantCoupons[row.merchantCouponId] }
 				: null
 		},
-		availableUpgradesForProduct: async () => [],
+		availableUpgradesForProduct: async () =>
+			ownsSmallCourse()
+				? [
+						{
+							upgradableFromId: 'prod-small',
+							upgradableToId: 'prod-cohort-1',
+							upgradableFrom: { id: 'prod-small' },
+							upgradableTo: { id: 'prod-cohort-1' },
+						},
+					]
+				: [],
+		pricesOfPurchasesTowardOneBundle: async () =>
+			ownsSmallCourse() ? [smallCourse.price] : [],
 		getMerchantCouponForTypeAndAmount: async () => null,
 		createMerchantCoupon: async (input: any) => ({
 			id: `mc-created-${input.identifier}`,
@@ -310,15 +360,16 @@ const fakeDbAdapter = vi.hoisted(() => {
 		getEntitlementsForUser: async ({ userId }: { userId: string }) =>
 			state.hasCredit && userId === 'user-buyer-1'
 				? [
-						{
-							userId: 'user-buyer-1',
-							sourceType: 'COUPON',
-							sourceId: 'coupon-credit-100',
-							entitlementType: 'ent-type-special-credit',
-							deletedAt: null,
-							expiresAt: null,
-						},
-					]
+						'coupon-credit-100',
+						...(state.secondCredit ? ['coupon-credit-2'] : []),
+					].map((sourceId) => ({
+						userId: 'user-buyer-1',
+						sourceType: 'COUPON',
+						sourceId,
+						entitlementType: 'ent-type-special-credit',
+						deletedAt: null,
+						expiresAt: null,
+					}))
 				: [],
 		getCouponWithBulkPurchases: async () => null,
 		getTotalPurchasesForProduct: async () => 0,
@@ -867,6 +918,47 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			}
 		})
 
+		it.each([0, 0.25])(
+			'price one team seat in a sale like anybody else (%s)',
+			async (percent) => {
+				state.saleCents = percent ? 0 : 5_000
+				state.salePercent = percent
+				state.entitlementCoupon = { maxUses: -1, fields: { exclusive: true } }
+				const totalCents = percent ? 22_425 : 24_900
+				for (const couponId of [undefined, ENTITLEMENT_SITE_COUPON_ID]) {
+					const response = await post('/api/coursebuilder/prices-formatted', {
+						productId: PRODUCT_ID,
+						quantity: 1,
+						bulk: true,
+						autoApplyPPP: false,
+						couponId,
+					})
+					const page = await response.json()
+					expect(page.calculatedPrice).toBe(totalCents / 100)
+					const session = await charge({
+						bulk: 'true',
+						couponId: page.appliedMerchantCoupon?.id,
+						usedCouponId: page.usedCouponId,
+					})
+					expect(session.expectedTotalCents).toBe(String(totalCents))
+					expect(session.usedEntitlementCouponIds).toBeFalsy()
+				}
+			},
+		)
+
+		it('use an exclusive credit its link names, even in a bigger sale', async () => {
+			state.entitlementCoupon = { maxUses: -1, fields: { exclusive: true } }
+			expect((await buyFrom(await pagePrice())).expectedTotalCents).toBe(
+				'14900',
+			)
+			const session = await charge({
+				couponId: ENTITLEMENT_MERCHANT_COUPON_ID,
+				usedCouponId: ENTITLEMENT_SITE_COUPON_ID,
+			})
+			expect(session.expectedTotalCents).toBe('19900')
+			expect(session.usedEntitlementCouponIds).toBe(ENTITLEMENT_SITE_COUPON_ID)
+		})
+
 		it('take off a held credit that only works from its link', async () => {
 			noSale()
 			state.entitlementCoupon = { maxUses: -1, fields: {} }
@@ -975,13 +1067,14 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 					...(body ? { body: JSON.stringify(body) } : {}),
 				}),
 			)
-		const pagePrice = async (bulk = false, quantity = 1) =>
+		const pagePrice = async (bulk = false, quantity = 1, couponId?: string) =>
 			(
 				await post('/api/coursebuilder/prices-formatted', {
 					productId: PRODUCT_ID,
 					quantity,
 					autoApplyPPP: false,
 					bulk,
+					couponId,
 				})
 			).json()
 		const buy = async (more: Record<string, string | undefined> = {}) => {
@@ -1139,8 +1232,9 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		)
 
 		describe('what a regional place takes off full access', () => {
-			const order = async () => {
-				const quote = await pagePrice()
+			/** Opens the page, from a credit's link if given, and buys what it shows. */
+			const order = async (link?: string) => {
+				const quote = await pagePrice(false, 1, link)
 				const { metadata } = await buy({
 					upgradeFromPurchaseId: quote.upgradeFromPurchaseId,
 					couponId: quote.appliedMerchantCoupon?.id,
@@ -1152,6 +1246,9 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				expect(metadata.upgradedFromPurchaseId).toBe('mine')
 				return quote.calculatedPrice
 			}
+			const creditMarked = () =>
+				stripeFakes.createCheckoutSession.mock.calls[0]![0].metadata
+					.usedEntitlementCouponIds
 			const mine = (more = {}) =>
 				own('Restricted', { id: 'mine', totalAmount: 149.5, ...more })
 			const upgradeOfMine = (status: string, more = {}) =>
@@ -1307,6 +1404,18 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				['stays when they paid more', 149.5, 0, 14_950, false],
 				['stays in a sale worth less', 149.5, 5_000, 14_950, false],
 				['stays in a 25% sale, which counts', 149.5, 0.25, 11_212, false],
+				[
+					'stays when it is bigger, but a sale is better',
+					74.75,
+					0.25,
+					16_819,
+					false,
+				],
+				['stays when a sale is 6 cents better', 53.4, 0.19, 19_894, false],
+				['stays when what they paid is a cent more', 100.01, 0, 19_899, false],
+				['is used when it is 10 cents better', 99.9, 0, 19_900, true],
+				['is used when it beats a sale too', 50, 0.1, 19_900, true],
+				['is used when it beats a fixed sale too', 50, 5_000, 19_900, true],
 			])(
 				'an exclusive $100 credit %s',
 				async (_, totalAmount, sale, totalCents, taken) => {
@@ -1318,15 +1427,21 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 					state.salePercent = sale > 1 ? 0 : sale
 					state.entitlementCoupon = { maxUses: -1, fields: { exclusive: true } }
 					state.owned = [mine({ totalAmount })]
-					const quote = await pagePrice()
-					expect(Math.round(quote.calculatedPrice * 100)).toBe(totalCents)
-					const { metadata } = await buy({
-						upgradeFromPurchaseId: quote.upgradeFromPurchaseId,
-						couponId: quote.appliedMerchantCoupon?.id,
-						usedCouponId: quote.usedCouponId,
+					for (const link of [undefined, ENTITLEMENT_SITE_COUPON_ID]) {
+						expect(Math.round((await order(link)) * 100)).toBe(totalCents)
+						expect(creditMarked() || undefined).toBe(
+							taken ? ENTITLEMENT_SITE_COUPON_ID : undefined,
+						)
+						stripeFakes.createCheckoutSession.mockClear()
+					}
+
+					// The same when the address names the credit itself.
+					const named = await buy({
+						upgradeFromPurchaseId: 'mine',
+						usedCouponId: ENTITLEMENT_SITE_COUPON_ID,
 					})
-					expect(metadata.expectedTotalCents).toBe(String(totalCents))
-					expect(metadata.usedEntitlementCouponIds || undefined).toBe(
+					expect(named.metadata.expectedTotalCents).toBe(String(totalCents))
+					expect(named.metadata.usedEntitlementCouponIds || undefined).toBe(
 						taken ? ENTITLEMENT_SITE_COUPON_ID : undefined,
 					)
 				},
@@ -1362,6 +1477,56 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 					expect(stripeFakes.createCheckoutSession).not.toHaveBeenCalled()
 				},
 			)
+
+			it.each([undefined, ENTITLEMENT_SITE_COUPON_ID, 'coupon-credit-2'])(
+				'one of two equal exclusive credits is used (link: %s)',
+				async (link) => {
+					vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+					state.saleCouponExpires = new Date('2026-12-20T00:00:00.000Z')
+					state.secondCredit = true
+					state.entitlementCoupon = { maxUses: -1, fields: { exclusive: true } }
+					state.owned = [mine({ totalAmount: 74.75 })]
+					expect(await order(link)).toBe(199)
+					expect(['coupon-credit-100', 'coupon-credit-2']).toContain(
+						creditMarked(),
+					)
+				},
+			)
+
+			it.each([undefined, ENTITLEMENT_SITE_COUPON_ID])(
+				'an exclusive credit is used on a regional place on a smaller course, in a sale (link: %s)',
+				async (link) => {
+					vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+					state.saleCents = 0
+					state.salePercent = 0.25
+					state.creditCents = 20_000
+					state.entitlementCoupon = { maxUses: -1, fields: { exclusive: true } }
+					state.owned = [mine({ productId: 'prod-small', totalAmount: 99 })]
+					expect(await order(link)).toBe(99)
+					expect(creditMarked()).toBe(ENTITLEMENT_SITE_COUPON_ID)
+				},
+			)
+
+			it('an exclusive credit of exactly what they paid stays', async () => {
+				vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+				state.saleCouponExpires = new Date('2026-12-20T00:00:00.000Z')
+				// 299 - 32.09 is a hair under 266.91 in floating point.
+				state.creditCents = 3_209
+				state.entitlementCoupon = { maxUses: -1, fields: { exclusive: true } }
+				state.owned = [mine({ totalAmount: 32.09 })]
+				expect(await order()).toBe(266.91)
+				const [{ metadata }] = stripeFakes.createCheckoutSession.mock.calls[0]
+				expect(metadata.usedEntitlementCouponIds).toBeUndefined()
+
+				// The same credit is used by somebody who paid a cent less.
+				stripeFakes.createCheckoutSession.mockClear()
+				state.owned = [mine({ totalAmount: 32.08 })]
+				expect(await order()).toBe(266.91)
+				const [used] = stripeFakes.createCheckoutSession.mock.calls[0]
+				expect(used.metadata.usedEntitlementCouponIds).toBe(
+					ENTITLEMENT_SITE_COUPON_ID,
+				)
+			})
 
 			it('is what they paid once that upgrade is refunded', async () => {
 				state.owned = [mine(), upgradeOfMine('Refunded')]
