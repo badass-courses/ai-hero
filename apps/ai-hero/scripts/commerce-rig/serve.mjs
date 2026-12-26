@@ -71,7 +71,8 @@ let webhook
 const listening = config.stripeMode !== 'none'
 const stripeEnv = { PATH: base.PATH, HOME: base.HOME, LANG: base.LANG, STRIPE_API_KEY: key }
 // Explicit auth and isolated config: never inherit a logged-in Stripe CLI profile.
-if (listening) child('stripe', 'npx', [...stripeCli, '--config', join(state, 'listener.toml'), '--api-key', key, 'listen', '--events', 'checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,invoice.payment_succeeded,charge.refunded,charge.dispute.created,charge.dispute.closed,payment_intent.succeeded', '--forward-to', `${origin}/api/coursebuilder/webhook/stripe`], stripeEnv, line => {
+// The key goes in the environment: npm logs the command line, and ps shows it.
+if (listening) child('stripe', 'npx', [...stripeCli, '--config', join(state, 'listener.toml'), 'listen', '--events', 'checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,invoice.payment_succeeded,charge.refunded,charge.dispute.created,charge.dispute.closed,payment_intent.succeeded', '--forward-to', `${origin}/api/coursebuilder/webhook/stripe`], stripeEnv, line => {
   const match = line.match(/\bwhsec_[A-Za-z0-9]+\b/)
   if (match) webhook = match[0]
 })
