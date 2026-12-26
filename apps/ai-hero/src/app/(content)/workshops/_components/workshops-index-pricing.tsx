@@ -14,7 +14,9 @@ type WorkshopsIndexPricingProps = {
 	purchasedHref?: string
 	product: ClientProduct
 	initialCommerceProps: CommerceProps
-	pricingData: PricingData
+	/** Made once, on the server. A promise made in render is new every time, and React can't wait for it. */
+	pricingDataLoader: Promise<PricingData>
+	quantityAvailable: number
 	initialAllowPurchase?: boolean
 }
 
@@ -22,7 +24,8 @@ export function WorkshopsIndexPricing({
 	purchasedHref,
 	product,
 	initialCommerceProps,
-	pricingData,
+	pricingDataLoader,
+	quantityAvailable,
 	initialAllowPurchase = true,
 }: WorkshopsIndexPricingProps) {
 	const searchParams = useSearchParams()
@@ -45,6 +48,19 @@ export function WorkshopsIndexPricing({
 	const commerceProps = personalizedCommerceProps ?? initialCommerceProps
 
 	if (!initialAllowPurchase && !forceAllowPurchase) return null
+	// As on the course page: no full price while a coupon in the address is checked.
+	if (
+		(commerceUrlParams.code || commerceUrlParams.coupon) &&
+		!personalizedCommerceProps
+	) {
+		return (
+			<p role="status" className="px-[18px] py-12 text-center sm:px-11">
+				{isError
+					? 'Could not check this coupon. Reload to try again.'
+					: 'Checking your coupon…'}
+			</p>
+		)
+	}
 	if (sessionStatus === 'loading' || isError) return null
 	if (sessionStatus === 'authenticated' && !personalizedCommerceProps) return null
 	if (
@@ -56,7 +72,8 @@ export function WorkshopsIndexPricing({
 	return (
 		<WorkshopsIndexPricingView
 			product={product}
-			pricingData={pricingData}
+			pricingDataLoader={pricingDataLoader}
+			quantityAvailable={quantityAvailable}
 			purchasedHref={purchasedHref}
 			commerceProps={commerceProps}
 			hasPurchased={personalizedCommerceProps?.hasPurchaseRecord ?? false}
@@ -69,7 +86,8 @@ export function WorkshopsIndexPricingFallback({
 	purchasedHref,
 	product,
 	initialCommerceProps,
-	pricingData,
+	pricingDataLoader,
+	quantityAvailable,
 	initialAllowPurchase = true,
 }: WorkshopsIndexPricingProps) {
 	if (!initialAllowPurchase) return null
@@ -77,7 +95,8 @@ export function WorkshopsIndexPricingFallback({
 	return (
 		<WorkshopsIndexPricingView
 			product={product}
-			pricingData={pricingData}
+			pricingDataLoader={pricingDataLoader}
+			quantityAvailable={quantityAvailable}
 			purchasedHref={purchasedHref}
 			commerceProps={initialCommerceProps}
 			hasPurchased={false}
@@ -89,7 +108,8 @@ export function WorkshopsIndexPricingFallback({
 function WorkshopsIndexPricingView({
 	purchasedHref,
 	product,
-	pricingData,
+	pricingDataLoader,
+	quantityAvailable,
 	commerceProps,
 	hasPurchased,
 	ownsProduct,
@@ -98,7 +118,8 @@ function WorkshopsIndexPricingView({
 	ownsProduct: boolean
 	purchasedHref?: string
 	product: ClientProduct
-	pricingData: PricingData
+	pricingDataLoader: Promise<PricingData>
+	quantityAvailable: number
 	commerceProps: CommerceProps
 }) {
 	return (
@@ -117,8 +138,8 @@ function WorkshopsIndexPricingView({
 					) : (
 						<PricingWidget
 							purchasedHref={purchasedHref}
-							quantityAvailable={pricingData.quantityAvailable}
-							pricingDataLoader={Promise.resolve(pricingData)}
+							quantityAvailable={quantityAvailable}
+							pricingDataLoader={pricingDataLoader}
 							commerceProps={commerceProps}
 							product={product}
 						/>

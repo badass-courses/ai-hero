@@ -57,7 +57,7 @@ vi.mock('./products-query', () => ({
 
 it('keeps the purchased link without sending workshop index product graphs', async () => {
 	const product = {
-		id: 'ticket',
+		id: 'product-ma254',
 		status: 1,
 		fields: { slug: 'ticket', visibility: 'public', state: 'published' },
 		quantityAvailable: -1,
@@ -72,8 +72,7 @@ it('keeps the purchased link without sending workshop index product graphs', asy
 	}
 	mocks.getProduct.mockResolvedValue(product)
 	mocks.getProducts.mockResolvedValue([
-		{ ...product, id: 'draft', fields: { ...product.fields, state: 'draft' } },
-		{ ...product, id: 'link', fields: { ...product.fields, visibility: 'unlisted' } },
+		{ ...product, id: 'other' },
 		product,
 	])
 	mocks.commerce.mockResolvedValue({ products: [product] })
@@ -95,6 +94,62 @@ it('keeps the purchased link without sending workshop index product graphs', asy
 	const price = await dynamic.pricingDataLoader
 	expect(price?.formattedPrice?.calculatedPrice).toBe(89)
 	expect(JSON.stringify({ dynamic, price })).not.toContain('PRIVATE_JOIN')
+})
+
+describe('the product the workshops page offers', () => {
+	const sold = (id: string, type: string, fields = {}) => ({
+		id,
+		type,
+		status: 1,
+		fields: { slug: id, visibility: 'public', state: 'published', ...fields },
+		quantityAvailable: -1,
+		resources: [],
+	})
+	const closed = sold('product-1', 'cohort', {
+		openEnrollment: '2026-01-01T00:00:00.000Z',
+		closeEnrollment: '2026-01-31T00:00:00.000Z',
+	})
+	const other = sold('product-2', 'self-paced')
+	const crashCourse = sold('product-ma254', 'self-paced')
+	const offered = async (products: unknown[]) => {
+		mocks.getProducts.mockResolvedValue(products)
+		mocks.commerce.mockResolvedValue({ products: [] })
+		mocks.getProduct.mockResolvedValue({ quantityAvailable: -1 })
+		mocks.formatPricesForProduct.mockResolvedValue({ calculatedPrice: 299 })
+		return (await getPublicPricingProps())?.product.id
+	}
+
+	it('is the Crash Course, wherever it comes in the list', async () => {
+		expect(await offered([closed, other, crashCourse])).toBe('product-ma254')
+	})
+
+	it('is nothing while the Crash Course is not on sale', async () => {
+		for (const fields of [
+			{ visibility: 'unlisted' },
+			{ state: 'draft' },
+			{ openEnrollment: '2099-01-01T00:00:00.000Z' },
+		])
+			expect(
+				await offered([closed, other, sold('product-ma254', 'self-paced', fields)]),
+			).toBeUndefined()
+		expect(await offered([closed, other])).toBeUndefined()
+	})
+
+	it('goes when enrollment closes while the price is cached', async () => {
+		vi.useFakeTimers({ now: new Date('2026-01-30T23:59:59.000Z') })
+		try {
+			mocks.formatPricesForProduct.mockImplementationOnce(async () => {
+				vi.setSystemTime(new Date('2026-01-31T00:00:01.000Z'))
+				return { calculatedPrice: 299 }
+			})
+			mocks.getProducts.mockResolvedValue([{ ...closed, id: 'product-ma254' }])
+			mocks.commerce.mockResolvedValue({ products: [] })
+			mocks.getProduct.mockResolvedValue({ quantityAvailable: -1 })
+			expect(await getPublicPricingProps()).toBeNull()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
 })
 
 describe('getPricingData quantityAvailable', () => {

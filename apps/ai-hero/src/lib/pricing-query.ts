@@ -1,5 +1,6 @@
 import { headers } from 'next/headers'
 import { unstable_cache } from 'next/cache'
+import { CRASH_COURSE_PRODUCT_ID } from '@/components/navigation/promo-config'
 import { courseBuilderAdapter } from '@/db'
 import { getServerAuthSession } from '@/server/auth'
 import pluralize from 'pluralize'
@@ -20,6 +21,7 @@ import {
 import { excludeC5CompsFromCapacity } from './coupon-batches/capacity'
 import { PRODUCT as C5_COMP_PRODUCT } from './coupon-batches/namespace'
 import { paidCouponPricingView } from './paid-coupon-pricing-view'
+import { productEnrollmentPhase } from './enrollment-window'
 import { isProductForSale } from './product-availability'
 import { getProducts } from './products-query'
 import { getSeatsTaken, seatsLeft } from './seats-taken-query'
@@ -68,10 +70,18 @@ export async function getPricingData(
 	}
 }
 
-const featuredProduct = (products: Awaited<ReturnType<typeof getProducts>>) =>
+type SaleProduct = Awaited<ReturnType<typeof getProducts>>[number]
+
+const canBeFeatured = (product: Pick<SaleProduct, 'status' | 'type' | 'fields'>) =>
+	isProductForSale(product) &&
+	product.fields.visibility === 'public' &&
+	productEnrollmentPhase(product, new Date()) === 'open'
+
+/** The Crash Course while it's on sale, otherwise nothing. */
+const featuredProduct = (products: SaleProduct[]) =>
 	products.find(
 		(product) =>
-			isProductForSale(product) && product.fields.visibility === 'public',
+			product.id === CRASH_COURSE_PRODUCT_ID && canBeFeatured(product),
 	)
 
 const publicPricingPropsCache = (key: string) =>
@@ -105,10 +115,10 @@ const publicPricingPropsCache = (key: string) =>
 	)
 
 const getCachedPublicPricingProps = publicPricingPropsCache(
-	'public-pricing-props-v2',
+	'public-pricing-props-v3',
 )
 const getCachedPublicPricingPropsWithCompCapacity = publicPricingPropsCache(
-	'public-pricing-props-c5-comp-capacity-v2',
+	'public-pricing-props-c5-comp-capacity-v3',
 )
 
 /** Anonymous-safe pricing state for prerendered pages. */
@@ -116,13 +126,8 @@ export async function getPublicPricingProps() {
 	const props = await (excludeC5CompsFromCapacity(C5_COMP_PRODUCT)
 		? getCachedPublicPricingPropsWithCompCapacity()
 		: getCachedPublicPricingProps())
-	if (
-		!props ||
-		!isProductForSale(props.product) ||
-		props.product.fields.visibility !== 'public'
-	) {
-		return null
-	}
+	// Enrollment can close while the price is cached.
+	if (!props || !canBeFeatured(props.product)) return null
 
 	// The purchased card needs a link, not the resource graph. Shape after the
 	// cache read so previously cached products are safe too.
