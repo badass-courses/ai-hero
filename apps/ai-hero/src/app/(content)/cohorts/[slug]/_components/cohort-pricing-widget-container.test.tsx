@@ -40,7 +40,7 @@ vi.mock('./cohort-team-link', () => ({
 
 import { CohortPricingWidgetContainer } from './cohort-pricing-widget-container'
 
-const render = (closeEnrollment: string, allowPurchase?: string, preview = false, cancelUrl?: string) =>
+const render = (closeEnrollment: string, allowPurchase?: string, preview = false, cancelUrl?: string, couponFor?: string) =>
 	renderToStaticMarkup(
 		<PreviewDeploymentContext.Provider value={preview}>
 		<CohortPricingWidgetContainer
@@ -65,6 +65,10 @@ const render = (closeEnrollment: string, allowPurchase?: string, preview = false
 				teamOptionsHref: '/cohorts/test-cohort/for-teams',
 				searchParams: { allowPurchase },
 				pricingWidgetOptions: cancelUrl ? { cancelUrl } : undefined,
+				couponFromCode: couponFor && {
+					restrictedToProductId: couponFor,
+					fields: { bypassSoldOut: true },
+				},
 			} as any)}
 		/>
 		</PreviewDeploymentContext.Provider>,
@@ -89,6 +93,21 @@ describe('cohort rail purchase controls', () => {
 			expect(html).toContain('Team seats and invoices')
 		},
 	)
+
+	it.each([
+		['this product', 'product-test', true],
+		['another product', 'other', false],
+	])('after close, with a coupon for %s', (_, couponFor, opens) => {
+		const html = render(
+			'2026-11-10T00:00:00Z',
+			undefined,
+			false,
+			undefined,
+			couponFor,
+		)
+		expect(html.includes('Individual checkout')).toBe(opens)
+		expect(html.includes('Join Waitlist')).toBe(!opens)
+	})
 
 	it('keeps the local and production checkout URL during open enrollment', () => {
 		const html = render('2026-11-20T00:00:00Z')

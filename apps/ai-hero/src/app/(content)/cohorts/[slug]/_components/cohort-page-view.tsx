@@ -36,7 +36,10 @@ import {
 } from '@/lib/cohorts-query'
 import { visibleToViewer } from '@/lib/viewer-visibility'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
-import { resolveCohortViewCouponGate } from '@/lib/pricing-decisions'
+import {
+	couponOpensSale,
+	resolveCohortViewCouponGate,
+} from '@/lib/pricing-decisions'
 import { startEarly } from '@/lib/start-early'
 import { getSubscriberForGating } from '@/lib/subscriber-gate'
 import {
@@ -279,7 +282,7 @@ export async function CohortPageView(props: CohortPageViewProps) {
 				(cohortProps.product.fields.state !== 'published' || ALLOW_PURCHASE),
 			bypassSoldOut:
 				privateCompAvailable ||
-				cohortProps.couponFromCode?.fields?.bypassSoldOut === true,
+				couponOpensSale(cohortProps.couponFromCode, cohortProps.product?.id),
 		})
 
 	const enrollmentOpensLater = enrollmentPhase === 'before-open'
