@@ -16,6 +16,7 @@ import type { Cohort } from '@/lib/cohort'
 import type { Event } from '@/lib/events'
 import type { MinimalWorkshop, Workshop } from '@/lib/workshops'
 import { api } from '@/trpc/react'
+import { formatPrice } from '@/utils/format-price'
 import { formatInTimeZone } from 'date-fns-tz'
 import { BadgeCheck, ExternalLink } from 'lucide-react'
 import { type CountdownRenderProps } from 'react-countdown'
@@ -33,7 +34,6 @@ import type {
 	FormattedPrice,
 	PricingOptions,
 } from '@coursebuilder/commerce/types'
-import { formatUsd } from '@coursebuilder/commerce/format-usd'
 import { cn } from '@coursebuilder/ui/utils/cn'
 import { getResourcePath } from '@coursebuilder/utils/resource-paths'
 
@@ -160,11 +160,11 @@ const Buy = ({
 					) : (
 						<>
 							<span className="tabular-nums">
-								{formatUsd(finalPrice).dollars}
+								{formatPrice(finalPrice)}
 							</span>
 							{savings > 0 && !isSoldOut && (
 								<span className="ml-1.5 font-normal line-through opacity-60">
-									{formatUsd(fullPrice).dollars}
+									{formatPrice(fullPrice)}
 								</span>
 							)}
 						</>

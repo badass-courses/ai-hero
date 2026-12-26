@@ -1,7 +1,8 @@
 'use client'
 
+import { formatPrice } from '@/utils/format-price'
+
 import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
-import { formatUsd } from '@coursebuilder/commerce/format-usd'
 
 /**
  * The price riding along in an inline enroll button, as on the workshop
@@ -29,10 +30,10 @@ export function CohortEnrollPrice() {
 				className="bg-primary-foreground/25 relative z-10 mx-3 h-4 w-px"
 			/>
 			<span className="relative z-10 flex items-baseline font-mono text-sm font-medium">
-				<span className="tabular-nums">{formatUsd(price).dollars}</span>
+				<span className="tabular-nums">{formatPrice(price)}</span>
 				{fullPrice > price ? (
 					<span className="ml-1.5 font-normal line-through opacity-60">
-						{formatUsd(fullPrice).dollars}
+						{formatPrice(fullPrice)}
 					</span>
 				) : null}
 			</span>

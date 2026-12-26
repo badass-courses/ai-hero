@@ -19,6 +19,70 @@ index c7292d45e3bed9968fc9c04987fbd387545e9570..1ba3a40c86f136ba018ef2ed6f8d68be
              couponId: formattedPrice?.appliedMerchantCoupon?.id,
              cancelUrl,
          }), method: "POST", className: className, children: _jsxs("fieldset", { id: "team-upgrade-pricing-inline", children: [_jsxs("div", { "data-seats-form": "", children: [_jsx("label", { children: "Seats" }), _jsx("button", { type: "button", "aria-label": "decrease seat quantity by one", onClick: () => {
+diff --git a/dist/pricing/price-display.js b/dist/pricing/price-display.js
+index 9e0b95dc215fc7c70e25618906955178311530dd..d6146a95f75ef5ffbae527a361e3437efa3af7aa 100644
+--- a/dist/pricing/price-display.js
++++ b/dist/pricing/price-display.js
+@@ -8,6 +8,8 @@ export const PriceDisplay = ({ status, formattedPrice, className = '', }) => {
+     const appliedFixedDiscount = formattedPrice?.appliedFixedDiscount;
+     const appliedDiscountType = formattedPrice?.appliedDiscountType;
+     const fullPrice = formattedPrice?.fullPrice;
++    const full = formatUsd(formattedPrice?.fullPrice);
++    const fullPriceLabel = full.cents === '00' ? full.dollars : `${full.dollars}.${full.cents}`;
+     const percentOff = appliedMerchantCoupon
+         ? Math.floor(+(appliedMerchantCoupon.percentageDiscount ?? 0) * 100)
+         : formattedPrice && isDiscount(formattedPrice)
+@@ -15,12 +17,12 @@ export const PriceDisplay = ({ status, formattedPrice, className = '', }) => {
+                 formattedPrice.unitPrice) *
+                 100)
+             : 0;
+-    const percentOffLabel = appliedMerchantCoupon && `${percentOff}% off of $${fullPrice}`;
++    const percentOffLabel = appliedMerchantCoupon && `${percentOff}% off of ${fullPriceLabel}`;
+     const fixedDiscountLabel = appliedFixedDiscount &&
+-        `$${appliedFixedDiscount.toFixed(2)} off of $${fullPrice}`;
++        `$${appliedFixedDiscount.toFixed(2)} off of ${fullPriceLabel}`;
+     return (_jsx("div", { "data-price-container": status, className: className, children: status === 'pending' ? (_jsxs("div", { "data-loading-price": "", children: [_jsx("span", { className: "sr-only", children: "Loading price" }), _jsx(Spinner, { "aria-hidden": "true", className: "text-foreground h-8 w-8" })] })) : (_jsxs(_Fragment, { children: [_jsx("sup", { "aria-hidden": "true", children: "US" }), _jsxs("div", { "aria-live": "polite", "data-price": "", children: [formattedPrice?.calculatedPrice &&
+-                            formatUsd(formattedPrice?.calculatedPrice).dollars, _jsx("span", { className: "sup text-sm", "aria-hidden": "true", children: formattedPrice?.calculatedPrice &&
+-                                formatUsd(formattedPrice?.calculatedPrice).cents }), Boolean(appliedMerchantCoupon || isDiscount(formattedPrice)) && (_jsxs(_Fragment, { children: [_jsxs("div", { "aria-hidden": "true", "data-price-discounted": "", children: [_jsx("div", { "data-full-price": fullPrice, children: '$' + fullPrice }), appliedDiscountType === 'fixed' && appliedFixedDiscount ? (_jsxs("div", { "data-fixed-discount": appliedFixedDiscount, children: ["Save $", appliedFixedDiscount.toFixed(0)] })) : (_jsxs("div", { "data-percent-off": percentOff, children: ["Save ", percentOff, "%"] }))] }), _jsxs("div", { className: "sr-only", children: [appliedMerchantCoupon?.type === 'bulk' ? (_jsx("div", { children: "Team discount." })) : null, ' ', appliedDiscountType === 'fixed'
++                            formatUsd(formattedPrice?.calculatedPrice).dollars, _jsxs("span", { className: "sup text-sm", children: [_jsx("span", { className: "sr-only", children: "." }), formattedPrice?.calculatedPrice &&
++                                formatUsd(formattedPrice?.calculatedPrice).cents] }), Boolean(appliedMerchantCoupon || isDiscount(formattedPrice)) && (_jsxs(_Fragment, { children: [_jsxs("div", { "aria-hidden": "true", "data-price-discounted": "", children: [_jsx("div", { "data-full-price": fullPrice, children: fullPriceLabel }), appliedDiscountType === 'fixed' && appliedFixedDiscount ? (_jsxs("div", { "data-fixed-discount": appliedFixedDiscount, children: ["Save $", appliedFixedDiscount.toFixed(0)] })) : (_jsxs("div", { "data-percent-off": percentOff, children: ["Save ", percentOff, "%"] }))] }), _jsxs("div", { className: "sr-only", children: [appliedMerchantCoupon?.type === 'bulk' ? (_jsx("div", { children: "Team discount." })) : null, ' ', appliedDiscountType === 'fixed'
+                                             ? fixedDiscountLabel
+                                             : percentOffLabel] })] }))] })] })) }));
+ };
+diff --git a/dist/pricing/pricing.js b/dist/pricing/pricing.js
+index e336bd8fb70459a72aa82f0001bce878a78279da..9c3dfee373cc81d6b5512022e513a07afe763fc5 100644
+--- a/dist/pricing/pricing.js
++++ b/dist/pricing/pricing.js
+@@ -82,7 +82,8 @@ const Price = ({ className, children, }) => {
+     const appliedDiscountType = formattedPrice?.appliedDiscountType;
+     const stackableDiscounts = formattedPrice?.stackableDiscounts;
+     const stackingPath = formattedPrice?.stackingPath;
+-    const fullPrice = formattedPrice?.fullPrice;
++    const full = formatUsd(formattedPrice?.fullPrice);
++    const fullPriceLabel = full.cents === '00' ? full.dollars : `${full.dollars}.${full.cents}`;
+     const specialCredit = stackableDiscounts?.find((discount) => discount.label === 'Special Credit');
+     const percentOff = appliedMerchantCoupon
+         ? Math.floor(+(appliedMerchantCoupon.percentageDiscount ?? 0) * 100)
+@@ -91,15 +92,15 @@ const Price = ({ className, children, }) => {
+                 formattedPrice.unitPrice) *
+                 100)
+             : 0;
+-    const percentOffLabel = appliedMerchantCoupon && `${percentOff}% off of $${fullPrice}`;
++    const percentOffLabel = appliedMerchantCoupon && `${percentOff}% off of ${fullPriceLabel}`;
+     const fixedDiscountLabel = appliedFixedDiscount &&
+-        `$${appliedFixedDiscount.toFixed(2)} off of $${fullPrice}`;
++        `$${appliedFixedDiscount.toFixed(2)} off of ${fullPriceLabel}`;
+     return (_jsx("div", { className: cn('flex flex-col items-center', className), children: children || (_jsxs(_Fragment, { children: [status === 'success' && formattedPrice?.appliedCouponLabel && (_jsx(DiscountBadge, { price: formattedPrice, size: "md", className: "mb-2 mt-4" })), _jsx("div", { className: cn('mt-2 flex h-[76px] items-center justify-center gap-0.5', {
+                         'flex h-[76px] items-center': status === 'pending',
+                         hidden: status === 'error',
+                     }), children: status === 'pending' ? (_jsxs("div", { className: "flex h-12 items-center justify-center", children: [_jsx("span", { className: "sr-only", children: "Loading price" }), _jsx(PriceSpinner, { "aria-hidden": "true", className: "h-8 w-8" })] })) : (_jsxs(_Fragment, { children: [_jsx("sup", { className: "font-heading -mt-3 text-base font-semibold opacity-60", "aria-hidden": "true", children: "US" }), _jsxs("div", { "aria-live": "polite", className: "text-foreground font-heading flex text-6xl font-bold", children: [formattedPrice?.calculatedPrice &&
+-                                        formatUsd(formattedPrice?.calculatedPrice).dollars, _jsx("span", { className: "sup font-heading mt-1 pl-0.5 align-sub text-base text-sm opacity-60", "aria-hidden": "true", children: formattedPrice?.calculatedPrice &&
+-                                            formatUsd(formattedPrice?.calculatedPrice).cents }), isMembership && (_jsx("span", { className: "font-heading ml-1 self-end text-xl font-medium opacity-70", "aria-hidden": "true", children: intervalLabel })), Boolean(appliedMerchantCoupon || isDiscount(formattedPrice)) && (_jsxs(_Fragment, { children: [_jsxs("div", { "aria-hidden": "true", className: "mt-1.5 flex flex-col items-center pl-3 font-normal", children: [_jsx("div", { className: "text-foreground relative flex text-2xl leading-none line-through", children: '$' + fullPrice }), stackingPath === 'stack' &&
++                                        formatUsd(formattedPrice?.calculatedPrice).dollars, _jsxs("span", { className: "sup font-heading mt-1 pl-0.5 align-sub text-base text-sm opacity-60", children: [_jsx("span", { className: "sr-only", children: "." }), formattedPrice?.calculatedPrice &&
++                                            formatUsd(formattedPrice?.calculatedPrice).cents] }), isMembership && (_jsx("span", { className: "font-heading ml-1 self-end text-xl font-medium opacity-70", "aria-hidden": "true", children: intervalLabel })), Boolean(appliedMerchantCoupon || isDiscount(formattedPrice)) && (_jsxs(_Fragment, { children: [_jsxs("div", { "aria-hidden": "true", className: "mt-1.5 flex flex-col items-center pl-3 font-normal", children: [_jsx("div", { className: "text-foreground relative flex text-2xl leading-none line-through", children: fullPriceLabel }), stackingPath === 'stack' &&
+                                                         appliedMerchantCoupon?.percentageDiscount ? (_jsxs("div", { "data-save-percent": "", className: "text-primary text-base", children: ["Save ", percentOff, "%"] })) : stackingPath === 'stack' && specialCredit ? (_jsxs("div", { className: "text-primary text-base", children: ["Save $", specialCredit.amount.toFixed(2)] })) : appliedDiscountType === 'fixed' &&
+                                                         appliedFixedDiscount ? (_jsxs("div", { className: "text-primary text-base", children: ["Save $", appliedFixedDiscount.toFixed(2)] })) : (_jsxs("div", { "data-save-percent": "", className: "text-primary text-base", children: ["Save ", percentOff, "%"] }))] }), _jsxs("div", { className: "sr-only", children: [appliedMerchantCoupon?.type === 'bulk' ? (_jsx("div", { children: "Team discount." })) : null, ' ', appliedDiscountType === 'fixed'
+                                                         ? fixedDiscountLabel
 diff --git a/dist/pricing/redeem-dialog.js b/dist/pricing/redeem-dialog.js
 index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..93e0ce2410f0771d055a5fd87542bbe1e6652795 100644
 --- a/dist/pricing/redeem-dialog.js
@@ -174,6 +238,100 @@ index 4717ae1f91cc8737c78cabea3da549b83f176139..0be11f4c4d8e8a6b333bf302d6b1c563
  				couponId: formattedPrice?.appliedMerchantCoupon?.id,
  				cancelUrl,
  			})}
+diff --git a/src/pricing/price-display.tsx b/src/pricing/price-display.tsx
+index da377fdae487a5d0239309d82386a2372d1d0293..f5852dd8031cd9d198a2f3df34e27094959fb6ea 100644
+--- a/src/pricing/price-display.tsx
++++ b/src/pricing/price-display.tsx
+@@ -24,6 +24,9 @@ export const PriceDisplay = ({
+ 	const appliedDiscountType = formattedPrice?.appliedDiscountType
+ 
+ 	const fullPrice = formattedPrice?.fullPrice
++	const full = formatUsd(formattedPrice?.fullPrice)
++	const fullPriceLabel =
++		full.cents === '00' ? full.dollars : `${full.dollars}.${full.cents}`
+ 
+ 	const percentOff = appliedMerchantCoupon
+ 		? Math.floor(+(appliedMerchantCoupon.percentageDiscount ?? 0) * 100)
+@@ -36,11 +39,11 @@ export const PriceDisplay = ({
+ 			: 0
+ 
+ 	const percentOffLabel =
+-		appliedMerchantCoupon && `${percentOff}% off of $${fullPrice}`
++		appliedMerchantCoupon && `${percentOff}% off of ${fullPriceLabel}`
+ 
+ 	const fixedDiscountLabel =
+ 		appliedFixedDiscount &&
+-		`$${appliedFixedDiscount.toFixed(2)} off of $${fullPrice}`
++		`$${appliedFixedDiscount.toFixed(2)} off of ${fullPriceLabel}`
+ 
+ 	return (
+ 		<div data-price-container={status} className={className}>
+@@ -55,14 +58,15 @@ export const PriceDisplay = ({
+ 					<div aria-live="polite" data-price="">
+ 						{formattedPrice?.calculatedPrice &&
+ 							formatUsd(formattedPrice?.calculatedPrice).dollars}
+-						<span className="sup text-sm" aria-hidden="true">
++						<span className="sup text-sm">
++							<span className="sr-only">.</span>
+ 							{formattedPrice?.calculatedPrice &&
+ 								formatUsd(formattedPrice?.calculatedPrice).cents}
+ 						</span>
+ 						{Boolean(appliedMerchantCoupon || isDiscount(formattedPrice)) && (
+ 							<>
+ 								<div aria-hidden="true" data-price-discounted="">
+-									<div data-full-price={fullPrice}>{'$' + fullPrice}</div>
++									<div data-full-price={fullPrice}>{fullPriceLabel}</div>
+ 									{appliedDiscountType === 'fixed' && appliedFixedDiscount ? (
+ 										<div data-fixed-discount={appliedFixedDiscount}>
+ 											Save ${appliedFixedDiscount.toFixed(0)}
+diff --git a/src/pricing/pricing.tsx b/src/pricing/pricing.tsx
+index d6e62b13d7b2cd13a5ea99b3bd3087fc7695379a..325b1b55a44c44b036d9eb08c57322c0b7f022db 100644
+--- a/src/pricing/pricing.tsx
++++ b/src/pricing/pricing.tsx
+@@ -245,7 +245,9 @@ const Price = ({
+ 	const stackableDiscounts = formattedPrice?.stackableDiscounts
+ 	const stackingPath = formattedPrice?.stackingPath
+ 
+-	const fullPrice = formattedPrice?.fullPrice
++	const full = formatUsd(formattedPrice?.fullPrice)
++	const fullPriceLabel =
++		full.cents === '00' ? full.dollars : `${full.dollars}.${full.cents}`
+ 
+ 	const specialCredit = stackableDiscounts?.find(
+ 		(discount) => discount.label === 'Special Credit',
+@@ -262,11 +264,11 @@ const Price = ({
+ 			: 0
+ 
+ 	const percentOffLabel =
+-		appliedMerchantCoupon && `${percentOff}% off of $${fullPrice}`
++		appliedMerchantCoupon && `${percentOff}% off of ${fullPriceLabel}`
+ 
+ 	const fixedDiscountLabel =
+ 		appliedFixedDiscount &&
+-		`$${appliedFixedDiscount.toFixed(2)} off of $${fullPrice}`
++		`$${appliedFixedDiscount.toFixed(2)} off of ${fullPriceLabel}`
+ 	return (
+ 		<div className={cn('flex flex-col items-center', className)}>
+ 			{children || (
+@@ -308,8 +310,8 @@ const Price = ({
+ 										formatUsd(formattedPrice?.calculatedPrice).dollars}
+ 									<span
+ 										className="sup font-heading mt-1 pl-0.5 align-sub text-base text-sm opacity-60"
+-										aria-hidden="true"
+ 									>
++										<span className="sr-only">.</span>
+ 										{formattedPrice?.calculatedPrice &&
+ 											formatUsd(formattedPrice?.calculatedPrice).cents}
+ 									</span>
+@@ -330,7 +332,7 @@ const Price = ({
+ 												className="mt-1.5 flex flex-col items-center pl-3 font-normal"
+ 											>
+ 												<div className="text-foreground relative flex text-2xl leading-none line-through">
+-													{'$' + fullPrice}
++													{fullPriceLabel}
+ 												</div>
+ 												{/* Show percentage discount when stacking (40% is the main coupon), not the special credit */}
+ 												{stackingPath === 'stack' &&
 diff --git a/src/pricing/redeem-dialog.tsx b/src/pricing/redeem-dialog.tsx
 index 69d389835fe0e9df2920da59ab3420eb755c2ee7..af2a7dd4e8fb2663c475a96ebf80e513f7e23faa 100644
 --- a/src/pricing/redeem-dialog.tsx
