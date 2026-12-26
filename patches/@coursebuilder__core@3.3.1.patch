@@ -62,6 +62,32 @@ index 7172e005695c24ef340b9e0a32efc8bf4ddcb191..6420013b732f5cf38f7fe04a96d96258
    emailVerified: import_zod13.z.coerce.date().nullish(),
    image: import_zod13.z.string().max(255).optional().nullable(),
    createdAt: import_zod13.z.coerce.date().nullish(),
+diff --git a/dist/ports/purchase.d.cts b/dist/ports/purchase.d.cts
+index ab4466f59b8720c3d8d0be1cc6703659de8c7ada..fdd21f718075a9cff88420e33f089b813374ac22 100644
+--- a/dist/ports/purchase.d.cts
++++ b/dist/ports/purchase.d.cts
+@@ -31,6 +31,8 @@ interface PurchasePort {
+         organizationId?: string;
+     }): Promise<Purchase>;
+     getPurchase(purchaseId: string): Promise<Purchase | null>;
++    /** The upgrade bought with this purchase, while that upgrade is still active. */
++    getActiveUpgrade(purchaseId: string): Promise<Purchase | null>;
+     getPurchaseDetails(purchaseId: string, userId: string): Promise<{
+         purchase?: Purchase;
+         existingPurchase?: Purchase | null;
+diff --git a/dist/ports/purchase.d.ts b/dist/ports/purchase.d.ts
+index c73b5db2c1cb82553bf6c386f4b2531bffa7a4c8..5aa2fb9c77b72e6a94ad5a3b1cf34b2115ffde57 100644
+--- a/dist/ports/purchase.d.ts
++++ b/dist/ports/purchase.d.ts
+@@ -31,6 +31,8 @@ interface PurchasePort {
+         organizationId?: string;
+     }): Promise<Purchase>;
+     getPurchase(purchaseId: string): Promise<Purchase | null>;
++    /** The upgrade bought with this purchase, while that upgrade is still active. */
++    getActiveUpgrade(purchaseId: string): Promise<Purchase | null>;
+     getPurchaseDetails(purchaseId: string, userId: string): Promise<{
+         purchase?: Purchase;
+         existingPurchase?: Purchase | null;
 diff --git a/dist/schemas/index.cjs b/dist/schemas/index.cjs
 index bf0696e50eb080e076e821bd99b07a19d67814a8..e49f6127067e076092626f7c1a2747cc65d025d9 100644
 --- a/dist/schemas/index.cjs
@@ -177,10 +203,19 @@ index 9c0364e64de84ae7605384de000c224cb951b599..854728f37b3235eedec2a62cb67cf02c
      ip_address?: string;
      country?: string;
 diff --git a/src/ports/purchase.ts b/src/ports/purchase.ts
-index 388ee6d8ed929854360dd673172fc2e69f4e9fb2..954789cf0daa32d5a36ab2a4f1b74524863c8359 100644
+index 388ee6d8ed929854360dd673172fc2e69f4e9fb2..ad783d31f3566b61ee51f96af6164df3af121712 100644
 --- a/src/ports/purchase.ts
 +++ b/src/ports/purchase.ts
-@@ -70,6 +70,11 @@ export interface PurchasePort {
+@@ -32,6 +32,8 @@ export interface PurchasePort {
+ 		organizationId?: string
+ 	}): Promise<Purchase>
+ 	getPurchase(purchaseId: string): Promise<Purchase | null>
++	/** The upgrade bought with this purchase, while that upgrade is still active. */
++	getActiveUpgrade(purchaseId: string): Promise<Purchase | null>
+ 	getPurchaseDetails(
+ 		purchaseId: string,
+ 		userId: string,
+@@ -70,6 +72,11 @@ export interface PurchasePort {
  		merchantCustomerId: string
  		stripeChargeAmount: number
  		quantity?: number

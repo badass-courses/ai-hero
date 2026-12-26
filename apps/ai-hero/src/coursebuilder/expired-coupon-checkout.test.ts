@@ -41,6 +41,8 @@ const state = vi.hoisted(() => ({
 	logError: vi.fn(async () => undefined),
 	/** What the signed-in buyer bought before. */
 	owned: [] as Array<Record<string, unknown>>,
+	/** What other people bought before. */
+	others: [] as Array<Record<string, unknown>>,
 	readOwned: vi.fn(),
 }))
 
@@ -286,7 +288,15 @@ const fakeDbAdapter = vi.hoisted(() => {
 		}),
 		getPurchasesForUser: async (userId?: string) => (userId ? state.owned : []),
 		getPurchase: async (id: string) =>
-			state.owned.find((purchase) => purchase.id === id) ?? null,
+			[...state.owned, ...state.others].find(
+				(purchase) => purchase.id === id,
+			) ?? null,
+		getActiveUpgrade: async (id: string) =>
+			[...state.owned, ...state.others].find(
+				({ upgradedFromId, status }) =>
+					upgradedFromId === id &&
+					['Valid', 'Restricted'].includes(String(status)),
+			) ?? null,
 		getUpgradableProducts: async () => [],
 		getEntitlementTypeByName: async (name: string) =>
 			name === 'apply_special_credit'
@@ -446,6 +456,7 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		state.country = undefined
 		state.seatsTaken.mockResolvedValue(0)
 		state.owned = []
+		state.others = []
 		state.readOwned.mockImplementation(async () =>
 			state.owned.filter(({ productId }) => productId === PRODUCT_ID),
 		)
@@ -1110,6 +1121,92 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				expect(metadata.appliedPPPStripeCouponId).toBeUndefined()
 			},
 		)
+
+		describe('what a regional place takes off full access', () => {
+			const order = async () => {
+				const quote = await pagePrice()
+				const { metadata } = await buy({
+					upgradeFromPurchaseId: quote.upgradeFromPurchaseId,
+					couponId: quote.appliedMerchantCoupon?.id,
+					usedCouponId: quote.usedCouponId,
+				})
+				expect(metadata.expectedTotalCents).toBe(
+					String(Math.round(quote.calculatedPrice * 100)),
+				)
+				expect(metadata.upgradedFromPurchaseId).toBe('mine')
+				return quote.calculatedPrice
+			}
+			const mine = (more = {}) =>
+				own('Restricted', { id: 'mine', totalAmount: 149.5, ...more })
+			const upgradeOfMine = (status: string, more = {}) =>
+				own(status, { id: 'upgrade', upgradedFromId: 'mine', ...more })
+			const theirs = { userId: 'user-other-1' }
+			beforeEach(() => {
+				state.country = 'BH'
+			})
+
+			it.each(['Valid', 'Restricted'])(
+				'is nothing while a %s upgrade of it is with somebody else',
+				async (status) => {
+					state.owned = [mine()]
+					state.others = [upgradeOfMine(status, theirs)]
+					expect(await order()).toBe(299)
+				},
+			)
+
+			it('is nothing then during a sale too, and the sale still counts', async () => {
+				vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+				state.saleCents = 5_000
+				state.owned = [mine()]
+				state.others = [upgradeOfMine('Valid', theirs)]
+				expect(await order()).toBe(249)
+			})
+
+			it('is nothing then with a credit too, and the credit still counts', async () => {
+				state.entitlementCoupon = { expires: null }
+				state.owned = [mine()]
+				state.others = [upgradeOfMine('Valid', theirs)]
+				expect(await order()).toBe(199)
+			})
+
+			it('is nothing then with a sale and a credit together, and both still count', async () => {
+				vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+				state.saleCents = 5_000
+				state.entitlementCoupon = { fields: { stackable: true } }
+				state.owned = [mine()]
+				state.others = [upgradeOfMine('Valid', theirs)]
+				expect(await order()).toBe(149)
+			})
+
+			it('is what they paid once that upgrade is refunded', async () => {
+				state.owned = [mine(), upgradeOfMine('Refunded')]
+				expect(await order()).toBe(149.5)
+				// The next order takes the link over, and may be refunded in turn.
+				stripeFakes.createCheckoutSession.mockClear()
+				state.owned = [
+					mine(),
+					own('Refunded', { id: 'first' }),
+					upgradeOfMine('Refunded'),
+				]
+				expect(await order()).toBe(149.5)
+			})
+
+			it('leaves out what somebody else paid for the place before it', async () => {
+				state.owned = [mine({ upgradedFromId: 'earlier' })]
+				state.others = [
+					own('Restricted', { id: 'earlier', totalAmount: 149.5, ...theirs }),
+				]
+				expect(await order()).toBe(149.5)
+			})
+
+			it('counts what they paid themselves for the place before it', async () => {
+				state.owned = [
+					mine({ upgradedFromId: 'earlier', totalAmount: 74.75 }),
+					own('Restricted', { id: 'earlier', totalAmount: 74.75 }),
+				]
+				expect(await order()).toBe(149.5)
+			})
+		})
 
 		// 149.50 is what they paid for their regional place.
 		const team = (seats: number, more = {}) =>

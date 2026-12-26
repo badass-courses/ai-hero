@@ -292,6 +292,10 @@ buyer's own place. The buyer of one seat can claim it in one click on `/welcome`
 The team page sells seats to people who own the course too.
 Seats bought for a team are not the buyer's own place: they can still buy one, and
 if they have a regional place they still get what they paid for it off full access.
+That comes off once: while an upgrade of the place is active, even with somebody else,
+the place takes nothing more off. If the upgrade was refunded, it does again.
+A paid upgrade is always saved. When an active upgrade already has the link to the
+place, the new one is saved without it and `purchase.upgrade_not_linked` is logged.
 Someone without a full place who has a team seat left is pointed to `/team` first.
 One-seat C5 orders are always the buyer's own: those teams start at two.
 
