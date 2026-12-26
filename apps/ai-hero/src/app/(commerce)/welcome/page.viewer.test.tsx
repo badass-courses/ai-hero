@@ -3,11 +3,13 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
+	getPurchaseByCheckoutSessionId: vi.fn(),
 	getPurchaseWithUser: vi.fn(),
 	getProduct: vi.fn(),
 	getProductResources: vi.fn(),
 	getPurchaseDetails: vi.fn(),
 	getServerAuthSession: vi.fn(),
+	welcomeStart: vi.fn(),
 	redirect: vi.fn((to: string) => {
 		throw new Error(`NEXT_REDIRECT:${to}`)
 	}),
@@ -16,7 +18,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/headers', () => ({ headers: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: mocks.redirect }))
-vi.mock('next/link', () => ({ default: () => null }))
+vi.mock('next/link', () => ({
+	default: ({ href, children }: { href: string; children: ReactNode }) => (
+		<a href={href}>{children}</a>
+	),
+}))
 vi.mock('next-auth/react', () => ({ signOut: vi.fn() }))
 vi.mock('@coursebuilder/ui', () => ({
 	Button: ({ children }: { children: ReactNode }) => (
@@ -29,6 +35,7 @@ vi.mock('@/components/layout-client', () => ({
 vi.mock('@/db', () => ({
 	db: {},
 	courseBuilderAdapter: {
+		getPurchaseByCheckoutSessionId: mocks.getPurchaseByCheckoutSessionId,
 		getPurchaseWithUser: mocks.getPurchaseWithUser,
 		getProduct: mocks.getProduct,
 		getProductResources: mocks.getProductResources,
@@ -91,12 +98,23 @@ vi.mock('../_components/post-purchase-parts', () => ({
 	PURCHASE_PRIMARY_BUTTON: '',
 	PurchaseCard: ({ children }: { children: ReactNode }) => children,
 	PurchaseCardSection: ({ children }: { children: ReactNode }) => children,
-	PurchaseHeading: ({ eyebrow }: { eyebrow: string }) => <h1>{eyebrow}</h1>,
-	PurchaseRows: () => null,
+	PurchaseHeading: ({
+		eyebrow,
+		children,
+	}: {
+		eyebrow: string
+		children: ReactNode
+	}) => (
+		<>
+			<h1>{eyebrow}</h1>
+			{children}
+		</>
+	),
+	PurchaseRows: ({ children }: { children: ReactNode }) => children,
 }))
 vi.mock('../_components/post-purchase-receipt', () => ({
 	PurchaseInviteTeam: () => <p data-invite="" />,
-	PurchaseInvoiceRow: () => null,
+	PurchaseInvoiceRow: () => <p data-invoice="" />,
 	PurchaseShareRow: () => null,
 	PurchaseTransferRow: () => null,
 }))
@@ -105,21 +123,22 @@ vi.mock('./welcome-discord-entry', () => ({
 }))
 vi.mock('./welcome-start', () => ({
 	productPagePath: vi.fn(),
-	welcomeStart: vi.fn(),
+	welcomeStart: mocks.welcomeStart,
 }))
 vi.mock('@/components/landing/type', () => ({ TYPE: {} }))
 vi.mock('@/lib/purchase-artwork', () => ({ purchaseArtwork: vi.fn() }))
 
+import { getSubscription } from '@/lib/subscriptions'
 import Welcome from './page'
 
-const render = async () =>
+const render = async (
+	searchParams: Awaited<Parameters<typeof Welcome>[0]['searchParams']> = {
+		purchaseId: 'purchase-1',
+	},
+) =>
 	renderToStaticMarkup(
 		(await Welcome({
-			searchParams: Promise.resolve({
-				purchaseId: 'purchase-1',
-				session_id: '',
-				provider: 'x',
-			}),
+			searchParams: Promise.resolve(searchParams),
 		})) as ReactElement,
 	)
 
@@ -176,6 +195,105 @@ describe('welcome page viewers', () => {
 			'purchase-1',
 			'owner-1',
 		)
+	})
+})
+
+describe("welcome page opened from Stripe's address after an upgrade", () => {
+	const fromStripe = {
+		session_id: 'cs_test_upgrade',
+		provider: 'stripe',
+		upgrade: 'true',
+	}
+	const owner = { id: 'owner-1', email: 'owner@example.test' }
+	const purchase = {
+		id: 'purchase-1',
+		userId: owner.id,
+		user: owner,
+		status: 'Valid',
+		productId: 'course',
+		merchantChargeId: 'charge-1',
+		product: { name: 'Course' },
+	}
+	const signIn = (user: object | null) =>
+		mocks.getServerAuthSession.mockResolvedValue({ session: user && { user } })
+
+	beforeEach(() => {
+		mocks.getPurchaseByCheckoutSessionId.mockImplementation(async (id) =>
+			id === fromStripe.session_id ? purchase : null,
+		)
+		mocks.getPurchaseWithUser.mockResolvedValue(purchase)
+		mocks.getPurchaseDetails.mockResolvedValue({
+			purchase,
+			existingPurchase: null,
+			availableUpgrades: [],
+		})
+		mocks.getProduct.mockResolvedValue({ id: 'course', fields: {} })
+		mocks.getProductResources.mockResolvedValue([])
+		mocks.welcomeStart.mockReturnValueOnce({
+			href: '/workshops/course',
+			label: 'Start learning',
+			startsLabel: null,
+		})
+	})
+
+	it('shows the buyer their upgrade, the way in and the invoice', async () => {
+		signIn(owner)
+		const html = await render(fromStripe)
+		expect(html).toContain('You&#x27;ve upgraded')
+		expect(html).toContain('href="/workshops/course"')
+		expect(html).toContain('Start learning')
+		expect(html).toContain('data-invoice')
+		expect(html).toContain('data-step="ready"')
+	})
+
+	it('shows a different account nothing of the purchase', async () => {
+		signIn({ id: 'other-1', email: 'stranger@example.test' })
+		const html = await render(fromStripe)
+		expect(html).toContain('This purchase belongs to a different account')
+		expect(html).not.toMatch(/upgraded|Course|data-invoice|owner@/)
+		expect(mocks.getPurchaseDetails).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['a purchase that is not saved yet', owner, 'cs_test_unsaved'],
+		['a made-up session', owner, 'nonsense&purchaseId=purchase-1'],
+		['a signed-out buyer', null, fromStripe.session_id],
+	])('hands %s to the thanks page', async (_, user, session_id) => {
+		signIn(user)
+		await expect(render({ ...fromStripe, session_id })).rejects.toThrow(
+			`NEXT_REDIRECT:/thanks/purchase?session_id=${encodeURIComponent(session_id)}`,
+		)
+		expect(mocks.getPurchaseDetails).not.toHaveBeenCalled()
+	})
+
+	it('does not look at the session when the address names a purchase', async () => {
+		signIn(owner)
+		const html = await render({
+			...fromStripe,
+			upgrade: undefined,
+			purchaseId: 'purchase-1',
+		})
+		expect(html).toContain('Welcome to')
+		expect(mocks.getPurchaseByCheckoutSessionId).not.toHaveBeenCalled()
+	})
+
+	it('still opens a subscription by its id', async () => {
+		signIn(owner)
+		await expect(
+			render({ ...fromStripe, subscriptionId: 'sub-1' }),
+		).rejects.toThrow('NEXT_REDIRECT:/')
+		expect(getSubscription).toHaveBeenCalledWith('sub-1')
+		expect(mocks.getPurchaseByCheckoutSessionId).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['nothing', {}],
+		['two sessions', { session_id: ['cs_test_a', 'cs_test_b'] as never }],
+		['two purchases', { purchaseId: ['purchase-1', 'purchase-2'] as never }],
+	])('goes home when the address names %s', async (_, address) => {
+		signIn(owner)
+		await expect(render(address)).rejects.toThrow(/^NEXT_REDIRECT:\/$/)
+		expect(mocks.getPurchaseWithUser).not.toHaveBeenCalled()
 	})
 })
 
