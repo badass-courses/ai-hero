@@ -41,10 +41,7 @@ export const addPurchasesConvertkit = inngest.createFunction(
 			async () => {
 				const user = await db.query.users.findFirst({
 					where: eq(users.id, event.user.id),
-					with: {
-						accounts: true,
-						purchases: true,
-					},
+					columns: { id: true, email: true },
 				})
 
 				if (!user) throw new Error('No user found')
