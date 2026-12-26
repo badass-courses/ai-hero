@@ -46,7 +46,7 @@ const ROTATION_STEP_MS =
 const DROVR_SUPPRESSION_KEYWORD = sql.raw(
 	`'source-${DROVR_SUPPRESSION_SOURCE_PREFIX}%'`,
 )
-export const notDrovrSuppressionEcho = sql`not (${contactEvent.eventType} = 'contact.unsubscribed' and json_search(${contactEvent.payloadSummary}, 'one', ${DROVR_SUPPRESSION_KEYWORD}, null, '$.keywords') is not null)`
+export const notDrovrSuppressionEcho = sql`not (${contactEvent.eventType} in ('contact.unsubscribed', 'contact.bounced', 'contact.complained') and json_search(${contactEvent.payloadSummary}, 'one', ${DROVR_SUPPRESSION_KEYWORD}, null, '$.keywords') is not null)`
 
 /** The one stream this reconcile covers: drovr's contact directory. */
 export const CONTACT_SYNC_CURSOR_NAME = 'contact-directory'

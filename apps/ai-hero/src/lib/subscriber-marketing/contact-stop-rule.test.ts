@@ -238,6 +238,8 @@ describe('the contact stop rule pin', () => {
 				'projection: loads local stop/import evidence for the rule-applying birth admission reader',
 			'lib/subscriber-marketing/drizzle-capture-repository.ts':
 				'projection: loads stop events and intent flags for learner-flow-classifier',
+			'lib/subscriber-marketing/drovr-suppression-pull-live.ts':
+				'projection: loads stop signals for drovr-suppression-pull, which applies the rule',
 		}
 		const stopConstant =
 			/\bCONTACT_(?:UNSUBSCRIBED|BOUNCED|COMPLAINED|RESUBSCRIBED)_EVENT_TYPE\b|\bCONTACT_STOP(?:_RULE)?_EVENT_TYPES\b/

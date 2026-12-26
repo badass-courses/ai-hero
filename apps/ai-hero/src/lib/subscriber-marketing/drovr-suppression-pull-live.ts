@@ -1,50 +1,72 @@
+import type { db as liveDatabase } from "@/db";
 import { contactSyncCursor } from "@/db/contact-sync-schema";
-import { contact } from "@/db/schema";
-import { eq, inArray } from "drizzle-orm";
+import { contact, contactEvent, providerIdentity } from "@/db/schema";
+import { and, count, eq, inArray, like, min, sql } from "drizzle-orm";
 
 import {
+  CONTACT_BOUNCED_EVENT_TYPE,
+  CONTACT_COMPLAINED_EVENT_TYPE,
+  CONTACT_STOP_EVENT_TYPES,
+  CONTACT_STOP_RULE_EVENT_TYPES,
+  CONTACT_UNSUBSCRIBED_EVENT_TYPE,
+  stopSignalOfEvent,
+} from "./contact-stop-rule";
+import {
   DROVR_SCOPE_ALL,
+  DROVR_SUPPRESSION_SOURCE_PREFIX,
+  PULLED_STOP_REFERENCE_PREFIX,
   SUPPRESSION_PULL_PAGE_LIMIT,
   suppressionPageOf,
   type DrovrSuppressionRead,
-  type SuppressionPullCursor,
+  type DrovrSuppressionReason,
+  type PulledContact,
+  type PulledStop,
+  type SuppressionPullLastRuns,
+  type SuppressionPullPosition,
 } from "./drovr-suppression-pull";
+import { CONTACT_EVENT_SCHEMA_VERSION } from "./types";
 
-/** A ContactSyncCursor row of its own, so no schema change. */
-export const SUPPRESSION_PULL_CURSOR_NAME = "drovr-suppressions";
+/** ContactSyncCursor rows of its own: when the last complete runs started. */
+export const SUPPRESSION_PULL_LAST_RUN_NAME = "drovr-stops";
+export const SUPPRESSION_PULL_LAST_FULL_NAME = "drovr-stops:full";
 
-/** ContactSyncCursor.cursor is varchar(500): refuse rather than truncate. */
-export const SUPPRESSION_PULL_CURSOR_MAX = 500;
+const EVENT_TYPE_OF_REASON = {
+  unsubscribed: CONTACT_UNSUBSCRIBED_EVENT_TYPE,
+  bounced: CONTACT_BOUNCED_EVENT_TYPE,
+  complained: CONTACT_COMPLAINED_EVENT_TYPE,
+} as const satisfies Record<DrovrSuppressionReason, string>;
+
+/** The pull's own rows, on the (eventType, providerReference) index. */
+const pulledStops = (run = "") =>
+  and(
+    inArray(contactEvent.eventType, [...CONTACT_STOP_EVENT_TYPES]),
+    like(
+      contactEvent.providerReference,
+      `${PULLED_STOP_REFERENCE_PREFIX}${run && `${run}/`}%`,
+    ),
+  );
 
 export function suppressionsUrl(
   baseUrl: string,
-  at: SuppressionPullCursor,
-  limit = SUPPRESSION_PULL_PAGE_LIMIT,
+  at: SuppressionPullPosition,
 ): string {
   const params = new URLSearchParams({
     scope: DROVR_SCOPE_ALL,
-    limit: String(limit),
+    limit: String(SUPPRESSION_PULL_PAGE_LIMIT),
+    since: at.since,
+    ...(at.cursor ? { cursor: at.cursor } : {}),
   });
-  if ("cursor" in at) params.set("cursor", at.cursor);
-  else params.set("since", at.since);
   return `${baseUrl.replace(/\/+$/, "")}/suppressions?${params.toString()}`;
 }
 
 /** drovr's `GET /suppressions`, one page. Anything unexpected is a failure. */
 export async function readDrovrSuppressions(args: {
-  at: SuppressionPullCursor;
-  config: { baseUrl: string | undefined; apiKey: string | undefined };
+  at: SuppressionPullPosition;
+  config: { baseUrl: string; apiKey: string };
   fetcher?: typeof fetch;
   timeoutMs?: number;
 }): Promise<DrovrSuppressionRead> {
   const { baseUrl, apiKey } = args.config;
-  if (!baseUrl || !apiKey)
-    return { ok: false, reason: "drovr is not configured" };
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    args.timeoutMs ?? 15_000,
-  );
   try {
     const response = await (args.fetcher ?? fetch)(
       suppressionsUrl(baseUrl, args.at),
@@ -54,7 +76,7 @@ export async function readDrovrSuppressions(args: {
           accept: "application/json",
           authorization: `Bearer ${apiKey}`,
         },
-        signal: controller.signal,
+        signal: AbortSignal.timeout(args.timeoutMs ?? 15_000),
       },
     );
     if (response.status !== 200)
@@ -64,77 +86,179 @@ export async function readDrovrSuppressions(args: {
         reason: `drovr answered ${response.status}`,
       };
     const page = suppressionPageOf(await response.json());
-    if (!page)
-      return {
-        ok: false,
-        reason: "drovr answered an unknown suppressions shape",
-      };
-    if (
-      page.resumeCursor.length > SUPPRESSION_PULL_CURSOR_MAX ||
-      (page.nextCursor?.length ?? 0) > SUPPRESSION_PULL_CURSOR_MAX
-    )
-      return {
-        ok: false,
-        reason: "drovr cursor longer than the cursor column",
-      };
-    return { ok: true, page };
+    return page
+      ? { ok: true, page }
+      : { ok: false, reason: "drovr answered an unknown suppressions shape" };
   } catch (error) {
     return {
       ok: false,
       reason: error instanceof Error ? error.message : String(error),
     };
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
-type Database = {
-  select: (fields: Record<string, unknown>) => {
-    from: (table: unknown) => {
-      where: (clause: unknown) => Promise<unknown[]> & {
-        limit: (n: number) => Promise<unknown[]>;
-      };
-    };
-  };
-  insert: (table: unknown) => {
-    values: (values: unknown) => {
-      onDuplicateKeyUpdate: (config: { set: unknown }) => Promise<unknown>;
-    };
-  };
-};
-
-export function createDrizzleSuppressionPullStore(db: Database) {
+export function createDrizzleSuppressionPullStore(db: typeof liveDatabase) {
   return {
-    async readCursor(): Promise<string | undefined> {
-      const rows = (await db
-        .select({ cursor: contactSyncCursor.cursor })
+    async readLastRuns(): Promise<SuppressionPullLastRuns> {
+      const rows = await db
+        .select({
+          name: contactSyncCursor.name,
+          cursor: contactSyncCursor.cursor,
+        })
         .from(contactSyncCursor)
-        .where(eq(contactSyncCursor.name, SUPPRESSION_PULL_CURSOR_NAME))
-        .limit(1)) as { cursor: string }[];
-      const cursor = rows[0]?.cursor;
-      return cursor ? cursor : undefined;
+        .where(
+          inArray(contactSyncCursor.name, [
+            SUPPRESSION_PULL_LAST_RUN_NAME,
+            SUPPRESSION_PULL_LAST_FULL_NAME,
+          ]),
+        );
+      const at = new Map(rows.map((row) => [row.name, row.cursor]));
+      return {
+        any: at.get(SUPPRESSION_PULL_LAST_RUN_NAME),
+        full: at.get(SUPPRESSION_PULL_LAST_FULL_NAME),
+      };
     },
-    async writeCursor(cursor: string): Promise<void> {
+    async writeLastRun(startedAt: string, full: boolean): Promise<void> {
+      const names = [
+        SUPPRESSION_PULL_LAST_RUN_NAME,
+        ...(full ? [SUPPRESSION_PULL_LAST_FULL_NAME] : []),
+      ];
       await db
         .insert(contactSyncCursor)
-        .values({ name: SUPPRESSION_PULL_CURSOR_NAME, cursor })
-        .onDuplicateKeyUpdate({ set: { cursor } });
+        .values(names.map((name) => ({ name, cursor: startedAt })))
+        .onDuplicateKeyUpdate({ set: { cursor: startedAt } });
     },
-    async contactEmails(
+    async countWritten(): Promise<number> {
+      const [row] = await db
+        .select({ rows: count() })
+        .from(contactEvent)
+        .where(pulledStops());
+      return row?.rows ?? 0;
+    },
+    /** What the pull wrote, for the undo: all of it, or one run's. */
+    async readPulled(run?: string) {
+      const rows = await db
+        .select({
+          id: contactEvent.id,
+          eventType: contactEvent.eventType,
+          reference: contactEvent.providerReference,
+          occurredAt: contactEvent.occurredAt,
+        })
+        .from(contactEvent)
+        .where(pulledStops(run));
+      return rows.map(({ reference, ...row }) => {
+        const [run = "", ...source] = reference
+          .slice(PULLED_STOP_REFERENCE_PREFIX.length)
+          .split("/");
+        return { ...row, run, source: source.join("/") };
+      });
+    },
+    /**
+     * Deletes pulled rows, no others. `keep` gets them whole first; if it
+     * fails, they stay. The pull itself keeps none: drovr has the stop.
+     */
+    async removePulled(
+      ids: readonly string[],
+      keep?: (rows: (typeof contactEvent.$inferSelect)[]) => Promise<void>,
+    ): Promise<number> {
+      const mine = and(pulledStops(), inArray(contactEvent.id, [...ids]));
+      return db.transaction(async (tx) => {
+        const rows = await tx.select().from(contactEvent).where(mine);
+        await keep?.(rows);
+        await tx.delete(contactEvent).where(mine);
+        return rows.length;
+      });
+    },
+    async readContacts(
       contactIds: readonly string[],
-    ): Promise<Map<string, string>> {
-      const emails = new Map<string, string>();
-      if (contactIds.length === 0) return emails;
-      const rows = (await db
-        .select({ id: contact.id, email: contact.email })
-        .from(contact)
-        .where(inArray(contact.id, [...contactIds]))) as {
-        id: string;
-        email: string | null;
-      }[];
-      // A known contact with no email maps to '' so it is counted, not lost.
-      for (const row of rows) emails.set(row.id, row.email ?? "");
-      return emails;
+    ): Promise<Map<string, PulledContact>> {
+      if (contactIds.length === 0) return new Map();
+      const ids = [...contactIds];
+      const [contacts, identities, events] = await Promise.all([
+        db
+          .select({ id: contact.id })
+          .from(contact)
+          .where(inArray(contact.id, ids)),
+        db
+          .select({
+            contactId: providerIdentity.contactId,
+            id: min(providerIdentity.id),
+          })
+          .from(providerIdentity)
+          .where(inArray(providerIdentity.contactId, ids))
+          .groupBy(providerIdentity.contactId),
+        db
+          .select({
+            id: contactEvent.id,
+            contactId: contactEvent.contactId,
+            eventType: contactEvent.eventType,
+            reference: contactEvent.providerReference,
+            occurredAt: contactEvent.occurredAt,
+          })
+          .from(contactEvent)
+          .where(
+            and(
+              inArray(contactEvent.contactId, ids),
+              inArray(contactEvent.eventType, [
+                ...CONTACT_STOP_RULE_EVENT_TYPES,
+              ]),
+            ),
+          ),
+      ]);
+      const known = new Map<string, PulledContact>(
+        contacts.map(({ id }) => [id, { signals: [] }]),
+      );
+      for (const { contactId, id } of identities) {
+        const entry = known.get(contactId);
+        if (entry && id) entry.providerIdentityId = id;
+      }
+      for (const event of events) {
+        const signal = stopSignalOfEvent(event);
+        if (!signal) continue;
+        const pulled = event.reference.startsWith(PULLED_STOP_REFERENCE_PREFIX);
+        known
+          .get(event.contactId)
+          ?.signals.push(pulled ? { ...signal, pulledId: event.id } : signal);
+      }
+      return known;
+    },
+    /** Straight into the log: the usual writer would tell drovr. */
+    async writeStops(stops: readonly PulledStop[], run: string): Promise<void> {
+      await db
+        .insert(contactEvent)
+        .values(
+          stops.map((stop) => {
+            // With the reason: drovr keeps the date when it changes.
+            const key = `drovr-suppression:${stop.contactId}:${stop.reason}:${stop.createdAt}`;
+            return {
+              contactId: stop.contactId,
+              providerIdentityId: stop.providerIdentityId,
+              provider: "ai-hero",
+              providerEventId: key,
+              providerReference:
+                `${PULLED_STOP_REFERENCE_PREFIX}${run}/${stop.source ?? "unknown"}`.slice(
+                  0,
+                  500,
+                ),
+              eventType: EVENT_TYPE_OF_REASON[stop.reason],
+              semanticIdempotencyKey: key,
+              privacyLevel: "internal",
+              identityEvidence: { source: "ai-hero", strength: "strong" },
+              payloadSummary: {
+                summary: "Account-wide stop read from drovr.",
+                keywords: [
+                  `contact-${stop.reason}`,
+                  `source-${DROVR_SUPPRESSION_SOURCE_PREFIX}${stop.reason}`,
+                ],
+                restrictedPayloadStored: false,
+              },
+              schemaVersion: CONTACT_EVENT_SCHEMA_VERSION,
+              occurredAt: new Date(stop.createdAt),
+            };
+          }),
+        )
+        // A retried step finds its own rows.
+        .onDuplicateKeyUpdate({ set: { id: sql`${contactEvent.id}` } });
     },
   };
 }

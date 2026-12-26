@@ -156,6 +156,7 @@ on:
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-sync-stores*"
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-sync-reconcile*"
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-sync-backfill*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/drovr-suppression-pull*"
       - "apps/ai-hero/src/db/contact-sync-schema.ts"
       - "apps/ai-hero/src/lib/checkout-reconcile/**"
       - "apps/ai-hero/src/lib/certificates*"
@@ -317,6 +318,7 @@ on:
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-sync-stores*"
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-sync-reconcile*"
       - "apps/ai-hero/src/lib/subscriber-marketing/contact-sync-backfill*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/drovr-suppression-pull*"
       - "apps/ai-hero/src/db/contact-sync-schema.ts"
       - "apps/ai-hero/src/lib/checkout-reconcile/**"
       - "apps/ai-hero/src/lib/certificates*"
@@ -391,6 +393,7 @@ jobs:
           src/lib/subscriber-marketing/contact-sync-stores.mysql.test.ts
           src/lib/subscriber-marketing/contact-sync-reconcile.mysql.test.ts
           src/lib/subscriber-marketing/contact-sync-backfill.mysql.test.ts
+          src/lib/subscriber-marketing/drovr-suppression-pull.mysql.test.ts
           src/lib/subscriber-marketing/owner-birth-guard.mysql.test.ts
           src/lib/subscriber-marketing/drovr-outbox-drizzle.mysql.test.ts
           src/lib/subscriber-marketing/drovr-outbox-live.mysql.test.ts

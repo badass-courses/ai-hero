@@ -85,3 +85,11 @@ it('PPP reaches the shared client and constants, not app env or commerce composi
 	expect(graph).not.toContain('src/coursebuilder/stripe-provider.ts')
 	expect(graph).not.toContain('src/lib/entitlements.ts')
 })
+
+it('the drovr stops undo reaches the shared client, not the app env', () => {
+	const graph = [...localRuntimeGraph(path.join(appRoot, 'src/scripts/drovr-stops-undo.ts'))]
+		.map((file) => path.relative(appRoot, file))
+	expect(graph).toContain('src/db/client.ts')
+	expect(graph).not.toContain('src/db/index.ts')
+	expect(graph).not.toContain('src/env.mjs')
+})

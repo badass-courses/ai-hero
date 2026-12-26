@@ -230,7 +230,10 @@ const allFunctions = [
 	drovrContactSyncReconcile,
 	drovrProfileRestatementSweep,
 	drovrOwnerBirthGuard,
-	drovrSuppressionPull,
+	// Off means not registered, so it costs no runs.
+	...(process.env.AIH_DROVR_SUPPRESSION_PULL_ENABLED === 'true'
+		? [drovrSuppressionPull]
+		: []),
 	drovrContactSyncBackfill,
 	drovrContactSyncRetry,
 	drovrSignupDeliver,

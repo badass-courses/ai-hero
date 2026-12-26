@@ -2,6 +2,7 @@ import { contactEvent } from '@/db/schema'
 import { and, asc, eq, gt, or } from 'drizzle-orm'
 
 import type { BackfillPorts, BackfillRow } from './contact-sync-backfill'
+import { notDrovrSuppressionEcho } from './contact-sync-reconcile-drizzle'
 
 /**
  * The backfill's page read: ContactEvents of one type after the cursor's
@@ -38,6 +39,7 @@ export function createDrizzleBackfillScan(
 			.where(
 				and(
 					eq(contactEvent.eventType, eventType),
+					notDrovrSuppressionEcho,
 					after
 						? or(
 								gt(contactEvent.occurredAt, after),
