@@ -88,6 +88,10 @@ import {
 	type ContactUnsubscribed,
 } from '@/inngest/events/contact-unsubscribed'
 import {
+	COHORT_UPDATES_STOP_REQUESTED_EVENT,
+	type CohortUpdatesStopRequested,
+} from './events/cohort-updates-stop'
+import {
 	EMAIL_PREFERENCE_CHANGE_REQUESTED_EVENT,
 	type EmailPreferenceChangeRequested,
 } from '@/inngest/events/email-preference-change'
@@ -348,6 +352,7 @@ export type Events = {
 	[SKILLS_COURSE_LESSON_ONE_RECOVERY_REQUESTED_EVENT]: SkillsCourseLessonOneRecoveryRequested
 	[CONTACT_UNSUBSCRIBED_EVENT]: ContactUnsubscribed
 	[EMAIL_PREFERENCE_CHANGE_REQUESTED_EVENT]: EmailPreferenceChangeRequested
+	[COHORT_UPDATES_STOP_REQUESTED_EVENT]: CohortUpdatesStopRequested
 	[WORKSHOP_INTEREST_REQUESTED_EVENT]: WorkshopInterestRequested
 	[INTEREST_FACT_REQUESTED_EVENT]: InterestFactRequested
 	[TYPESENSE_POPULARITY_SYNC_REQUESTED_EVENT]: TypesensePopularitySyncRequested

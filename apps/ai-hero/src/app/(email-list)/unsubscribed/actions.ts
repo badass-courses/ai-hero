@@ -1,14 +1,20 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { resolveUnsubscribePreference } from "@/coursebuilder/email-preferences";
+import {
+  DEFAULT_EMAIL_PREFERENCE_KEY,
+  resolveUnsubscribePreference,
+} from "@/coursebuilder/email-preferences";
+import { acceptKitLinkCohortUpdatesStop } from "@/lib/cohort-updates-stop.server";
 import {
   acceptKitLinkPreferenceChange,
   getEmailPreferenceDefinition,
   verifyKitPreferenceLinkLocally,
 } from "@/lib/email-preferences";
 
-export type UnsubscribeActionState = { status: "idle" | "done" };
+export type UnsubscribeActionState =
+  | { status: "idle" }
+  | { status: "done"; stopped: "all-marketing" | "cohort-updates" };
 
 const readField = (formData: FormData, name: string) => {
   const value = formData.get(name);
@@ -30,9 +36,9 @@ export async function unsubscribeAction(
     readField(formData, "preference"),
   );
 
-  // Only a known preference may write. Unknown or cohort values never fall
-  // back to the newsletter all-stop.
-  if (resolution.kind !== "known") {
+  // Only a preference we know may write. An unknown one never falls back to
+  // the newsletter all-stop.
+  if (resolution.kind === "unknown") {
     redirect("/");
   }
 
@@ -48,11 +54,33 @@ export async function unsubscribeAction(
     source: "unsubscribe-link",
     route: "/unsubscribed",
   });
+
+  // A cohort link stops everything only when its second button was pressed.
+  // Without that button's own value it is cohort mail and nothing else.
+  const stopsAll =
+    resolution.kind === "known" ||
+    readField(formData, "stop") === "all-marketing";
+  if (!stopsAll) {
+    const stop = await acceptKitLinkCohortUpdatesStop({
+      verification,
+      subscriberId,
+      shKit,
+    });
+    if (stop.status === "rejected") {
+      redirect("/");
+    }
+    return { status: "done", stopped: "cohort-updates" };
+  }
+
   const result = await acceptKitLinkPreferenceChange({
     verification,
     subscriberId,
     shKit,
-    preference: getEmailPreferenceDefinition(resolution.key),
+    preference: getEmailPreferenceDefinition(
+      resolution.kind === "known"
+        ? resolution.key
+        : DEFAULT_EMAIL_PREFERENCE_KEY,
+    ),
     subscribed: false,
     source: "unsubscribe-link",
   });
@@ -61,5 +89,5 @@ export async function unsubscribeAction(
     redirect("/");
   }
 
-  return { status: "done" };
+  return { status: "done", stopped: "all-marketing" };
 }

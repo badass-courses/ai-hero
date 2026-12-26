@@ -114,6 +114,7 @@ import { skillsNewsletterConfirmationReconciler } from './functions/skills-newsl
 import { skillsNewsletterPathEntry } from './functions/skills-newsletter-path-entry'
 import { emailCourseShadowAnswer } from './functions/email-course-shadow-answer'
 import { captureContactUnsubscribed } from './functions/capture-contact-unsubscribed'
+import { applyCohortUpdatesStopFunction } from './functions/apply-cohort-updates-stop'
 import { applyEmailPreferenceChangeFunction } from './functions/apply-email-preference-change'
 import { capturePurchaseContactEvent } from './functions/capture-purchase-contact-event'
 import {
@@ -260,6 +261,7 @@ const allFunctions = [
 	sweepPurchaseOwnerAddress,
 	captureTeamSeatContactEvent,
 	captureContactUnsubscribed,
+	applyCohortUpdatesStopFunction,
 	applyEmailPreferenceChangeFunction,
 	workshopInterestSync,
 	interestFactRecord,

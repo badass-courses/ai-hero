@@ -1,4 +1,8 @@
 import type { CaptureMarketingRepository } from './capture-contact-event'
+import {
+	COHORT_UPDATES_STOPPED_KIT_TAG_ID,
+	LAST_COHORT_MAIL_SCOPE,
+} from '@/coursebuilder/email-preferences'
 import { CONTACT_RESUBSCRIBED_EVENT_TYPE } from './contact-stop-rule'
 import type {
 	ContactEventPreviewRepository,
@@ -106,6 +110,7 @@ export const ENTITLEMENT_EVENT_TYPES = [
 export type LifecycleContactEventSourceKind =
 	| 'purchase-recorded'
 	| 'contact-unsubscribed'
+	| 'cohort-updates-stopped'
 	| 'entitlement-recorded'
 
 export type LifecycleContactEventDecision =
@@ -324,6 +329,45 @@ export function buildContactUnsubscribedEvent(
 				'contact-unsubscribed',
 				`preference-${source.preferenceKey}`,
 				`source-${source.source}`,
+			],
+			restrictedPayloadStored: false,
+		},
+		schemaVersion: CONTACT_EVENT_SCHEMA_VERSION,
+	}
+}
+
+export type CohortUpdatesStoppedSource = {
+	email: string
+	kitSubscriberId?: string | null
+	/** ISO timestamp of the press. */
+	occurredAt: string
+}
+
+/**
+ * Somebody left cohort updates and nothing else. It is not a
+ * contact.unsubscribed, which stops all marketing mail, and no stop rule reads
+ * it: drovr hears of it through the Kit tag. One per address.
+ */
+export function buildCohortUpdatesStoppedEvent(
+	source: CohortUpdatesStoppedSource,
+	evidence: ContactIdentityEvidence,
+): NormalizedContactEvent {
+	const email = source.email.trim().toLowerCase()
+	return {
+		provider: 'kit',
+		providerEventId: `cohort-updates-stopped:${email}`,
+		providerReference: `kit:tag:${COHORT_UPDATES_STOPPED_KIT_TAG_ID}`,
+		eventType: 'contact.cohort-updates-stopped',
+		occurredAt: source.occurredAt,
+		semanticIdempotencyKey: `kit:contact.cohort-updates-stopped:${email}`,
+		privacyLevel: 'internal',
+		identityEvidence: evidence,
+		payloadSummary: {
+			summary: 'Opt-out from cohort-updates recorded.',
+			keywords: [
+				'cohort-updates-stopped',
+				`scope-${LAST_COHORT_MAIL_SCOPE}`,
+				'source-unsubscribe-link',
 			],
 			restrictedPayloadStored: false,
 		},
@@ -1285,4 +1329,28 @@ export async function writeContactUnsubscribedContactEvents(args: {
 		now,
 	})
 	return summarize('write', decisions, written, createdProviderIdentities)
+}
+
+export async function writeCohortUpdatesStoppedContactEvent(args: {
+	repository: ContactEventWriteRepository
+	row: CohortUpdatesStoppedSource
+	now?: string
+}): Promise<LifecycleContactEventSummary> {
+	const { repository, row } = args
+	const decision = await decideLifecycleContactEvent({
+		repository,
+		source: 'cohort-updates-stopped',
+		sourceId: row.email.trim().toLowerCase(),
+		resolved: await resolveLifecycleIdentity(repository, {
+			kitSubscriberId: row.kitSubscriberId,
+			email: row.email,
+		}),
+		build: (evidence) => buildCohortUpdatesStoppedEvent(row, evidence),
+	})
+	const { written, createdProviderIdentities } = await writeLifecycleDecisions({
+		repository,
+		decisions: [decision],
+		now: args.now ?? new Date().toISOString(),
+	})
+	return summarize('write', [decision], written, createdProviderIdentities)
 }

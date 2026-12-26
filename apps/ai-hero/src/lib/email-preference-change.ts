@@ -82,6 +82,42 @@ export async function acceptEmailPreferenceChange(
 	return { status: 'accepted', verified: true }
 }
 
+export type PreferenceLinkEmail =
+	| { status: 'found'; email: string; verifiedBy: 'page' | 'directory' | 'kit' }
+	| { status: 'dropped'; reason: 'invalid-link' | 'unknown-subscriber' }
+
+export type PreferenceLinkDeps = {
+	verify: () => Promise<PreferenceLinkVerification>
+	verifyWithKit: () => Promise<string | null>
+}
+
+/** Whose link it is: the page's answer, or the check the page could not do. */
+export async function preferenceLinkEmail(
+	email: string | undefined,
+	deps: PreferenceLinkDeps,
+): Promise<PreferenceLinkEmail> {
+	if (email) return { status: 'found', email, verifiedBy: 'page' }
+	const verification = await deps.verify()
+	if (verification.status === 'invalid') {
+		return { status: 'dropped', reason: 'invalid-link' }
+	}
+	if (verification.status === 'verified') {
+		return {
+			status: 'found',
+			email: verification.subscriber.email_address,
+			verifiedBy: 'directory',
+		}
+	}
+	if (verification.reason === 'directory-unavailable') {
+		// Retried by Inngest: never read an outage as a bad link.
+		throw new Error('Contact directory unavailable for preference change')
+	}
+	const kitEmail = await deps.verifyWithKit()
+	return kitEmail
+		? { status: 'found', email: kitEmail, verifiedBy: 'kit' }
+		: { status: 'dropped', reason: 'unknown-subscriber' }
+}
+
 export type AppliedPreferenceChange =
 	| { status: 'applied'; verifiedBy: 'page' | 'directory' | 'kit' }
 	| {
@@ -101,9 +137,7 @@ export type AppliedPreferenceChange =
  */
 export async function applyEmailPreferenceChange(
 	data: ChangeData,
-	deps: {
-		verify: () => Promise<PreferenceLinkVerification>
-		verifyWithKit: () => Promise<string | null>
+	deps: PreferenceLinkDeps & {
 		syncLocal: (email: string) => Promise<unknown>
 		recordOptOut: (email: string) => Promise<unknown>
 		writeKit: (email: string) => Promise<unknown>
@@ -114,27 +148,9 @@ export async function applyEmailPreferenceChange(
 		return { status: 'dropped', reason: 'link-opt-in-refused' }
 	}
 
-	let email = data.email
-	let verifiedBy: 'page' | 'directory' | 'kit' = 'page'
-
-	if (!email) {
-		const verification = await deps.verify()
-		if (verification.status === 'invalid') {
-			return { status: 'dropped', reason: 'invalid-link' }
-		}
-		if (verification.status === 'verified') {
-			email = verification.subscriber.email_address
-			verifiedBy = 'directory'
-		} else if (verification.reason === 'directory-unavailable') {
-			// Retried by Inngest: never read an outage as a bad link.
-			throw new Error('Contact directory unavailable for preference change')
-		} else {
-			const kitEmail = await deps.verifyWithKit()
-			if (!kitEmail) return { status: 'dropped', reason: 'unknown-subscriber' }
-			email = kitEmail
-			verifiedBy = 'kit'
-		}
-	}
+	const link = await preferenceLinkEmail(data.email, deps)
+	if (link.status === 'dropped') return link
+	const { email, verifiedBy } = link
 
 	if (!data.localSynced) await deps.syncLocal(email)
 	if (!data.subscribed) await deps.recordOptOut(email)
