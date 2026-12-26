@@ -16,7 +16,13 @@ const guide = (label: string, slug: string) => ({
  * guides, so this is right for both. Lessons 1 and 7 have no page of their own.
  */
 export const SKILLS_COURSE_LESSONS: readonly (readonly LessonPart[])[] = [
-	['Install the skills with ', { command: SKILLS_PORTABLE_INSTALL_COMMAND }],
+	[
+		'Install the skills with ',
+		{ command: SKILLS_PORTABLE_INSTALL_COMMAND },
+		', then run ',
+		{ command: '/setup-matt-pocock-skills' },
+		' once in each repo',
+	],
 	[
 		guide('/grill-with-docs', 'grill-with-docs'),
 		', to agree on the plan before your agent builds',
@@ -46,7 +52,7 @@ export const SKILLS_COURSE_LESSONS: readonly (readonly LessonPart[])[] = [
 		),
 		', to check the work and improve the codebase',
 	],
-	['Puts them all together'],
+	['The full loop, start to finish'],
 ]
 
 /** For someone the course has nothing left to send, whichever path they took. */

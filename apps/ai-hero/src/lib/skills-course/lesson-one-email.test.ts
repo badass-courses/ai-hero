@@ -35,13 +35,13 @@ it('sends every lesson to someone whose course has finished', () => {
 	expect(body).not.toContain('/ask/')
 	expect(body.split('\n\n')).toEqual([
 		"You asked for lesson 1 again. Your course has already finished. There are no more lesson emails to come. Here's what the lessons cover, in order. You don't need to sign in.",
-		'**Lesson 1:** Install the skills with `npx skills@latest add mattpocock/skills`',
+		'**Lesson 1:** Install the skills with `npx skills@latest add mattpocock/skills`, then run `/setup-matt-pocock-skills` once in each repo',
 		'**Lesson 2:** [/grill-with-docs](https://www.aihero.dev/grill-with-docs), to agree on the plan before your agent builds',
 		'**Lesson 3:** [/prototype](https://www.aihero.dev/skills-prototype), to answer a design question with throwaway code, and [/handoff](https://www.aihero.dev/skills-handoff), to continue in a fresh session',
 		'**Lesson 4:** [/to-spec](https://www.aihero.dev/skills-to-spec) and [/to-tickets](https://www.aihero.dev/skills-to-tickets), to turn the plan into small tickets',
 		'**Lesson 5:** [Sandcastle](https://github.com/mattpocock/sandcastle), to run agents in a sandbox',
 		'**Lesson 6:** [/code-review](https://www.aihero.dev/skills-code-review) and [/improve-codebase-architecture](https://www.aihero.dev/skills-improve-codebase-architecture), to check the work and improve the codebase',
-		'**Lesson 7:** Puts them all together',
+		'**Lesson 7:** The full loop, start to finish',
 		'The original emails may be in your spam or Promotions folder.',
 	])
 })
