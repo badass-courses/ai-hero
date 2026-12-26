@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	ensureSkillsWorkflowCertificateShare: vi.fn(),
 	findSkillsWorkflowCertificateShare: vi.fn(),
 	readSkillsCourseProgress: vi.fn(),
+	readSentLesson: vi.fn(),
 	inngestSend: vi.fn(),
 	logError: vi.fn(),
 	logInfo: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock('@/server/logger', () => ({
 }))
 vi.mock('@/lib/skills-course/course-progress.server', () => ({
 	readSkillsCourseProgress: mocks.readSkillsCourseProgress,
+	readSentLesson: mocks.readSentLesson,
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {},
@@ -165,6 +167,7 @@ beforeEach(() => {
 
 beforeEach(() => {
 	mocks.readSkillsCourseProgress.mockResolvedValue('not-finished')
+	mocks.readSentLesson.mockResolvedValue(undefined)
 	mocks.findSkillsWorkflowCertificateShare.mockResolvedValue({
 		slug: 'opaque-public-certificate-slug-123',
 		learnerName: 'Joel Hooks',
@@ -328,6 +331,7 @@ describe('answer link GET records nothing (mail gateways fetch links)', () => {
 
 describe('what comes after an answer', () => {
 	const NOTICE = 'Check your inbox in a few minutes for the next lesson.'
+	const TEAM = 'ai-hero-skills-team-workflow'
 	const lessonOne = {
 		...genericAnswerPage,
 		fields: {
@@ -408,6 +412,65 @@ describe('what comes after an answer', () => {
 		expect(markup).toContain('Your course has already finished.')
 		expect(markup).not.toContain(lessonOne.fields.body)
 		for (const link of GUIDES) expect(markup).toContain(link)
+	})
+
+	describe('when the next lesson already went out', () => {
+		const sent = (path = 'personal', number = 2) =>
+			mocks.readSentLesson.mockResolvedValue({
+				number,
+				at: '2026-12-03T23:30:00Z',
+				by: 'drovr',
+				path,
+			})
+
+		it('says when, and what was in it', async () => {
+			sent()
+			const markup = await see()
+			expect(mocks.readSentLesson).toHaveBeenCalledWith('contact-1', 2)
+			expect(markup).toContain('Lesson 2 already went out on December 3.')
+			expect(markup).toContain('The rest come by themselves.')
+			expect(markup).toContain(GUIDES[0])
+			expect(markup).toContain(lessonOne.fields.headline)
+			expect(markup).not.toContain(NOTICE)
+			expect(markup).not.toContain('keep getting')
+		})
+
+		it('says their path stays the same when they pick the other', async () => {
+			sent()
+			expect(
+				await see({ nextEmailResourceId: `${TEAM}.team-email-1` }),
+			).toContain('You&#x27;ll keep getting the personal lessons.')
+			sent('team')
+			expect(await see()).toContain(
+				'You&#x27;ll keep getting the team lessons.',
+			)
+		})
+
+		it.each([
+			['email-3', 5],
+			['team-email-5', 7],
+		])('looks for the lesson after %s', async (emailId, number) => {
+			sent('team', number)
+			const markup = await see({ emailId })
+			expect(mocks.readSentLesson).toHaveBeenCalledWith('contact-1', number)
+			expect(markup).toContain(`Lesson ${number} already went out`)
+			expect(markup).not.toContain('keep getting')
+		})
+
+		it("promises nothing when drovr can't say", async () => {
+			mocks.readSentLesson.mockResolvedValue('unknown')
+			const markup = await see()
+			expect(markup).toContain(lessonOne.fields.headline)
+			expect(markup).not.toContain(NOTICE)
+			expect(markup).not.toContain('already went out')
+		})
+
+		it('adds nothing to a page that promised nothing', async () => {
+			sent()
+			const markup = await see({ emailId: 'email-3', nextNotice: undefined })
+			expect(markup).not.toContain('already went out')
+			expect(mocks.readSentLesson).not.toHaveBeenCalled()
+		})
 	})
 
 	it("promises nothing when drovr can't say", async () => {

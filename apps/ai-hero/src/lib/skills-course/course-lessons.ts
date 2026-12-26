@@ -62,3 +62,10 @@ export const COURSE_FINISHED = {
 		"There are no more lesson emails to come. Here's what the lessons cover, in order. You don't need to sign in.",
 	originals: 'The original emails may be in your spam or Promotions folder.',
 }
+
+/** A lesson someone already has. Both paths share lesson 1. */
+export type SentLesson = {
+	number: number
+	at: string
+	path?: 'personal' | 'team'
+}

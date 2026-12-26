@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -6,10 +7,14 @@ import LayoutClient from '@/components/layout-client'
 import { isSyntheticPrincipalId } from '@/lib/synthetic-principal'
 import { allowedValuePathHelpUrl } from '@/lib/subscriber-marketing/value-path-answer-page'
 import {
-	COURSE_FINISHED,
-	SKILLS_COURSE_LESSONS,
-} from '@/lib/skills-course/course-lessons'
-import { readSkillsCourseProgress } from '@/lib/skills-course/course-progress.server'
+	FinishedCourse,
+	LessonAlreadySent,
+} from '@/components/skills/course-lessons'
+import { COURSE_FINISHED } from '@/lib/skills-course/course-lessons'
+import {
+	readSentLesson,
+	readSkillsCourseProgress,
+} from '@/lib/skills-course/course-progress.server'
 import { log } from '@/server/logger'
 import { checkSkillsWorkflowValuePathCertificateEligibility } from '@/lib/subscriber-marketing/value-path-certificates'
 import {
@@ -214,13 +219,13 @@ export default async function ValuePathAnswerPage(props: {
 						) : null}
 
 						{nextNotice ? (
-							<p className="text-muted-foreground text-base leading-7">
+							<div className="text-muted-foreground text-base leading-7">
 								{nextNotice}
-							</p>
+							</div>
 						) : null}
 
 						{finished && !showsLessonsOnly ? (
-							<FinishedCourse withHeading />
+							<FinishedCourse heading="h2" />
 						) : null}
 
 						{isCertificateAnswer ? (
@@ -298,9 +303,10 @@ export default async function ValuePathAnswerPage(props: {
 }
 
 /**
- * The page's own line about the next lesson, for someone who will get one. A
- * finished learner gets the lessons instead. Nobody is promised an email when
- * their answer wasn't saved or drovr can't say where they are.
+ * The page's own line about the next lesson, for someone it is still coming to.
+ * A finished learner gets the lessons instead, and someone who already has the
+ * next one is told when it went out. Nobody is promised an email when their
+ * answer wasn't saved or drovr can't say where they are.
  */
 async function whatComesNext({
 	answerPage,
@@ -310,62 +316,32 @@ async function whatComesNext({
 	answerPage: AnswerPage
 	saved: boolean
 	contactId?: string
-}): Promise<{ finished: boolean; nextNotice?: string }> {
-	const { nextNotice } = answerPage.fields
+}): Promise<{ finished: boolean; nextNotice?: ReactNode }> {
+	const { nextNotice, nextEmailResourceId, emailId } = answerPage.fields
 	if (!contactId) return { finished: false }
 	if (isSyntheticPrincipalId(contactId)) return { finished: false, nextNotice }
-	const progress = await readSkillsCourseProgress(contactId)
+	// `email-0` asks about lesson 1, and lesson 2 comes next.
+	const question = Number(/^(?:team-)?email-(\d)$/.exec(emailId ?? '')?.[1])
+	const [progress, next] = await Promise.all([
+		readSkillsCourseProgress(contactId),
+		nextNotice ? readSentLesson(contactId, question + 2) : undefined,
+	])
+	if (progress === 'finished') return { finished: true }
+	if (!nextNotice || progress === 'unknown' || next === 'unknown')
+		return { finished: false }
+	if (!next) return { finished: false, nextNotice: saved && nextNotice }
+	const picked = nextEmailResourceId?.startsWith('ai-hero-skills-team-workflow')
+		? 'team'
+		: 'personal'
 	return {
-		finished: progress === 'finished',
-		nextNotice: saved && progress === 'not-finished' ? nextNotice : undefined,
+		finished: false,
+		nextNotice: (
+			<LessonAlreadySent
+				lesson={next}
+				staysOn={question === 0 && next.path !== picked ? next.path : undefined}
+			/>
+		),
 	}
-}
-
-function FinishedCourse({ withHeading = false }: { withHeading?: boolean }) {
-	return (
-		<section className="flex flex-col gap-6" data-skills-course="finished">
-			{withHeading ? (
-				<h2 className="font-heading text-balance text-2xl font-bold leading-tight">
-					{COURSE_FINISHED.heading}
-				</h2>
-			) : null}
-			<p className="text-lg font-light leading-relaxed">
-				{COURSE_FINISHED.intro}
-			</p>
-			<ol className="divide-border border-border divide-y border-y">
-				{SKILLS_COURSE_LESSONS.map((parts, index) => (
-					<li key={index} className="flex gap-4 py-4 leading-7">
-						<span className="text-muted-foreground w-4 shrink-0 tabular-nums">
-							{index + 1}
-						</span>
-						<p className="min-w-0 break-words">
-							{parts.map((part, at) =>
-								typeof part === 'string' ? (
-									part
-								) : 'command' in part ? (
-									<code key={at} className="text-sm">
-										{part.command}
-									</code>
-								) : (
-									<a
-										key={at}
-										href={part.href}
-										rel="noopener"
-										className="font-medium underline underline-offset-4"
-									>
-										{part.label}
-									</a>
-								),
-							)}
-						</p>
-					</li>
-				))}
-			</ol>
-			<p className="text-muted-foreground text-base leading-7">
-				{COURSE_FINISHED.originals}
-			</p>
-		</section>
-	)
 }
 
 function CertificateTrophyPage({

@@ -13,6 +13,10 @@ import {
 } from '@/inngest/events/skills-newsletter'
 import { inngest } from '@/inngest/inngest.server'
 import {
+	readSentLesson,
+	readSkillsCourseProgress,
+} from '@/lib/skills-course/course-progress.server'
+import {
 	readRecoveryStanding,
 	type RecoveryStanding,
 } from '@/lib/skills-course/recovery-standing'
@@ -33,7 +37,10 @@ type RecoveryIdentity = {
 	source: SkillsCourseRecoverySource
 }
 
-/** Queues one durable lesson-one recovery without trusting Kit browser cookies. */
+/**
+ * Queues one durable lesson-one recovery without trusting Kit browser cookies,
+ * unless there is nothing to send: then it says what they already have.
+ */
 export async function resendSkillsCourseLessonOne() {
 	try {
 		const identity = await resolveRecoveryIdentity()
@@ -80,9 +87,28 @@ export async function resendSkillsCourseLessonOne() {
 			}
 		}
 
-		const { kitSubscriberId } = standing
+		const { kitSubscriberId, contactId } = standing
 		if (expectedKitSubscriberId && kitSubscriberId !== expectedKitSubscriberId) {
 			return { success: false as const, reason: 'not-identified' as const }
+		}
+		// drovr never sends a lesson twice, so asking again would send nothing.
+		// Say what they already have instead of promising a copy.
+		const [progress, lesson] = await Promise.all([
+			readSkillsCourseProgress(contactId),
+			readSentLesson(contactId, 1),
+		])
+		if (progress === 'finished') {
+			return { success: false as const, reason: 'finished' as const }
+		}
+		if (progress === 'unknown' || lesson === 'unknown') {
+			return { success: false as const, reason: 'request-failed' as const }
+		}
+		if (lesson?.by === 'drovr') {
+			return {
+				success: false as const,
+				reason: 'already-sent' as const,
+				sentAt: lesson.at,
+			}
 		}
 		const requestId = randomUUID()
 		const requestedAt = new Date().toISOString()

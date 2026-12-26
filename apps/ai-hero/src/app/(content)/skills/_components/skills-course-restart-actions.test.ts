@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
 	requestDoi: vi.fn(),
 	env: { DROVR_API_BASE_URL: 'https://drovr.test', DROVR_API_KEY_ORG_AIHERO: 'test-key' } as Record<string, string | undefined>,
 	standing: vi.fn(),
+	progress: vi.fn(),
+	lesson: vi.fn(),
 }))
 
 vi.mock('@/env.mjs', () => ({ env: mocks.env }))
@@ -21,6 +23,10 @@ vi.mock('@/lib/subscriber-marketing/drovr-doi-signup.server', () => ({
 
 vi.mock('@/lib/skills-course/recovery-standing', () => ({
 	readRecoveryStanding: mocks.standing,
+}))
+vi.mock('@/lib/skills-course/course-progress.server', () => ({
+	readSkillsCourseProgress: mocks.progress,
+	readSentLesson: mocks.lesson,
 }))
 vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
 	createRecoveryStandingReader: () => ({}),
@@ -55,6 +61,8 @@ describe('resendSkillsCourseLessonOne', () => {
 			kitSubscriberId: '41',
 		})
 		mocks.log.info.mockResolvedValue(undefined)
+		mocks.progress.mockResolvedValue('not-finished')
+		mocks.lesson.mockResolvedValue(undefined)
 		mocks.readRecoveryToken.mockResolvedValue({
 			valid: false,
 			reason: 'missing',
@@ -85,6 +93,47 @@ describe('resendSkillsCourseLessonOne', () => {
 		})
 		const queued = mocks.inngestSend.mock.calls[0]?.[0]
 		expect(JSON.stringify(queued)).not.toContain('learner@example.com')
+	})
+
+	describe('when there is no lesson one to send', () => {
+		const lesson = (by: string) => ({
+			number: 1,
+			at: '2026-12-03T10:00:00Z',
+			by,
+		})
+
+		it.each([
+			['the course has finished', 'finished', undefined, 'finished'],
+			['it finished, and lesson 1 is known', 'finished', lesson('drovr'), 'finished'],
+			["we can't tell if it finished", 'unknown', undefined, 'request-failed'],
+			["we can't tell if it went out", 'not-finished', 'unknown', 'request-failed'],
+		])('queues nothing when %s', async (_, progress, sent, reason) => {
+			mocks.progress.mockResolvedValue(progress)
+			mocks.lesson.mockResolvedValue(sent)
+			expect(await resendSkillsCourseLessonOne()).toEqual({
+				success: false,
+				reason,
+			})
+			expect(mocks.inngestSend).not.toHaveBeenCalled()
+		})
+
+		it('says when drovr sent it', async () => {
+			mocks.lesson.mockResolvedValue(lesson('drovr'))
+			expect(await resendSkillsCourseLessonOne()).toEqual({
+				success: false,
+				reason: 'already-sent',
+				sentAt: '2026-12-03T10:00:00Z',
+			})
+			expect(mocks.progress).toHaveBeenCalledWith('contact_41')
+			expect(mocks.lesson).toHaveBeenCalledWith('contact_41', 1)
+			expect(mocks.inngestSend).not.toHaveBeenCalled()
+		})
+
+		it('still sends another copy of one we sent ourselves', async () => {
+			mocks.lesson.mockResolvedValue(lesson('ai-hero'))
+			expect(await resendSkillsCourseLessonOne()).toEqual({ success: true })
+			expect(mocks.inngestSend).toHaveBeenCalledTimes(1)
+		})
 	})
 
 	it('queues from an unexpired server-signed recovery token', async () => {
