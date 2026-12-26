@@ -136,7 +136,9 @@ sequenceDiagram
 
     U->>EM: Open email
     U->>EM: Click magic link
-    EM->>NA: GET /api/auth/callback/email?token=...
+    EM->>B: Open /login/verify#token=... (never sent to the server)
+    Note over B: Already signed in as that person: go straight to the callback
+    B->>NA: POST /api/auth/magic-link/confirm (token in the body)
     NA->>DB: Verify token
 
     alt Token valid

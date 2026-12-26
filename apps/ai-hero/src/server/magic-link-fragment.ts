@@ -54,6 +54,30 @@ export function toFragmentLoginUrl(url: string): string {
 	return `${parsed.origin}${MAGIC_LINK_VERIFY_PATH}#${fragment.toString()}`
 }
 
+/**
+ * Where a link may send the browser: a path on this site, never anywhere else.
+ * An absolute callback on the site's own origin becomes its path, for the same
+ * proxy reason as `confirmationRedirect`.
+ */
+export function callbackPath(callbackUrl: string | null, siteUrl?: string) {
+	if (!callbackUrl) return '/'
+	try {
+		const site = new URL(siteUrl ?? 'https://site.invalid')
+		// Parsed the way a browser would, so a stray tab or backslash cannot
+		// turn a path into another host.
+		const target = new URL(callbackUrl, site)
+		if (target.origin === site.origin)
+			return `${target.pathname.replace(/^\/+/, '/')}${target.search}${target.hash}`
+	} catch {
+		// Not a URL: fall through to the home page.
+	}
+	return '/'
+}
+
+export function isSameEmail(a: string | null | undefined, b: string) {
+	return Boolean(a) && a!.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
 /** Reads `location.hash`; null when it does not carry a token and an email. */
 export function readMagicLinkFragment(hash: string): MagicLinkFragment | null {
 	const params = new URLSearchParams(hash.replace(/^#/, ''))
