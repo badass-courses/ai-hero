@@ -6,7 +6,7 @@ import {
 } from '@/db/schema'
 import { inngest } from '@/inngest/inngest.server'
 import { env } from '@/env.mjs'
-import { isProductionDeployment } from '@/lib/preview-deployment.mjs'
+import { classifyClaim } from '@/lib/subscriber-marketing/claim-marketing'
 import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubscribe-page'
 import { requestBuyerProfileSync } from '@/lib/subscriber-marketing/buyer-profile-sync'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
@@ -46,35 +46,6 @@ import { eq } from 'drizzle-orm'
 
 import { FULL_PRICE_COUPON_REDEEMED_EVENT } from '@coursebuilder/core/events/commerce'
 import { NEW_PURCHASE_CREATED_EVENT } from '@coursebuilder/core/events/commerce'
-
-async function suppressNewsletterForClaim(purchaseId: string, couponId: string) {
-	const configured: string | undefined = env.MARKETING_RESTRICTED_BATCH_PREFIXES
-	const prefixes = (configured ?? '')
-		.split(',')
-		.map((prefix) => prefix.trim())
-		.filter(Boolean)
-	if (!prefixes.length) {
-		if (isProductionDeployment()) {
-			void log
-				.error('marketing.restricted_batches_unconfigured', { purchaseId })
-				.catch(() => undefined)
-		}
-		return false
-	}
-
-	const [coupon] = await db
-		.select({ fields: couponTable.fields })
-		.from(couponTable)
-		.where(eq(couponTable.id, couponId))
-		.limit(1)
-	// A missing coupon cannot establish eligibility. Still record the purchase.
-	if (!coupon) return true
-	const batch = coupon.fields?.batch
-	return (
-		typeof batch === 'string' &&
-		prefixes.some((prefix) => batch.startsWith(prefix))
-	)
-}
 
 /** drovr's read and ingest config, or undefined when it is not configured. */
 function drovrPurchaseConfig() {
@@ -150,7 +121,7 @@ export const capturePurchaseContactEvent = inngest.createFunction(
 			const claimedId = row.couponId ?? row.redeemedBulkCouponId
 			return {
 				suppressNewsletterBirth: claimedId
-					? await suppressNewsletterForClaim(row.id, claimedId)
+					? (await classifyClaim(row.id, claimedId)) !== 'ordinary'
 					: false,
 				id: row.id,
 				userId: row.userId ?? null,

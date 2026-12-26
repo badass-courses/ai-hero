@@ -29,7 +29,10 @@ export type DrovrContactResolution =
 	| { status: 'conflict' }
 
 export class DrovrResolveUnavailableError extends Error {
-	constructor(reason: string) {
+	constructor(
+		reason: string,
+		readonly outcome: 'forbidden' | 'bad-reply' | 'unavailable' = 'unavailable',
+	) {
 		super(`drovr resolve_contacts unavailable: ${reason}`)
 		this.name = 'DrovrResolveUnavailableError'
 	}
@@ -134,13 +137,17 @@ export async function resolveDrovrContacts(args: {
 				)
 			}
 			if (response.status !== 200) {
-				throw new DrovrResolveUnavailableError(`status ${response.status}`)
+				throw new DrovrResolveUnavailableError(
+					`status ${response.status}`,
+					response.status === 403 ? 'forbidden' : 'unavailable',
+				)
 			}
 			body = await response.json()
 		} catch (error) {
 			if (error instanceof DrovrResolveUnavailableError) throw error
 			throw new DrovrResolveUnavailableError(
 				error instanceof Error ? error.name : 'transport',
+				error instanceof SyntaxError ? 'bad-reply' : 'unavailable',
 			)
 		} finally {
 			clearTimeout(timer)
@@ -155,7 +162,7 @@ export async function resolveDrovrContacts(args: {
 				answers.set(email, { status: item.status })
 			} else {
 				// No entry for an index is unknown, not missing: retry.
-				throw new DrovrResolveUnavailableError('incomplete answer')
+				throw new DrovrResolveUnavailableError('incomplete answer', 'bad-reply')
 			}
 		})
 	}
@@ -168,7 +175,7 @@ function readResults(body: unknown): Array<Record<string, unknown>> {
 			? (body as Record<string, unknown>).results
 			: undefined
 	if (!Array.isArray(list)) {
-		throw new DrovrResolveUnavailableError('malformed answer')
+		throw new DrovrResolveUnavailableError('malformed answer', 'bad-reply')
 	}
 	return list.filter(
 		(item): item is Record<string, unknown> =>
