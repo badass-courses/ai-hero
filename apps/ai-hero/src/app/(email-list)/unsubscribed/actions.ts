@@ -30,8 +30,8 @@ export async function unsubscribeAction(
     readField(formData, "preference"),
   );
 
-  // Only a known preference may write. Unknown or cohort values never fall
-  // back to the newsletter all-stop.
+  // Only a known preference may write. Unknown values never fall back to the
+  // newsletter all-stop.
   if (resolution.kind !== "known") {
     redirect("/");
   }

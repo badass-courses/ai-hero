@@ -54,10 +54,10 @@ export function parseEmailPreferenceKey(
 }
 
 /**
- * Cohort-update opt-outs are handled by a Kit link rule that tags the
- * subscriber on click, so the unsubscribe page only confirms them. `ohort-004`
- * is the typo shipped in the Cohort 004 broadcast template. `cohort-005` and
- * later are deliberately not matched; add them here once decided.
+ * Links in cohort mail. There is no stop for cohort mail alone, so they ask
+ * the same question as a newsletter link. `ohort-004` is the typo shipped in
+ * the Cohort 004 broadcast template. `cohort-005` and later are deliberately
+ * not matched; add them here once decided.
  */
 export const COHORT_UPDATES_PREFERENCES = [
 	'cohorts',
@@ -66,7 +66,6 @@ export const COHORT_UPDATES_PREFERENCES = [
 ] as const
 
 export type UnsubscribePreferenceResolution =
-	| { kind: 'cohort-updates' }
 	| { kind: 'known'; key: EmailPreferenceKey }
 	| { kind: 'unknown'; raw: string }
 
@@ -83,7 +82,7 @@ export function resolveUnsubscribePreference(
 		return { kind: 'known', key: DEFAULT_EMAIL_PREFERENCE_KEY }
 	}
 	if ((COHORT_UPDATES_PREFERENCES as readonly string[]).includes(raw)) {
-		return { kind: 'cohort-updates' }
+		return { kind: 'known', key: DEFAULT_EMAIL_PREFERENCE_KEY }
 	}
 	if (Object.hasOwn(emailPreferenceDefinitionByKey, raw)) {
 		return { kind: 'known', key: raw as EmailPreferenceKey }

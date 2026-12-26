@@ -69,14 +69,21 @@ describe("/unsubscribed", () => {
     });
   });
 
-  it.each(["cohorts", "cohort-004", "ohort-004"])(
-    "%s makes no provider or local write",
+  it.each(["cohorts", "cohort-004", "ohort-004", "ai-skills", "newsletter"])(
+    "a %s link asks before it claims anything, and writes nothing",
     async (preference) => {
-      await render({ preference, ...identity });
-      await render({ preference, userId: "u1" });
+      const page = await render({ preference, ...identity });
+      expect(renderToStaticMarkup(findForm(page))).toContain(
+        "Stop all marketing emails from AI Hero?",
+      );
       expectNoWrites();
-      expect(mocks.verifyKitPreferenceLinkLocally).not.toHaveBeenCalled();
       expect(mocks.log.warn).not.toHaveBeenCalled();
+
+      const incomplete = await render({ preference, userId: "u1" });
+      expect(renderToStaticMarkup(incomplete)).toContain(
+        "Sign in to manage your email preferences",
+      );
+      expectNoWrites();
     },
   );
 
@@ -166,13 +173,22 @@ describe("unsubscribeAction (POST)", () => {
     return unsubscribeAction({ status: "idle" }, formData);
   };
 
-  it("accepts the opt-out for a valid Kit identity", async () => {
-    const state = await post({ preference: "newsletter", ...identity });
+  it.each([
+    ["newsletter", "newsletter"],
+    ["ai-skills", "ai-skills"],
+    ["cohort-004", "newsletter"],
+    ["ohort-004", "newsletter"],
+  ])("a press on a %s link records a stop", async (preference, key) => {
+    const state = await post({ preference, ...identity });
 
     expect(state).toEqual({ status: "done" });
     expect(mocks.verifyKitPreferenceLinkLocally).toHaveBeenCalledTimes(1);
     expect(mocks.acceptKitLinkPreferenceChange).toHaveBeenCalledWith(
-      expect.objectContaining({ subscriberId: "123", subscribed: false }),
+      expect.objectContaining({
+        subscriberId: "123",
+        preference: expect.objectContaining({ key }),
+        subscribed: false,
+      }),
     );
   });
 
@@ -187,7 +203,7 @@ describe("unsubscribeAction (POST)", () => {
     expect(mocks.verifyKitPreferenceLinkLocally).not.toHaveBeenCalled();
   });
 
-  it.each(["foo", "cohorts", "cohort-004"])(
+  it.each(["foo", "cohort-005"])(
     "redirects home and writes nothing for the %s preference",
     async (preference) => {
       await expect(post({ preference, ...identity })).rejects.toThrow(

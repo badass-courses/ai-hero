@@ -4,10 +4,11 @@ import { resolveUnsubscribePreference } from './email-preferences'
 
 describe('resolveUnsubscribePreference', () => {
 	it.each(['cohorts', 'cohort-004', 'ohort-004'])(
-		'treats %s as cohort updates',
+		'asks the newsletter question for %s',
 		(value) => {
 			expect(resolveUnsubscribePreference(value)).toEqual({
-				kind: 'cohort-updates',
+				kind: 'known',
+				key: 'newsletter',
 			})
 		},
 	)
