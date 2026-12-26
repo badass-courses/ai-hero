@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 	sessionStatus: 'unauthenticated',
 	personalized: undefined as any,
 	search: '',
+	isError: false,
 	queryInput: undefined as any,
 	queryOptions: undefined as any,
 }))
@@ -25,7 +26,7 @@ vi.mock('@/trpc/react', () => ({
 				useQuery: (input: unknown, options: unknown) => {
 					mocks.queryInput = input
 					mocks.queryOptions = options
-					return { data: mocks.personalized }
+					return { data: mocks.personalized, isError: mocks.isError }
 				},
 			},
 		},
@@ -58,6 +59,7 @@ describe('WorkshopsIndexPricing', () => {
 		mocks.sessionStatus = 'unauthenticated'
 		mocks.personalized = undefined
 		mocks.search = ''
+		mocks.isError = false
 		mocks.queryInput = undefined
 		mocks.queryOptions = undefined
 	})
@@ -112,6 +114,27 @@ describe('WorkshopsIndexPricing', () => {
 			productId: product.id,
 		})
 		expect(mocks.queryOptions).toMatchObject({ enabled: true })
+	})
+
+	it('shows no price until a coupon in the address is checked', () => {
+		const show = () =>
+			renderToStaticMarkup(
+				<WorkshopsIndexPricing
+					product={product}
+					pricingDataLoader={pricingDataLoader}
+					quantityAvailable={-1}
+					initialCommerceProps={initialCommerceProps}
+				/>,
+			)
+		for (const search of ['coupon=coupon-1', 'code=SAVE20']) {
+			mocks.search = search
+			mocks.isError = false
+			expect(show()).toContain('Checking your coupon…')
+			expect(show()).not.toContain('pricing')
+			mocks.isError = true
+			expect(show()).toContain('Could not check this coupon.')
+			expect(show()).not.toContain('pricing')
+		}
 	})
 
 	it('uses member commerce state after hydration', () => {

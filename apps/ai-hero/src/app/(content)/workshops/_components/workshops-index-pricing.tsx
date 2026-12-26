@@ -48,6 +48,19 @@ export function WorkshopsIndexPricing({
 	const commerceProps = personalizedCommerceProps ?? initialCommerceProps
 
 	if (!initialAllowPurchase && !forceAllowPurchase) return null
+	// As on the course page: no full price while a coupon in the address is checked.
+	if (
+		(commerceUrlParams.code || commerceUrlParams.coupon) &&
+		!personalizedCommerceProps
+	) {
+		return (
+			<p role="status" className="px-[18px] py-12 text-center sm:px-11">
+				{isError
+					? 'Could not check this coupon. Reload to try again.'
+					: 'Checking your coupon…'}
+			</p>
+		)
+	}
 	if (sessionStatus === 'loading' || isError) return null
 	if (sessionStatus === 'authenticated' && !personalizedCommerceProps) return null
 	if (
