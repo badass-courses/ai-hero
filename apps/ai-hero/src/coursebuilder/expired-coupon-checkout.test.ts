@@ -33,11 +33,14 @@ const state = vi.hoisted(() => ({
 	hasCredit: true,
 	/** The buyer also holds a second, equal credit. */
 	secondCredit: false,
+	secondCreditCents: undefined as number | undefined,
 	quote: undefined as unknown,
 	saleCents: 15_000,
 	/** A share of the price, for a percentage sale. */
 	salePercent: 0,
 	creditCents: 10_000,
+	creditPercent: 0,
+	creditType: 'special credit',
 	country: undefined as string | undefined,
 	verifiedUserId: undefined as string | undefined,
 	/** Overrides on the fixture product: type, limit and enrollment dates. */
@@ -123,16 +126,20 @@ const fakeDbAdapter = vi.hoisted(() => {
 			status: 1,
 			percentageDiscount: 0,
 			get amountDiscount() {
-				return state.creditCents
+				return state.secondCreditCents ?? state.creditCents
 			},
 		},
 		'mc-credit-100': {
 			id: 'mc-credit-100',
 			identifier: 'stripe_coupon_credit',
 			merchantAccountId: 'ma-stripe-1',
-			type: 'special credit',
+			get type() {
+				return state.creditType
+			},
 			status: 1,
-			percentageDiscount: 0,
+			get percentageDiscount() {
+				return state.creditPercent
+			},
 			get amountDiscount() {
 				return state.creditCents
 			},
@@ -520,6 +527,10 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		state.saleCents = 15_000
 		state.salePercent = 0
 		state.creditCents = 10_000
+		state.creditPercent = 0
+		state.creditType = 'special credit'
+		state.secondCredit = false
+		state.secondCreditCents = undefined
 		state.country = undefined
 		state.seatsTaken.mockResolvedValue(0)
 		state.owned = []
@@ -1533,6 +1544,100 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 					expect(stripeFakes.createCheckoutSession).not.toHaveBeenCalled()
 				},
 			)
+
+			const exclusive = { exclusive: true }
+			const stackable = { stackable: true }
+			// The credit, what they paid, a sale in cents or a share.
+			it.each([
+				['lower-without', exclusive, 149.5, 0],
+				['lower-without', exclusive, 74.75, 0.25],
+				['lower-without', exclusive, 149.5, 15_000],
+				['same-without', exclusive, 100, 0],
+				['lower-without', exclusive, 149.5, 12_000],
+				['does-not-fit', stackable, 200, 0],
+				['does-not-fit', stackable, 149.5, 5_000],
+				[undefined, exclusive, 50, 0],
+				[undefined, stackable, 149.5, 0],
+			])(
+				'the page says why a credit stays: %s (%o, paid %s, sale %s)',
+				async (reason, fields, totalAmount, sale) => {
+					vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+					state.saleCouponExpires = new Date(
+						sale ? '2026-12-22T00:00:00.000Z' : '2026-12-20T00:00:00.000Z',
+					)
+					state.saleCents = sale > 1 ? sale : 0
+					state.salePercent = sale > 1 ? 0 : sale
+					state.entitlementCoupon = { maxUses: -1, fields }
+					state.owned = [mine({ totalAmount })]
+					const credit = reason && {
+						amount: 100,
+						discountType: 'fixed',
+						onlyThisProduct: true,
+						reason,
+					}
+					for (const link of [undefined, ENTITLEMENT_SITE_COUPON_ID])
+						expect((await pagePrice(false, 1, link)).unusedCredit).toEqual(
+							credit,
+						)
+					// A credit with no product can still be spent on something else.
+					state.entitlementCoupon.restrictedToProductId = null
+					expect((await pagePrice()).unusedCredit).toEqual(
+						credit && { ...credit, onlyThisProduct: false },
+					)
+					delete state.entitlementCoupon.restrictedToProductId
+					// Not next to team seats, and not for a credit they can't use.
+					expect((await pagePrice(true)).unusedCredit).toBeUndefined()
+					expect((await pagePrice(false, 3)).unusedCredit).toBeUndefined()
+					for (const more of [
+						{ status: 0 },
+						{ restrictedToProductId: 'prod-other' },
+						{ expires: new Date('2026-12-20T00:00:00.000Z') },
+						{ paidCouponUsedUp: true },
+						{ fields: {} },
+					]) {
+						state.entitlementCoupon = { maxUses: -1, fields, ...more }
+						expect((await pagePrice()).unusedCredit).toBeUndefined()
+					}
+					state.entitlementCoupon = { maxUses: -1, fields }
+					state.creditType = 'special'
+					expect((await pagePrice()).unusedCredit).toBeUndefined()
+					state.hasCredit = false
+					expect((await pagePrice()).unusedCredit).toBeUndefined()
+				},
+			)
+
+			it('names the bigger of two credits that stay', async () => {
+				vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+				state.saleCouponExpires = new Date('2026-12-20T00:00:00.000Z')
+				state.secondCredit = true
+				state.secondCreditCents = 12_500
+				state.entitlementCoupon = { maxUses: -1, fields: exclusive }
+				state.owned = [mine()]
+				expect((await pagePrice()).unusedCredit).toEqual({
+					amount: 125,
+					discountType: 'fixed',
+					onlyThisProduct: true,
+					reason: 'lower-without',
+				})
+			})
+
+			it('names the share of a percentage credit that stays', async () => {
+				vi.setSystemTime(new Date('2026-12-21T07:00:00.000Z'))
+				state.saleCents = 0
+				state.salePercent = 0.5
+				state.creditCents = 0
+				state.creditPercent = 0.2
+				state.entitlementCoupon = { maxUses: -1, fields: exclusive }
+				state.owned = [mine()]
+				expect(await pagePrice()).toMatchObject({
+					calculatedPrice: 74.75,
+					unusedCredit: {
+						amount: 0.2,
+						discountType: 'percentage',
+						reason: 'lower-without',
+					},
+				})
+			})
 
 			it.each([undefined, ENTITLEMENT_SITE_COUPON_ID, 'coupon-credit-2'])(
 				'one of two equal exclusive credits is used (link: %s)',

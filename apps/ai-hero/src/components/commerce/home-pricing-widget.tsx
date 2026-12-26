@@ -17,6 +17,7 @@ import type {
 
 import { GatedPPPToggle } from './regional-toggle-gate'
 import { GatedBuyButton } from './gated-buy-button'
+import { UnusedCreditNote } from './unused-credit-note'
 import { UnusedTeamSeat } from './unused-team-seat'
 import { UsedCouponNotice } from './used-coupon-notice'
 import { CheckoutSurveyBuyButton } from './checkout-survey-buy-button'
@@ -90,6 +91,7 @@ export const PricingWidget: React.FC<{
 					<Pricing.Name />
 					<Pricing.LiveQuantity />
 					<Pricing.Price />
+					<UnusedCreditNote className="text-primary text-balance p-4 text-center" />
 					<Pricing.TeamToggle className='[&_button>span[data-state="checked"]]:bg-primary mt-3' />
 					<Pricing.TeamQuantityInput />
 					<CheckoutSurveyBuyButton className="via-primary bg-linear-to-b from-blue-500 to-blue-700 shadow-sm" />

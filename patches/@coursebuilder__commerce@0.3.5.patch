@@ -25,7 +25,7 @@ index a2211b79407c51448b4064da3f2fd48bef98faf3..c843d5eee56aff5e0c81d5ef47029896
          country: purchaseInfo.metadata?.country,
          city: location.city,
 diff --git a/dist/chunk-AABZQFMT.js b/dist/chunk-AABZQFMT.js
-index c03b99b30557b3546451b6053e5fad789ed94d64..64c5ca71aec3fd06676ca837cdbf655a764fce6e 100644
+index c03b99b30557b3546451b6053e5fad789ed94d64..03f43b1d7d04257bc4f7bbc6db912ee2ce98e1ba 100644
 --- a/dist/chunk-AABZQFMT.js
 +++ b/dist/chunk-AABZQFMT.js
 @@ -2,7 +2,8 @@ import {
@@ -70,7 +70,15 @@ index c03b99b30557b3546451b6053e5fad789ed94d64..64c5ca71aec3fd06676ca837cdbf655a
    const { ctx, ...noContextOptions } = options;
    const {
      productId,
-@@ -154,21 +158,20 @@ async function formatPrices(options, mode) {
+@@ -142,6 +146,7 @@ async function formatPrices(options, mode) {
+     appliedDiscountType,
+     appliedCouponLabel,
+     appliedCreditCouponIds = [],
++    heldCredits = [],
+     stackableDiscounts = [],
+     stackingPath = "none",
+     ...result
+@@ -154,23 +159,47 @@ async function formatPrices(options, mode) {
      productId: product.id,
      purchaseToBeUpgraded: upgradeFromPurchase,
      autoApplyPPP,
@@ -102,27 +110,58 @@ index c03b99b30557b3546451b6053e5fad789ed94d64..64c5ca71aec3fd06676ca837cdbf655a
 +  }) : 0;
    const unitPrice = price.unitAmount;
    const fullPrice = unitPrice * quantity;
++  const inCents = (dollars) => Math.round(dollars * 100);
++  const creditStacks = stackingPath === "stack" && stackableDiscounts.some(({ source }) => source === "entitlement");
++  const unusedCreditAt = (shown) => {
++    const [credit] = heldCredits.map(({ amountDiscount, percentageDiscount, onlyThisProduct }) => {
++      const cents = amountDiscount ?? 0;
++      const share = cents > 0 ? 0 : percentageDiscount ?? 0;
++      return {
++        amount: cents > 0 ? cents / 100 : share,
++        off: cents > 0 ? cents / 100 : share * unitPrice,
++        discountType: cents > 0 ? "fixed" : "percentage",
++        onlyThisProduct,
++        price: getCalculatedPrice({
++          unitPrice,
++          percentOfDiscount: share,
++          fixedDiscount: cents > 0 ? 0 : fixedDiscountForUpgrade,
++          amountDiscount: cents
++        })
++      };
++    }).sort((a, b) => b.off - a.off);
++    if (!credit?.off)
++      return void 0;
++    const { amount, discountType, onlyThisProduct, price: price2 } = credit;
++    const reason = creditStacks || price2 <= 0 ? "does-not-fit" : inCents(shown) < inCents(price2) ? "lower-without" : "same-without";
++    return { amount, discountType, onlyThisProduct, reason };
++  };
    let calculatedPrice = fullPrice;
-@@ -220,6 +223,13 @@ async function formatPrices(options, mode) {
+   let totalDiscountAmount = 0;
+   if (stackingPath === "stack" && stackableDiscounts.length > 0) {
+@@ -220,6 +249,15 @@ async function formatPrices(options, mode) {
      if (fixedDiscountForUpgrade > 0 && amountDiscount > 0) {
        const upgradeDiscountAmount = fixedDiscountForUpgrade;
        const merchantDiscountAmount = amountDiscount / 100 * quantity;
 +      if (!withoutCredits && appliedCreditCouponIds.length > 0) {
 +        const withoutCredit = await formatPrices(options, "legacy", true);
 +        const withCredit = fullPrice - merchantDiscountAmount;
-+        const inCents = (dollars) => Math.round(dollars * 100);
 +        if (inCents(withoutCredit.calculatedPrice) <= inCents(withCredit))
-+          return withoutCredit;
++          return {
++            ...withoutCredit,
++            unusedCredit: unusedCreditAt(withoutCredit.calculatedPrice)
++          };
 +      }
        if (upgradeDiscountAmount >= merchantDiscountAmount) {
          finalAmountDiscount = 0;
        } else {
-@@ -236,10 +246,12 @@ async function formatPrices(options, mode) {
+@@ -236,10 +274,14 @@ async function formatPrices(options, mode) {
    }
    const isStandaloneFullDiscountCoupon = stackingPath !== "stack" && stackableDiscounts.length === 0 && (appliedMerchantCoupon?.percentageDiscount ?? 0) >= 1;
    if (calculatedPrice <= 0 && !isStandaloneFullDiscountCoupon) {
-+    if (!withoutCredits && (isUpgrade || appliedCouponType === "ppp" && stackableDiscounts.some((discount) => discount.source === "entitlement")))
-+      return formatPrices(options, "legacy", true);
++    if (!withoutCredits && (isUpgrade || appliedCouponType === "ppp" && stackableDiscounts.some((discount) => discount.source === "entitlement"))) {
++      const plain = await formatPrices(options, "legacy", true);
++      return { ...plain, unusedCredit: unusedCreditAt(plain.calculatedPrice) };
++    }
      throw new PricingError("pricing-total-not-positive");
    }
    const fullPriceWithUpgrade = fullPrice - fixedDiscountForUpgrade;
@@ -131,6 +170,14 @@ index c03b99b30557b3546451b6053e5fad789ed94d64..64c5ca71aec3fd06676ca837cdbf655a
      upgradeFromPurchaseId: upgradeFromPurchase.id,
      upgradeFromPurchase,
      upgradedProduct
+@@ -273,6 +315,7 @@ async function formatPrices(options, mode) {
+     appliedCouponLabel,
+     appliedCreditCouponIds,
+     stackableDiscounts: formattedStackableDiscounts,
++    unusedCredit: creditStacks || appliedCreditCouponIds.length > 0 ? void 0 : unusedCreditAt(calculatedPrice),
+     totalDiscountAmount: stackingPath === "stack" && totalDiscountAmount > 0 ? totalDiscountAmount : void 0,
+     stackingPath,
+     ...usedCoupon?.merchantCouponId === appliedMerchantCoupon?.id && {
 diff --git a/dist/chunk-AHCGH63D.js b/dist/chunk-AHCGH63D.js
 index 4db22e646fd19e7dfac1ec52a517bb5d1ba8520f..0dce09dee8f273c343ef8126e9afcbe8a76a3f3a 100644
 --- a/dist/chunk-AHCGH63D.js
@@ -624,7 +671,7 @@ index e23df253c6f4577744530eab2701344951ab4b76..009f6a8631d737d26ab98d3155a67582
          ...upgradedFromPurchaseId && { upgradedFromPurchaseId },
          ...requestMetadata(params),
 diff --git a/dist/chunk-OY4QVEQX.js b/dist/chunk-OY4QVEQX.js
-index 602e0e890ad8d41b1d2f3097ace38e2d28640900..00b63bdaed8d0076849123aba468be5490582f73 100644
+index 602e0e890ad8d41b1d2f3097ace38e2d28640900..1fa7bc75509896b876cb53c9eea8134a72e4b1f0 100644
 --- a/dist/chunk-OY4QVEQX.js
 +++ b/dist/chunk-OY4QVEQX.js
 @@ -24,7 +24,9 @@ var DetermineCouponToApplyParamsSchema = z.object({
@@ -745,7 +792,7 @@ index 602e0e890ad8d41b1d2f3097ace38e2d28640900..00b63bdaed8d0076849123aba468be54
      const specialCreditEntitlementType = await getEntitlementTypeByName(
        "apply_special_credit"
      );
-@@ -155,7 +202,7 @@ var determineCouponToApply = async (params) => {
+@@ -155,13 +202,14 @@ var determineCouponToApply = async (params) => {
          entitlementType: entitlementTypeId
        });
      }
@@ -754,16 +801,28 @@ index 602e0e890ad8d41b1d2f3097ace38e2d28640900..00b63bdaed8d0076849123aba468be54
        shouldEnableStacking = true;
      }
    }
-@@ -194,7 +241,7 @@ var determineCouponToApply = async (params) => {
+   let exclusiveSwapHappened = false;
+   let hasApplicableCreditCoupon = false;
+   let appliedCreditCouponIds = [];
++  const heldCredits = [];
+   let appliedCouponLabel = void 0;
+   const effectiveDiscountOf = (coupon) => {
+     if (!coupon)
+@@ -194,7 +242,12 @@ var determineCouponToApply = async (params) => {
          continue;
        }
        hasApplicableCreditCoupon = true;
 -      if (isExclusive) {
++      if (merchantCoupon.type === "special credit")
++        heldCredits.push({
++          ...merchantCoupon,
++          onlyThisProduct: Boolean(coupon.restrictedToProductId)
++        });
 +      if (isExclusive || singleSeatFixedSale) {
          const creditCandidate = {
            id: merchantCoupon.id,
            type: merchantCoupon.type,
-@@ -236,7 +283,7 @@ var determineCouponToApply = async (params) => {
+@@ -236,7 +289,7 @@ var determineCouponToApply = async (params) => {
          }
        }
      }
@@ -772,7 +831,7 @@ index 602e0e890ad8d41b1d2f3097ace38e2d28640900..00b63bdaed8d0076849123aba468be54
        const usedCouponRecord = await getCoupon(usedCouponId);
        if (!appliedCouponLabel) {
          const labelFromFields = typeof usedCouponRecord?.fields?.label === "string" ? usedCouponRecord.fields.label.trim() : "";
-@@ -254,7 +301,7 @@ var determineCouponToApply = async (params) => {
+@@ -254,7 +307,7 @@ var determineCouponToApply = async (params) => {
          );
        }
      }
@@ -781,7 +840,7 @@ index 602e0e890ad8d41b1d2f3097ace38e2d28640900..00b63bdaed8d0076849123aba468be54
        const couponRecord = usedCouponId ? await getCoupon(usedCouponId) : null;
        const determineIsStackableForDefault = () => {
          if (couponRecord?.default === true) {
-@@ -278,7 +325,7 @@ var determineCouponToApply = async (params) => {
+@@ -278,7 +331,7 @@ var determineCouponToApply = async (params) => {
      }
    }
    let stackingPath = "none";
@@ -790,7 +849,7 @@ index 602e0e890ad8d41b1d2f3097ace38e2d28640900..00b63bdaed8d0076849123aba468be54
    const hasCreditCouponsInStackable = stackableDiscounts.some(
      (discount) => discount.source === "entitlement"
    );
-@@ -421,7 +468,7 @@ var determineCouponToApply = async (params) => {
+@@ -421,7 +474,7 @@ var determineCouponToApply = async (params) => {
          );
        }
      } else if (hasPPP) {
@@ -799,6 +858,28 @@ index 602e0e890ad8d41b1d2f3097ace38e2d28640900..00b63bdaed8d0076849123aba468be54
          stackingPath = "stack";
        } else {
          stackingPath = "ppp";
+@@ -503,6 +556,7 @@ var determineCouponToApply = async (params) => {
+     appliedDiscountType: finalAppliedDiscountType,
+     appliedCouponLabel,
+     appliedCreditCouponIds,
++    heldCredits,
+     availableCoupons,
+     bulk: consideredBulk,
+     stackableDiscounts,
+diff --git a/dist/determine-coupon-to-apply.d.ts b/dist/determine-coupon-to-apply.d.ts
+index e2f309cea8f368fcfcb5bfba43b30f2086a1815a..879ca69b0266e7e0eca7fe79a49322cf1acf709f 100644
+--- a/dist/determine-coupon-to-apply.d.ts
++++ b/dist/determine-coupon-to-apply.d.ts
+@@ -396,6 +396,9 @@ declare const determineCouponToApply: (params: DetermineCouponToApplyParams) =>
+     appliedDiscountType: "none" | "ppp" | "fixed" | "bulk" | "percentage";
+     appliedCouponLabel: string | undefined;
+     appliedCreditCouponIds: string[];
++    heldCredits: Array<MinimalMerchantCoupon & {
++        onlyThisProduct: boolean;
++    }>;
+     availableCoupons: never[] | {
+         country?: string | undefined;
+         id: string;
 diff --git a/dist/pricing-state-machine.d.ts b/dist/pricing-state-machine.d.ts
 index 1c71c9bb5134f2affde8a4733964a2a004829b3d..cc4d799cddfb769ab67a3ef36a3b90c6d01b864f 100644
 --- a/dist/pricing-state-machine.d.ts
@@ -841,10 +922,30 @@ index ff6456ee6f647d50adc3b8ab06a5ed7497537cbe..b2b10bdf477cc4c86df878a958dccf47
      usedCouponId: z.ZodOptional<z.ZodString>;
      organizationId: z.ZodOptional<z.ZodString>;
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index 805b4e6553c37a150951314ec90b89bf72db8ce2..f0e69674b7d6fbd8ee342c8d4be5b1cc37ccaddb 100644
+index 805b4e6553c37a150951314ec90b89bf72db8ce2..10b2c02a1b14a8913c7ed5b61ca34d4b39a044b4 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
-@@ -79,6 +79,8 @@ type FormatPricesForProductOptions = {
+@@ -47,6 +47,19 @@ type FormattedPrice = {
+         amount: number;
+         label: string;
+     }>;
++    /**
++     * A credit the buyer holds for this product that the price leaves out.
++     * It stays on their account.
++     */
++    unusedCredit?: {
++        /** Dollars, or a share of the price for a percentage. */
++        amount: number;
++        discountType: 'fixed' | 'percentage';
++        /** It can't be spent on anything else. */
++        onlyThisProduct: boolean;
++        /** What the price would be with it: nothing to pay, dearer, or the same. */
++        reason: 'does-not-fit' | 'lower-without' | 'same-without';
++    };
+     totalDiscountAmount?: number;
+     stackingPath?: 'stack' | 'ppp' | 'none';
+     upgradeFromPurchaseId?: string;
+@@ -79,6 +92,8 @@ type FormatPricesForProductOptions = {
      userId?: string;
      autoApplyPPP?: boolean;
      preferStacking?: boolean;
@@ -854,7 +955,7 @@ index 805b4e6553c37a150951314ec90b89bf72db8ce2..f0e69674b7d6fbd8ee342c8d4be5b1cc
      /**
       * Buyer consent to a region-restricted offer from the authoritative-price
 diff --git a/src/determine-coupon-to-apply.ts b/src/determine-coupon-to-apply.ts
-index b4e75b7a04221173017595e8d6c30e51214bb12a..c4443a6efebee47be259059554c7c1884d37868b 100644
+index b4e75b7a04221173017595e8d6c30e51214bb12a..72ed966aa52d3ad663166809b8bfbd7bba631e46 100644
 --- a/src/determine-coupon-to-apply.ts
 +++ b/src/determine-coupon-to-apply.ts
 @@ -32,9 +32,11 @@ const DetermineCouponToApplyParamsSchema = z.object({
@@ -1057,19 +1158,37 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..c4443a6efebee47be259059554c7c188
  			shouldEnableStacking = true
  		}
  	}
-@@ -322,8 +439,9 @@ export const determineCouponToApply = async (
+@@ -264,6 +381,9 @@ export const determineCouponToApply = async (
+ 	let exclusiveSwapHappened = false
+ 	let hasApplicableCreditCoupon = false
+ 	let appliedCreditCouponIds: string[] = []
++	const heldCredits: Array<
++		MinimalMerchantCoupon & { onlyThisProduct: boolean }
++	> = []
+ 	let appliedCouponLabel: string | undefined = undefined
+ 
+ 	const effectiveDiscountOf = (
+@@ -321,9 +441,16 @@ export const determineCouponToApply = async (
+ 			}
  
  			hasApplicableCreditCoupon = true
- 
+-
 -			if (isExclusive) {
 -				// Exclusive credits never stack. Instead they swap up the default
++			// An offer that runs out is held the same way, but isn't a credit.
++			if (merchantCoupon.type === 'special credit')
++				heldCredits.push({
++					...merchantCoupon,
++					onlyThisProduct: Boolean(coupon.restrictedToProductId),
++				})
++
 +			if (isExclusive || singleSeatFixedSale) {
 +				// Credits compete on their own during a fixed sale. Exclusive
 +				// credits always follow this rule. The winner swaps up the default.
  				const creditCandidate: MinimalMerchantCoupon = {
  					id: merchantCoupon.id,
  					type: merchantCoupon.type,
-@@ -383,6 +501,7 @@ export const determineCouponToApply = async (
+@@ -383,6 +510,7 @@ export const determineCouponToApply = async (
  
  		if (
  			specialMerchantCouponToApply &&
@@ -1077,7 +1196,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..c4443a6efebee47be259059554c7c188
  			usedCouponId &&
  			!exclusiveSwapHappened
  		) {
-@@ -419,6 +538,9 @@ export const determineCouponToApply = async (
+@@ -419,6 +547,9 @@ export const determineCouponToApply = async (
  
  		if (
  			defaultCouponToApply &&
@@ -1087,7 +1206,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..c4443a6efebee47be259059554c7c188
  			shouldEnableStacking &&
  			!exclusiveSwapHappened
  		) {
-@@ -466,7 +588,8 @@ export const determineCouponToApply = async (
+@@ -466,7 +597,8 @@ export const determineCouponToApply = async (
  
  	// Check if user has credit entitlements (more reliable than checking stackableDiscounts)
  	// since credits might not have been added yet if shouldEnableStacking was false
@@ -1097,7 +1216,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..c4443a6efebee47be259059554c7c188
  	const hasCreditCouponsInStackable = stackableDiscounts.some(
  		(discount) => discount.source === 'entitlement',
  	)
-@@ -650,7 +773,11 @@ export const determineCouponToApply = async (
+@@ -650,7 +782,11 @@ export const determineCouponToApply = async (
  		} else if (hasPPP) {
  			// Only PPP available - but if shouldEnableStacking is true, we might have credits
  			// that weren't detected. Check if credits exist but weren't in stackableDiscounts
@@ -1110,8 +1229,16 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..c4443a6efebee47be259059554c7c188
  				// We have credits but they weren't added - this shouldn't happen, but handle it
  				// by using stack path to preserve any credits that might exist
  				stackingPath = 'stack'
+@@ -752,6 +888,7 @@ export const determineCouponToApply = async (
+ 		appliedDiscountType: finalAppliedDiscountType,
+ 		appliedCouponLabel,
+ 		appliedCreditCouponIds,
++		heldCredits,
+ 		availableCoupons,
+ 		bulk: consideredBulk,
+ 		stackableDiscounts,
 diff --git a/src/format-prices-for-product.ts b/src/format-prices-for-product.ts
-index 9a2c8410c1f8834a502c86f618cccfee11efd818..4c720e15bf5a4c265835f050e16e69118786fad4 100644
+index 9a2c8410c1f8834a502c86f618cccfee11efd818..ff4ded3f190df686f254e55c0409a1eb4ddd9d73 100644
 --- a/src/format-prices-for-product.ts
 +++ b/src/format-prices-for-product.ts
 @@ -12,7 +12,10 @@ import {
@@ -1169,7 +1296,15 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..4c720e15bf5a4c265835f050e16e6911
  ): Promise<FormattedPrice> {
  	const { ctx, ...noContextOptions } = options
  	const {
-@@ -259,29 +274,25 @@ async function formatPrices(
+@@ -247,6 +262,7 @@ async function formatPrices(
+ 		appliedDiscountType,
+ 		appliedCouponLabel,
+ 		appliedCreditCouponIds = [],
++		heldCredits = [],
+ 		stackableDiscounts = [],
+ 		stackingPath = 'none',
+ 		...result
+@@ -259,33 +275,65 @@ async function formatPrices(
  		productId: product.id,
  		purchaseToBeUpgraded: upgradeFromPurchase,
  		autoApplyPPP,
@@ -1213,7 +1348,47 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..4c720e15bf5a4c265835f050e16e6911
  
  	const unitPrice: number = price.unitAmount
  	const fullPrice: number = unitPrice * quantity
-@@ -371,6 +382,16 @@ async function formatPrices(
+ 
++	const inCents = (dollars: number) => Math.round(dollars * 100)
++	const creditStacks =
++		stackingPath === 'stack' &&
++		stackableDiscounts.some(({ source }) => source === 'entitlement')
++	/** The buyer's biggest credit, when `shown` is a price without any. */
++	const unusedCreditAt = (shown: number): FormattedPrice['unusedCredit'] => {
++		const [credit] = heldCredits
++			.map(({ amountDiscount, percentageDiscount, onlyThisProduct }) => {
++				const cents = amountDiscount ?? 0
++				const share = cents > 0 ? 0 : (percentageDiscount ?? 0)
++				return {
++					amount: cents > 0 ? cents / 100 : share,
++					off: cents > 0 ? cents / 100 : share * unitPrice,
++					discountType: cents > 0 ? ('fixed' as const) : ('percentage' as const),
++					onlyThisProduct,
++					// A fixed credit replaces what the upgrade takes off.
++					price: getCalculatedPrice({
++						unitPrice,
++						percentOfDiscount: share,
++						fixedDiscount: cents > 0 ? 0 : fixedDiscountForUpgrade,
++						amountDiscount: cents,
++					}),
++				}
++			})
++			.sort((a, b) => b.off - a.off)
++		if (!credit?.off) return undefined
++		const { amount, discountType, onlyThisProduct, price } = credit
++		const reason =
++			creditStacks || price <= 0
++				? 'does-not-fit'
++				: inCents(shown) < inCents(price)
++					? 'lower-without'
++					: 'same-without'
++		return { amount, discountType, onlyThisProduct, reason }
++	}
++
+ 	// Handle stackable discounts if stacking path is 'stack'
+ 	let calculatedPrice = fullPrice
+ 	let totalDiscountAmount = 0
+@@ -371,6 +419,18 @@ async function formatPrices(
  			const upgradeDiscountAmount = fixedDiscountForUpgrade
  			const merchantDiscountAmount = (amountDiscount / 100) * quantity
  
@@ -1222,15 +1397,17 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..4c720e15bf5a4c265835f050e16e6911
 +			if (!withoutCredits && appliedCreditCouponIds.length > 0) {
 +				const withoutCredit = await formatPrices(options, 'legacy', true)
 +				const withCredit = fullPrice - merchantDiscountAmount
-+				const inCents = (dollars: number) => Math.round(dollars * 100)
 +				if (inCents(withoutCredit.calculatedPrice) <= inCents(withCredit))
-+					return withoutCredit
++					return {
++						...withoutCredit,
++						unusedCredit: unusedCreditAt(withoutCredit.calculatedPrice),
++					}
 +			}
 +
  			if (upgradeDiscountAmount >= merchantDiscountAmount) {
  				finalAmountDiscount = 0
  			} else {
-@@ -393,6 +414,19 @@ async function formatPrices(
+@@ -393,6 +453,21 @@ async function formatPrices(
  		(appliedMerchantCoupon?.percentageDiscount ?? 0) >= 1
  
  	if (calculatedPrice <= 0 && !isStandaloneFullDiscountCoupon) {
@@ -1245,12 +1422,14 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..4c720e15bf5a4c265835f050e16e6911
 +					stackableDiscounts.some(
 +						(discount) => discount.source === 'entitlement',
 +					)))
-+		)
-+			return formatPrices(options, 'legacy', true)
++		) {
++			const plain = await formatPrices(options, 'legacy', true)
++			return { ...plain, unusedCredit: unusedCreditAt(plain.calculatedPrice) }
++		}
  		throw new PricingError('pricing-total-not-positive')
  	}
  
-@@ -400,7 +434,7 @@ async function formatPrices(
+@@ -400,7 +475,7 @@ async function formatPrices(
  	const fullPriceWithUpgrade = fullPrice - fixedDiscountForUpgrade
  
  	const upgradeDetails =
@@ -1259,6 +1438,17 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..4c720e15bf5a4c265835f050e16e6911
  			? {
  					upgradeFromPurchaseId: upgradeFromPurchase.id,
  					upgradeFromPurchase,
+@@ -452,6 +527,10 @@ async function formatPrices(
+ 		appliedCouponLabel,
+ 		appliedCreditCouponIds,
+ 		stackableDiscounts: formattedStackableDiscounts,
++		unusedCredit:
++			creditStacks || appliedCreditCouponIds.length > 0
++				? undefined
++				: unusedCreditAt(calculatedPrice),
+ 		totalDiscountAmount:
+ 			stackingPath === 'stack' && totalDiscountAmount > 0
+ 				? totalDiscountAmount
 diff --git a/src/functions/stripe/event-checkout-session-completed.ts b/src/functions/stripe/event-checkout-session-completed.ts
 index a0ed05cb4c5241e7946615e1407503617f0b3447..a8518d778e32a117c2a8ec57d14d28acf0a4e6be 100644
 --- a/src/functions/stripe/event-checkout-session-completed.ts
@@ -1884,10 +2074,30 @@ index 75b5aafa09143999d62873e2907cc69b500114e3..bb5ec216bf97d4614ff25080eec941fa
  				...(upgradedFromPurchaseId && { upgradedFromPurchaseId }),
  				...requestMetadata(params),
 diff --git a/src/types.ts b/src/types.ts
-index 696fa0d9e8772c1f3907abd073a2a8610e040274..1885b6d10e1156a3d1b75c3fc524d8a105dae3fb 100644
+index 696fa0d9e8772c1f3907abd073a2a8610e040274..83591a991809384f9de40d4f62c7638f7f1e636f 100644
 --- a/src/types.ts
 +++ b/src/types.ts
-@@ -124,6 +124,8 @@ export type FormatPricesForProductOptions = {
+@@ -82,6 +82,19 @@ export type FormattedPrice = {
+ 		amount: number
+ 		label: string
+ 	}>
++	/**
++	 * A credit the buyer holds for this product that the price leaves out.
++	 * It stays on their account.
++	 */
++	unusedCredit?: {
++		/** Dollars, or a share of the price for a percentage. */
++		amount: number
++		discountType: 'fixed' | 'percentage'
++		/** It can't be spent on anything else. */
++		onlyThisProduct: boolean
++		/** What the price would be with it: nothing to pay, dearer, or the same. */
++		reason: 'does-not-fit' | 'lower-without' | 'same-without'
++	}
+ 	totalDiscountAmount?: number
+ 	stackingPath?: 'stack' | 'ppp' | 'none'
+ 	upgradeFromPurchaseId?: string
+@@ -124,6 +137,8 @@ export type FormatPricesForProductOptions = {
  	userId?: string
  	autoApplyPPP?: boolean
  	preferStacking?: boolean
