@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => {
 		expiresAt: null,
 	}
 	const getEntitlementsForUser = vi.fn()
+	const getPurchase = vi.fn()
 	let lifecycleState:
 		| 'issued'
 		| 'consuming'
@@ -131,6 +132,7 @@ const mocks = vi.hoisted(() => {
 		failRetryable,
 		failTerminal,
 		getEntitlementsForUser,
+		getPurchase,
 		getServerAuthSession,
 		findMembership: vi.fn(),
 		findPurchases: vi.fn(async (): Promise<unknown[]> => []),
@@ -190,6 +192,7 @@ vi.mock('@/db', () => ({
 			id: 'entitlement-type-special-credit',
 		})),
 		getEntitlementsForUser: mocks.getEntitlementsForUser,
+		getPurchase: mocks.getPurchase,
 	},
 }))
 vi.mock('@/lib/seats-taken-query', async (importActual) => ({
@@ -284,6 +287,7 @@ describe('logged-in checkout coupon authorization', () => {
 		mocks.headers.mockResolvedValue(new Headers())
 		mocks.findMembership.mockReset()
 		mocks.getEntitlementsForUser.mockResolvedValue([])
+		mocks.getPurchase.mockResolvedValue(null)
 		mocks.resolveServerComputedCheckoutCoupon.mockResolvedValue(null)
 	})
 
@@ -450,8 +454,10 @@ describe('logged-in checkout coupon authorization', () => {
 	it.each([
 		['cohort', 'Valid', undefined, {}, false],
 		['self-paced', 'Restricted', undefined, {}, false],
-		// Named while signed out, so nobody checked whose it was.
-		['cohort', 'Restricted', undefined, { upgradeFromPurchaseId: 'mine' }, false],
+		['cohort', 'Restricted', undefined, { upgradeFromPurchaseId: 'mine' }, true],
+		['self-paced', 'Restricted', undefined, { upgradeFromPurchaseId: 'mine' }, true],
+		['cohort', 'Restricted', undefined, { upgradeFromPurchaseId: 'theirs' }, false],
+		['cohort', 'Valid', undefined, { upgradeFromPurchaseId: 'mine' }, false],
 		['cohort', 'Valid', 'team', {}, true],
 		['cohort', 'Valid', undefined, { bulk: 'true' }, true],
 		['membership', 'Valid', undefined, {}, true],
@@ -520,6 +526,38 @@ describe('logged-in checkout coupon authorization', () => {
 			)
 		},
 	)
+
+	it('sells a regional owner full access, not another regional place', async () => {
+		const { checkoutHandoff: _, ...params } = searchParams as Record<
+			string,
+			string
+		>
+		const mine = { id: 'mine', status: 'Restricted', bulkCouponId: null }
+		mocks.headers.mockResolvedValue(
+			new Headers({ 'x-vercel-ip-country': 'TR' }),
+		)
+		mocks.findPurchases.mockResolvedValueOnce([mine])
+		mocks.getPurchase.mockResolvedValue({
+			...mine,
+			userId: 'user-actual',
+			productId: params.productId,
+		})
+		await LoginPage({
+			searchParams: Promise.resolve({
+				...params,
+				upgradeFromPurchaseId: 'mine',
+			}),
+		})
+		expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
+			expect.objectContaining({
+				userId: 'user-actual',
+				upgradeFromPurchaseId: 'mine',
+				country: 'US',
+			}),
+			expect.anything(),
+			expect.anything(),
+		)
+	})
 
 	it('passes an absolute same-origin cancel destination to the provider', async () => {
 		await LoginPage({

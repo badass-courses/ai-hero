@@ -223,8 +223,12 @@ export const protectCommerceRequest = async (
 	}
 	// An authoritative product is priced from the signed-in buyer's facts.
 	// Nobody signed in goes to sign-in first; no Stripe session is created
-	// for an anonymous upper-bound price.
-	if (!userId && authoritativeProduct) {
+	// for an anonymous upper-bound price. An upgrade's price also depends on
+	// whose purchase it is, which only sign-in can answer.
+	const namesUpgrade =
+		isCheckoutRequest(request) &&
+		guarded.nextUrl.searchParams.getAll('upgradeFromPurchaseId').at(-1)
+	if (!userId && (authoritativeProduct || namesUpgrade)) {
 		return {
 			request: Response.redirect(
 				new URL(

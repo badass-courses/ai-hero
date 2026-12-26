@@ -93,6 +93,7 @@ export default async function LoginPage({
 		team: checkoutParams.bulk,
 		existing: await loadOwnedPlaces(user.id, checkoutParams.productId),
 		regionalCouponApplied: false,
+		upgradeFromPurchaseId: checkoutParams.upgradeFromPurchaseId,
 	})
 	if (ownership === 'already-own')
 		return redirect(alreadyOwnPath(checkoutParams.productId))

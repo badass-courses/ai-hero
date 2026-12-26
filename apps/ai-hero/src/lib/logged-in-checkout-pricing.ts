@@ -158,14 +158,19 @@ export async function resolveLoggedInCheckoutPricing({
 		? checkoutHandoff.payload.country
 		: trustedCountry
 	// Like the initial checkout route, don't start a regional purchase just
-	// because the buyer signs in from a PPP country.
-	if (!couponAuthorization.requestedPPP) {
-		const upgrade = checkoutParams.upgradeFromPurchaseId
-			? await adapter.getPurchase(checkoutParams.upgradeFromPurchaseId)
-			: null
-		if (!(upgrade?.userId === verifiedUserId && upgrade.status === 'Restricted')) {
-			country = 'US'
-		}
+	// because the buyer signs in from a PPP country. Upgrading a regional
+	// purchase to the same product lifts the limit, so that is never regional.
+	const upgrade = checkoutParams.upgradeFromPurchaseId
+		? await adapter.getPurchase(checkoutParams.upgradeFromPurchaseId)
+		: null
+	const upgradesOwnRegional =
+		upgrade?.userId === verifiedUserId && upgrade.status === 'Restricted'
+	if (
+		upgradesOwnRegional
+			? upgrade.productId === checkoutParams.productId
+			: !couponAuthorization.requestedPPP
+	) {
+		country = 'US'
 	}
 	const serverComputedCoupon =
 		!couponAuthorization.authorized &&
