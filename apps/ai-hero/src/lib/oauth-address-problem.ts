@@ -1,6 +1,9 @@
 import type { ConnectableOAuthProvider } from './oauth-link-cookie'
 
-export type OAuthAddressProblem = 'NoEmail' | 'UnverifiedEmail'
+export type OAuthAddressProblem =
+	| 'NoEmail'
+	| 'UnverifiedEmail'
+	| 'UncheckedEmail'
 
 /**
  * Why a provider account cannot start or join an AI Hero account by its email
@@ -11,6 +14,8 @@ export function oauthAddressProblem(
 	provider: ConnectableOAuthProvider,
 	profile: Record<string, unknown> | null | undefined,
 ): OAuthAddressProblem | null {
+	// `getGithubProviderConfig` says so when GitHub did not show its list.
+	if (provider === 'github' && profile?.emails_unread) return 'UncheckedEmail'
 	const email = profile?.email
 	if (typeof email !== 'string' || !email.trim()) return 'NoEmail'
 	// GitHub's own profile has no such field; `getGithubProviderConfig` adds it.
@@ -38,6 +43,8 @@ export function oauthAddressProblemMessage(
 		provider === 'discord'
 			? 'Sign in with your email here, then connect Discord.'
 			: 'Sign in with your email here.'
+	if (error === 'UncheckedEmail')
+		return `We couldn’t check the email address of your ${name} account. Try again, or sign in with your email here.`
 	if (error === 'NoEmail')
 		return `Your ${name} account has no email address. ${next}`
 	if (error === 'UnverifiedEmail')

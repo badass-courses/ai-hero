@@ -2,9 +2,10 @@ import { Auth, skipCSRFCheck, type AuthConfig } from '@auth/core'
 import type { Adapter, AdapterUser } from '@auth/core/adapters'
 import Discord from '@auth/core/providers/discord'
 import GitHub from '@auth/core/providers/github'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { withLoginEmailGuard } from '@/lib/login-email'
+import type { OAuthAddressProblem } from '@/lib/oauth-address-problem'
 
 import {
 	createOAuthContainmentAdapter,
@@ -27,7 +28,7 @@ const learner = {
 } as AdapterUser
 
 type Provider = 'discord' | 'github'
-type Emails = unknown[] | 'refused' | 'unreachable'
+type Emails = unknown[] | 'refused' | 'unreachable' | 'slow' | 'broken'
 
 const accountId = { discord: 'discord-account', github: '4242' }
 
@@ -40,6 +41,7 @@ async function signInWith(
 		known = false,
 		linked = false,
 		connecting = false,
+		unlinkedMeanwhile = false,
 	}: {
 		profile?: Record<string, unknown>
 		emails?: Emails
@@ -49,6 +51,8 @@ async function signInWith(
 		linked?: boolean
 		/** The learner is signed in and asked to connect the provider. */
 		connecting?: boolean
+		/** The link is removed right after our check found it. */
+		unlinkedMeanwhile?: boolean
 	},
 ) {
 	let owner = linked ? learner : null
@@ -89,7 +93,7 @@ async function signInWith(
 	const authError = vi.fn()
 	vi.stubGlobal(
 		'fetch',
-		vi.fn(async (input: RequestInfo | URL) => {
+		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 			switch (String(input instanceof Request ? input.url : input)) {
 				case 'https://discord.com/api/oauth2/token':
 				case 'https://github.com/login/oauth/access_token':
@@ -110,6 +114,11 @@ async function signInWith(
 					})
 				case 'https://api.github.com/user/emails?per_page=100':
 					if (emails === 'unreachable') throw new TypeError('fetch failed')
+					if (emails === 'broken') return new Response('<html>')
+					if (emails === 'slow') {
+						init?.signal?.throwIfAborted()
+						return new Promise<Response>(() => {})
+					}
 					return emails === 'refused'
 						? Response.json({ message: 'Not Found' }, { status: 404 })
 						: Response.json(emails)
@@ -147,7 +156,11 @@ async function signInWith(
 			signIn: withLoginEmailGuard(
 				createOAuthContainmentSignInCallback({
 					getCookieStore: () => cookieStore,
-					findAccountOwner: async () => owner,
+					findAccountOwner: async () => {
+						const found = owner
+						if (unlinkedMeanwhile) owner = null
+						return found
+					},
 					getAuthenticatedSession: async () =>
 						connecting
 							? { userId: learner.id, sessionToken: session.sessionToken }
@@ -211,13 +224,20 @@ const github = (email: unknown, primary: unknown, verified: unknown) => ({
 	verified,
 })
 
+beforeEach(() => {
+	vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+		expect(ms).toBe(5_000)
+		return AbortSignal.abort(new DOMException('late', 'TimeoutError'))
+	})
+})
 afterEach(() => {
 	vi.unstubAllGlobals()
+	vi.restoreAllMocks()
 })
 
 type Case = [string, Provider, Record<string, unknown>, Emails]
 
-const refused: [...Case, 'NoEmail' | 'UnverifiedEmail'][] = [
+const refused: [...Case, OAuthAddressProblem][] = [
 	[
 		'says no',
 		'discord',
@@ -310,15 +330,23 @@ const refused: [...Case, 'NoEmail' | 'UnverifiedEmail'][] = [
 		'github',
 		{ email: address },
 		'refused',
-		'UnverifiedEmail',
+		'UncheckedEmail',
 	],
 	[
 		'cannot be asked for its list',
 		'github',
 		{ email: address },
 		'unreachable',
-		'UnverifiedEmail',
+		'UncheckedEmail',
 	],
+	[
+		'answers with something else',
+		'github',
+		{ email: null },
+		'broken',
+		'UncheckedEmail',
+	],
+	['never sends its list', 'github', { email: null }, 'slow', 'UncheckedEmail'],
 	[
 		'has no main address',
 		'github',
@@ -418,6 +446,7 @@ describe('a provider account AI Hero already knows', () => {
 			[github('new@example.test', true, false)],
 		],
 		['no list of addresses', 'github', { email: null }, 'refused'],
+		['a list that never comes', 'github', { email: null }, 'slow'],
 	]
 
 	it.each(profiles)(
@@ -467,6 +496,25 @@ describe('a provider account AI Hero already knows', () => {
 		},
 	)
 })
+
+it.each(['discord', 'github'] as const)(
+	'stops when a %s link is removed in the middle of signing in',
+	async (provider) => {
+		for (const known of [true, false]) {
+			const result = await signInWith(provider, {
+				profile: { email: address, verified: false },
+				emails: [github(address, true, false)],
+				linked: true,
+				unlinkedMeanwhile: true,
+				known,
+			})
+			expect(result.signedIn).toBe(false)
+			expect(result.location).toContain('/error')
+			for (const call of Object.values(result.calls))
+				expect(call).not.toHaveBeenCalled()
+		}
+	},
+)
 
 it('lets no other outside provider sign anyone in', async () => {
 	const signIn = createOAuthContainmentSignInCallback({

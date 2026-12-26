@@ -1,3 +1,6 @@
+/** Linked people wait for this list too, so a slow GitHub must not hold them. */
+const GITHUB_EMAILS_TIMEOUT_MS = 5_000
+
 type GithubEmail = { email?: unknown; primary?: unknown; verified?: unknown }
 
 /**
@@ -9,15 +12,19 @@ async function readGithubProfile({
 }: {
 	tokens: { access_token?: string }
 }) {
-	const read = (path: string) =>
+	const read = (path: string, signal?: AbortSignal) =>
 		fetch(`https://api.github.com/${path}`, {
 			headers: {
 				Authorization: `Bearer ${tokens.access_token}`,
 				'User-Agent': 'authjs',
 			},
+			signal,
 		})
 	const profile = await (await read('user')).json()
-	const response = await read('user/emails?per_page=100').catch(() => null)
+	const response = await read(
+		'user/emails?per_page=100',
+		AbortSignal.timeout(GITHUB_EMAILS_TIMEOUT_MS),
+	).catch(() => null)
 	const listed: unknown = response?.ok
 		? await response.json().catch(() => null)
 		: null
@@ -29,6 +36,7 @@ async function readGithubProfile({
 		...profile,
 		email: profile.email || address?.email || null,
 		email_verified: address?.verified === true,
+		emails_unread: !Array.isArray(listed),
 	}
 }
 
