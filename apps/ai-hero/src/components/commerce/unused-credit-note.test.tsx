@@ -32,6 +32,28 @@ it.each([
 	expect(draw(credit, 'pending')).toContain(words)
 })
 
+it.each([
+	[
+		{ amount: 200, discountType: 'fixed', reason: 'does-not-fit' },
+		'Your $200 credit doesn’t fit this price, so we didn’t use it.',
+	],
+	[
+		{ amount: 100, discountType: 'fixed', reason: 'lower-without' },
+		'This price is lower than with your $100 credit, so we didn’t use the credit.',
+	],
+	[
+		{ amount: 99, discountType: 'fixed', reason: 'same-without' },
+		'Your $99 credit wouldn’t lower this price, so we didn’t use it.',
+	],
+])(
+	'promises nothing later for a credit only this product takes (%o)',
+	(credit, words) => {
+		const said = draw({ ...credit, onlyThisProduct: true })
+		expect(said).toContain(words)
+		expect(said).not.toContain('stays')
+	},
+)
+
 it('says nothing without an unused credit, or without a price', () => {
 	expect(draw(undefined)).toBe('')
 	expect(

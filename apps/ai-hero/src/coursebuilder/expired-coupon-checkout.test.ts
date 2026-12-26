@@ -1572,12 +1572,19 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 					const credit = reason && {
 						amount: 100,
 						discountType: 'fixed',
+						onlyThisProduct: true,
 						reason,
 					}
 					for (const link of [undefined, ENTITLEMENT_SITE_COUPON_ID])
 						expect((await pagePrice(false, 1, link)).unusedCredit).toEqual(
 							credit,
 						)
+					// A credit with no product can still be spent on something else.
+					state.entitlementCoupon.restrictedToProductId = null
+					expect((await pagePrice()).unusedCredit).toEqual(
+						credit && { ...credit, onlyThisProduct: false },
+					)
+					delete state.entitlementCoupon.restrictedToProductId
 					// Not next to team seats, and not for a credit they can't use.
 					expect((await pagePrice(true)).unusedCredit).toBeUndefined()
 					expect((await pagePrice(false, 3)).unusedCredit).toBeUndefined()
@@ -1609,6 +1616,7 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				expect((await pagePrice()).unusedCredit).toEqual({
 					amount: 125,
 					discountType: 'fixed',
+					onlyThisProduct: true,
 					reason: 'lower-without',
 				})
 			})
