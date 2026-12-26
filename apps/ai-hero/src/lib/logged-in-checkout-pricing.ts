@@ -52,6 +52,7 @@ export async function resolveLoggedInCheckoutPricing({
 	checkoutParams: {
 		productId: string
 		quantity?: number
+		bulk?: boolean
 		country?: string
 		couponId?: string
 		usedCouponId?: string
@@ -71,6 +72,7 @@ export async function resolveLoggedInCheckoutPricing({
 		verifiedUserId,
 		productId: checkoutParams.productId,
 		quantity,
+		team: checkoutParams.bulk,
 		requestedMerchantCouponId: checkoutParams.couponId,
 		requestedSiteCouponId: checkoutParams.usedCouponId,
 		now,

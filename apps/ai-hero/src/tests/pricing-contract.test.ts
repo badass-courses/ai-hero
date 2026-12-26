@@ -350,6 +350,7 @@ async function checkout({
 	appAdapter,
 	quantity = 1,
 	autoApplyPPP = true,
+	bulk = quantity > 1,
 }: {
 	country: string
 	credit?: Credit
@@ -359,6 +360,7 @@ async function checkout({
 	appAdapter?: CommerceAdapter
 	quantity?: number
 	autoApplyPPP?: boolean
+	bulk?: boolean
 }) {
 	const payments = createPaymentsAdapter()
 	const result = await stripeCheckout({
@@ -367,7 +369,7 @@ async function checkout({
 			...(user && { userId: USER_ID }),
 			country,
 			quantity,
-			bulk: quantity > 1,
+			bulk,
 			cancelUrl: 'https://www.aihero.dev/cancel',
 			...(couponId && { couponId }),
 		},
@@ -592,6 +594,20 @@ describe('Year-end team pricing contract', () => {
 			}
 		},
 	)
+
+	it.each(['US', 'IN'])("charges one team seat the sale price, not the buyer's credit or region (%s)", async (country) => {
+		const { payload } = await checkout({
+			country,
+			bulk: true,
+			appAdapter: yearEndAdapter(duringSale),
+		})
+		expect(payload?.metadata).toMatchObject({
+			bulk: 'true',
+			expectedTotalCents: '14900',
+			pricingCandidate: 'sale',
+		})
+		expect(payload?.metadata?.usedEntitlementCouponIds).toBeFalsy()
+	})
 
 	it('keeps the better bulk tier even for a signed-in buyer with a credit', async () => {
 		const appAdapter = yearEndAdapter(duringSale, 3000)

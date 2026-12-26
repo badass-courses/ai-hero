@@ -133,6 +133,7 @@ const mocks = vi.hoisted(() => {
 		getEntitlementsForUser,
 		getServerAuthSession,
 		findMembership: vi.fn(),
+		findPurchases: vi.fn(async (): Promise<unknown[]> => []),
 		product: vi.fn(async (): Promise<unknown> => ({
 			status: 1, fields: { state: 'published', visibility: 'unlisted' },
 		})),
@@ -171,6 +172,7 @@ vi.mock('@/db', () => ({
 	db: { query: {
 		organizationMemberships: { findFirst: mocks.findMembership },
 		products: { findFirst: mocks.product },
+		purchases: { findMany: mocks.findPurchases },
 	} },
 	courseBuilderAdapter: {
 		getMerchantCoupon: vi.fn(
@@ -438,6 +440,41 @@ describe('logged-in checkout coupon authorization', () => {
 				expect.anything(),
 				expect.anything(),
 			)
+		},
+	)
+
+	it.each([
+		['cohort', 'Valid', undefined, {}, false],
+		['self-paced', 'Restricted', undefined, {}, false],
+		// Named while signed out, so nobody checked whose it was.
+		['cohort', 'Restricted', undefined, { upgradeFromPurchaseId: 'mine' }, false],
+		['cohort', 'Valid', 'team', {}, true],
+		['cohort', 'Valid', undefined, { bulk: 'true' }, true],
+		['membership', 'Valid', undefined, {}, true],
+	])(
+		'asks who owns what once the buyer signs in (%s, %s, bulk %s, %o)',
+		async (type, status, bulkCouponId, more, sells) => {
+			mocks.product.mockResolvedValueOnce({
+				type,
+				status: 1,
+				fields: { state: 'published', visibility: 'unlisted' },
+			})
+			mocks.findPurchases.mockResolvedValueOnce([
+				{ id: 'mine', status, bulkCouponId },
+			])
+			mocks.redirect.mockImplementationOnce((url: string) => {
+				throw new Error(url)
+			})
+			const { checkoutHandoff: _, ...params } = searchParams as Record<
+				string,
+				string
+			>
+			await expect(
+				LoginPage({ searchParams: Promise.resolve({ ...params, ...more }) }),
+			).rejects.toThrow(
+				sells ? 'checkout.stripe.com' : '/subscribe/already-own?product=',
+			)
+			expect(mocks.createCheckoutSession).toHaveBeenCalledTimes(sells ? 1 : 0)
 		},
 	)
 

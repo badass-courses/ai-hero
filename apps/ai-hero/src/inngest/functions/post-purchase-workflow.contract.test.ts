@@ -2,7 +2,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
 	return {
+		contexts: vi.fn(async () => [
+			{
+				resourceId: 'cohort-test',
+				resourceType: 'cohort',
+				productType: 'cohort',
+			},
+		]),
+		resource: vi.fn(async (): Promise<unknown> => ({
+			id: 'cohort-test',
+			type: 'cohort',
+			fields: { title: 'Test' },
+			resources: [],
+		})),
 		spend: vi.fn(),
+		loadOwnedPlaces: vi.fn(),
+		sendAnEmail: vi.fn(),
 		findEntitlementType: vi.fn(),
 		grantIncluded: vi.fn(async () => []),
 		grantCore: vi.fn(async () => []),
@@ -65,33 +80,27 @@ vi.mock('@/lib/included-product-entitlements', () => ({
 vi.mock('@/lib/personal-organization-service', () => ({
 	ensurePersonalOrganizationWithLearnerRole: vi.fn(),
 }))
+vi.mock('@/lib/owned-places', () => ({
+	loadOwnedPlaces: mocks.loadOwnedPlaces,
+	reportAlreadyOwnedSale: vi.fn(),
+}))
 vi.mock('@/server/logger', () => ({ log: mocks.log }))
 vi.mock('@coursebuilder/utils/resource-paths', () => ({
 	getResourcePath: vi.fn(() => '/workshops/contract'),
 }))
 vi.mock('@coursebuilder/utils/send-an-email', () => ({
-	sendAnEmail: vi.fn(),
+	sendAnEmail: mocks.sendAnEmail,
 }))
 vi.mock('../config/product-types', () => ({
 	ENTITLEMENT_CONFIG: {
 		'self-paced': { resourceType: 'workshop' },
 		cohort: { resourceType: 'cohort' },
 	},
-	gatherResourceContexts: vi.fn(async () => [
-		{
-			resourceId: 'cohort-test',
-			resourceType: 'cohort',
-			productType: 'cohort',
-		},
-	]),
+	gatherResourceContexts: mocks.contexts,
 	getDiscordRoleId: vi.fn(),
-	getResourceData: vi.fn(async () => ({
-		id: 'cohort-test',
-		type: 'cohort',
-		fields: { title: 'Test' },
-		resources: [],
-	})),
+	getResourceData: mocks.resource,
 	PRODUCT_TYPE_CONFIG: {
+		'self-paced': { logPrefix: 'workshop' },
 		cohort: {
 			logPrefix: 'cohort',
 			contentAccess: 'cohort_content_access',
@@ -389,4 +398,89 @@ describe('included-product workflow integration', () => {
 				)
 		},
 	)
+})
+
+describe('the email to somebody who bought team seats', () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	async function mailFor(
+		maxUses: number,
+		places: { bulk: boolean }[] = [],
+		usedCount = 0,
+	) {
+		mocks.loadOwnedPlaces.mockResolvedValue(places)
+		mocks.contexts.mockResolvedValueOnce([
+			{
+				resourceId: 'course',
+				resourceType: 'workshop',
+				productType: 'self-paced',
+			},
+		])
+		const now = new Date()
+		mocks.resource.mockResolvedValueOnce({
+			id: 'course',
+			type: 'workshop',
+			fields: { title: 'Test', slug: 'test' },
+			createdById: 'someone',
+			organizationId: 'org',
+			createdByOrganizationMembershipId: 'member',
+			createdAt: now,
+			updatedAt: now,
+			deletedAt: now,
+			resources: [],
+		})
+		const run = createRun([])
+		run.adapter.getPurchase.mockResolvedValue({
+			id: 'purchase_team',
+			userId: 'user_contract',
+			productId: 'product_ai_coding_crash_course',
+			status: 'Valid',
+			totalAmount: 299,
+			bulkCouponId: 'team',
+			redeemedBulkCouponId: null,
+		})
+		run.step.run.mockImplementation(async (id, callback) => {
+			if (id === 'mark entitlement coupons as used') return null
+			if (id === 'get bulk coupon') return { id: 'team', maxUses, usedCount }
+			return callback()
+		})
+		await handler({
+			event,
+			step: run.step,
+			db: run.adapter,
+			paymentProvider: run.paymentProvider,
+			runId: 'run',
+		})
+		expect(mocks.grantCore).not.toHaveBeenCalled()
+		expect(mocks.sendAnEmail.mock.calls.length).toBeLessThan(2)
+		return mocks.sendAnEmail.mock.calls[0]?.[0]
+	}
+
+	it.each([
+		['nobody has a place yet', [], false],
+		['they only bought seats for others before', [{ bulk: true }], false],
+		['they have a place of their own', [{ bulk: false }], true],
+	])('offers one seat to the buyer: %s', async (_, places, buyerHasPlace) => {
+		expect(await mailFor(1, places)).toMatchObject({
+			Subject: 'Your team seat for Test',
+			componentProps: {
+				quantity: 1,
+				buyerHasPlace,
+				inviteUrl: 'https://www.aihero.dev?code=team',
+			},
+		})
+	})
+
+	it('does not offer a seat that is already claimed', async () => {
+		expect(await mailFor(1, [{ bulk: false }], 1)).toBeUndefined()
+	})
+
+	it('is unchanged for more seats', async () => {
+		const mail = await mailFor(5, [], 1)
+		expect(mail.Subject).toBe('Welcome to Test!')
+		expect(mail.componentProps).not.toHaveProperty('buyerHasPlace')
+		expect(mocks.loadOwnedPlaces).not.toHaveBeenCalled()
+	})
 })
