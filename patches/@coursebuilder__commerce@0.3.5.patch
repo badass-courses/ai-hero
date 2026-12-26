@@ -25,7 +25,7 @@ index a2211b79407c51448b4064da3f2fd48bef98faf3..c843d5eee56aff5e0c81d5ef47029896
          country: purchaseInfo.metadata?.country,
          city: location.city,
 diff --git a/dist/chunk-AABZQFMT.js b/dist/chunk-AABZQFMT.js
-index c03b99b30557b3546451b6053e5fad789ed94d64..36817fcccf297038ddc683d7d68635a6219fb90d 100644
+index c03b99b30557b3546451b6053e5fad789ed94d64..64c5ca71aec3fd06676ca837cdbf655a764fce6e 100644
 --- a/dist/chunk-AABZQFMT.js
 +++ b/dist/chunk-AABZQFMT.js
 @@ -2,7 +2,8 @@ import {
@@ -103,16 +103,21 @@ index c03b99b30557b3546451b6053e5fad789ed94d64..36817fcccf297038ddc683d7d68635a6
    const unitPrice = price.unitAmount;
    const fullPrice = unitPrice * quantity;
    let calculatedPrice = fullPrice;
-@@ -221,6 +224,8 @@ async function formatPrices(options, mode) {
+@@ -220,6 +223,13 @@ async function formatPrices(options, mode) {
+     if (fixedDiscountForUpgrade > 0 && amountDiscount > 0) {
        const upgradeDiscountAmount = fixedDiscountForUpgrade;
        const merchantDiscountAmount = amountDiscount / 100 * quantity;
++      if (!withoutCredits && appliedCreditCouponIds.length > 0) {
++        const withoutCredit = await formatPrices(options, "legacy", true);
++        const withCredit = fullPrice - merchantDiscountAmount;
++        const inCents = (dollars) => Math.round(dollars * 100);
++        if (inCents(withoutCredit.calculatedPrice) <= inCents(withCredit))
++          return withoutCredit;
++      }
        if (upgradeDiscountAmount >= merchantDiscountAmount) {
-+        if (!withoutCredits && appliedCreditCouponIds.length > 0)
-+          return formatPrices(options, "legacy", true);
          finalAmountDiscount = 0;
        } else {
-         finalFixedDiscount = 0;
-@@ -236,10 +241,12 @@ async function formatPrices(options, mode) {
+@@ -236,10 +246,12 @@ async function formatPrices(options, mode) {
    }
    const isStandaloneFullDiscountCoupon = stackingPath !== "stack" && stackableDiscounts.length === 0 && (appliedMerchantCoupon?.percentageDiscount ?? 0) >= 1;
    if (calculatedPrice <= 0 && !isStandaloneFullDiscountCoupon) {
@@ -587,7 +592,7 @@ index e23df253c6f4577744530eab2701344951ab4b76..009f6a8631d737d26ab98d3155a67582
          ...upgradedFromPurchaseId && { upgradedFromPurchaseId },
          ...requestMetadata(params),
 diff --git a/dist/chunk-OY4QVEQX.js b/dist/chunk-OY4QVEQX.js
-index 602e0e890ad8d41b1d2f3097ace38e2d28640900..908bfdf9d4a8c8a0d1c47b5d82209245ea36019d 100644
+index 602e0e890ad8d41b1d2f3097ace38e2d28640900..00b63bdaed8d0076849123aba468be5490582f73 100644
 --- a/dist/chunk-OY4QVEQX.js
 +++ b/dist/chunk-OY4QVEQX.js
 @@ -24,7 +24,9 @@ var DetermineCouponToApplyParamsSchema = z.object({
@@ -623,7 +628,7 @@ index 602e0e890ad8d41b1d2f3097ace38e2d28640900..908bfdf9d4a8c8a0d1c47b5d82209245
 +  const namedCoupon = usedCouponId ? await prismaCtx.getCoupon(usedCouponId) : null;
 +  for (const entitlement of entitlements) {
 +    const credit = await prismaCtx.getCoupon(entitlement.sourceId);
-+    if (!credit || credit.fields?.stackable !== true || credit.restrictedToProductId && credit.restrictedToProductId !== productId)
++    if (!credit || credit.fields?.stackable !== true && !(params.withoutCredits && credit.fields?.exclusive === true) || credit.restrictedToProductId && credit.restrictedToProductId !== productId)
 +      continue;
 +    const named = namedCoupon?.merchantCouponId === namedMerchantCouponId ? namedCoupon.id === credit.id : namedCoupon?.id === credit.id || credit.merchantCouponId === namedMerchantCouponId;
 +    if (!named) continue;
@@ -817,7 +822,7 @@ index 805b4e6553c37a150951314ec90b89bf72db8ce2..f0e69674b7d6fbd8ee342c8d4be5b1cc
      /**
       * Buyer consent to a region-restricted offer from the authoritative-price
 diff --git a/src/determine-coupon-to-apply.ts b/src/determine-coupon-to-apply.ts
-index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e02cc6213 100644
+index b4e75b7a04221173017595e8d6c30e51214bb12a..c4443a6efebee47be259059554c7c1884d37868b 100644
 --- a/src/determine-coupon-to-apply.ts
 +++ b/src/determine-coupon-to-apply.ts
 @@ -32,9 +32,11 @@ const DetermineCouponToApplyParamsSchema = z.object({
@@ -833,14 +838,15 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  	typeof DetermineCouponToApplyParamsSchema
  >
  
-@@ -50,6 +52,67 @@ export class PricingError extends Error {
+@@ -50,6 +52,69 @@ export class PricingError extends Error {
  	}
  }
  
 +/**
 + * Credits come from the buyer's account. When the coupon asked for is one of
 + * them, price with the site's own sale and let the account add the credit.
-+ * A region's price is a choice of its own and stays.
++ * An exclusive credit replaces the sale, so naming one keeps it, except in the
++ * price without credits. A region's price is a choice of its own and stays.
 + */
 +const withoutNamedCredit = async (
 +	params: DetermineCouponToApplyParams,
@@ -869,7 +875,8 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
 +		const credit = await prismaCtx.getCoupon(entitlement.sourceId)
 +		if (
 +			!credit ||
-+			credit.fields?.stackable !== true ||
++			(credit.fields?.stackable !== true &&
++				!(params.withoutCredits && credit.fields?.exclusive === true)) ||
 +			(credit.restrictedToProductId &&
 +				credit.restrictedToProductId !== productId)
 +		)
@@ -901,7 +908,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  export const determineCouponToApply = async (
  	params: DetermineCouponToApplyParams,
  ) => {
-@@ -66,7 +129,8 @@ export const determineCouponToApply = async (
+@@ -66,7 +131,8 @@ export const determineCouponToApply = async (
  		usedCoupon,
  		usedCouponId,
  		unitPrice,
@@ -911,7 +918,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  	// TODO: What are the lookups and logic checks we can
  	// skip when there is no appliedMerchantCouponId?
  
-@@ -109,16 +173,42 @@ export const determineCouponToApply = async (
+@@ -109,16 +175,42 @@ export const determineCouponToApply = async (
  			? candidateMerchantCoupon
  			: null
  
@@ -957,7 +964,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  		prismaCtx,
  		unitPrice,
  	})
-@@ -133,11 +223,32 @@ export const determineCouponToApply = async (
+@@ -133,11 +225,32 @@ export const determineCouponToApply = async (
  		unitPrice,
  	})
  
@@ -991,7 +998,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  	} else {
  		couponToApply = specialMerchantCouponToApply || defaultCouponToApply
  		if (couponToApply?.type === PPP_TYPE && quantity > 1) {
-@@ -234,11 +345,15 @@ export const determineCouponToApply = async (
+@@ -234,11 +347,15 @@ export const determineCouponToApply = async (
  	// Stacking should ONLY be enabled if the user has entitlement-based coupons
  	// This ensures we don't accidentally allow stacking for regular users
  	// However, if preferStacking is explicitly false AND PPP is available, respect that choice (user prefers PPP)
@@ -1009,7 +1016,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  		// Always check entitlements if userId exists
  
  		const specialCreditEntitlementType = await getEntitlementTypeByName(
-@@ -256,7 +371,7 @@ export const determineCouponToApply = async (
+@@ -256,7 +373,7 @@ export const determineCouponToApply = async (
  
  		// If entitlements exist, ALWAYS enable stacking so credits can be applied
  		// The stacking path logic will handle choosing between PPP and default
@@ -1018,7 +1025,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  			shouldEnableStacking = true
  		}
  	}
-@@ -322,8 +437,9 @@ export const determineCouponToApply = async (
+@@ -322,8 +439,9 @@ export const determineCouponToApply = async (
  
  			hasApplicableCreditCoupon = true
  
@@ -1030,7 +1037,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  				const creditCandidate: MinimalMerchantCoupon = {
  					id: merchantCoupon.id,
  					type: merchantCoupon.type,
-@@ -383,6 +499,7 @@ export const determineCouponToApply = async (
+@@ -383,6 +501,7 @@ export const determineCouponToApply = async (
  
  		if (
  			specialMerchantCouponToApply &&
@@ -1038,7 +1045,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  			usedCouponId &&
  			!exclusiveSwapHappened
  		) {
-@@ -419,6 +536,9 @@ export const determineCouponToApply = async (
+@@ -419,6 +538,9 @@ export const determineCouponToApply = async (
  
  		if (
  			defaultCouponToApply &&
@@ -1048,7 +1055,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  			shouldEnableStacking &&
  			!exclusiveSwapHappened
  		) {
-@@ -466,7 +586,8 @@ export const determineCouponToApply = async (
+@@ -466,7 +588,8 @@ export const determineCouponToApply = async (
  
  	// Check if user has credit entitlements (more reliable than checking stackableDiscounts)
  	// since credits might not have been added yet if shouldEnableStacking was false
@@ -1058,7 +1065,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  	const hasCreditCouponsInStackable = stackableDiscounts.some(
  		(discount) => discount.source === 'entitlement',
  	)
-@@ -650,7 +771,11 @@ export const determineCouponToApply = async (
+@@ -650,7 +773,11 @@ export const determineCouponToApply = async (
  		} else if (hasPPP) {
  			// Only PPP available - but if shouldEnableStacking is true, we might have credits
  			// that weren't detected. Check if credits exist but weren't in stackableDiscounts
@@ -1072,7 +1079,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..2eca6c1baa159f129f372f84eddc2a3e
  				// by using stack path to preserve any credits that might exist
  				stackingPath = 'stack'
 diff --git a/src/format-prices-for-product.ts b/src/format-prices-for-product.ts
-index 9a2c8410c1f8834a502c86f618cccfee11efd818..2dc4adbb9e4366de454dfd4b0fb41c4f009a6370 100644
+index 9a2c8410c1f8834a502c86f618cccfee11efd818..4c720e15bf5a4c265835f050e16e69118786fad4 100644
 --- a/src/format-prices-for-product.ts
 +++ b/src/format-prices-for-product.ts
 @@ -12,7 +12,10 @@ import {
@@ -1174,18 +1181,24 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..2dc4adbb9e4366de454dfd4b0fb41c4f
  
  	const unitPrice: number = price.unitAmount
  	const fullPrice: number = unitPrice * quantity
-@@ -372,6 +383,10 @@ async function formatPrices(
+@@ -371,6 +382,16 @@ async function formatPrices(
+ 			const upgradeDiscountAmount = fixedDiscountForUpgrade
  			const merchantDiscountAmount = (amountDiscount / 100) * quantity
  
++			// Use the buyer's credit only if it beats what they would pay without it,
++			// when a sale can add to the upgrade.
++			if (!withoutCredits && appliedCreditCouponIds.length > 0) {
++				const withoutCredit = await formatPrices(options, 'legacy', true)
++				const withCredit = fullPrice - merchantDiscountAmount
++				const inCents = (dollars: number) => Math.round(dollars * 100)
++				if (inCents(withoutCredit.calculatedPrice) <= inCents(withCredit))
++					return withoutCredit
++			}
++
  			if (upgradeDiscountAmount >= merchantDiscountAmount) {
-+				// The buyer's credit takes nothing off, so it isn't used and doesn't
-+				// stand in for a sale.
-+				if (!withoutCredits && appliedCreditCouponIds.length > 0)
-+					return formatPrices(options, 'legacy', true)
  				finalAmountDiscount = 0
  			} else {
- 				finalFixedDiscount = 0
-@@ -393,6 +408,19 @@ async function formatPrices(
+@@ -393,6 +414,19 @@ async function formatPrices(
  		(appliedMerchantCoupon?.percentageDiscount ?? 0) >= 1
  
  	if (calculatedPrice <= 0 && !isStandaloneFullDiscountCoupon) {
@@ -1205,7 +1218,7 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..2dc4adbb9e4366de454dfd4b0fb41c4f
  		throw new PricingError('pricing-total-not-positive')
  	}
  
-@@ -400,7 +428,7 @@ async function formatPrices(
+@@ -400,7 +434,7 @@ async function formatPrices(
  	const fullPriceWithUpgrade = fullPrice - fixedDiscountForUpgrade
  
  	const upgradeDetails =
