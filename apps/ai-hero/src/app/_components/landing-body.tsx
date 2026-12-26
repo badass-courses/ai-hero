@@ -58,6 +58,18 @@ export async function LandingBody({
 		)
 	}
 
+	// Keep the link beside the proof on both the CMS homepage and the local mirror.
+	function ProofGridWithReviews(props: React.ComponentProps<typeof ProofGrid>) {
+		return (
+			<>
+				<ProofGrid {...props} />
+				<SectionLink href="https://aiheroreviews.com/">
+					Read AI Hero reviews
+				</SectionLink>
+			</>
+		)
+	}
+
 	const components = {
 		Hero,
 		Resource,
@@ -77,7 +89,7 @@ export async function LandingBody({
 		CourseCta: SkillsCourseCta,
 		Testimonial: DraftTestimonial,
 		TestimonialDivider,
-		ProofGrid,
+		ProofGrid: ProofGridWithReviews,
 		ProofQuote,
 		TopicsGrid,
 		TopicsGridColumn,
