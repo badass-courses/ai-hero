@@ -9,6 +9,7 @@ import { GoogleTags } from '@/components/google-tags'
 import { GuardedCouponProvider } from '@/components/guarded-coupon-provider'
 import { Providers } from '@/components/providers'
 import { ThemeProvider } from '@/components/theme-provider'
+import { WebVitals } from '@/components/web-vitals'
 import config from '@/config'
 import { MAGIC_LINK_FRAGMENT_BOOTSTRAP } from '@/server/magic-link-fragment'
 import { TIDY_ADDRESS_BOOTSTRAP } from '@/lib/tidy-address'
@@ -26,7 +27,6 @@ import { TRPCReactProvider } from '@/trpc/react'
 import { ourFileRouter } from '@/uploadthing/core'
 import { NextSSRPlugin } from '@uploadthing/react/next-ssr-plugin'
 import HolyLoader from 'holy-loader'
-import { AxiomWebVitals } from 'next-axiom'
 import { NuqsAdapter } from 'nuqs/adapters/next/app'
 import { extractRouterConfig } from 'uploadthing/server'
 
@@ -102,7 +102,7 @@ export default async function RootLayout({
 						</>
 					)}
 				</head>
-				<AxiomWebVitals />
+				<WebVitals />
 				<body
 					id="layout"
 					className={`bg-page-background relative overflow-x-hidden ${geist.variable} ${geistMono.variable} ${sourceSerif.variable} antialiased font-sans`}

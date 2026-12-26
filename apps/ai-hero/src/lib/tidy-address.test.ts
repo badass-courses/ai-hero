@@ -153,6 +153,7 @@ describe('what Google is told', () => {
 		['/transfer/abc', '/transfer/removed'],
 		['/profile/abc', '/profile/removed'],
 		['/certificates/abc?x=1', '/certificates/removed?x=1'],
+		['/purchases/abc', '/purchases/removed'],
 		[
 			'/thanks/purchase?session_id=cs_1&provider=stripe',
 			'/thanks/purchase?provider=stripe',

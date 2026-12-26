@@ -1,6 +1,6 @@
 /** The pages whose own address names one person's thing. */
 export const ID_PATH =
-	/^\/(team-invoice\/confirm|invoices|transfer|profile|certificates)\/[^/]+/
+	/^\/(team-invoice\/confirm|invoices|transfer|purchases|profile|certificates)\/[^/]+/
 
 /**
  * Links in emails can say who is reading. Google Analytics and Ads report the

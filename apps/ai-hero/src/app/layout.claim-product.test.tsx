@@ -21,7 +21,7 @@ vi.mock('@/components/feedback-widget/feedback-insert', () => ({
 	FeedbackInsert: 'div',
 }))
 vi.mock('@/components/navigation/promo-bar', () => ({ PromoBar: 'div' }))
-vi.mock('next-axiom', () => ({ AxiomWebVitals: 'div' }))
+vi.mock('@/components/web-vitals', () => ({ WebVitals: 'div' }))
 vi.mock('nuqs/adapters/next/app', () => ({ NuqsAdapter: 'div' }))
 vi.mock('@/lib/next-offer', () => ({ getNextOfferSafe: async () => null }))
 vi.mock('./fonts/fonts', () => ({ geist: {}, geistMono: {}, sourceSerif: {} }))
