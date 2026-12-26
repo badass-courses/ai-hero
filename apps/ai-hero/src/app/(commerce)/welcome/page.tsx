@@ -46,6 +46,7 @@ import {
 import {
 	PurchaseInviteTeam,
 	PurchaseInvoiceRow,
+	PurchaseSeatTaken,
 	PurchaseShareRow,
 	PurchaseTransferRow,
 } from '../_components/post-purchase-receipt'
@@ -198,6 +199,18 @@ const Welcome = async (props: {
 						productId: purchase.productId,
 					}
 				: null
+		// An ordinary purchase is always the buyer's own, so this is a team's.
+		const seatsOnly =
+			!owned && ['Valid', 'Restricted'].includes(purchase.status)
+		const seatTaken =
+			seatsOnly && !redemptionsLeft && purchase.bulkCoupon?.maxUses === 1
+		const step = ownSeatOffer
+			? 'claim'
+			: seatTaken
+				? 'taken'
+				: seatsOnly
+					? 'seats'
+					: 'ready'
 		const start = welcomeStart({
 			product,
 			productResources,
@@ -210,13 +223,13 @@ const Welcome = async (props: {
 				? 'Thank you for purchasing'
 				: upgrade
 					? "You've upgraded"
-					: ownSeatOffer
+					: ownSeatOffer || seatTaken
 						? 'Your team seat for'
 						: 'Welcome to'
 
 		return (
 			<PostPurchaseShell
-				step={ownSeatOffer ? 'claim' : 'ready'}
+				step={step}
 				paymentConfirmed
 				handover={Boolean(searchParams.buyPathId)}
 				landmark="section"
@@ -231,7 +244,7 @@ const Welcome = async (props: {
 						<PurchaseHeading
 							artwork={purchaseArtwork(product)}
 							badge={
-								ownSeatOffer ? undefined : (
+								ownSeatOffer || seatTaken ? undefined : (
 									<PostPurchaseIconBadge kind="ready" size="sm" />
 								)
 							}
@@ -261,7 +274,12 @@ const Welcome = async (props: {
 							<ClaimOwnSeat {...ownSeatOffer} />
 						</PurchaseCardSection>
 					) : null}
-					{isDiscordConnected || ownSeatOffer ? null : (
+					{seatTaken ? (
+						<PurchaseCardSection>
+							<PurchaseSeatTaken />
+						</PurchaseCardSection>
+					) : null}
+					{isDiscordConnected || ownSeatOffer || seatTaken ? null : (
 						<PurchaseCardSection>
 							<PostPurchaseDiscordAccess isDiscordConnected={false} />
 						</PurchaseCardSection>

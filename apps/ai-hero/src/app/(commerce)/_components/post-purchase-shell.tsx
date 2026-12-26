@@ -75,6 +75,8 @@ export function PostPurchaseShell({
 			opening: 'Payment confirmed. Opening your purchase.',
 			ready: 'Ready. Your access is set up.',
 			claim: 'One last step. Claim the seat, or give it to someone else.',
+			taken: 'Your team seat has been claimed.',
+			seats: 'Ready. Your team seats are set up.',
 			email: 'One last step. Check your email for your login link.',
 			failed:
 				'We could not finish checking your access. Please check your email for a login link or contact support. Do not pay again.',
