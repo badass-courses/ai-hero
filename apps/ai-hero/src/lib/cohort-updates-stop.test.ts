@@ -1,7 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	repository: undefined as unknown,
+	env: {} as Record<string, string | undefined>,
+	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+	list: vi.fn(),
+	local: vi.fn(),
 	tag: vi.fn(),
 	tagOptions: vi.fn(),
 	verify: vi.fn(),
@@ -9,10 +14,11 @@ const mocks = vi.hoisted(() => ({
 	sent: [] as { name: string }[],
 }))
 
-vi.mock('@/env.mjs', () => ({ env: { KIT_V4_API_KEY: 'kit-test-key' } }))
+vi.mock('@/env.mjs', () => ({ env: mocks.env }))
 vi.mock('@/db', () => ({ db: {} }))
-vi.mock('@/server/logger', () => ({
-	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+vi.mock('@/server/logger', () => ({ log: mocks.log }))
+vi.mock('@/lib/subscriber-marketing/drovr-list-state', () => ({
+	readDrovrListState: mocks.list,
 }))
 vi.mock('@/inngest/inngest.server', () => ({
 	inngest: {
@@ -24,6 +30,7 @@ vi.mock('@/inngest/inngest.server', () => ({
 vi.mock('@/lib/email-preferences', () => ({
 	verifyKitPreferenceLinkLocally: mocks.verify,
 	validateKitPreferenceIdentity: mocks.verifyWithKit,
+	getLocalEmailPreferences: mocks.local,
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: function () {
@@ -31,9 +38,9 @@ vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	},
 }))
 vi.mock('@/lib/subscriber-marketing/drovr-list-unsubscribe', () => ({
-	createKitUnsubscriber: (options: unknown) => {
+	createKitUnsubscriber: (options: { apiKey?: string }) => {
 		mocks.tagOptions(options)
-		return mocks.tag
+		return options.apiKey ? mocks.tag : undefined
 	},
 }))
 
@@ -49,6 +56,7 @@ import {
 	acceptCohortUpdatesStop,
 	knownOnNewsletter,
 } from './cohort-updates-stop'
+import { readKnownOnNewsletter } from './cohort-updates-stop.server'
 import type { PreferenceLinkVerification } from './email-preferences-local'
 
 const email = 'reader@example.test'
@@ -94,14 +102,18 @@ function memoryRepository() {
 	}
 }
 
-const steps: string[] = []
+const failedSteps: string[] = []
 const run = (data: Partial<typeof press>) =>
 	(applyCohortUpdatesStopFunction as unknown as (args: unknown) => unknown)({
 		event: { data },
 		step: {
 			run: async (name: string, work: () => unknown) => {
-				steps.push(name)
-				return work()
+				try {
+					return await work()
+				} catch (error) {
+					failedSteps.push(name)
+					throw error
+				}
 			},
 			sendEvent: async (_name: string, event: { name: string }) =>
 				void mocks.sent.push(event),
@@ -111,7 +123,8 @@ const run = (data: Partial<typeof press>) =>
 beforeEach(() => {
 	vi.clearAllMocks()
 	stored = []
-	steps.length = 0
+	failedSteps.length = 0
+	mocks.env.KIT_V4_API_KEY = 'kit-test-key'
 	mocks.sent.length = 0
 	mocks.repository = memoryRepository()
 	mocks.tag.mockResolvedValue('tagged')
@@ -167,6 +180,43 @@ describe('the job behind "Stop these emails"', () => {
 		await run(press)
 		expect(stored).toHaveLength(1)
 		expect(mocks.tag).toHaveBeenCalledTimes(2)
+	})
+
+	it('fails loudly without a Kit key, and warns when Kit has no such person', async () => {
+		vi.stubEnv('CONVERTKIT_V4_API_KEY', '')
+		mocks.env.KIT_V4_API_KEY = undefined
+		await expect(run(press)).rejects.toThrow('Kit key missing')
+		vi.unstubAllEnvs()
+
+		mocks.env.KIT_V4_API_KEY = 'kit-test-key'
+		mocks.tag.mockResolvedValue('not-in-kit')
+		await run(press)
+		expect(mocks.log.warn).toHaveBeenCalledWith(
+			'email-preferences.cohort-updates-stop.untagged',
+			expect.objectContaining({ kitSubscriberId: '123' }),
+		)
+	})
+
+	it('reads our records again after an outage, inside the step', async () => {
+		const { email: _unverified, ...unchecked } = press
+		mocks.verify.mockResolvedValueOnce({
+			status: 'unverifiable',
+			reason: 'directory-unavailable',
+		})
+		await expect(run(unchecked)).rejects.toThrow('Contact directory')
+		// A step that answered would be replayed on the retry, outage and all.
+		expect(failedSteps).toEqual(['verify link against the directory'])
+		expect(stored).toEqual([])
+	})
+
+	it('is registered', () => {
+		const config = readFileSync(
+			new URL('../inngest/inngest.config.ts', import.meta.url),
+			'utf8',
+		)
+		expect(config.split('const allFunctions = [')[1]).toMatch(
+			/^\tapplyCohortUpdatesStopFunction,$/m,
+		)
 	})
 
 	it('checks a link the page could not, and drops a tampered one', async () => {
@@ -229,6 +279,31 @@ describe('acceptCohortUpdatesStop', () => {
 			),
 		).resolves.toEqual({ status: 'rejected' })
 		expect(queue).toHaveBeenCalledOnce()
+	})
+})
+
+describe('readKnownOnNewsletter', () => {
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+	const newsletter = { known: true, subscribed: true }
+
+	it('asks drovr and our own records', async () => {
+		mocks.list.mockResolvedValue({ state: 'confirmed', stops: [] })
+		mocks.local.mockResolvedValue({ newsletter })
+		await expect(readKnownOnNewsletter(verified)).resolves.toBe(true)
+		mocks.local.mockRejectedValue(new Error('down'))
+		await expect(readKnownOnNewsletter(verified)).resolves.toBe(false)
+	})
+
+	it('gives up on a read that never answers', async () => {
+		vi.useFakeTimers()
+		mocks.list.mockResolvedValue({ state: 'confirmed', stops: [] })
+		mocks.local.mockReturnValue(new Promise(() => {}))
+		const answer = vi.fn()
+		void readKnownOnNewsletter(verified).then(answer)
+		await vi.advanceTimersByTimeAsync(3000)
+		expect(answer).toHaveBeenCalledWith(false)
 	})
 })
 

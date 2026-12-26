@@ -71,10 +71,13 @@ export const applyCohortUpdatesStopFunction = inngest.createFunction(
 				}),
 		})
 
-		await log.info('email-preferences.cohort-updates-stop.applied', {
-			kitSubscriberId,
-			...result,
-		})
+		const fields = { kitSubscriberId, ...result }
+		// drovr hears of the stop through the tag, so without one only we know.
+		if (result.status === 'applied' && result.kitTag === 'not-in-kit') {
+			await log.warn('email-preferences.cohort-updates-stop.untagged', fields)
+		} else {
+			await log.info('email-preferences.cohort-updates-stop.applied', fields)
+		}
 		return result
 	},
 )

@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic'
 export const metadata: Metadata = {
 	title: 'Confirm your team invoice',
 	robots: { index: false, follow: false },
-	referrer: 'no-referrer',
+	referrer: 'strict-origin',
 }
 
 const TERMS = { due_on_receipt: 'Due on receipt', net_30: 'Net 30' } as const

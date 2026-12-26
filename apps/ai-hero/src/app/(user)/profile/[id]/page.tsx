@@ -12,7 +12,7 @@ import { cn } from '@coursebuilder/ui/utils/cn'
 
 import { achievements } from '../_components/achievements'
 
-export const metadata: Metadata = { referrer: 'no-referrer' }
+export const metadata: Metadata = { referrer: 'strict-origin' }
 
 type Props = {
 	params: Promise<{ id: string }>

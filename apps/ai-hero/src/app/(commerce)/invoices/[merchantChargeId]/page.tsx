@@ -61,7 +61,7 @@ import { Button } from '@coursebuilder/ui'
 
 export const metadata: Metadata = {
 	robots: { index: false, follow: false },
-	referrer: 'no-referrer',
+	referrer: 'strict-origin',
 }
 
 const stripe = new Stripe(env.STRIPE_SECRET_TOKEN!, {

@@ -23,11 +23,7 @@ import {
 	type TransferView,
 } from './_components/transfer-screen'
 
-/**
- * The next page learns our domain and no path. `no-referrer` would also send
- * the Accept form without its origin when the page's script hasn't loaded yet,
- * and Next refuses that.
- */
+/** The next page learns our domain and no path: test/page-referrer.test.ts. */
 export const metadata: Metadata = { referrer: 'strict-origin' }
 
 /** States a transfer link can be opened in; AVAILABLE has not been sent yet. */

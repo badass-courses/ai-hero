@@ -42,7 +42,7 @@ export async function generateMetadata({
 		description,
 		alternates: { canonical: canonicalUrl },
 		robots: { index: false, follow: false },
-		referrer: 'no-referrer',
+		referrer: 'strict-origin',
 		openGraph: {
 			title,
 			description,
