@@ -1,6 +1,7 @@
 import React from 'react'
 import { ClientModuleProgressProvider } from '@/app/(content)/_components/module-progress-provider'
 import { CohortNavigationProvider } from '@/app/(content)/workshops/_components/cohort-navigation-provider'
+import { TextBuySlots } from '@/app/(content)/workshops/_components/text-buy-slots'
 import { WorkshopNavigationProvider } from '@/app/(content)/workshops/_components/workshop-navigation-provider'
 import { getCohortFromNavigation } from '@/lib/cohort-navigation'
 import { getCachedCohortNavigation } from '@/lib/cohort-navigation-query'
@@ -53,7 +54,7 @@ const ModuleLayout = async (props: {
 				moduleIdOrSlug={params.module}
 			>
 				<CohortNavigationProvider cohortNavDataLoader={cohortNavDataLoader}>
-					{children}
+					<TextBuySlots>{children}</TextBuySlots>
 				</CohortNavigationProvider>
 			</ClientModuleProgressProvider>
 		</WorkshopNavigationProvider>

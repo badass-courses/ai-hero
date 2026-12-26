@@ -45,8 +45,8 @@ import { cn } from '@coursebuilder/ui/utils/cn'
 import WorkshopBreadcrumb from '../_components/workshop-breadcrumb'
 import { WorkshopEvergreenOfferEndedNotice } from '../_components/workshop-evergreen-offer-ended-notice'
 import WorkshopImage from '../_components/workshop-image'
+import { TextBuyButton } from '../_components/text-buy-slots'
 import {
-	WorkshopInlineBuyButton,
 	WorkshopPricingClient,
 	WorkshopPricingFallback,
 } from '../_components/workshop-pricing'
@@ -256,21 +256,7 @@ export default async function ModulePage(props: Props) {
 							<WorkshopAccessBoundary
 								member={null}
 								anonymousWithoutCta={null}
-								anonymous={
-									<React.Suspense fallback={null}>
-										<WorkshopInlineBuyButton
-											resource={workshop}
-											pricingDataLoader={workshopProps.pricingDataLoader}
-											pricingProps={workshopProps}
-											centered={false}
-											resourceType="workshop"
-											pricingOptions={{
-												withTitle: false,
-												withImage: false,
-											}}
-										/>
-									</React.Suspense>
-								}
+								anonymous={<TextBuyButton />}
 							/>
 						)
 					}

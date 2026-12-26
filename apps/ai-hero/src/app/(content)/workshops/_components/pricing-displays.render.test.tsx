@@ -84,7 +84,7 @@ vi.mock('@coursebuilder/ui', () => ({
 
 import { EvergreenOfferEndedNotice } from '@/components/evergreen-offer-ended-notice'
 
-import { BuyButtonComponent } from './inline-mdx-pricing'
+import { Buy } from './inline-mdx-pricing'
 import { RegionalPricingNote } from './regional-pricing-note'
 import { WorkshopEvergreenOfferEndedNotice } from './workshop-evergreen-offer-ended-notice'
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
@@ -186,14 +186,7 @@ describe('inline Buy', () => {
 	it('says Sold Out, and its button cannot submit, when sold out', async () => {
 		mocks.pricing = soldOut(true)
 		await render(
-			<BuyButtonComponent
-				product={product}
-				quantityAvailable={0}
-				hasPurchasedCurrentProduct={false}
-				commerceProps={{} as any}
-				pricingDataLoader={Promise.resolve({}) as any}
-				resourceType="cohort"
-			/>,
+			<Buy />,
 		)
 		const button = host.querySelector('button')!
 		expect(button.textContent).toContain('Sold Out')
@@ -204,14 +197,7 @@ describe('inline Buy', () => {
 	it('says Buy Now and is enabled when there are seats', async () => {
 		mocks.pricing = soldOut(false)
 		await render(
-			<BuyButtonComponent
-				product={product}
-				quantityAvailable={5}
-				hasPurchasedCurrentProduct={false}
-				commerceProps={{} as any}
-				pricingDataLoader={Promise.resolve({}) as any}
-				resourceType="cohort"
-			/>,
+			<Buy />,
 		)
 		const button = host.querySelector('button')!
 		expect(button.textContent).toContain('Buy Now')

@@ -11,8 +11,9 @@ import {
 	type CommerceUrlParams,
 } from './commerce-url-params'
 import { isProductForSale } from '@/lib/product-availability'
-import { InlineBuyButton, PurchasedTicketInfo } from './inline-mdx-pricing'
+import { PurchasedTicketInfo } from './inline-mdx-pricing'
 import { useWorkshopNavigation } from './workshop-navigation-provider'
+import { InPageText } from './text-buy-slots'
 import { InMobileBar } from './workshop-mobile-bar'
 import type { WorkshopPageProps } from './workshop-page-props'
 import { WorkshopPricingWidgetContainer } from './workshop-pricing-widget-container'
@@ -69,6 +70,9 @@ export function WorkshopPricingClient(props: WorkshopPricingProps) {
 				<InMobileBar>
 					<p className="py-4">{checking}</p>
 				</InMobileBar>
+				<InPageText>
+					<p className="py-4">{checking}</p>
+				</InPageText>
 			</>
 		)
 	}
@@ -87,38 +91,6 @@ export function WorkshopPricingClient(props: WorkshopPricingProps) {
 					: props.purchasedProductIds
 			}
 			searchParams={commerceUrlParams}
-		/>
-	)
-}
-
-// Inline MDX buy buttons also render in the static shell. Give them the same
-// uncached coupon read as the sidebar, instead of leaving misleading $299 CTAs.
-export function WorkshopInlineBuyButton(
-	props: React.ComponentProps<typeof InlineBuyButton>,
-) {
-	const { commerceUrlParams, checkingCoupon, data, isError, waitingForViewer } =
-		useWorkshopCommerce(props.pricingProps?.products?.[0]?.id)
-	if (checkingCoupon && !data) {
-		return (
-			<p role="status" className="py-4">
-				{isError
-					? 'Could not check this coupon. Reload to try again.'
-					: 'Checking your coupon…'}
-			</p>
-		)
-	}
-	if (waitingForViewer || isError) return null
-	return (
-		<InlineBuyButton
-			{...props}
-			previewPurchase={Boolean(commerceUrlParams.allowPurchase)}
-			pricingProps={{
-				...props.pricingProps,
-				...data,
-				hasPurchasedCurrentProduct:
-					props.pricingProps.hasPurchasedCurrentProduct ||
-					(data ?? props.pricingProps).hasPurchasedCurrentProduct,
-			}}
 		/>
 	)
 }
@@ -166,6 +138,9 @@ function WorkshopPricingView({
 				<InMobileBar>
 					<PurchasedTicketInfo resourceType="workshop" />
 				</InMobileBar>
+				<InPageText>
+					<PurchasedTicketInfo resourceType="workshop" />
+				</InPageText>
 			</>
 		)
 	}
