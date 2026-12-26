@@ -161,6 +161,25 @@ suite('closing other open checkouts, real MySQL', () => {
 	})
 
 	it.each([
+		['skips a customer Stripe no longer has', 'resource_missing', ['cs_open']],
+		['closes nothing yet when Stripe fails', 'rate_limit', null],
+	])('%s', async (_, code, expected) => {
+		const gone = await stripeCustomer()
+		leaveOpen({})
+		const answer = state.list.getMockImplementation()!
+		state.list.mockImplementation(async (query) => {
+			if (query.customer === gone)
+				throw Object.assign(new Error('from Stripe'), { code })
+			return answer(query)
+		})
+		const closing = closeOtherCheckouts(await buy())
+		if (expected) expect(await closing).toEqual({ closed: expected })
+		// It throws, so the job tries the whole thing again.
+		else await expect(closing).rejects.toThrow('from Stripe')
+		expect(closed()).toEqual(expected ?? [])
+	})
+
+	it.each([
 		['a team order', { metadata: { bulk: 'true' } }],
 		["one that doesn't say who it is for", { metadata: { bulk: undefined } }],
 		['another product', { metadata: { productId: 'product-other' } }],

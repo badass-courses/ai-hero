@@ -50,12 +50,8 @@ export async function closeOtherCheckouts(purchaseId: string) {
 
 	const open: Stripe.Checkout.Session[] = []
 	for (const customer of await stripeCustomers(userId)) {
-		const { data } = await checkouts().list(
-			{ customer, status: 'open', limit: 100 },
-			{ timeout: 5_000, maxNetworkRetries: 1 },
-		)
 		open.push(
-			...data.filter(
+			...(await openPages(customer)).filter(
 				({ mode, metadata }) =>
 					mode === 'payment' &&
 					metadata?.userId === userId &&
@@ -99,6 +95,21 @@ export async function closeOtherCheckouts(purchaseId: string) {
 	if (failed.length > 0)
 		throw new Error(`could not close checkouts: ${failed.join(', ')}`)
 	return { closed }
+}
+
+async function openPages(customer: string) {
+	try {
+		const { data } = await checkouts().list(
+			{ customer, status: 'open', limit: 100 },
+			{ timeout: 5_000, maxNetworkRetries: 1 },
+		)
+		return data
+	} catch (error) {
+		// A customer deleted at Stripe has no pages, and asking again won't help.
+		if ((error as { code?: unknown } | null)?.code === 'resource_missing')
+			return []
+		throw error
+	}
 }
 
 async function stripeCustomers(userId: string) {
