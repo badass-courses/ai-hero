@@ -6,6 +6,7 @@ import { purchaseBuyPathContext } from '@/lib/buy-path/read-context'
 import { redirect } from 'next/navigation'
 import LayoutClient from '@/components/layout-client'
 import { purchaseArtwork } from '@/lib/purchase-artwork'
+import { ClaimOwnSeat } from '../_components/claim-own-seat'
 import { DifferentAccountNotice } from '../_components/different-account-notice'
 import { PostPurchaseShell } from '../_components/post-purchase-shell'
 import { PostPurchaseArrival } from '../_components/post-purchase-arrival'
@@ -227,6 +228,18 @@ const Welcome = async (props: {
 
 		const isDiscordConnected = await discordAccountsForCurrentUser()
 		const owned = purchase.bulkCoupon ? existingPurchase : purchase
+		// Many people who buy one team seat want it for themselves.
+		const ownSeatOffer =
+			redemptionsLeft &&
+			!owned &&
+			purchase.bulkCoupon?.maxUses === 1 &&
+			session?.user?.email
+				? {
+						email: session.user.email,
+						couponId: purchase.bulkCoupon.id,
+						productId: purchase.productId,
+					}
+				: null
 		const start = welcomeStart({
 			product,
 			productResources,
@@ -239,11 +252,13 @@ const Welcome = async (props: {
 				? 'Thank you for purchasing'
 				: upgrade
 					? "You've upgraded"
-					: 'Welcome to'
+					: ownSeatOffer
+						? 'Your team seat for'
+						: 'Welcome to'
 
 		return (
 			<PostPurchaseShell
-				step="ready"
+				step={ownSeatOffer ? 'claim' : 'ready'}
 				paymentConfirmed
 				handover={Boolean(searchParams.buyPathId)}
 				landmark="section"
@@ -258,7 +273,9 @@ const Welcome = async (props: {
 						<PurchaseHeading
 							artwork={purchaseArtwork(product)}
 							badge={
-								<PostPurchaseIconBadge kind="ready" size="sm" />
+								ownSeatOffer ? undefined : (
+									<PostPurchaseIconBadge kind="ready" size="sm" />
+								)
 							}
 							eyebrow={eyebrow}
 							title={productName}
@@ -281,7 +298,12 @@ const Welcome = async (props: {
 							) : null}
 						</PurchaseHeading>
 					</PurchaseCardSection>
-					{isDiscordConnected ? null : (
+					{ownSeatOffer ? (
+						<PurchaseCardSection>
+							<ClaimOwnSeat {...ownSeatOffer} />
+						</PurchaseCardSection>
+					) : null}
+					{isDiscordConnected || ownSeatOffer ? null : (
 						<PurchaseCardSection>
 							<PostPurchaseDiscordAccess isDiscordConnected={false} />
 						</PurchaseCardSection>

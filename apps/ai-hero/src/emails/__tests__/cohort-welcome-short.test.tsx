@@ -129,6 +129,9 @@ describe('Real Engineers welcome', () => {
 		expect(cohortWelcomeSubject(details, 'team', 5)).toBe(
 			'Manage your 5 AI Coding for Real Engineers seats',
 		)
+		expect(cohortWelcomeSubject(details, 'team', 1)).toBe(
+			'Your team seat for AI Coding for Real Engineers',
+		)
 		expect(cohortWelcomeSubject(details, 'seat')).toBe(
 			"You've claimed your seat for AI Coding for Real Engineers",
 		)

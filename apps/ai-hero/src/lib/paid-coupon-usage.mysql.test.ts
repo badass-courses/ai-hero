@@ -378,7 +378,7 @@ describe.skipIf(!uri)(
 				existingPurchases: async () => [{ status: 'Valid', bulk: false }],
 			})
 			expect((result.request as Response).headers.get('location')).toBe(
-				'https://example.test/invoices?already-own=1',
+				`https://example.test/subscribe/already-own?product=${C5_PRODUCT_ID}`,
 			)
 		})
 
