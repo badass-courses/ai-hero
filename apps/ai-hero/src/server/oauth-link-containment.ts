@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 import {
+	oauthAddressProblem,
+	oauthAddressProblemPath,
+	type OAuthAddressProblem,
+} from '@/lib/oauth-address-problem'
+import {
 	clearLegacyOAuthLinkCookies,
 	clearOAuthLinkIntentCookies,
 	isConnectableOAuthProvider,
@@ -60,6 +65,10 @@ type OAuthContainmentDependencies = {
 		| { status: 'denied'; reasonClass?: OAuthLinkDenialReason }
 	>
 	observe?: (event: OAuthLinkCanaryEvent) => void | Promise<void>
+	onAddressRefused?: (event: {
+		provider: ConnectableOAuthProvider
+		problem: OAuthAddressProblem
+	}) => void
 }
 
 type ContainedAccountAuthorization = {
@@ -166,8 +175,9 @@ async function assertContainedAccountRead(
 /**
  * Auth-specific adapter wrapper. It leaves non-contained providers alone.
  * Established GitHub and Discord reads stay equal to callback authorization.
- * Logged-out ordinary OAuth may use Auth.js creation and email auto-linking;
- * explicit linking requires the persisted intent path.
+ * Logged-out ordinary OAuth may use Auth.js creation and email auto-linking
+ * when the provider says the address is verified; explicit linking requires the
+ * persisted intent path.
  */
 export function createOAuthContainmentAdapter<T extends Adapter>(
 	adapter: T,
@@ -284,14 +294,20 @@ export function createOAuthContainmentSignInCallback({
 	getAuthenticatedSession,
 	consumeLinkIntent,
 	observe,
+	onAddressRefused,
 }: OAuthContainmentDependencies) {
 	return async ({
 		account,
+		profile,
 	}: {
 		account?: SignInAccount
+		/** The provider's own answer, before Auth.js maps it to a user. */
+		profile?: Record<string, unknown> | null
 	}): Promise<boolean | string> => {
 		if (!account?.provider || !isConnectableOAuthProvider(account.provider)) {
-			return true
+			// Email proves its own address. A provider added later must join
+			// `connectableOAuthProviders` before it can sign anyone in.
+			return account?.type !== 'oauth' && account?.type !== 'oidc'
 		}
 
 		const cookieStore = await getCookieStore()
@@ -395,6 +411,12 @@ export function createOAuthContainmentSignInCallback({
 			// explicit persisted intent instead of Auth.js's implicit link branch.
 			if (!getAuthenticatedSession) return false
 			if (await getAuthenticatedSession()) return false
+			// Auth.js matches or creates the account by this address next.
+			const problem = oauthAddressProblem(account.provider, profile)
+			if (problem) {
+				onAddressRefused?.({ provider: account.provider, problem })
+				return oauthAddressProblemPath(account.provider, problem)
+			}
 			request.ordinaryOAuthAllowed = true
 			return true
 		} catch {

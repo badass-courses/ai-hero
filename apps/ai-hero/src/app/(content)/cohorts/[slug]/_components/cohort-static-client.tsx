@@ -12,6 +12,7 @@ import type { Cohort, CohortPageProps } from '@/lib/cohort'
 import { formatOpensIn } from '@/lib/cohort-opening'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
 import { resolveCouponIdForPricing } from '@/lib/pricing-decisions'
+import { formatPrice } from '@/utils/format-price'
 import { CheckCircle } from 'lucide-react'
 
 import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
@@ -886,5 +887,5 @@ function CohortStaticPricingInlineContent({
 			: formattedPrice?.calculatedPrice
 
 	if (!price) return null
-	return <>${Math.floor(price)}</>
+	return <>{formatPrice(price)}</>
 }
