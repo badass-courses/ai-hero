@@ -7,6 +7,7 @@ import {
 import { showEvergreenEndedNotice } from './subscriber-marketing/evergreen-offer-notice'
 import {
 	clearRegionalSelection,
+	couponOpensSale,
 	inlineBuyLabel,
 	resolveCohortViewCouponGate,
 	resolveCouponIdForPricing,
@@ -20,6 +21,37 @@ import {
 } from './pricing-decisions'
 
 const bools = [false, true]
+
+describe('couponOpensSale', () => {
+	const now = new Date('2026-12-20T00:00:00Z')
+	const coupon = {
+		restrictedToProductId: 'product',
+		status: 1,
+		expires: null,
+		maxUses: -1,
+		usedCount: 3,
+		fields: { bypassSoldOut: true },
+	}
+	it.each([
+		['for this product', {}, true],
+		['for any product', { restrictedToProductId: null }, true],
+		['with a use left', { maxUses: 4 }, true],
+		['that has not run out', { expires: '2026-12-21T00:00:00Z' }, true],
+		['for another product', { restrictedToProductId: 'other' }, false],
+		['that is used up', { maxUses: 3 }, false],
+		['that has run out', { expires: '2026-12-19T00:00:00Z' }, false],
+		['that is switched off', { status: 0 }, false],
+		['without the setting', { fields: {} }, false],
+	])('a coupon %s', (_, change, opens) => {
+		expect(couponOpensSale({ ...coupon, ...change }, 'product', now)).toBe(
+			opens,
+		)
+	})
+
+	it('no coupon', () => {
+		expect(couponOpensSale(undefined, 'product', now)).toBe(false)
+	})
+})
 
 describe('showRegionalOffer', () => {
 	// The mobile note's old rule: a coupon and nothing else.

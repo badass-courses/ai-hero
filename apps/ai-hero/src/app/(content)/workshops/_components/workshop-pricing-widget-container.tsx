@@ -8,6 +8,7 @@ import { WAITLIST_CONFIRMATION_COPY } from '@/components/cta/signup-confirmation
 import { BADGE_NEUTRAL, TYPE } from '@/components/landing/type'
 import { env } from '@/env.mjs'
 import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
+import { couponOpensSale } from '@/lib/pricing-decisions'
 import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import { track } from '@/utils/analytics'
 import { formatInTimeZone } from 'date-fns-tz'
@@ -130,11 +131,11 @@ export const WorkshopPricingWidgetContainer: React.FC<
 		? new Date(openEnrollment) > nowInPT
 		: false
 
+	const opensSale = couponOpensSale(couponFromCode, product?.id)
+
 	// Check if sold out (any product with limited seats) - uses polled value
 	const isSoldOut =
-		hasLimitedSeats &&
-		currentQuantityAvailable <= 0 &&
-		!couponFromCode?.fields?.bypassSoldOut
+		hasLimitedSeats && currentQuantityAvailable <= 0 && !opensSale
 
 	// Determine enrollment state. The three non-open states share the band-card
 	// language of the pre-launch waitlist (`workshop-interest-cta.tsx`): a
@@ -143,7 +144,7 @@ export const WorkshopPricingWidgetContainer: React.FC<
 	// at for different reasons.
 	const getEnrollmentState = () => {
 		// Bypass sold out if coupon allows
-		if (couponFromCode?.fields?.bypassSoldOut === true) {
+		if (opensSale) {
 			return { type: 'open' as const }
 		}
 

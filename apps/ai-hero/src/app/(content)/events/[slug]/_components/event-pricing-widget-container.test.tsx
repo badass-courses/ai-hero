@@ -55,3 +55,23 @@ it.each([
 		if (preview) expect(html).not.toContain(override)
 	},
 )
+
+it.each([
+	['this product', 'product-id', true],
+	['another product', 'other', false],
+])('a sold-out event with a coupon for %s', (_, restrictedToProductId, opens) => {
+	const fixture = {
+		event: { id: 'event-id', fields: { slug: 'test-event' } },
+		products: [{ id: 'product-id', name: 'Test Event', status: 1 }],
+		quantityAvailable: 0,
+		totalQuantity: 10,
+		purchaseCount: 10,
+		isSoldOut: true,
+		availableBonuses: [],
+		pricingDataLoader: new Promise(() => {}),
+		couponFromCode: { restrictedToProductId, fields: { bypassSoldOut: true } },
+	} as unknown as React.ComponentProps<typeof EventPricingWidgetContainer>
+	const html = renderToStaticMarkup(<EventPricingWidgetContainer {...fixture} />)
+	expect(html.includes('data-cancel-url')).toBe(opens)
+	expect(html.includes('Sold Out')).toBe(!opens)
+})

@@ -85,6 +85,16 @@ describe('inline buy button enrollment window', () => {
 		expect(html).not.toContain('BUY')
 	})
 
+	it("does not open for another product's coupon", () => {
+		const couponFromCode = {
+			restrictedToProductId: 'other',
+			fields: { bypassSoldOut: true },
+		}
+		const html = render(CLOSED, { pricingProps: { couponFromCode } })
+		expect(html).toContain('Enrollment is closed')
+		expect(html).not.toContain('BUY')
+	})
+
 	it('keeps the preview override, a bypass coupon and the owner view', () => {
 		expect(render(CLOSED, { previewPurchase: true })).toContain('BUY')
 		expect(

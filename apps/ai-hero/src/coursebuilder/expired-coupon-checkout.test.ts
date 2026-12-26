@@ -879,6 +879,35 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			},
 		)
 
+		it.each([
+			['this product', PRODUCT_ID, 19_900],
+			['another product', 'prod-other', 24_900],
+			['any product', null, 19_900],
+		])(
+			'match when a sale is on and the link has a bigger coupon for %s',
+			async (_, restrictedToProductId, totalCents) => {
+				state.verifiedUserId = undefined
+				state.saleCents = 5_000
+				state.bypassCoupon = { restrictedToProductId }
+				const response = await post('/api/coursebuilder/prices-formatted', {
+					productId: PRODUCT_ID,
+					quantity: 1,
+					couponId: 'coupon-bypass',
+					autoApplyPPP: false,
+				})
+				const page = await response.json()
+				expect(page.calculatedPrice).toBe(totalCents / 100)
+				expect((await buyFrom(page)).expectedTotalCents).toBe(
+					String(totalCents),
+				)
+				const named = await charge({
+					couponId: 'mc-bypass',
+					usedCouponId: 'coupon-bypass',
+				})
+				expect(named.expectedTotalCents).toBe(String(totalCents))
+			},
+		)
+
 		it("still refuse a credit worth more than the price outside a region's price", async () => {
 			noSale()
 			state.creditCents = 30_000

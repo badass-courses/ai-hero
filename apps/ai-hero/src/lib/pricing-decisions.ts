@@ -72,6 +72,37 @@ export function showRegionalReason(input: {
 	)
 }
 
+/**
+ * Whether the viewer's coupon opens the buy box outside the enrollment window
+ * and past the seat limit. Checkout asks the same of the stored coupon, so a
+ * page must not offer what checkout would refuse.
+ */
+export function couponOpensSale(
+	coupon:
+		| {
+				restrictedToProductId?: string | null
+				status?: number
+				expires?: Date | string | null
+				maxUses?: number
+				usedCount?: number
+				fields?: Record<string, unknown> | null
+		  }
+		| null
+		| undefined,
+	productId: string | undefined,
+	now = new Date(),
+): boolean {
+	if (coupon?.fields?.bypassSoldOut !== true) return false
+	const { restrictedToProductId, status = 1, expires } = coupon
+	const { maxUses = -1, usedCount = 0 } = coupon
+	return (
+		(!restrictedToProductId || restrictedToProductId === productId) &&
+		status === 1 &&
+		(!expires || new Date(expires) > now) &&
+		(maxUses === -1 || usedCount < maxUses)
+	)
+}
+
 /** The inline buy button's label: a sold-out product never says "Buy Now". */
 export function inlineBuyLabel(input: { isSoldOut: boolean }) {
 	return input.isSoldOut ? 'Sold Out' : 'Buy Now'

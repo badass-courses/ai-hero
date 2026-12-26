@@ -102,3 +102,28 @@ it.each([
 		}
 	},
 )
+
+it.each([
+	['this product', 'product', true],
+	['another product', 'other', false],
+])(
+	'a sold-out workshop with a coupon for %s',
+	(_, restrictedToProductId, opens) => {
+		const props = {
+			product: { ...product, quantityAvailable: 0 },
+			hasPurchasedCurrentProduct: false,
+			hasPurchaseRecord: false,
+			quantityAvailable: 0,
+			pathname: path,
+			couponFromCode: {
+				restrictedToProductId,
+				fields: { bypassSoldOut: true },
+			},
+		} as unknown as React.ComponentProps<typeof WorkshopPricingWidgetContainer>
+		const html = renderToStaticMarkup(
+			<WorkshopPricingWidgetContainer {...props} />,
+		)
+		expect(html.includes('data-cancel-url')).toBe(opens)
+		expect(html.includes('Every seat is taken')).toBe(!opens)
+	},
+)

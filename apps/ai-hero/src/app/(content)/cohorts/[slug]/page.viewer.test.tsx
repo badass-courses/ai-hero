@@ -276,6 +276,28 @@ it.each([
 	expect(payload).not.toMatch(/purchases|productMap|PRIVATE_RECEIPT/)
 })
 
+it.each([
+	['this product', 'product-test', true],
+	['another product', 'other', false],
+])(
+	'a closed cohort with a coupon for %s',
+	async (_, restrictedToProductId, opens) => {
+		data.session = null
+		data.hasAccessToCohort = data.hasPurchasedCurrentProduct = false
+		data.product.fields.openEnrollment = '2026-10-01T00:00:00Z'
+		data.product.fields.closeEnrollment = '2026-10-10T00:00:00Z'
+		data.commerceProps.couponFromCode = {
+			restrictedToProductId,
+			fields: { bypassSoldOut: true },
+		}
+		await render()
+		const { CanEnroll } = mocks.compile.mock.calls[0]![1]
+		expect(renderToStaticMarkup(CanEnroll({ children: 'BUY' }))).toBe(
+			opens ? 'BUY' : '',
+		)
+	},
+)
+
 describe('hidden cohorts', () => {
 	const hidden = [
 		{ state: 'draft', visibility: 'public' },

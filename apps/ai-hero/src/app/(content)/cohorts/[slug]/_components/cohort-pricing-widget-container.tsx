@@ -16,6 +16,7 @@ import { env } from '@/env.mjs'
 import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
 import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
 import type { CohortPageProps } from '@/lib/cohort'
+import { couponOpensSale } from '@/lib/pricing-decisions'
 import { track } from '@/utils/analytics'
 import { formatCohortDateRange } from '@/utils/format-cohort-date'
 import { formatInTimeZone } from 'date-fns-tz'
@@ -139,7 +140,7 @@ export const CohortPricingWidgetContainer: React.FC<
 
 	// Determine the current state and messaging
 	const getEnrollmentState = () => {
-		if (couponFromCode?.fields?.bypassSoldOut === true) {
+		if (couponOpensSale(couponFromCode, product.id)) {
 			return { type: 'open' as const }
 		}
 		if (giftEnrollmentOpen || isOpenEnrollment) {

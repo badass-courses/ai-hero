@@ -2,7 +2,7 @@
 
 import React from 'react'
 import { BuyPathPricingBeacon } from '@/lib/buy-path/beacons'
-import { inlineBuyLabel } from '@/lib/pricing-decisions'
+import { couponOpensSale, inlineBuyLabel } from '@/lib/pricing-decisions'
 import Link from 'next/link'
 import { GatedBuyButton } from '@/components/commerce/gated-buy-button'
 import { WorkshopUsedCouponNotice } from '@/components/commerce/used-coupon-notice'
@@ -268,7 +268,7 @@ export const withEventPricing = (
 			enrollment === 'open' ||
 			hasPurchasedCurrentProduct ||
 			previewPurchase ||
-			commerceProps.couponFromCode?.fields?.bypassSoldOut === true
+			couponOpensSale(commerceProps.couponFromCode, product.id)
 
 		return (
 			<PriceCheckProvider purchasedProductIds={purchasedProductIds}>

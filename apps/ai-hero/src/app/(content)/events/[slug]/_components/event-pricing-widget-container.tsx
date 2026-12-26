@@ -19,6 +19,7 @@ import { cn } from '@coursebuilder/ui/utils/cn'
 
 import { useCtaGate } from '@/hooks/use-cta-gate'
 import { isOnCohortWaitlist } from '@/lib/cta-gating'
+import { couponOpensSale } from '@/lib/pricing-decisions'
 
 import type { EventPageProps } from './event-page-props'
 import { LoggedInWaitlistButton } from './logged-in-waitlist-button'
@@ -153,7 +154,7 @@ export const EventPricingWidgetContainer: React.FC<
 	 */
 	const getEnrollmentState = (): EnrollmentState => {
 		// Bypass if coupon allows it
-		if (couponFromCode?.fields?.bypassSoldOut === true) {
+		if (couponOpensSale(couponFromCode, product?.id)) {
 			return { type: 'open' }
 		}
 
