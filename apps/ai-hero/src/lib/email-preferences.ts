@@ -208,11 +208,13 @@ async function sendContactUnsubscribedCaptureEvent({
 	kitSubscriberId,
 	preferenceKey,
 	source,
+	occurredAt,
 }: {
 	email?: string | null
 	kitSubscriberId?: string
 	preferenceKey: EmailPreferenceKey
 	source: PreferenceSource
+	occurredAt: string
 }) {
 	if (!email) return
 	try {
@@ -227,7 +229,7 @@ async function sendContactUnsubscribedCaptureEvent({
 				kitSubscriberId,
 				preferenceKey,
 				source,
-				occurredAt: new Date().toISOString(),
+				occurredAt,
 			},
 		})
 	} catch (error) {
@@ -250,12 +252,15 @@ export async function updateProviderEmailPreference({
 	preference,
 	subscribed,
 	source,
+	requestedAt,
 }: {
 	subscriberId?: string
 	subscriberEmail?: string
 	preference: AppEmailPreferenceDefinition
 	subscribed: boolean
 	source: PreferenceSource
+	/** When the person asked, which a retry leaves as it was. */
+	requestedAt: string
 }) {
 	if (!emailListProvider.updateSubscriberPreference) {
 		throw new Error('Email list provider does not support preference updates')
@@ -298,6 +303,7 @@ export async function updateProviderEmailPreference({
 				kitSubscriberId: subscriberId,
 				preferenceKey: preference.key,
 				source,
+				occurredAt: requestedAt,
 			})
 		}
 

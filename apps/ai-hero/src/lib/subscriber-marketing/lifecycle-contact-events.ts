@@ -1,4 +1,5 @@
 import type { CaptureMarketingRepository } from './capture-contact-event'
+import { CONTACT_RESUBSCRIBED_EVENT_TYPE } from './contact-stop-rule'
 import type {
 	ContactEventPreviewRepository,
 	ContactEventWriteRepository,
@@ -197,11 +198,16 @@ export function entitlementPayloadOf(
 		: { entitlementId: source.entitlementId }
 }
 
+/**
+ * One opt-out per address and preference. `repeat` sets a later one apart: see
+ * previewContactUnsubscribedDecision.
+ */
 export function contactUnsubscribedSemanticKey(
 	email: string,
 	preferenceKey: string,
+	repeat = '',
 ) {
-	return `kit:contact.unsubscribed:${email.trim().toLowerCase()}:${preferenceKey}`.toLowerCase()
+	return `kit:contact.unsubscribed:${email.trim().toLowerCase()}:${preferenceKey}${repeat}`.toLowerCase()
 }
 
 /**
@@ -296,6 +302,7 @@ export function buildEntitlementRecordedEvent(
 export function buildContactUnsubscribedEvent(
 	source: ContactUnsubscribedSource,
 	evidence: ContactIdentityEvidence,
+	repeat?: string,
 ): NormalizedContactEvent {
 	const email = source.email.trim().toLowerCase()
 	return {
@@ -307,6 +314,7 @@ export function buildContactUnsubscribedEvent(
 		semanticIdempotencyKey: contactUnsubscribedSemanticKey(
 			email,
 			source.preferenceKey,
+			repeat,
 		),
 		privacyLevel: 'internal',
 		identityEvidence: evidence,
@@ -928,6 +936,15 @@ async function previewPurchaseOwnerRehomeDecisions(
 	]
 }
 
+/** How long an opt-out stands for the same one coming in again. */
+const SAME_OPT_OUT_MS = 60 * 60 * 1000
+
+/**
+ * An opt-out is recorded once however often it is pressed or delivered, and
+ * again after each new sign-up. drovr tells us about a sign-up some minutes
+ * after it, so an opt-out long after the recorded one counts as new too, at
+ * most once a day.
+ */
 async function previewContactUnsubscribedDecision(
 	repository: ContactEventPreviewRepository,
 	row: ContactUnsubscribedSource,
@@ -940,8 +957,51 @@ async function previewContactUnsubscribedDecision(
 			kitSubscriberId: row.kitSubscriberId,
 			email: row.email,
 		}),
-		build: (evidence) => buildContactUnsubscribedEvent(row, evidence),
+		build: async (evidence, contactId) => {
+			const signUp = await lastResubscribeBefore(
+				repository,
+				contactId,
+				row.occurredAt,
+			)
+			const after = signUp ? `:after:${signUp}` : ''
+			const event = buildContactUnsubscribedEvent(row, evidence, after)
+			const recorded = await repository.findContactEventBySemanticKey(
+				event.semanticIdempotencyKey,
+			)
+			const at = Date.parse(row.occurredAt)
+			return recorded && at - Date.parse(recorded.occurredAt) > SAME_OPT_OUT_MS
+				? buildContactUnsubscribedEvent(
+						row,
+						evidence,
+						`${after}:on:${new Date(at).toISOString().slice(0, 10)}`,
+					)
+				: event
+		},
 	})
+}
+
+/**
+ * The contact's last sign-up at or before an opt-out, in the whole seconds
+ * AI_ContactEvent stores. The same second counts, because a stop wins a tie.
+ */
+async function lastResubscribeBefore(
+	repository: ContactEventPreviewRepository,
+	contactId: string,
+	occurredAt: string,
+) {
+	const second = (at: string) => Math.round(Date.parse(at) / 1000)
+	const events =
+		(await repository.findContactEventsByType?.(
+			contactId,
+			CONTACT_RESUBSCRIBED_EVENT_TYPE,
+		)) ?? []
+	const until = second(occurredAt)
+	const times = events
+		.map((event) => second(event.occurredAt))
+		.filter((at) => at <= until)
+	return times.length
+		? new Date(Math.max(...times) * 1000).toISOString()
+		: undefined
 }
 
 function summarize(

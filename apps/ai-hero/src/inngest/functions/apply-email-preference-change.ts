@@ -90,6 +90,7 @@ export const applyEmailPreferenceChangeFunction = inngest.createFunction(
 						preference,
 						subscribed: data.subscribed,
 						source: data.source,
+						requestedAt: data.requestedAt,
 					})
 					return { status: state.status }
 				}),

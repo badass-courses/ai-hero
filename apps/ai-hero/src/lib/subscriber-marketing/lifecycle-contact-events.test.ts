@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { readActiveContactStops } from './contact-stop-rule'
 import {
 	EMAIL_COURSE_ENTRY_PAYLOAD_FORMAT,
 	deadlineTimeZoneEvidenceFromHeader,
@@ -20,6 +21,7 @@ import {
 	writePurchaseRecordedContactEvents,
 	type PurchaseRecordedSource,
 } from './lifecycle-contact-events'
+import { normalizeContactEvent } from './normalize-contact-event'
 import type { ContactEventRecord } from './types'
 
 const NOW = '2026-08-29T10:00:00.000Z'
@@ -857,6 +859,146 @@ describe('contact.unsubscribed lifecycle contact events', () => {
 		expect(second.counts.written).toBe(0)
 		expect(second.counts.skippedByReason['duplicate-semantic-key']).toBe(1)
 		expect(repository.contactEvents.size).toBe(1)
+	})
+
+	describe('opt-outs with sign-ups in between', () => {
+		const seed = () => {
+			const repository = new InMemorySubscriberMarketingRepository()
+			const contact = seedKitContact(repository, {
+				email: 'reader@example.com',
+				kitSubscriberId: 'kit-777',
+			})
+			const optOut = async (
+				occurredAt: string,
+				preferenceKey = 'newsletter',
+			) => {
+				const summary = await writeContactUnsubscribedContactEvents({
+					repository,
+					rows: [
+						{
+							email: 'reader@example.com',
+							kitSubscriberId: 'kit-777',
+							preferenceKey,
+							source: 'unsubscribe-link',
+							occurredAt,
+						},
+					],
+					now: NOW,
+				})
+				return summary.counts.written
+			}
+			const signUpAgain = (occurredAt: string) =>
+				repository.createContactEvent({
+					...normalizeContactEvent({
+						provider: 'ai-hero',
+						providerEventId: `sign-up-${occurredAt}`,
+						eventType: 'contact.resubscribed',
+						occurredAt,
+						externalId: contact.id,
+						message: 'signed up again',
+						privacyLevel: 'internal',
+					}),
+					contactId: contact.id,
+					providerIdentityId: 'provider-identity',
+					createdAt: NOW,
+				})
+			const stopped = async () =>
+				(await readActiveContactStops(repository, contact.id)).unsubscribed
+			const stops = () =>
+				repository.findContactEventsByType(contact.id, 'contact.unsubscribed')
+			return { optOut, signUpAgain, stopped, stops }
+		}
+
+		it('records each opt-out that follows a sign-up', async () => {
+			const { optOut, signUpAgain, stopped, stops } = seed()
+
+			expect(await optOut('2026-10-01T00:00:00.000Z')).toBe(1)
+			expect(await stopped()).toBe(true)
+			await signUpAgain('2026-10-02T00:00:00.000Z')
+			expect(await stopped()).toBe(false)
+			expect(await optOut('2026-10-03T00:00:00.000Z')).toBe(1)
+			expect(await stopped()).toBe(true)
+
+			await signUpAgain('2026-10-04T00:00:00.000Z')
+			expect(await stopped()).toBe(false)
+			expect(await optOut('2026-10-05T00:00:00.000Z')).toBe(1)
+			expect(await stopped()).toBe(true)
+			await signUpAgain('2026-10-06T00:00:00.000Z')
+			expect(await stopped()).toBe(false)
+			expect(await optOut('2026-10-07T00:00:00.000Z')).toBe(1)
+			expect(await stopped()).toBe(true)
+
+			// drovr takes a key once, so each one needs its own.
+			const directoryStops = stops().flatMap((event) =>
+				mapDrovrShadowFact({ kind: 'contact-event', event }).filter(
+					({ journeyId }) => journeyId === 'contact-directory',
+				),
+			)
+			expect(directoryStops).toHaveLength(4)
+			expect(
+				new Set(directoryStops.map((stop) => stop.idempotencyKey)).size,
+			).toBe(4)
+		})
+
+		it('records one opt-out when it is pressed or delivered twice', async () => {
+			const { optOut, signUpAgain, stops } = seed()
+
+			await optOut('2026-10-01T00:00:00.000Z')
+			expect(await optOut('2026-10-01T00:00:00.000Z')).toBe(0)
+			expect(await optOut('2026-10-01T00:30:00.000Z')).toBe(0)
+			await signUpAgain('2026-10-02T00:00:00.000Z')
+			await optOut('2026-10-03T00:00:00.000Z')
+			expect(await optOut('2026-10-03T00:00:00.000Z')).toBe(0)
+			expect(await optOut('2026-10-03T00:30:00.000Z')).toBe(0)
+			expect(stops()).toHaveLength(2)
+		})
+
+		it('records an opt-out that comes in before the sign-up it follows', async () => {
+			const { optOut, signUpAgain, stopped, stops } = seed()
+
+			await optOut('2026-10-01T00:00:00.000Z')
+			// Signed up at 09:00 on the 5th, and drovr has yet to say so.
+			expect(await optOut('2026-10-05T09:03:00.000Z')).toBe(1)
+			expect(await optOut('2026-10-05T09:03:00.000Z')).toBe(0)
+			expect(await optOut('2026-10-05T11:00:00.000Z')).toBe(0)
+			await signUpAgain('2026-10-05T09:00:00.000Z')
+			expect(stops()).toHaveLength(2)
+			expect(await stopped()).toBe(true)
+		})
+
+		it('keeps a later sign-up when an earlier opt-out is delivered again', async () => {
+			const { optOut, signUpAgain, stopped, stops } = seed()
+
+			await optOut('2026-10-01T00:00:00.000Z')
+			await signUpAgain('2026-10-02T00:00:00.000Z')
+			await optOut('2026-10-03T00:00:00.000Z')
+			await signUpAgain('2026-10-04T00:00:00.000Z')
+			expect(await optOut('2026-10-01T00:00:00.000Z')).toBe(0)
+			expect(await optOut('2026-10-03T00:00:00.000Z')).toBe(0)
+			expect(stops()).toHaveLength(2)
+			expect(await stopped()).toBe(false)
+		})
+
+		it('records an opt-out in the same second as the sign-up', async () => {
+			const { optOut, signUpAgain, stopped } = seed()
+
+			await optOut('2026-10-01T00:00:00.000Z')
+			// The table rounds: a sign-up at 10.6 s is read back as 11 s.
+			await signUpAgain('2026-10-02T00:00:11.000Z')
+			expect(await optOut('2026-10-02T00:00:10.900Z')).toBe(1)
+			await signUpAgain('2026-10-03T00:00:10.000Z')
+			expect(await optOut('2026-10-03T00:00:10.000Z')).toBe(1)
+			expect(await stopped()).toBe(true)
+		})
+
+		it('records an opt-out from another list after the sign-up', async () => {
+			const { optOut, signUpAgain, stopped } = seed()
+
+			await optOut('2026-10-01T00:00:00.000Z')
+			await signUpAgain('2026-10-02T00:00:00.000Z')
+			expect(await optOut('2026-10-03T00:00:00.000Z', 'ai-skills')).toBe(1)
+			expect(await stopped()).toBe(true)
+		})
 	})
 
 	it('tracks separate preference keys as separate events', async () => {
