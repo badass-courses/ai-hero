@@ -3,9 +3,10 @@
 import React from 'react'
 import Spinner from '@/components/spinner'
 import { useConvertkitSubscriberUrlParam } from '@/hooks/use-convertkit-subscriber-url-param'
+import { readSurveyLink } from '@/lib/survey-link'
 import { api } from '@/trpc/react'
 import { useSession } from 'next-auth/react'
-import { useSearchParams } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 
 import { useSurveyPageOfferMachine } from '@coursebuilder/survey'
 import type {
@@ -35,14 +36,8 @@ export function SurveyPageClient({
 	surveyConfig,
 	surveyId,
 }: SurveyPageClientProps) {
-	// Read the email-link params before the cookie hook strips ck_subscriber_id
-	// from the URL. sh_kit stays in the URL, and the server falls back to the
-	// cookie for the id on a reload.
-	const searchParams = useSearchParams()
-	const [link] = React.useState(() => ({
-		subscriberId: searchParams.get('ck_subscriber_id') || undefined,
-		shKit: searchParams.get('sh_kit') || undefined,
-	}))
+	const pathname = usePathname()
+	const [link] = React.useState(() => readSurveyLink(pathname))
 	const cookieReady = useConvertkitSubscriberUrlParam()
 	const { data: session, status: sessionStatus } = useSession()
 

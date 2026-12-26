@@ -246,12 +246,11 @@ export const EventPricingWidgetContainer: React.FC<
 						waitlist
 					</p>
 				}
-				onSuccess={(subscriber, email) => {
+				onSuccess={(subscriber) => {
 					if (subscriber && product) {
 						track('waitlist_joined', {
 							product_name: product.name,
 							product_id: product.id,
-							email: email,
 						})
 					}
 				}}

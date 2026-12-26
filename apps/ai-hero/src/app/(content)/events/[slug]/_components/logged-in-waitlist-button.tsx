@@ -77,7 +77,6 @@ export function LoggedInWaitlistButton({
 			track('waitlist_joined', {
 				product_name: productName,
 				product_id: productId,
-				email,
 			})
 
 			onSuccess?.()

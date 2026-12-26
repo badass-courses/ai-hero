@@ -6,24 +6,19 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { useConvertkitSubscriberUrlParam } from './use-convertkit-subscriber-url-param'
 
 const mocks = vi.hoisted(() => ({
-	path: '',
 	query: '',
-	replace: vi.fn(),
 	setSubscriberIdFromUrl: vi.fn(async () => undefined),
 }))
 
 vi.mock('next/navigation', () => ({
-	usePathname: () => mocks.path,
-	useRouter: () => ({ replace: mocks.replace }),
 	useSearchParams: () => new URLSearchParams(mocks.query),
 }))
 vi.mock('@/lib/convertkit', () => ({
 	setSubscriberIdFromUrl: mocks.setSubscriberIdFromUrl,
 }))
 
-async function open(address: string) {
-	const [path = '', query = ''] = address.split('?')
-	Object.assign(mocks, { path, query })
+async function open(query: string) {
+	mocks.query = query
 	function Page() {
 		return <p>{String(useConvertkitSubscriberUrlParam())}</p>
 	}
@@ -34,36 +29,23 @@ async function open(address: string) {
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	delete window.aihReaderId
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-it("moves the reader's id from the address to the cookie", async () => {
-	expect(await open('/page?ck_subscriber_id=12&utm_source=mail')).toBe('true')
-	expect(mocks.setSubscriberIdFromUrl).toHaveBeenLastCalledWith('12')
-	expect(mocks.replace).toHaveBeenLastCalledWith('/page?utm_source=mail', {
-		scroll: false,
-	})
+it('sets the id the head script took off the address, once', async () => {
+	window.aihReaderId = '12'
+	expect(await open('utm_source=mail')).toBe('true')
+	expect(await open('')).toBe('true')
+	expect(mocks.setSubscriberIdFromUrl.mock.calls).toEqual([['12']])
 })
 
-it.each(['/unsubscribed', '/preferences'])(
-	'leaves the address of %s alone, which checks the id against the hash',
-	async (path) => {
-		expect(await open(`${path}?ck_subscriber_id=12&sh_kit=abc`)).toBe('true')
-		expect(mocks.setSubscriberIdFromUrl).toHaveBeenLastCalledWith('12')
-		expect(mocks.replace).not.toHaveBeenCalled()
-	},
-)
+it('sets the id a page keeps in its address', async () => {
+	expect(await open('ck_subscriber_id=12&sh_kit=abc')).toBe('true')
+	expect(mocks.setSubscriberIdFromUrl.mock.calls).toEqual([['12']])
+})
 
-it.each([
-	'/page',
-	'/survey/one',
-	'/unsubscribed/x',
-	'/preferences-x',
-	'/x/preferences',
-])('takes the id off %s, hash or not', async (path) => {
-	expect(await open(`${path}?ck_subscriber_id=12&sh_kit=abc`)).toBe('true')
-	expect(mocks.setSubscriberIdFromUrl).toHaveBeenLastCalledWith('12')
-	expect(mocks.replace).toHaveBeenLastCalledWith(`${path}?sh_kit=abc`, {
-		scroll: false,
-	})
+it('has nothing to do without one', async () => {
+	expect(await open('utm_source=mail')).toBe('true')
+	expect(mocks.setSubscriberIdFromUrl).not.toHaveBeenCalled()
 })
