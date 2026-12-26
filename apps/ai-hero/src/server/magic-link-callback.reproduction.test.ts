@@ -5,7 +5,10 @@ import {
 	MAGIC_LINK_COOKIE_NAME,
 	createMagicLinkConfirmHandler,
 	createMagicLinkGetHandler,
+	createMagicLinkPostHandler,
 } from './magic-link-confirmation'
+
+import { NextRequest } from 'next/server'
 
 import { Auth } from '@auth/core'
 import type {
@@ -111,6 +114,52 @@ function confirmationCookie(response: Response) {
 }
 
 describe('Auth.js magic-link callback reproduction', () => {
+	// Auth.js answers with JSON instead of a redirect when it gets this header.
+	it.each([{}, { 'X-Auth-Return-Redirect': '1' }] as Record<string, string>[])(
+		'reads the answer for a wrong and a right link (%o)',
+		async (more) => {
+			const tries = {
+				left: vi.fn(async () => true),
+				refused: vi.fn(async () => {}),
+				accepted: vi.fn(async () => {}),
+			}
+			const siteUrl = 'https://www.aihero.dev'
+			const options = { secret, siteUrl, tries: () => tries }
+			for (const door of ['confirm', 'callback'] as const) {
+				vi.clearAllMocks()
+				const { adapter, useVerificationToken } = createHarness()
+				const run = (request: Request) => runAuthRequest(adapter, request)
+				const press = (token: string) => {
+					const fields = new URLSearchParams({ token, email, callbackUrl })
+					return door === 'confirm'
+						? createMagicLinkConfirmHandler(run, options)(
+								new Request(`${siteUrl}/api/auth/magic-link/confirm`, {
+									method: 'POST',
+									headers: { origin: siteUrl, ...more },
+									body: fields,
+								}),
+							)
+						: createMagicLinkPostHandler(run, options)(
+								new NextRequest(
+									`${siteUrl}/api/auth/callback/postmark?${fields}`,
+									{ method: 'POST', headers: { origin: siteUrl, ...more } },
+								),
+							)
+				}
+				const wrong = await press('wrong')
+				expect(wrong.headers.get('location')).toContain('error=Verification')
+				expect(tries.refused).toHaveBeenCalledOnce()
+				expect(tries.accepted).not.toHaveBeenCalled()
+
+				const right = await press(rawToken)
+				expect(right.headers.get('location')).toBe(callbackUrl)
+				expect(tries.refused).toHaveBeenCalledOnce()
+				expect(tries.accepted).toHaveBeenCalledOnce()
+				expect(useVerificationToken).toHaveBeenCalledTimes(2)
+			}
+		},
+	)
+
 	it('lets a scanner GET consume the token before the customer GET', async () => {
 		const { adapter, useVerificationToken } = createHarness()
 

@@ -138,10 +138,15 @@ on:
       - "apps/ai-hero/src/lib/legend-gift-coupon-guard.ts"
       - "patches/@coursebuilder__adapter-drizzle@*.patch"
       - "apps/ai-hero/src/lib/coupon-tries*"
+      - "apps/ai-hero/src/lib/sign-in-tries*"
+      - "apps/ai-hero/src/lib/visitor-tries.ts"
+      - "apps/ai-hero/src/server/magic-link-confirmation.ts"
       - "apps/ai-hero/src/lib/held-team-seat*"
       - "apps/ai-hero/src/lib/team-seat-redemption*"
       - "apps/ai-hero/src/lib/redeem-visitor.ts"
       - "apps/ai-hero/src/test/coupon-tries-store.ts"
+      - "apps/ai-hero/src/test/sign-in-tries-store.ts"
+      - "apps/ai-hero/src/test/redis-test-client.ts"
       - "apps/ai-hero/src/lib/team-invoice/early-access*"
       - "apps/ai-hero/src/app/api/support/coupons/**"
       - "apps/ai-hero/src/server/magic-link-confirmation*"
@@ -294,10 +299,15 @@ on:
       - "apps/ai-hero/src/lib/legend-gift-coupon-guard.ts"
       - "patches/@coursebuilder__adapter-drizzle@*.patch"
       - "apps/ai-hero/src/lib/coupon-tries*"
+      - "apps/ai-hero/src/lib/sign-in-tries*"
+      - "apps/ai-hero/src/lib/visitor-tries.ts"
+      - "apps/ai-hero/src/server/magic-link-confirmation.ts"
       - "apps/ai-hero/src/lib/held-team-seat*"
       - "apps/ai-hero/src/lib/team-seat-redemption*"
       - "apps/ai-hero/src/lib/redeem-visitor.ts"
       - "apps/ai-hero/src/test/coupon-tries-store.ts"
+      - "apps/ai-hero/src/test/sign-in-tries-store.ts"
+      - "apps/ai-hero/src/test/redis-test-client.ts"
       - "apps/ai-hero/src/lib/team-invoice/early-access*"
       - "apps/ai-hero/src/app/api/support/coupons/**"
       - "apps/ai-hero/src/server/magic-link-confirmation*"
@@ -407,10 +417,10 @@ jobs:
           pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000
           src/course-sync/drizzle-persistence.mysql.test.ts
 
-      - name: Run the coupon check against a real Redis
+      - name: Run the coupon and sign-in checks against a real Redis
         env:
           AIH_COUPON_TRIES_REDIS_URL: redis://127.0.0.1:16399
-        run: pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/coupon-tries.test.ts
+        run: pnpm --filter ai-hero exec vitest run -c vitest.config.ts --testTimeout=30000 src/lib/coupon-tries.test.ts src/lib/sign-in-tries.test.ts
 
       - name: Run guarded coupon mint suite
         env:

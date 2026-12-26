@@ -1,4 +1,4 @@
-import { createConnection } from 'node:net'
+import { redisTestClient } from './redis-test-client'
 
 /**
  * The Redis the coupon check needs, for tests. In memory by default. Set
@@ -46,26 +46,7 @@ function memoryStore(): CouponTriesStore {
 }
 
 function redisStore(url: URL): CouponTriesStore {
-	if (url.hostname !== '127.0.0.1')
-		throw new Error('AIH_COUPON_TRIES_REDIS_URL must be a loopback Redis')
-	const send = (...command: (string | number)[]) =>
-		new Promise<string[]>((resolve, reject) => {
-			const socket = createConnection(Number(url.port), url.hostname)
-			socket.on('error', reject)
-			socket.once('data', (data) => {
-				socket.end()
-				const lines = data.toString().split('\r\n')
-				if (lines[0]?.startsWith('-')) reject(new Error(lines[0]))
-				else resolve(lines)
-			})
-			socket.write(
-				`*${command.length}\r\n${command
-					.map((part) => `$${Buffer.byteLength(String(part))}\r\n${part}\r\n`)
-					.join('')}`,
-			)
-		})
-	const number = async (...command: (string | number)[]) =>
-		Number((await send(...command))[0]?.slice(1))
+	const number = redisTestClient(url)
 	return {
 		eval: (script, keys, args) =>
 			number('EVAL', script, keys.length, ...keys, ...args),
@@ -73,7 +54,7 @@ function redisStore(url: URL): CouponTriesStore {
 		held: (network) => number('ZCARD', `${PREFIX}:${network}`),
 		expiresIn: (key) => number('PTTL', `${PREFIX}:${key}`),
 		async clear() {
-			await send('FLUSHDB')
+			await number('FLUSHDB')
 		},
 	}
 }
