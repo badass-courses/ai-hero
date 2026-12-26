@@ -35,15 +35,18 @@ vi.mock('@coursebuilder/commerce-next/coupons/use-coupon', () => ({
 vi.mock('./workshop-navigation-provider', () => ({
 	useWorkshopNavigation: () => null,
 }))
-// The sidebar pulls in server-only content and Stripe modules; the actual
-// production inline button and its Pricing.Root actor stay mounted below.
-vi.mock('./workshop-pricing-widget-container', () => ({
-	WorkshopPricingWidgetContainer: () => null,
+vi.mock('@/components/contributor', () => ({ Contributor: () => null }))
+vi.mock('@/lib/cta/conversion-intent-actions', () => ({
+	completeKnownConversionIntent: vi.fn(),
+}))
+vi.mock('@/components/cta/conversion-intent-form', () => ({
+	ConversionIntentForm: () => null,
 }))
 
 import { api } from '@/trpc/react'
 import { WorkshopEvergreenOfferEndedNotice } from './workshop-evergreen-offer-ended-notice'
-import { WorkshopInlineBuyButton, WorkshopPricingClient } from './workshop-pricing'
+import { TextBuyButton, TextBuySlots } from './text-buy-slots'
+import { WorkshopPricingClient } from './workshop-pricing'
 
 const product = {
 	id: 'product-ma254',
@@ -93,7 +96,7 @@ afterEach(async () => {
 	vi.restoreAllMocks()
 })
 
-it('renders the owner view in both the sidebar and the real inline button after a commerce read', async () => {
+it('renders the owner view in both the sidebar and the button in the text after a commerce read', async () => {
 	testState.session = 'authenticated'
 	const queryClient = new QueryClient()
 	const trpcClient = api.createClient({
@@ -112,14 +115,11 @@ it('renders the owner view in both the sidebar and the real inline button after 
 		root.render(
 			<QueryClientProvider client={queryClient}>
 				<api.Provider client={trpcClient} queryClient={queryClient}>
-					<WorkshopPricingClient {...anonymous} product={product}
-						quantityAvailable={-1} availableBonuses={[]} pricingDataLoader={pricingDataLoader} />
-					<WorkshopInlineBuyButton
-						pricingProps={anonymous}
-						pricingDataLoader={pricingDataLoader}
-						resource={{ fields: { slug: 'ai-coding-crash-course' } } as any}
-						resourceType="workshop"
-					/>
+					<TextBuySlots>
+						<TextBuyButton />
+						<WorkshopPricingClient {...anonymous} product={product}
+							quantityAvailable={-1} availableBonuses={[]} pricingDataLoader={pricingDataLoader} />
+					</TextBuySlots>
 				</api.Provider>
 			</QueryClientProvider>,
 		)
@@ -220,11 +220,12 @@ describe('workshop coupon actor lifecycle', () => {
 									productId={product.id}
 								/>
 							)}
-							<WorkshopInlineBuyButton
-								pricingProps={anonymous}
+							<WorkshopPricingClient
+								{...anonymous}
+								product={product}
+								quantityAvailable={-1}
+								availableBonuses={[]}
 								pricingDataLoader={pricingDataLoader}
-								resource={{ fields: { slug: 'ai-coding-crash-course' } } as any}
-								resourceType="workshop"
 							/>
 						</api.Provider>
 					</QueryClientProvider>,
@@ -323,11 +324,12 @@ describe('workshop coupon actor lifecycle', () => {
 			root.render(
 				<QueryClientProvider client={queryClient}>
 					<api.Provider client={trpcClient} queryClient={queryClient}>
-						<WorkshopInlineBuyButton
-							pricingProps={anonymous}
+						<WorkshopPricingClient
+							{...anonymous}
+							product={product}
+							quantityAvailable={-1}
+							availableBonuses={[]}
 							pricingDataLoader={pricingDataLoader}
-							resource={{ fields: { slug: 'ai-coding-crash-course' } } as any}
-							resourceType="workshop"
 						/>
 					</api.Provider>
 				</QueryClientProvider>,

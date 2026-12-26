@@ -40,7 +40,7 @@ vi.mock('@/components/certificates/module-certificate', () => ({
 vi.mock('../../_components/module-certificate-container', () => ({
 	CertificateDialog: () => null,
 }))
-vi.mock('./workshop-pricing', () => ({ WorkshopInlineBuyButton: () => null }))
+vi.mock('./workshop-pricing', () => ({}))
 vi.mock('../../_components/resource-list-view', async (importOriginal) => {
 	const actual = await importOriginal<any>()
 	return {

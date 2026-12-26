@@ -1,127 +1,20 @@
 'use client'
 
 import React from 'react'
-import { BuyPathPricingBeacon } from '@/lib/buy-path/beacons'
-import { couponOpensSale, inlineBuyLabel } from '@/lib/pricing-decisions'
+import { inlineBuyLabel } from '@/lib/pricing-decisions'
 import Link from 'next/link'
 import { GatedBuyButton } from '@/components/commerce/gated-buy-button'
-import { WorkshopUsedCouponNotice } from '@/components/commerce/used-coupon-notice'
-import { TYPE } from '@/components/landing/type'
 import Spinner from '@/components/spinner'
-import { env } from '@/env.mjs'
-import { checkoutCancelUrl } from '@/lib/checkout-cancel-url'
-import { productEnrollmentPhase } from '@/lib/enrollment-window'
-import { PreviewDeploymentContext } from '@/components/preview-deployment-context'
-import type { Cohort } from '@/lib/cohort'
-import type { Event } from '@/lib/events'
-import type { MinimalWorkshop, Workshop } from '@/lib/workshops'
-import { api } from '@/trpc/react'
 import { formatPrice } from '@/utils/format-price'
-import { formatInTimeZone } from 'date-fns-tz'
 import { BadgeCheck, ExternalLink } from 'lucide-react'
-import { type CountdownRenderProps } from 'react-countdown'
 
-import { CouponContext } from '@coursebuilder/commerce-next/coupons/coupon-context'
-import { useCoupon } from '@coursebuilder/commerce-next/coupons/use-coupon'
-import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
-import { PriceCheckProvider } from '@coursebuilder/commerce-next/pricing/pricing-check-context'
 import { usePricing } from '@coursebuilder/commerce-next/pricing/pricing-context'
-import { isProductForSale } from '@/lib/product-availability'
-import type { WorkshopOwnership } from './workshop-page-props'
-import { Product, Purchase } from '@coursebuilder/core/schemas'
-import type {
-	CommerceProps,
-	FormattedPrice,
-	PricingOptions,
-} from '@coursebuilder/commerce/types'
 import { cn } from '@coursebuilder/ui/utils/cn'
-import { getResourcePath } from '@coursebuilder/utils/resource-paths'
 
 import { WORKSHOP_CTA_BUTTON } from './workshop-cta-button'
 
-export type PricingData = {
-	formattedPrice?: FormattedPrice | null
-	purchaseToUpgrade?: Purchase | null
-	quantityAvailable: number
-}
-
-export type PricingComponentProps = {
-	product: Product
-	quantityAvailable: number
-	commerceProps: CommerceProps
-	pricingDataLoader: Promise<PricingData>
-	hasPurchasedCurrentProduct: boolean
-	pricingWidgetOptions?: Partial<PricingOptions>
-	centered?: boolean
-	resourceType: string
-	className?: string
-}
-
-/**
- * Buy ticket button only
- */
-export const BuyButtonComponent: React.FC<
-	PricingComponentProps & { centered?: boolean; resourceType: string }
-> = ({
-	product,
-	commerceProps,
-	pricingDataLoader,
-	pricingWidgetOptions,
-	hasPurchasedCurrentProduct,
-	centered,
-	className,
-	resourceType,
-}) => {
-	const couponFromCode = commerceProps?.couponFromCode
-	const { validCoupon } = useCoupon(couponFromCode)
-	const couponId =
-		commerceProps?.couponIdFromCoupon ||
-		(validCoupon ? couponFromCode?.id : undefined)
-
-	return hasPurchasedCurrentProduct ? (
-		<PurchasedTicketInfo centered={centered} resourceType={resourceType} />
-	) : (
-		<Pricing.Root
-			key={`${product.id}:${couponId ?? 'regular'}`}
-			className={cn('flex items-start justify-start')}
-			product={product}
-			couponId={couponId}
-			options={pricingWidgetOptions}
-			userId={commerceProps?.userId}
-			pricingDataLoader={pricingDataLoader}
-		>
-			<BuyPathPricingBeacon productId={product.id} />
-			<Pricing.Product>
-				<Buy
-					resourceType={resourceType}
-					className={className}
-					centered={centered}
-				/>
-			</Pricing.Product>
-			<WorkshopUsedCouponNotice
-				coupon={couponFromCode}
-				productId={product.id}
-			/>
-		</Pricing.Root>
-	)
-}
-
-export const Buy = ({
-	centered,
-	resourceType,
-	className,
-}: {
-	centered?: boolean
-	resourceType: string
-	className?: string
-}) => {
-	const {
-		formattedPrice,
-		status,
-		product,
-		pricingData: { quantityAvailable },
-		isSoldOut,
-	} = usePricing()
+export const Buy = ({ className }: { className?: string }) => {
+	const { formattedPrice, status, isSoldOut } = usePricing()
 	const fullPrice = formattedPrice?.fullPrice || 0
 
 	const finalPrice = formattedPrice?.calculatedPrice || 0
@@ -168,124 +61,6 @@ export const Buy = ({
 	)
 }
 
-/**
- * Higher-order component that provides common pricing functionality
- * and data handling, while allowing for different pricing UI variations
- */
-export const withEventPricing = (
-	PricingComponent: React.ComponentType<PricingComponentProps>,
-) => {
-	return function WithEventPricing({
-		pricingProps,
-		resource,
-		pricingOptions,
-		pricingDataLoader,
-		centered = false,
-		resourceType,
-		className,
-		previewPurchase = false,
-	}: {
-		pricingProps: Omit<CommerceProps, 'purchases'> & WorkshopOwnership
-		resource: Cohort | MinimalWorkshop
-		pricingOptions?: Partial<PricingOptions>
-		pricingDataLoader: Promise<PricingData>
-		centered?: boolean
-		resourceType: string
-		className?: string
-		/** The `allowPurchase` preview override. Checkout ignores it. */
-		previewPurchase?: boolean
-	}) {
-		const { coupon } = React.useContext(CouponContext)
-		const preview = React.useContext(PreviewDeploymentContext)
-
-		if (!pricingProps) {
-			return null
-		}
-
-		const commerceProps = {
-			...pricingProps,
-			couponFromCode: pricingProps.couponFromCode ?? coupon,
-			couponIdFromCoupon: pricingProps.couponIdFromCoupon ?? coupon?.id,
-		}
-
-		const product = pricingProps.products?.[0]
-
-		if (!product || !isProductForSale(product)) return null
-		if (typeof pricingProps.hasPurchasedCurrentProduct !== 'boolean' ||
-			typeof pricingProps.hasPurchaseRecord !== 'boolean') return null
-
-		const resourcePath = getResourcePath(resourceType, resource?.fields?.slug, 'view')
-		const cancelUrl = checkoutCancelUrl(
-			env.NEXT_PUBLIC_URL,
-			preview ? `/${resourcePath.replace(/^\/+/, '')}` : `/${resourcePath}`,
-			preview,
-		)
-		const defaultPricingOptions = {
-			withTitle: true,
-			withImage: false,
-			withGuaranteeBadge: false,
-			isLiveEvent: true,
-			teamQuantityLimit:
-				product.quantityAvailable >= 0 && product.quantityAvailable > 5
-					? 5
-					: product.quantityAvailable < 0
-						? 100
-						: product.quantityAvailable,
-			isPPPEnabled: true,
-			cancelUrl,
-			...pricingOptions,
-			...(preview ? { cancelUrl } : {}),
-		}
-		const { startsAt, timezone } = resource?.fields
-		const tz = timezone || 'America/Los_Angeles'
-		const nowInPT = new Date(
-			formatInTimeZone(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ssXXX"),
-		)
-		// Check if cohort has actually started (different from enrollment status)
-		const hasStarted = startsAt ? new Date(startsAt) <= nowInPT : false
-
-		const hasPurchasedCurrentProduct = pricingProps.hasPurchasedCurrentProduct
-		const purchasedProductIds = pricingProps.hasPurchaseRecord ? [product.id] : []
-
-		// The same exceptions as the sidebar widget, and an owner keeps their
-		// invoice link whatever the window says.
-		const enrollment = productEnrollmentPhase(product, new Date())
-		const canShowPricing =
-			enrollment === 'open' ||
-			hasPurchasedCurrentProduct ||
-			previewPurchase ||
-			couponOpensSale(commerceProps.couponFromCode, product.id)
-
-		return (
-			<PriceCheckProvider purchasedProductIds={purchasedProductIds}>
-				{hasStarted ? (
-					<div className="font-heading flex w-full items-center justify-center py-5 text-lg font-medium">
-						The Cohort Has Started
-					</div>
-				) : !canShowPricing ? (
-					<p className={cn(TYPE.meta, 'text-muted-foreground')}>
-						{enrollment === 'closed'
-							? 'Enrollment is closed'
-							: 'Enrollment isn’t open yet'}
-					</p>
-				) : (
-					<PricingComponent
-						centered={centered}
-						resourceType={resourceType}
-						hasPurchasedCurrentProduct={hasPurchasedCurrentProduct}
-						commerceProps={commerceProps}
-						product={product}
-						quantityAvailable={product.quantityAvailable}
-						pricingDataLoader={pricingDataLoader}
-						pricingWidgetOptions={defaultPricingOptions}
-						className={className}
-					/>
-				)}
-			</PriceCheckProvider>
-		)
-	}
-}
-
 export const PurchasedTicketInfo = ({
 	centered,
 	resourceType,
@@ -320,9 +95,3 @@ export const PurchasedTicketInfo = ({
 		</div>
 	)
 }
-
-/**
- * Pre-configured event pricing components using the HOC
- */
-
-export const InlineBuyButton = withEventPricing(BuyButtonComponent)

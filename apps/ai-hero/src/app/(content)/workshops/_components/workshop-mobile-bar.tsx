@@ -9,6 +9,7 @@ import type { CommerceProps } from '@coursebuilder/commerce/types'
 
 import { Buy } from './inline-mdx-pricing'
 import { RegionalPricingNote } from './regional-pricing-note'
+import { InPageText } from './text-buy-slots'
 
 /** Where the phone bar keeps its buy button, once that bar is on the page. */
 export const MobileBarSlot = React.createContext<HTMLElement | null>(null)
@@ -23,11 +24,12 @@ export function InMobileBar({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * The phone bar's buy button. It renders inside the card's own `Pricing.Root`,
- * so the regional box, the team seats and a coupon change both prices at once,
- * and both buttons place the same order.
+ * The buy buttons outside the card: the phone bar's, and those in the page's
+ * text. They render inside the card's own `Pricing.Root`, so the regional box,
+ * the team seats and a coupon change every price at once, and every button
+ * places the same order.
  */
-export function MobileBarBuy({
+export function BuyOutsideCard({
 	productId,
 	coupon,
 }: {
@@ -37,18 +39,23 @@ export function MobileBarBuy({
 	const { isPreviouslyPurchased } = Pricing.usePricing()
 	// The card has nothing to buy then either.
 	if (isPreviouslyPurchased) return null
+	const buy = (className?: string) => (
+		<div className="flex items-start justify-start">
+			<Pricing.Product>
+				<Buy className={className} />
+			</Pricing.Product>
+			<WorkshopUsedCouponNotice coupon={coupon} productId={productId} />
+		</div>
+	)
 	return (
-		<InMobileBar>
-			<div className="flex items-start justify-start">
-				<Pricing.Product>
-					<Buy
-						resourceType="workshop"
-						className="**:data-divider:mx-1 **:data-label:text-sm h-11 shrink-0 gap-2 px-5"
-					/>
-				</Pricing.Product>
-				<WorkshopUsedCouponNotice coupon={coupon} productId={productId} />
-			</div>
-			<RegionalPricingNote targetId="buy" />
-		</InMobileBar>
+		<>
+			<InMobileBar>
+				{buy(
+					'**:data-divider:mx-1 **:data-label:text-sm h-11 shrink-0 gap-2 px-5',
+				)}
+				<RegionalPricingNote targetId="buy" />
+			</InMobileBar>
+			<InPageText>{buy()}</InPageText>
+		</>
 	)
 }

@@ -49,8 +49,12 @@ import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
 
 import { CohortEnrollPrice } from '@/app/(content)/cohorts/[slug]/_components/cohort-enroll-price'
 import { CohortStaticPricingInline } from '@/app/(content)/cohorts/[slug]/_components/cohort-static-client'
-import { InlineBuyButton } from '@/app/(content)/workshops/_components/inline-mdx-pricing'
 import { PricingWidget as CardPricingWidget } from '@/app/(content)/workshops/_components/pricing-widget'
+import {
+	TextBuyButton,
+	TextBuySlots,
+} from '@/app/(content)/workshops/_components/text-buy-slots'
+import { BuyOutsideCard } from '@/app/(content)/workshops/_components/workshop-mobile-bar'
 import { PricingInline } from '@/components/pricing/pricing-inline'
 
 import { PricingWidget as ListPricingWidget } from './home-pricing-widget'
@@ -127,12 +131,16 @@ async function show(fullPrice: number, calculatedPrice: number) {
 				{box('list', <ListPricingWidget {...shared} quantityAvailable={-1} />)}
 				{box(
 					'inline',
-					<InlineBuyButton
-						pricingProps={commerceProps}
-						pricingDataLoader={pricingDataLoader}
-						resource={{ fields: { slug: 'course' } } as any}
-						resourceType="workshop"
-					/>,
+					<TextBuySlots>
+						<TextBuyButton />
+						<Pricing.Root
+							product={product}
+							pricingDataLoader={pricingDataLoader}
+							{...commerceProps}
+						>
+							<BuyOutsideCard productId={product.id} />
+						</Pricing.Root>
+					</TextBuySlots>,
 				)}
 				{box(
 					'enroll',

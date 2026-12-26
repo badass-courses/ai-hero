@@ -52,6 +52,7 @@ vi.mock('@coursebuilder/commerce-next/coupons/use-coupon', () => ({
 	}),
 }))
 
+import { TextBuyButton, TextBuySlots } from './text-buy-slots'
 import { WorkshopPricingClient } from './workshop-pricing'
 import { WorkshopSidebar } from './workshop-sidebar'
 
@@ -132,7 +133,7 @@ const settle = () =>
 		await new Promise((resolve) => setTimeout(resolve, 20))
 	})
 
-async function show(more: Record<string, any> = {}) {
+async function show(more: Record<string, any> = {}, textButtons = 2) {
 	const props = {
 		product: { ...product, ...more },
 		products: [{ ...product, ...more }],
@@ -148,20 +149,29 @@ async function show(more: Record<string, any> = {}) {
 	} as any
 	await act(async () => {
 		root.render(
-			<WorkshopSidebar
-				workshop={{ fields: { title: 'Course', slug: 'course' } } as any}
-				pricingProps={props}
-			>
-				<React.Suspense>
-					<WorkshopPricingClient {...props} />
-				</React.Suspense>
-			</WorkshopSidebar>,
+			<TextBuySlots>
+				{Array.from({ length: textButtons }, (_, i) => (
+					<TextBuyButton key={i} />
+				))}
+				<WorkshopSidebar
+					workshop={{ fields: { title: 'Course', slug: 'course' } } as any}
+					pricingProps={props}
+				>
+					<React.Suspense>
+						<WorkshopPricingClient {...props} />
+					</React.Suspense>
+				</WorkshopSidebar>
+			</TextBuySlots>,
 		)
 	})
 	await settle()
 }
 
 const bar = () => host.querySelector<HTMLElement>('.fixed')!
+/** The buy buttons in the page's text. */
+const texts = () => [...host.querySelectorAll<HTMLElement>('[data-text-buy]')]
+/** Every buy button outside the card. */
+const others = () => [bar(), ...texts()]
 const card = () => host.querySelector<HTMLElement>('#buy')!
 const priceIn = (box: HTMLElement) =>
 	box
@@ -173,16 +183,19 @@ const click = async (selector: string) => {
 	await act(async () => host.querySelector<HTMLElement>(selector)!.click())
 	await settle()
 }
-/** Both say the same price and post the same order. */
+/** They all say the same price and post the same order. */
 const together = (text: string) => {
 	expect(priceIn(card())).toBe(text)
-	expect(priceIn(bar())).toBe(text)
 	expect(order(card())).toContain('/checkout/stripe')
-	expect(order(bar())).toBe(order(card()))
+	expect(others()).toHaveLength(3)
+	for (const box of others()) {
+		expect(priceIn(box)).toBe(text)
+		expect(order(box)).toBe(order(card()))
+	}
 	return new URL(order(bar())!, 'https://x.test').searchParams
 }
 
-describe("the phone bar's buy button", () => {
+describe('the buy buttons outside the card', () => {
 	it('follows the regional box on and off', async () => {
 		await show()
 		expect(together('$299').get('couponId')).toBeNull()
@@ -229,19 +242,23 @@ describe("the phone bar's buy button", () => {
 	it('offers nothing to buy while the coupon is checked', async () => {
 		mocks.search = 'coupon=coupon-1'
 		await show()
-		expect(bar().textContent).toContain('Checking your coupon…')
-		expect(bar().querySelector('form')).toBeNull()
+		for (const box of others()) {
+			expect(box.textContent).toContain('Checking your coupon…')
+			expect(box.querySelector('form')).toBeNull()
+		}
 
 		mocks.commerce = { data: undefined, isError: true }
 		await show()
-		expect(bar().textContent).toContain('Could not check this coupon.')
-		expect(bar().querySelector('form')).toBeNull()
+		for (const box of others()) {
+			expect(box.textContent).toContain('Could not check this coupon.')
+			expect(box.querySelector('form')).toBeNull()
+		}
 	})
 
 	it('is switched off with the card when there is no price', async () => {
 		price.mockReturnValue(null)
 		await show()
-		for (const box of [card(), bar()]) {
+		for (const box of [card(), ...others()]) {
 			expect(box.textContent).toContain('Price unavailable')
 			expect(
 				box.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled,
@@ -260,11 +277,10 @@ describe("the phone bar's buy button", () => {
 			authoritative: { purchasable: false, reasons: [] },
 		})
 		await show()
-		expect(card().querySelector('button[type="submit"]')).toBeNull()
-		expect(bar().querySelector('button[type="submit"]')).toBeNull()
+		expect(host.querySelector('button[type="submit"]')).toBeNull()
 		const gates = host.querySelectorAll('[data-purchase-gate]')
-		expect(gates).toHaveLength(2)
-		expect(gates[0]!.textContent).toBe(gates[1]!.textContent)
+		expect(gates).toHaveLength(4)
+		expect(new Set([...gates].map((gate) => gate.textContent)).size).toBe(1)
 	})
 
 	it.each([
@@ -287,8 +303,10 @@ describe("the phone bar's buy button", () => {
 		],
 	])('says so when the course is %s', async (_, more, text) => {
 		await show(more)
-		expect(bar().textContent).toContain(text)
-		expect(bar().querySelector('form')).toBeNull()
+		for (const box of others()) {
+			expect(box.textContent).toContain(text)
+			expect(box.querySelector('form')).toBeNull()
+		}
 	})
 
 	it('goes away with the card for a buyer it finds out has bought', async () => {
@@ -302,8 +320,7 @@ describe("the phone bar's buy button", () => {
 			{ id: 'p-1', status: 'Valid', product: { id: product.id } },
 		]
 		await show()
-		for (const box of [card(), bar()])
-			expect(box.querySelector('button[type="submit"]')).toBeNull()
+		expect(host.querySelector('button[type="submit"]')).toBeNull()
 	})
 
 	it('offers an owner their invoice, not the course again', async () => {
@@ -313,7 +330,21 @@ describe("the phone bar's buy button", () => {
 			hasPurchaseRecord: true,
 		}
 		await show()
-		expect(bar().querySelector('a[href="/invoices"]')).not.toBeNull()
-		expect(bar().querySelector('form')).toBeNull()
+		for (const box of others()) {
+			expect(box.querySelector('a[href="/invoices"]')).not.toBeNull()
+			expect(box.querySelector('form')).toBeNull()
+		}
+	})
+
+	it('come and go with the text, and ask for one price between them', async () => {
+		await show({}, 0)
+		expect(texts()).toHaveLength(0)
+		await show({}, 3)
+		expect(texts().map(priceIn)).toEqual(['$299', '$299', '$299'])
+		const gone = texts()[2]!
+		await show({}, 1)
+		expect(texts().map(priceIn)).toEqual(['$299'])
+		expect(gone.childNodes).toHaveLength(0)
+		expect(price).toHaveBeenCalledTimes(1)
 	})
 })
