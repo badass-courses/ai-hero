@@ -38,6 +38,13 @@ describe('post-purchase shell', () => {
 		expect(html).not.toContain('data-purchase-icon="ready"')
 	})
 
+	it('says the seats are ready, not access, to a buyer without a place', () => {
+		const html = renderToStaticMarkup(<PostPurchaseShell step="seats" />)
+		expect(html).toContain('Ready. Your team seats are set up.')
+		expect(html).toContain('Team seats ready')
+		expect(html).not.toMatch(/access/i)
+	})
+
 	it('says so before the buyer of one seat has signed in, too', () => {
 		const html = renderToStaticMarkup(
 			<PostPurchaseShell step="email" teamSeat />,

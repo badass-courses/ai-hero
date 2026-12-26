@@ -231,8 +231,32 @@ describe('welcome page for a buyer of team seats', () => {
 		expect(html).not.toMatch(/data-claim|data-invite|data-discord/)
 	})
 
+	it.each([
+		['nobody has claimed yet', 0, true],
+		['somebody else has claimed one', 2, true],
+		['others have claimed them all', 5, false],
+	])('says the seats are ready when %s', async (_, usedCount, invite) => {
+		const html = await renderTeam({ maxUses: 5, usedCount })
+		expect(html).toContain('data-step="seats"')
+		expect(html).not.toMatch(/data-claim|data-taken/)
+		expect(html.includes('data-invite')).toBe(invite)
+	})
+
+	it('says nothing new about refunded seats', async () => {
+		const html = await renderTeam(
+			{ maxUses: 5, usedCount: 0 },
+			null,
+			'Refunded',
+		)
+		expect(html).toContain('data-step="ready"')
+	})
+
 	it('says nothing about a claim on a refunded seat', async () => {
-		const html = await renderTeam({ maxUses: 1, usedCount: 1 }, null, 'Refunded')
+		const html = await renderTeam(
+			{ maxUses: 1, usedCount: 1 },
+			null,
+			'Refunded',
+		)
 		expect(html).not.toContain('data-taken')
 	})
 
@@ -249,8 +273,12 @@ describe('welcome page for a buyer of team seats', () => {
 			{ id: 'mine' },
 			true,
 		],
-		['there are more seats', { maxUses: 5, usedCount: 0 }, null, true],
-		['a whole team is claimed', { maxUses: 5, usedCount: 5 }, null, false],
+		[
+			'the buyer of a bigger team has a place',
+			{ maxUses: 5, usedCount: 1 },
+			{ id: 'mine' },
+			true,
+		],
 	])('does not once %s', async (_, coupon, existing, invite) => {
 		const html = await renderTeam(coupon, existing)
 		expect(html).not.toMatch(/data-claim|data-taken/)

@@ -241,11 +241,18 @@ const Welcome = async (props: {
 						productId: purchase.productId,
 					}
 				: null
+		// An ordinary purchase is always the buyer's own, so this is a team's.
+		const seatsOnly =
+			!owned && ['Valid', 'Restricted'].includes(purchase.status)
 		const seatTaken =
-			!owned &&
-			!redemptionsLeft &&
-			purchase.bulkCoupon?.maxUses === 1 &&
-			['Valid', 'Restricted'].includes(purchase.status)
+			seatsOnly && !redemptionsLeft && purchase.bulkCoupon?.maxUses === 1
+		const step = ownSeatOffer
+			? 'claim'
+			: seatTaken
+				? 'taken'
+				: seatsOnly
+					? 'seats'
+					: 'ready'
 		const start = welcomeStart({
 			product,
 			productResources,
@@ -264,7 +271,7 @@ const Welcome = async (props: {
 
 		return (
 			<PostPurchaseShell
-				step={ownSeatOffer ? 'claim' : seatTaken ? 'taken' : 'ready'}
+				step={step}
 				paymentConfirmed
 				handover={Boolean(searchParams.buyPathId)}
 				landmark="section"
