@@ -21,33 +21,37 @@ describe('OAuth account switch login', () => {
 })
 
 describe('OAuth account link request', () => {
-	it('derives the target and binding from a fresh authenticated server session', async () => {
-		const issueIntent = vi.fn(async () => ({
-			rawToken: 'opaque-link-token',
-			expiresAt: new Date('2026-08-09T12:10:00.000Z'),
-		}))
-		const writeIntentCookie = vi.fn()
-		const request = createOAuthAccountLinkRequest({
-			getAuthenticatedSession: vi.fn(async () => ({
-				userId: 'session-user',
-				sessionToken: 'fresh-session-token',
-			})),
-			findAccount: vi.fn(async () => null),
-			issueIntent,
-			writeIntentCookie,
-		})
+	it.each(['discord', 'github'] as const)(
+		'derives the target and binding for %s from a fresh authenticated server session',
+		async (provider) => {
+			const issueIntent = vi.fn(async () => ({
+				rawToken: 'opaque-link-token',
+				expiresAt: new Date('2026-08-09T12:10:00.000Z'),
+			}))
+			const writeIntentCookie = vi.fn()
+			const request = createOAuthAccountLinkRequest({
+				provider,
+				getAuthenticatedSession: vi.fn(async () => ({
+					userId: 'session-user',
+					sessionToken: 'fresh-session-token',
+				})),
+				findAccount: vi.fn(async () => null),
+				issueIntent,
+				writeIntentCookie,
+			})
 
-		await expect(request()).resolves.toEqual({ status: 'ready' })
-		expect(issueIntent).toHaveBeenCalledWith({
-			targetUserId: 'session-user',
-			provider: 'discord',
-			sessionBinding: hashOAuthLinkSession('fresh-session-token'),
-		})
-		expect(writeIntentCookie).toHaveBeenCalledWith({
-			rawToken: 'opaque-link-token',
-			expiresAt: new Date('2026-08-09T12:10:00.000Z'),
-		})
-	})
+			await expect(request()).resolves.toEqual({ status: 'ready' })
+			expect(issueIntent).toHaveBeenCalledWith({
+				targetUserId: 'session-user',
+				provider,
+				sessionBinding: hashOAuthLinkSession('fresh-session-token'),
+			})
+			expect(writeIntentCookie).toHaveBeenCalledWith({
+				rawToken: 'opaque-link-token',
+				expiresAt: new Date('2026-08-09T12:10:00.000Z'),
+			})
+		},
+	)
 
 	it('ignores forged provider and user arguments', async () => {
 		const issueIntent = vi.fn(async () => ({
@@ -55,6 +59,7 @@ describe('OAuth account link request', () => {
 			expiresAt: new Date('2026-08-09T12:10:00.000Z'),
 		}))
 		const request = createOAuthAccountLinkRequest({
+			provider: 'discord',
 			getAuthenticatedSession: vi.fn(async () => ({
 				userId: 'session-user',
 				sessionToken: 'fresh-session-token',
@@ -79,6 +84,7 @@ describe('OAuth account link request', () => {
 		const issueIntent = vi.fn()
 		const writeIntentCookie = vi.fn()
 		const request = createOAuthAccountLinkRequest({
+			provider: 'discord',
 			getAuthenticatedSession: vi.fn(async () => null),
 			findAccount: vi.fn(),
 			issueIntent,
@@ -93,6 +99,7 @@ describe('OAuth account link request', () => {
 	it('does not issue another intent for an already linked session', async () => {
 		const issueIntent = vi.fn()
 		const request = createOAuthAccountLinkRequest({
+			provider: 'discord',
 			getAuthenticatedSession: vi.fn(async () => ({
 				userId: 'session-user',
 				sessionToken: 'fresh-session-token',
@@ -112,6 +119,7 @@ describe('OAuth account link request', () => {
 			expiresAt: new Date('2026-08-09T12:10:00.000Z'),
 		}))
 		const request = createOAuthAccountLinkRequest({
+			provider: 'discord',
 			getAuthenticatedSession: vi.fn(async () => ({
 				userId: 'session-user',
 				sessionToken: 'fresh-session-token',

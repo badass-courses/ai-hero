@@ -190,7 +190,7 @@ async function runDiscordCallback({
 		cookieValues.set(pair.slice(0, equals), pair.slice(equals + 1))
 	}
 	const request = new Request(
-		`${origin}/api/auth/callback/discord?code=test-code`,
+		`${origin}/api/auth/callback/discord?code=test-code&state=${new URL(authorization.headers.get('location')!).searchParams.get('state')}`,
 		{
 			headers: {
 				cookie: [...cookieValues]

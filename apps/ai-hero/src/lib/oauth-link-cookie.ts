@@ -29,10 +29,18 @@ export const authSessionCookieNames = [
 	'__Secure-authjs.session-token',
 ] as const
 
+/**
+ * The request ends at `expiresAt`. The browser keeps the cookie longer, so that
+ * somebody who comes back too late is told so.
+ */
+const INTENT_COOKIE_EXTRA_MS = 10 * 60 * 1000
+
 type CookieValue = { value: string }
 
 export type OAuthCookieStore = {
-	delete(name: string): unknown
+	delete(
+		...cookie: [string] | [{ name: string; path: '/'; secure: true }]
+	): unknown
 	get?(name: string): CookieValue | undefined
 	set?(
 		name: string,
@@ -80,14 +88,15 @@ export function writeOAuthLinkIntentCookie(
 		secure,
 		sameSite: 'lax',
 		path: '/',
-		expires: input.expiresAt,
+		expires: new Date(input.expiresAt.getTime() + INTENT_COOKIE_EXTRA_MS),
 	})
 }
 
 export function clearOAuthLinkIntentCookies(cookieStore: OAuthCookieStore) {
-	for (const cookieName of oauthLinkIntentCookieNames) {
-		cookieStore.delete(cookieName)
-	}
+	const [plain, host] = oauthLinkIntentCookieNames
+	cookieStore.delete(plain)
+	// Browsers ignore a `__Host-` cookie, even an expired one, without Secure.
+	cookieStore.delete({ name: host, path: '/', secure: true })
 }
 
 export function clearLegacyOAuthLinkCookies(cookieStore: OAuthCookieStore) {

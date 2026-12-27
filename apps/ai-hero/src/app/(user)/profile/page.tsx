@@ -3,15 +3,24 @@ import LayoutClient from '@/components/layout-client'
 import { db } from '@/db'
 import { users } from '@/db/schema'
 import { getLibraryEntries } from '@/lib/library-query'
+import { githubLinkMessage } from '@/lib/oauth-link-result'
 import { getProviders, getServerAuthSession } from '@/server/auth'
 import { eq } from 'drizzle-orm'
 
 import EditProfileForm from './_components/edit-profile-form'
 import { LibrarySection } from './_components/library-section'
 
-export default async function ProfilePage() {
+export default async function ProfilePage({
+	searchParams,
+}: {
+	searchParams: Promise<{ github?: string | string[] }>
+}) {
 	const { session, ability } = await getServerAuthSession()
 	const providers = getProviders()
+	const githubMessage = githubLinkMessage((await searchParams).github)
+
+	// Back from GitHub, but the session ended on the way.
+	if (githubMessage && !session?.user) redirect('/login?callbackUrl=/profile')
 
 	if (!ability.can('read', 'User', session?.user?.id)) {
 		redirect('/')
@@ -61,6 +70,7 @@ export default async function ProfilePage() {
 							user={session.user}
 							githubConnected={githubConnected}
 							githubProvider={githubProvider}
+							githubMessage={githubMessage}
 							discordConnected={discordConnected}
 							discordProvider={discordProvider}
 						/>

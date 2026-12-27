@@ -8,15 +8,12 @@ const actionSource = readFileSync(
 
 describe('OAuth account link server action wiring', () => {
 	it('accepts no caller-selected identity or provider', () => {
-		expect(actionSource).toMatch(
-			/export async function requestOAuthAccountLink\(\)\s*{/,
-		)
-		expect(actionSource).not.toContain(
-			'function requestOAuthAccountLink(' + 'userId',
-		)
-		expect(actionSource).not.toContain(
-			'function requestOAuthAccountLink(' + 'provider',
-		)
+		const exported = actionSource.match(/^export .*/gm)
+		expect(exported).toEqual([
+			'export async function switchOAuthAccountLogin() {',
+			'export async function requestOAuthAccountLink() {',
+			'export async function requestGithubAccountLink() {',
+		])
 		expect(actionSource).not.toContain('unlinkAccount')
 	})
 
@@ -24,5 +21,11 @@ describe('OAuth account link server action wiring', () => {
 		expect(actionSource).toContain('createOAuthAccountLinkRequest')
 		expect(actionSource).toContain("await signIn('discord'")
 		expect(actionSource).toContain("redirectTo: '/discord/redirect'")
+	})
+
+	it('comes back to the profile from GitHub', () => {
+		expect(actionSource).toContain(
+			"await signIn('github', { redirectTo: '/profile' })",
+		)
 	})
 })

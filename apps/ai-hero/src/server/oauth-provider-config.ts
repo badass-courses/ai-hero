@@ -1,3 +1,6 @@
+/** Auth.js asks for `pkce` alone when a provider doesn't say. */
+const CHECKS: ('pkce' | 'state')[] = ['pkce', 'state']
+
 /** Linked people wait for this list too, so a slow GitHub must not hold them. */
 const GITHUB_EMAILS_TIMEOUT_MS = 5_000
 
@@ -51,6 +54,7 @@ export function getGithubProviderConfig({
 		clientId,
 		clientSecret,
 		issuer: 'https://github.com/login/oauth',
+		checks: [...CHECKS],
 		// Safe only with the verified-address check in the sign-in callback.
 		allowDangerousEmailAccountLinking: true,
 		userinfo: {
@@ -73,6 +77,7 @@ export function getDiscordProviderConfig({
 		// Discord may return an ID token even for OAuth. Auth.js validates its
 		// issuer before our sign-in callback; its fallback is https://authjs.dev.
 		issuer: 'https://discord.com',
+		checks: [...CHECKS],
 		// Safe only with the verified-address check in the sign-in callback.
 		allowDangerousEmailAccountLinking: true,
 		authorization:

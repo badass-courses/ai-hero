@@ -13,8 +13,6 @@ vi.mock('next-auth', () => ({
 		handlers: { GET: vi.fn(), POST: vi.fn() },
 	}),
 }))
-vi.mock('@auth/core/providers/discord', () => ({ default: () => ({}) }))
-vi.mock('@auth/core/providers/github', () => ({ default: () => ({}) }))
 vi.mock('next/headers', () => ({
 	cookies: async () => ({
 		get: () => ({ value: TOKEN }),
@@ -27,8 +25,17 @@ vi.mock('@/db', () => ({
 	courseBuilderAdapter: new Proxy({}, { get: () => vi.fn() }),
 	db: { query: {} },
 }))
-vi.mock('@/env.mjs', () => ({ env: {} }))
-vi.mock('@/coursebuilder/email-provider', () => ({ loginEmailProvider: {} }))
+vi.mock('@/env.mjs', () => ({
+	env: {
+		GITHUB_CLIENT_ID: 'id',
+		GITHUB_CLIENT_SECRET: 'secret',
+		DISCORD_CLIENT_ID: 'id',
+		DISCORD_CLIENT_SECRET: 'secret',
+	},
+}))
+vi.mock('@/coursebuilder/email-provider', () => ({
+	loginEmailProvider: { id: 'postmark', type: 'email' },
+}))
 vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: vi.fn() } }))
 vi.mock('@/lib/team-manager-invitations', () => ({
 	acceptBillingAdminInvitations: vi.fn(),
@@ -128,4 +135,23 @@ it('sign-out clears the cached access for that token', async () => {
 		session: { sessionToken: TOKEN },
 	} as never)
 	expect(cache.bustSessionToken).toHaveBeenCalledWith(TOKEN)
+})
+
+it('every outside login counts only in the browser that asked for it', async () => {
+	const { authOptions } = await import('./auth')
+	const outside = authOptions.providers
+		.map((provider) => (typeof provider === 'function' ? provider() : provider))
+		.filter(({ type }) => type === 'oauth' || type === 'oidc')
+		// What we ask for wins over the provider's own settings, as in Auth.js.
+		.map(({ id, options, ...own }) => ({
+			id,
+			checks: ({ ...own, ...options } as { checks?: string[] }).checks,
+		}))
+	expect(outside.map(({ id }) => id).sort()).toEqual(
+		expect.arrayContaining(['discord', 'github']),
+	)
+	for (const { id, checks } of outside)
+		expect(checks, `${id} needs checks: ['pkce', 'state']`).toEqual(
+			expect.arrayContaining(['pkce', 'state']),
+		)
 })

@@ -7,7 +7,9 @@ import { accounts } from '@/db/schema'
 import {
 	clearLegacyOAuthLinkCookies,
 	writeOAuthLinkIntentCookie,
+	type ConnectableOAuthProvider,
 } from '@/lib/oauth-link-cookie'
+import { oauthLinkResultPath } from '@/lib/oauth-link-result'
 import { oauthLinkIntentService } from '@/server/oauth-link-intent-drizzle'
 import { createAuthenticatedOAuthLinkSessionResolver } from '@/server/oauth-link-session'
 import { and, eq } from 'drizzle-orm'
@@ -31,19 +33,26 @@ const getAuthenticatedSession = createAuthenticatedOAuthLinkSessionResolver({
 
 const switchLogin = createOAuthAccountSwitchLogin({ signOut })
 
-const requestLink = createOAuthAccountLinkRequest({
-	getAuthenticatedSession,
-	findAccount: ({ userId, provider }) =>
-		db.query.accounts.findFirst({
-			where: and(eq(accounts.userId, userId), eq(accounts.provider, provider)),
-		}),
-	issueIntent: (input) => oauthLinkIntentService.issue(input),
-	writeIntentCookie: async (input) => {
-		const cookieStore = await cookies()
-		clearLegacyOAuthLinkCookies(cookieStore)
-		writeOAuthLinkIntentCookie(cookieStore, input)
-	},
-})
+const linkRequest = (provider: ConnectableOAuthProvider) =>
+	createOAuthAccountLinkRequest({
+		provider,
+		getAuthenticatedSession,
+		findAccount: ({ userId, provider }) =>
+			db.query.accounts.findFirst({
+				where: and(
+					eq(accounts.userId, userId),
+					eq(accounts.provider, provider),
+				),
+			}),
+		issueIntent: (input) => oauthLinkIntentService.issue(input),
+		writeIntentCookie: async (input) => {
+			const cookieStore = await cookies()
+			clearLegacyOAuthLinkCookies(cookieStore)
+			writeOAuthLinkIntentCookie(cookieStore, input)
+		},
+	})
+const requestDiscordLink = linkRequest('discord')
+const requestGithubLink = linkRequest('github')
 
 /**
  * Clears the current session before the customer chooses the AI Hero login
@@ -58,7 +67,7 @@ export async function switchOAuthAccountLogin() {
  * provider or user identity from the browser.
  */
 export async function requestOAuthAccountLink() {
-	const result = await requestLink()
+	const result = await requestDiscordLink()
 	if (result.status === 'unauthenticated') {
 		redirect('/login?callbackUrl=/discord')
 	}
@@ -67,4 +76,18 @@ export async function requestOAuthAccountLink() {
 
 	await signIn('discord', { redirectTo: '/discord/redirect' })
 	redirect('/discord?link=denied')
+}
+
+/** The same for GitHub, which is connected on the profile. */
+export async function requestGithubAccountLink() {
+	const denied = oauthLinkResultPath('github', 'denied')
+	const result = await requestGithubLink()
+	if (result.status === 'unauthenticated') {
+		redirect('/login?callbackUrl=/profile')
+	}
+	if (result.status === 'linked') redirect('/profile')
+	if (result.status === 'denied') redirect(denied)
+
+	await signIn('github', { redirectTo: '/profile' })
+	redirect(denied)
 }

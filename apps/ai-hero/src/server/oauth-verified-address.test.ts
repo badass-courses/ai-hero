@@ -12,6 +12,7 @@ import {
 	createOAuthContainmentSignInCallback,
 	runWithOAuthContainmentRequest,
 } from './oauth-link-containment'
+import { returnFromGithubLink } from './oauth-link-return'
 import {
 	getDiscordProviderConfig,
 	getGithubProviderConfig,
@@ -41,6 +42,10 @@ async function signInWith(
 		known = false,
 		linked = false,
 		connecting = false,
+		signedOutMeanwhile = false,
+		answer = 'code=code',
+		sentState,
+		outcome = { status: 'linked' },
 		unlinkedMeanwhile = false,
 	}: {
 		profile?: Record<string, unknown>
@@ -51,6 +56,18 @@ async function signInWith(
 		linked?: boolean
 		/** The learner is signed in and asked to connect the provider. */
 		connecting?: boolean
+		/** The session ended while they were at the provider. */
+		signedOutMeanwhile?: boolean
+		/** What the provider sends back in the address. */
+		answer?: string
+		/** The state in that address, when it isn't the one we sent along. */
+		sentState?: string
+		/** What the stored request says when it is used. */
+		outcome?:
+			| { status: 'linked' }
+			| { status: 'expired' }
+			| { status: 'denied'; reasonClass?: 'cross-user-owned' | 'claim-lost' }
+			| { status: 'broken' }
 		/** The link is removed right after our check found it. */
 		unlinkedMeanwhile?: boolean
 	},
@@ -74,7 +91,8 @@ async function signInWith(
 			const value = jar.get(name)
 			return value ? { value } : undefined
 		},
-		delete: (name: string) => jar.delete(name),
+		delete: (cookie: string | { name: string }) =>
+			jar.delete(typeof cookie === 'string' ? cookie : cookie.name),
 	}
 	const calls = {
 		getUserByEmail: vi.fn(async () => (known ? learner : null)),
@@ -132,7 +150,7 @@ async function signInWith(
 			getUser: vi.fn(async () => learner),
 			getUserByAccount: vi.fn(async () => owner),
 			getSessionAndUser: vi.fn(async () =>
-				connecting ? { user: learner, session } : null,
+				connecting && !signedOutMeanwhile ? { user: learner, session } : null,
 			),
 			updateSession: vi.fn(),
 			deleteSession: vi.fn(),
@@ -162,10 +180,12 @@ async function signInWith(
 						return found
 					},
 					getAuthenticatedSession: async () =>
-						connecting
+						connecting && !signedOutMeanwhile
 							? { userId: learner.id, sessionToken: session.sessionToken }
 							: null,
 					consumeLinkIntent: async () => {
+						if (outcome.status === 'broken') throw new Error('no database')
+						if (outcome.status !== 'linked') return outcome
 						owner = learner
 						return {
 							status: 'linked',
@@ -185,7 +205,9 @@ async function signInWith(
 		},
 	}
 	const visit = (request: Request) =>
-		runWithOAuthContainmentRequest(request, () => Auth(request, config))
+		runWithOAuthContainmentRequest(request, async () =>
+			returnFromGithubLink(request, await Auth(request, config)),
+		)
 	const start = await visit(
 		new Request(`${origin}/api/auth/signin/${provider}`, {
 			method: 'POST',
@@ -197,9 +219,11 @@ async function signInWith(
 		const [, name, value] = cookie.match(/^([^=]+)=([^;]*)/)!
 		jar.set(name!, value!)
 	}
+	const provided = new URL(start.headers.get('location')!)
+	const state = sentState ?? provided.searchParams.get('state')
 	const response = await visit(
 		new Request(
-			`${origin}/api/auth/callback/${provider}?code=code${provider === 'github' ? '&iss=https://github.com/login/oauth' : ''}`,
+			`${origin}/api/auth/callback/${provider}?${answer}${provider === 'github' ? '&iss=https://github.com/login/oauth' : ''}${state ? `&state=${state}` : ''}`,
 			{
 				headers: {
 					cookie: [...jar].map((pair) => pair.join('=')).join('; '),
@@ -212,7 +236,18 @@ async function signInWith(
 		signedIn: response.headers
 			.getSetCookie()
 			.some((cookie) => /session-token=[^;]/.test(cookie)),
+		/** The one-use request is gone from the browser. */
+		forgotten:
+			!jar.has('__Host-aih-oauth-link-intent') ||
+			response.headers
+				.getSetCookie()
+				.some((cookie) =>
+					cookie.startsWith(
+						'__Host-aih-oauth-link-intent=; Path=/; Max-Age=0;',
+					),
+				),
 		calls,
+		asked: vi.mocked(fetch).mock.calls.length,
 		onAddressRefused,
 		authError,
 	}
@@ -530,4 +565,149 @@ it('lets no other outside provider sign anyone in', async () => {
 			}),
 		).toBe(false)
 	expect(await signIn({ account: { ...account, type: 'email' } })).toBe(true)
+})
+
+describe.each(['discord', 'github'] as const)(
+	'an answer from %s that this browser did not ask for',
+	(provider) => {
+		it.each([
+			['no state', ''],
+			['another state', 'another'],
+		])('is refused with %s', async (_name, sentState) => {
+			for (const how of [
+				{},
+				{ known: true },
+				{ linked: true },
+				{ connecting: true },
+			]) {
+				const result = await signInWith(provider, {
+					profile: { email: address, verified: true },
+					emails: [github(address, true, true)],
+					sentState,
+					...how,
+				})
+				expect(result.location).toBe(
+					provider === 'github' && 'connecting' in how
+						? '/profile?github=denied'
+						: '/error?error=Configuration',
+				)
+				expect(result.signedIn).toBe(false)
+				expect(result.asked).toBe(0)
+				for (const call of Object.values(result.calls))
+					expect(call).not.toHaveBeenCalled()
+			}
+		})
+	},
+)
+
+describe('connecting GitHub from the profile', () => {
+	const profile = { email: 'other@example.test' }
+
+	it.each([
+		[
+			'they press Cancel',
+			{ answer: 'error=access_denied' },
+			'/profile?github=cancelled',
+		],
+		[
+			'GitHub answers with an error',
+			{ answer: 'error=server_error' },
+			'/profile?github=denied',
+		],
+		[
+			'the account belongs to somebody else',
+			{
+				outcome: {
+					status: 'denied',
+					reasonClass: 'cross-user-owned',
+				},
+			},
+			'/profile?github=account-conflict',
+		],
+		[
+			'the request was used already',
+			{ outcome: { status: 'denied' } },
+			'/profile?github=denied',
+		],
+		[
+			'it took too long',
+			{ outcome: { status: 'expired' } },
+			'/profile?github=expired',
+		],
+		[
+			'saving fails',
+			{ outcome: { status: 'broken' } },
+			'/profile?github=denied',
+		],
+		[
+			'the session ends on the way',
+			{ signedOutMeanwhile: true },
+			'/profile?github=denied',
+		],
+	] as const)(
+		'comes back with nothing changed when %s',
+		async (_name, how, location) => {
+			const result = await signInWith('github', {
+				profile,
+				connecting: true,
+				known: true,
+				...how,
+			})
+			expect(result).toMatchObject({
+				location,
+				signedIn: false,
+				forgotten: true,
+			})
+			for (const call of Object.values(result.calls))
+				expect(call).not.toHaveBeenCalled()
+		},
+	)
+
+	it('leaves a cancelled login, and Discord, on the login page', async () => {
+		const answer = 'error=access_denied'
+		for (const result of [
+			await signInWith('github', { answer }),
+			await signInWith('discord', { answer, connecting: true }),
+		])
+			expect(result.location).toBe('/login?error=OAuthCallbackError')
+	})
+
+	it('keeps the cookies Auth.js wanted to set', () => {
+		const response = returnFromGithubLink(
+			new Request(`${origin}/api/auth/callback/github?error=access_denied`, {
+				headers: { cookie: '__Host-aih-oauth-link-intent=link-intent' },
+			}),
+			new Response(null, {
+				status: 302,
+				headers: {
+					location: '/login?error=OAuthCallbackError',
+					'set-cookie': 'state=; Max-Age=0',
+				},
+			}),
+		)
+		expect(response.headers.getSetCookie()).toEqual([
+			'state=; Max-Age=0',
+			expect.stringContaining('__Host-aih-oauth-link-intent=;'),
+		])
+	})
+
+	it('touches no other redirect', () => {
+		const cookie = '__Host-aih-oauth-link-intent=link-intent'
+		const at = (path: string, headers = { cookie }) =>
+			new Request(`${origin}${path}`, { headers })
+		const to = (location: string) =>
+			new Response(null, { status: 302, headers: { location } })
+		for (const [request, response] of [
+			[at('/api/auth/callback/github'), to('/profile')],
+			[at('/api/auth/callback/github'), to('/login?callbackUrl=/profile')],
+			[at('/api/auth/callback/github'), to('https://x.test/login?error=a')],
+			[at('/api/auth/callback/email'), to('/error?error=Verification')],
+			[at('/api/auth/callback/github'), new Response('page')],
+			[
+				at('/api/auth/callback/github', { cookie: `x${cookie}` }),
+				to('/error?error=AccessDenied'),
+			],
+		] as const)
+			expect(returnFromGithubLink(request, response)).toBe(response)
+	})
 })
