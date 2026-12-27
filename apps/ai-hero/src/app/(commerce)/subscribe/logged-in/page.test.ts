@@ -783,25 +783,18 @@ describe('logged-in checkout coupon authorization', () => {
 		)
 	})
 
-	it('rejects the selector when checkout quantity is zero', async () => {
-		mocks.getEntitlementsForUser.mockResolvedValue([mocks.entitlement])
-
-		await LoginPage({
-			searchParams: Promise.resolve({ ...searchParams, quantity: '0' }),
-		})
-
-		expect(mocks.createCheckoutSession).toHaveBeenCalledWith(
-			expect.objectContaining({
-				couponId: undefined,
-				usedCouponId: undefined,
-				quantity: 0,
-			}),
-			expect.anything(),
-			expect.objectContaining({
-				trustedCountry: expect.stringMatching(/^[A-Z]{2}$/),
-			}),
-		)
-	})
+	it.each([['0'], ['-1'], ['2.5'], ['1e1'], ['0x2'], [' 2'], ['two'], [['1', '2']]])(
+		'refuses quantity %j, as checkout does',
+		async (quantity) => {
+			mocks.redirect.mockImplementationOnce((url: string) => {
+				throw new Error(url)
+			})
+			await expect(
+				LoginPage({ searchParams: Promise.resolve({ ...searchParams, quantity }) }),
+			).rejects.toThrow('/subscribe/error?reason=invalid-quantity')
+			expect(mocks.createCheckoutSession).not.toHaveBeenCalled()
+		},
+	)
 
 	it('accepts a valid signed Turkey PPP handoff', async () => {
 		mocks.resolveServerComputedCheckoutCoupon.mockResolvedValue({

@@ -79,6 +79,8 @@ const adapter = (row: CommerceCouponRow) => ({
 		id === merchant.id ? merchant : null,
 	getEntitlementTypeByName: async () => null,
 	getEntitlementsForUser: async () => [],
+	getPurchase: async () => null,
+	availableUpgradesForProduct: async () => [],
 })
 
 async function checkoutSelectorsFor(row: CommerceCouponRow) {

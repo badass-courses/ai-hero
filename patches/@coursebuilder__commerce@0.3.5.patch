@@ -25,7 +25,7 @@ index a2211b79407c51448b4064da3f2fd48bef98faf3..c843d5eee56aff5e0c81d5ef47029896
          country: purchaseInfo.metadata?.country,
          city: location.city,
 diff --git a/dist/chunk-AABZQFMT.js b/dist/chunk-AABZQFMT.js
-index c03b99b30557b3546451b6053e5fad789ed94d64..03f43b1d7d04257bc4f7bbc6db912ee2ce98e1ba 100644
+index c03b99b30557b3546451b6053e5fad789ed94d64..69a48797855ebebb58f07c6f036e982bd0c51909 100644
 --- a/dist/chunk-AABZQFMT.js
 +++ b/dist/chunk-AABZQFMT.js
 @@ -2,7 +2,8 @@ import {
@@ -33,7 +33,7 @@ index c03b99b30557b3546451b6053e5fad789ed94d64..03f43b1d7d04257bc4f7bbc6db912ee2
  } from "./chunk-O55YDDS7.js";
  import {
 -  getOwnedUpgradePurchase
-+  getOwnedUpgradePurchase,
++  getUpgradeSource,
 +  isUpgradeCreditEligible
  } from "./chunk-DXUCVUOG.js";
  import {
@@ -70,6 +70,23 @@ index c03b99b30557b3546451b6053e5fad789ed94d64..03f43b1d7d04257bc4f7bbc6db912ee2
    const { ctx, ...noContextOptions } = options;
    const {
      productId,
+@@ -105,11 +109,11 @@ async function formatPrices(options, mode) {
+     throw new Error("productId is required");
+   const { getProduct, getPriceForProduct, getCoupon } = ctx;
+   const usedCoupon = usedCouponId ? await getCoupon(usedCouponId) : null;
+-  const upgradeFromPurchase = await getOwnedUpgradePurchase(
+-    ctx,
+-    upgradeFromPurchaseId,
+-    userId
+-  );
++  const upgradeFromPurchase = await getUpgradeSource(ctx, {
++    purchaseId: upgradeFromPurchaseId,
++    userId,
++    productId
++  });
+   const upgradedProduct = upgradeFromPurchase ? await getProduct(upgradeFromPurchase.productId) : null;
+   const product = await getProduct(productId);
+   if (!product) {
 @@ -142,6 +146,7 @@ async function formatPrices(options, mode) {
      appliedDiscountType,
      appliedCouponLabel,
@@ -504,10 +521,10 @@ index 381e073f2af2ff910f03069f355946041f10344d..bc61b5772bc5160178f0ab65cd60c8c9
          // the only merchant reference we can persist on the purchase record.
          checkoutSessionId: invoice.id,
 diff --git a/dist/chunk-DXUCVUOG.js b/dist/chunk-DXUCVUOG.js
-index 748d4929c4e014e3f90af77e5292464bdd25dad5..72acc1967835dffb7993ab3aacdc00f885589b9f 100644
+index 748d4929c4e014e3f90af77e5292464bdd25dad5..5ca86fdc247939bf58e1903868e8e22d058bc303 100644
 --- a/dist/chunk-DXUCVUOG.js
 +++ b/dist/chunk-DXUCVUOG.js
-@@ -1,12 +1,16 @@
+@@ -1,12 +1,29 @@
  // src/get-owned-upgrade-purchase.ts
 +function isUpgradeCreditEligible(status) {
 +  return status === "Valid" || status === "Restricted";
@@ -518,11 +535,24 @@ index 748d4929c4e014e3f90af77e5292464bdd25dad5..72acc1967835dffb7993ab3aacdc00f8
    const purchase = await adapter.getPurchase(purchaseId);
 -  return purchase?.userId === userId ? purchase : null;
 +  return purchase?.userId === userId && isUpgradeCreditEligible(purchase.status) ? purchase : null;
++}
++async function getUpgradeSource(adapter, { purchaseId, userId, productId }) {
++  const purchase = await getOwnedUpgradePurchase(adapter, purchaseId, userId);
++  if (!purchase)
++    return null;
++  if (purchase.productId === productId)
++    return purchase.status === "Restricted" ? purchase : null;
++  const upgrades = await adapter.availableUpgradesForProduct(
++    [purchase],
++    productId
++  );
++  return upgrades.length > 0 ? purchase : null;
  }
  
  export {
 -  getOwnedUpgradePurchase
 +  getOwnedUpgradePurchase,
++  getUpgradeSource,
 +  isUpgradeCreditEligible
  };
  //# sourceMappingURL=chunk-DXUCVUOG.js.map
@@ -559,10 +589,10 @@ index ef2fbd76e3606984162009eea353c2e6fbae58de..56992dcf40e70ca43f05f6918a31f358
        const checkoutSession = stripeEvent.data.object;
        logStripeWebhookInfo(event, {
 diff --git a/dist/chunk-OL3UPRIT.js b/dist/chunk-OL3UPRIT.js
-index e23df253c6f4577744530eab2701344951ab4b76..009f6a8631d737d26ab98d3155a67582d68f84d9 100644
+index e23df253c6f4577744530eab2701344951ab4b76..0d731e73f429fdc91b2b536a2c2015afa04d2104 100644
 --- a/dist/chunk-OL3UPRIT.js
 +++ b/dist/chunk-OL3UPRIT.js
-@@ -2,8 +2,7 @@ import {
+@@ -2,11 +2,10 @@ import {
    resolveCheckoutPrice
  } from "./chunk-4POTMTNE.js";
  import {
@@ -571,7 +601,11 @@ index e23df253c6f4577744530eab2701344951ab4b76..009f6a8631d737d26ab98d3155a67582
 +  formatLegacyPricesForProduct
  } from "./chunk-AABZQFMT.js";
  import {
-   getOwnedUpgradePurchase
+-  getOwnedUpgradePurchase
++  getUpgradeSource
+ } from "./chunk-DXUCVUOG.js";
+ import {
+   AUTHORITATIVE_CLOSE_BUFFER_MS,
 @@ -37,6 +36,10 @@ import {
  } from "@coursebuilder/core/schemas/stripe/checkout-session-metadata";
  import { logger } from "@coursebuilder/utils/logger";
@@ -614,15 +648,23 @@ index e23df253c6f4577744530eab2701344951ab4b76..009f6a8631d737d26ab98d3155a67582
        const authority = await chooseCheckoutAuthority({
          params,
          adapter,
-@@ -649,7 +654,7 @@ async function checkoutResultWithExcludedCoupons({ params, config, adapter, requ
+@@ -649,11 +654,11 @@ async function checkoutResultWithExcludedCoupons({ params, config, adapter, requ
          });
        }
        const user = userId ? await adapter.getUser?.(userId) : false;
 -      const upgradeFromPurchase = await getOwnedUpgradePurchase(
-+      const upgradeFromPurchase = oneTeamSeat || quantity > 1 ? null : await getOwnedUpgradePurchase(
-         adapter,
-         requestedUpgradeFromPurchaseId,
-         userId
+-        adapter,
+-        requestedUpgradeFromPurchaseId,
+-        userId
+-      );
++      const upgradeFromPurchase = oneTeamSeat || quantity > 1 ? null : await getUpgradeSource(adapter, {
++        purchaseId: requestedUpgradeFromPurchaseId,
++        userId,
++        productId
++      });
+       const upgradeFromPurchaseId = upgradeFromPurchase?.id;
+       const availableUpgrade = quantity === 1 && upgradeFromPurchase ? await adapter.getUpgradableProducts({
+         upgradableFromId: upgradeFromPurchase.productId,
 @@ -774,7 +779,8 @@ async function checkoutResultWithExcludedCoupons({ params, config, adapter, requ
              merchantCouponId: merchantCouponIdForPricing,
              ...upgradeFromPurchaseId && { upgradeFromPurchaseId },
@@ -633,6 +675,15 @@ index e23df253c6f4577744530eab2701344951ab4b76..009f6a8631d737d26ab98d3155a67582
              preferStacking: hasEntitlementCoupon,
              usedCouponId: activeUsedCouponId,
              ctx: excludedCoupons.size || excludeFreshLimitedCoupons ? {
+@@ -837,7 +843,7 @@ async function checkoutResultWithExcludedCoupons({ params, config, adapter, requ
+         );
+       }
+       const isUpgrade = Boolean(
+-        (availableUpgrade || upgradeFromPurchase?.status === "Restricted") && upgradeFromPurchase
++        (availableUpgrade?.length || upgradeFromPurchase?.status === "Restricted") && upgradeFromPurchase
+       );
+       let recordedCouponId = usedCouponId;
+       while (config.reserveLimitedCheckoutCoupons === true && !isRecurring) {
 @@ -937,17 +943,11 @@ async function checkoutResultWithExcludedCoupons({ params, config, adapter, requ
          const purchaseWillBeRestricted = merchantCoupon?.type === "ppp";
          appliedPPPStripeCouponId = merchantCoupon?.identifier;
@@ -880,6 +931,53 @@ index e2f309cea8f368fcfcb5bfba43b30f2086a1815a..879ca69b0266e7e0eca7fe79a49322cf
      availableCoupons: never[] | {
          country?: string | undefined;
          id: string;
+diff --git a/dist/get-owned-upgrade-purchase.d.ts b/dist/get-owned-upgrade-purchase.d.ts
+index e1bf5652ecff963895ef4599f266cb7ba2f373f8..703d2ce307c4574461cce1634d1155f6980871b5 100644
+--- a/dist/get-owned-upgrade-purchase.d.ts
++++ b/dist/get-owned-upgrade-purchase.d.ts
+@@ -15,5 +15,24 @@ import '@coursebuilder/core/ports';
+  * ```
+  */
+ declare function getOwnedUpgradePurchase(adapter: Pick<CommerceAdapter, 'getPurchase'>, purchaseId: string | undefined, userId: string | undefined): Promise<Purchase | null>;
++/**
++ * The buyer's own purchase that this order builds on: a regional place in the
++ * same product, or a product with an upgrade to this one. Any other purchase
++ * changes neither the price nor how the order is saved.
++ *
++ * @example
++ * ```ts
++ * const source = await getUpgradeSource(adapter, {
++ * 	purchaseId,
++ * 	userId: viewer.id,
++ * 	productId,
++ * })
++ * ```
++ */
++declare function getUpgradeSource(adapter: Pick<CommerceAdapter, 'getPurchase' | 'availableUpgradesForProduct'>, { purchaseId, userId, productId, }: {
++    purchaseId: string | undefined;
++    userId: string | undefined;
++    productId: string;
++}): Promise<Purchase | null>;
+ 
+-export { getOwnedUpgradePurchase };
++export { getOwnedUpgradePurchase, getUpgradeSource };
+diff --git a/dist/get-owned-upgrade-purchase.js b/dist/get-owned-upgrade-purchase.js
+index 829556939b1a2bc16954cebb82655ac38c44ca63..e86741de7ca8452027c9731709731bf39b912418 100644
+--- a/dist/get-owned-upgrade-purchase.js
++++ b/dist/get-owned-upgrade-purchase.js
+@@ -1,7 +1,9 @@
+ import {
+-  getOwnedUpgradePurchase
++  getOwnedUpgradePurchase,
++  getUpgradeSource
+ } from "./chunk-DXUCVUOG.js";
+ export {
+-  getOwnedUpgradePurchase
++  getOwnedUpgradePurchase,
++  getUpgradeSource
+ };
+ //# sourceMappingURL=get-owned-upgrade-purchase.js.map
+\ No newline at end of file
 diff --git a/dist/pricing-state-machine.d.ts b/dist/pricing-state-machine.d.ts
 index 1c71c9bb5134f2affde8a4733964a2a004829b3d..cc4d799cddfb769ab67a3ef36a3b90c6d01b864f 100644
 --- a/dist/pricing-state-machine.d.ts
@@ -1238,7 +1336,7 @@ index b4e75b7a04221173017595e8d6c30e51214bb12a..72ed966aa52d3ad663166809b8bfbd7b
  		bulk: consideredBulk,
  		stackableDiscounts,
 diff --git a/src/format-prices-for-product.ts b/src/format-prices-for-product.ts
-index 9a2c8410c1f8834a502c86f618cccfee11efd818..ff4ded3f190df686f254e55c0409a1eb4ddd9d73 100644
+index 9a2c8410c1f8834a502c86f618cccfee11efd818..e07b1a53b3a340d05c9677ebeac070b7d04521d6 100644
 --- a/src/format-prices-for-product.ts
 +++ b/src/format-prices-for-product.ts
 @@ -12,7 +12,10 @@ import {
@@ -1247,7 +1345,7 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..ff4ded3f190df686f254e55c0409a1eb
  import { getCalculatedPrice } from './get-calculated-price.js'
 -import { getOwnedUpgradePurchase } from './get-owned-upgrade-purchase.js'
 +import {
-+	getOwnedUpgradePurchase,
++	getUpgradeSource,
 +	isUpgradeCreditEligible,
 +} from './get-owned-upgrade-purchase.js'
  import type { FormatPricesForProductOptions, FormattedPrice } from './types.js'
@@ -1296,6 +1394,22 @@ index 9a2c8410c1f8834a502c86f618cccfee11efd818..ff4ded3f190df686f254e55c0409a1eb
  ): Promise<FormattedPrice> {
  	const { ctx, ...noContextOptions } = options
  	const {
+@@ -189,11 +204,11 @@ async function formatPrices(
+ 
+ 	// TODO subscription versus single purchase
+ 
+-	const upgradeFromPurchase = await getOwnedUpgradePurchase(
+-		ctx,
+-		upgradeFromPurchaseId,
++	const upgradeFromPurchase = await getUpgradeSource(ctx, {
++		purchaseId: upgradeFromPurchaseId,
+ 		userId,
+-	)
++		productId,
++	})
+ 
+ 	const upgradedProduct = upgradeFromPurchase
+ 		? await getProduct(upgradeFromPurchase.productId)
 @@ -247,6 +262,7 @@ async function formatPrices(
  		appliedDiscountType,
  		appliedCouponLabel,
@@ -1501,7 +1615,7 @@ index a859877ce02645c48b304f82fcdfa78bc58495cc..70c042b7ae1b860cc07d988328e5c0d5
  					// the only merchant reference we can persist on the purchase record.
  					checkoutSessionId: invoice.id,
 diff --git a/src/get-owned-upgrade-purchase.ts b/src/get-owned-upgrade-purchase.ts
-index 37ffc89505d0ce79ae0bd510b99b59817312dbdb..8eab48296fb339b40ff55184d3601d8bbeebff32 100644
+index 37ffc89505d0ce79ae0bd510b99b59817312dbdb..ff1e81250154a3697c1242eed833f2e69520f882 100644
 --- a/src/get-owned-upgrade-purchase.ts
 +++ b/src/get-owned-upgrade-purchase.ts
 @@ -3,12 +3,20 @@ import type { Purchase } from '@coursebuilder/core/schemas'
@@ -1527,7 +1641,7 @@ index 37ffc89505d0ce79ae0bd510b99b59817312dbdb..8eab48296fb339b40ff55184d3601d8b
   * @example
   * ```ts
   * const purchase = await getOwnedUpgradePurchase(adapter, purchaseId, viewer.id)
-@@ -22,5 +30,7 @@ export async function getOwnedUpgradePurchase(
+@@ -22,5 +30,45 @@ export async function getOwnedUpgradePurchase(
  	if (!purchaseId || !userId) return null
  
  	const purchase = await adapter.getPurchase(purchaseId)
@@ -1535,6 +1649,44 @@ index 37ffc89505d0ce79ae0bd510b99b59817312dbdb..8eab48296fb339b40ff55184d3601d8b
 +	return purchase?.userId === userId && isUpgradeCreditEligible(purchase.status)
 +		? purchase
 +		: null
++}
++
++/**
++ * The buyer's own purchase that this order builds on: a regional place in the
++ * same product, or a product with an upgrade to this one. Any other purchase
++ * changes neither the price nor how the order is saved.
++ *
++ * @example
++ * ```ts
++ * const source = await getUpgradeSource(adapter, {
++ * 	purchaseId,
++ * 	userId: viewer.id,
++ * 	productId,
++ * })
++ * ```
++ */
++export async function getUpgradeSource(
++	adapter: Pick<CommerceAdapter, 'getPurchase' | 'availableUpgradesForProduct'>,
++	{
++		purchaseId,
++		userId,
++		productId,
++	}: {
++		purchaseId: string | undefined
++		userId: string | undefined
++		productId: string
++	},
++): Promise<Purchase | null> {
++	const purchase = await getOwnedUpgradePurchase(adapter, purchaseId, userId)
++	if (!purchase) return null
++	if (purchase.productId === productId)
++		return purchase.status === 'Restricted' ? purchase : null
++
++	const upgrades = await adapter.availableUpgradesForProduct(
++		[purchase],
++		productId,
++	)
++	return upgrades.length > 0 ? purchase : null
  }
 diff --git a/src/pricing-state-machine.ts b/src/pricing-state-machine.ts
 index 517d4b399b6dbba2bb0ef363cc53fb2ec731f730..a96e9cd30fa32477e8e241267b7801253b2223bd 100644
@@ -1939,17 +2091,18 @@ index b2f22e9186122da8f5c2b8223d777f33a53e8ad5..7d560217cca1abe5dffbdad9c4b47200
  			cookies,
  		}
 diff --git a/src/stripe-checkout.ts b/src/stripe-checkout.ts
-index 75b5aafa09143999d62873e2907cc69b500114e3..bb5ec216bf97d4614ff25080eec941fa41a304e3 100644
+index 75b5aafa09143999d62873e2907cc69b500114e3..cf200853db27edb095f15d0d453acb883748ef17 100644
 --- a/src/stripe-checkout.ts
 +++ b/src/stripe-checkout.ts
-@@ -43,10 +43,18 @@ import { PricingError } from './determine-coupon-to-apply'
+@@ -43,9 +43,17 @@ import { PricingError } from './determine-coupon-to-apply'
  import {
  	formatLegacyPricesForProduct,
  	formatPricesForProduct,
 -	getFixedDiscountForIndividualUpgrade,
  } from './format-prices-for-product'
- import { getOwnedUpgradePurchase } from './get-owned-upgrade-purchase'
- 
+-import { getOwnedUpgradePurchase } from './get-owned-upgrade-purchase'
++import { getUpgradeSource } from './get-owned-upgrade-purchase'
++
 +/**
 + * What a checkout tells Stripe about who an order is for. The paid order is saved
 + * from it, so it also says when the page the buyer came from didn't state it.
@@ -1958,10 +2111,9 @@ index 75b5aafa09143999d62873e2907cc69b500114e3..bb5ec216bf97d4614ff25080eec941fa
 +	bulk: bulk || quantity > 1 ? ('true' as const) : ('false' as const),
 +	...(bulk === undefined && { bulkNotStated: 'true' as const }),
 +})
-+
+ 
  export const CheckoutParamsSchema = z.object({
  	ip_address: z.string().optional(),
- 	city: z.string().max(191).optional(),
 @@ -63,9 +71,12 @@ export const CheckoutParamsSchema = z.object({
  	couponId: z.string().optional(),
  	userId: z.string().optional(),
@@ -2008,11 +2160,11 @@ index 75b5aafa09143999d62873e2907cc69b500114e3..bb5ec216bf97d4614ff25080eec941fa
 +			const upgradeFromPurchase =
 +				oneTeamSeat || quantity > 1
 +					? null
-+					: await getOwnedUpgradePurchase(
-+							adapter,
-+							requestedUpgradeFromPurchaseId,
++					: await getUpgradeSource(adapter, {
++							purchaseId: requestedUpgradeFromPurchaseId,
 +							userId,
-+						)
++							productId: productId as string,
++						})
  			const upgradeFromPurchaseId = upgradeFromPurchase?.id
  
  			const availableUpgrade =
@@ -2029,6 +2181,15 @@ index 75b5aafa09143999d62873e2907cc69b500114e3..bb5ec216bf97d4614ff25080eec941fa
  						usedCouponId: activeUsedCouponId,
  						ctx:
  							excludedCoupons.size || excludeFreshLimitedCoupons
+@@ -1265,7 +1284,7 @@ async function checkoutResultWithExcludedCoupons(
+ 			}
+ 
+ 			const isUpgrade = Boolean(
+-				(availableUpgrade || upgradeFromPurchase?.status === 'Restricted') &&
++				(availableUpgrade?.length || upgradeFromPurchase?.status === 'Restricted') &&
+ 				upgradeFromPurchase,
+ 			)
+ 			let recordedCouponId = usedCouponId
 @@ -1426,20 +1445,15 @@ async function checkoutResultWithExcludedCoupons(
  				appliedPPPStripeCouponId = merchantCoupon?.identifier
  				upgradedFromPurchaseId = upgradeFromPurchase.id

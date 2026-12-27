@@ -10,16 +10,13 @@ import {
 } from '@/lib/exclusive-coupon-authorization'
 import { isTeamCheckout } from '@/lib/purchase-guardrails'
 
+import type { CommerceAdapter } from '@coursebuilder/commerce'
 import { AUTHORITATIVE_PPP_OFFER_ID } from '@coursebuilder/commerce/authoritative-price'
+import { getUpgradeSource } from '@coursebuilder/commerce/get-owned-upgrade-purchase'
 
 type ProtectCourseBuilderRequestOptions = {
-	adapter: ExclusiveCouponAuthorizationAdapter & {
-		getPurchase?: (purchaseId: string) => Promise<{
-			userId?: string | null
-			productId?: string
-			status?: string
-		} | null>
-	}
+	adapter: ExclusiveCouponAuthorizationAdapter &
+		Pick<CommerceAdapter, 'getPurchase' | 'availableUpgradesForProduct'>
 	verifiedUserId?: string
 	onPaidCouponUsedUp?: () => void
 	onAuthoritativeQuote?: () => void
@@ -345,25 +342,20 @@ const protectCheckoutRequest = async (
 	// Legacy checkout hardcodes autoApplyPPP and re-derives PPP from the query
 	// country (falling back to the trusted header), so without an explicit PPP
 	// selection pin the query country to a non-PPP value. The one exemption is
-	// upgrading the caller's own region-restricted (PPP) purchase to another
-	// product, which legitimately re-applies PPP — a forged
-	// upgradeFromPurchaseId must not unpin the country. Upgrading it to the same
+	// upgrading the caller's own region-restricted (PPP) purchase to a product it
+	// has an upgrade to, which legitimately re-applies PPP. No other
+	// upgradeFromPurchaseId may unpin the country. Upgrading it to the same
 	// product lifts the restriction, so that is never sold at a PPP price.
-	const upgradeFromPurchaseId = stringValue(
-		url.searchParams.get('upgradeFromPurchaseId'),
-	)
-	const upgradePurchase =
-		upgradeFromPurchaseId && verifiedUserId
-			? await adapter.getPurchase?.(upgradeFromPurchaseId)
-			: null
-	const upgradesOwnRestrictedPurchase =
-		upgradePurchase?.userId === verifiedUserId &&
-		upgradePurchase?.status === 'Restricted'
-	const liftsRestriction =
-		upgradesOwnRestrictedPurchase && upgradePurchase?.productId === productId
+	const upgradeSource = await getUpgradeSource(adapter, {
+		purchaseId: stringValue(url.searchParams.get('upgradeFromPurchaseId')),
+		userId: verifiedUserId,
+		productId,
+	})
+	const upgradesRestricted = upgradeSource?.status === 'Restricted'
 	if (
-		liftsRestriction ||
-		(!decision.requestedPPP && !upgradesOwnRestrictedPurchase)
+		upgradesRestricted
+			? upgradeSource.productId === productId
+			: !decision.requestedPPP
 	) {
 		url.searchParams.set('country', 'US')
 	}
