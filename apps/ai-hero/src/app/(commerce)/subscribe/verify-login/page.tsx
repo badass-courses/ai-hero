@@ -17,6 +17,7 @@ import {
 } from '@/lib/checkout-login-handoff'
 import { checkoutLoginHandoffStore } from '@/lib/checkout-login-handoff-store'
 import { quoteBeforeSignIn } from '@/lib/checkout-login-quote'
+import { readShownTotal } from '@/lib/checkout-quoted-total'
 import { couponTryRefused } from '@/lib/coupon-tries'
 import { authorizeExclusiveCouponSelection } from '@/lib/exclusive-coupon-authorization'
 import { loadOwnedPlaces } from '@/lib/owned-places'
@@ -206,17 +207,20 @@ export default async function VerifyLoginPage({
 		pppSelected,
 		productId: parsedCheckoutParams.data.productId,
 		quantity: checkoutQuantity,
-		quotedTotalCents: user
-			? undefined
-			: await quoteBeforeSignIn({
-					productId: parsedCheckoutParams.data.productId,
-					quantity: checkoutQuantity,
-					country: trustedCountry,
-					couponId: parsedCheckoutParams.data.couponId,
-					usedCouponId,
-					upgradeFromPurchaseId:
-						parsedCheckoutParams.data.upgradeFromPurchaseId,
-				}),
+		// What their page showed, or else what we would show them now.
+		quotedTotalCents:
+			readShownTotal(checkoutParams.shownTotalCents) ||
+			(user
+				? undefined
+				: await quoteBeforeSignIn({
+						productId: parsedCheckoutParams.data.productId,
+						quantity: checkoutQuantity,
+						country: trustedCountry,
+						couponId: parsedCheckoutParams.data.couponId,
+						usedCouponId,
+						upgradeFromPurchaseId:
+							parsedCheckoutParams.data.upgradeFromPurchaseId,
+					})),
 		now,
 	})
 	await checkoutLoginHandoffStore.issue({

@@ -1,5 +1,5 @@
 diff --git a/dist/post-purchase/buy-more-seats.js b/dist/post-purchase/buy-more-seats.js
-index c7292d45e3bed9968fc9c04987fbd387545e9570..1ba3a40c86f136ba018ef2ed6f8d68bed7a2cee4 100644
+index c7292d45e3bed9968fc9c04987fbd387545e9570..0e76a7c6a0cc7c7ab3ac418c417400d81edca8a0 100644
 --- a/dist/post-purchase/buy-more-seats.js
 +++ b/dist/post-purchase/buy-more-seats.js
 @@ -29,6 +29,7 @@ export const BuyMoreSeats = ({ productId, userId, buttonLabel = 'Buy', className
@@ -10,15 +10,17 @@ index c7292d45e3bed9968fc9c04987fbd387545e9570..1ba3a40c86f136ba018ef2ed6f8d68be
                  }),
              }).then(async (res) => {
                  return (await res.json());
-@@ -39,7 +40,7 @@ export const BuyMoreSeats = ({ productId, userId, buttonLabel = 'Buy', className
+@@ -39,8 +40,9 @@ export const BuyMoreSeats = ({ productId, userId, buttonLabel = 'Buy', className
              userId,
              quantity: debouncedQuantity,
              productId,
 -            bulk: Boolean(formattedPrice?.bulk),
 +            bulk: true,
              couponId: formattedPrice?.appliedMerchantCoupon?.id,
++            shownTotal: formattedPrice?.calculatedPrice,
              cancelUrl,
          }), method: "POST", className: className, children: _jsxs("fieldset", { id: "team-upgrade-pricing-inline", children: [_jsxs("div", { "data-seats-form": "", children: [_jsx("label", { children: "Seats" }), _jsx("button", { type: "button", "aria-label": "decrease seat quantity by one", onClick: () => {
+                                 if (quantity === 1)
 diff --git a/dist/pricing/price-display.js b/dist/pricing/price-display.js
 index 9e0b95dc215fc7c70e25618906955178311530dd..d6146a95f75ef5ffbae527a361e3437efa3af7aa 100644
 --- a/dist/pricing/price-display.js
@@ -50,7 +52,7 @@ index 9e0b95dc215fc7c70e25618906955178311530dd..d6146a95f75ef5ffbae527a361e3437e
                                              : percentOffLabel] })] }))] })] })) }));
  };
 diff --git a/dist/pricing/pricing.js b/dist/pricing/pricing.js
-index e336bd8fb70459a72aa82f0001bce878a78279da..755a45e0fb31163aa3b4465d96243e1b60b5f122 100644
+index e336bd8fb70459a72aa82f0001bce878a78279da..33836afa3207ea63559f866855048e7de905daab 100644
 --- a/dist/pricing/pricing.js
 +++ b/dist/pricing/pricing.js
 @@ -32,7 +32,6 @@ const PricingProduct = ({ children, className, }) => {
@@ -61,7 +63,18 @@ index e336bd8fb70459a72aa82f0001bce878a78279da..755a45e0fb31163aa3b4465d96243e1b
              items: [
                  {
                      item_id: product.id,
-@@ -82,7 +81,8 @@ const Price = ({ className, children, }) => {
+@@ -52,6 +51,10 @@ const PricingProduct = ({ children, className, }) => {
+         upgradeFromPurchaseId: formattedPrice?.upgradeFromPurchaseId,
+         cancelUrl,
+         usedCouponId: formattedPrice?.usedCouponId,
++        // A price for another number of seats says nothing about this order.
++        shownTotal: formattedPrice?.quantity === quantity
++            ? formattedPrice.calculatedPrice
++            : undefined,
+         organizationId,
+     });
+     return (_jsx("form", { className: cn('', className), action: checkoutPath, method: "POST", onSubmit: trackBeginCheckout, children: children }));
+@@ -82,7 +85,8 @@ const Price = ({ className, children, }) => {
      const appliedDiscountType = formattedPrice?.appliedDiscountType;
      const stackableDiscounts = formattedPrice?.stackableDiscounts;
      const stackingPath = formattedPrice?.stackingPath;
@@ -71,7 +84,7 @@ index e336bd8fb70459a72aa82f0001bce878a78279da..755a45e0fb31163aa3b4465d96243e1b
      const specialCredit = stackableDiscounts?.find((discount) => discount.label === 'Special Credit');
      const percentOff = appliedMerchantCoupon
          ? Math.floor(+(appliedMerchantCoupon.percentageDiscount ?? 0) * 100)
-@@ -91,15 +91,15 @@ const Price = ({ className, children, }) => {
+@@ -91,15 +95,15 @@ const Price = ({ className, children, }) => {
                  formattedPrice.unitPrice) *
                  100)
              : 0;
@@ -234,7 +247,7 @@ index 014fa96e947a613414b3ea40748d71c8cdcc5adc..b78cfe0449147324c233fd7150f095d1
      })
          .then((response) => {
 diff --git a/src/post-purchase/buy-more-seats.tsx b/src/post-purchase/buy-more-seats.tsx
-index 4717ae1f91cc8737c78cabea3da549b83f176139..0be11f4c4d8e8a6b333bf302d6b1c5638b265f32 100644
+index 4717ae1f91cc8737c78cabea3da549b83f176139..79e2df4608bb4efaa89d677fce06be26e583f5e6 100644
 --- a/src/post-purchase/buy-more-seats.tsx
 +++ b/src/post-purchase/buy-more-seats.tsx
 @@ -43,6 +43,7 @@ export const BuyMoreSeats = ({
@@ -245,15 +258,17 @@ index 4717ae1f91cc8737c78cabea3da549b83f176139..0be11f4c4d8e8a6b333bf302d6b1c563
  					}),
  				},
  			).then(async (res) => {
-@@ -58,7 +59,7 @@ export const BuyMoreSeats = ({
+@@ -58,8 +59,9 @@ export const BuyMoreSeats = ({
  				userId,
  				quantity: debouncedQuantity,
  				productId,
 -				bulk: Boolean(formattedPrice?.bulk),
 +				bulk: true,
  				couponId: formattedPrice?.appliedMerchantCoupon?.id,
++				shownTotal: formattedPrice?.calculatedPrice,
  				cancelUrl,
  			})}
+ 			method="POST"
 diff --git a/src/pricing/price-display.tsx b/src/pricing/price-display.tsx
 index da377fdae487a5d0239309d82386a2372d1d0293..f5852dd8031cd9d198a2f3df34e27094959fb6ea 100644
 --- a/src/pricing/price-display.tsx
@@ -301,7 +316,7 @@ index da377fdae487a5d0239309d82386a2372d1d0293..f5852dd8031cd9d198a2f3df34e27094
  										<div data-fixed-discount={appliedFixedDiscount}>
  											Save ${appliedFixedDiscount.toFixed(0)}
 diff --git a/src/pricing/pricing.tsx b/src/pricing/pricing.tsx
-index d6e62b13d7b2cd13a5ea99b3bd3087fc7695379a..c7109430eb940203616949e0129e4e14b9080696 100644
+index d6e62b13d7b2cd13a5ea99b3bd3087fc7695379a..f9ed575d773d82af37380f9b28a209c544dc60b3 100644
 --- a/src/pricing/pricing.tsx
 +++ b/src/pricing/pricing.tsx
 @@ -85,7 +85,6 @@ const PricingProduct = ({
@@ -312,7 +327,19 @@ index d6e62b13d7b2cd13a5ea99b3bd3087fc7695379a..c7109430eb940203616949e0129e4e14
  			items: [
  				{
  					item_id: product.id,
-@@ -245,7 +244,9 @@ const Price = ({
+@@ -106,6 +105,11 @@ const PricingProduct = ({
+ 		upgradeFromPurchaseId: formattedPrice?.upgradeFromPurchaseId,
+ 		cancelUrl,
+ 		usedCouponId: formattedPrice?.usedCouponId,
++		// A price for another number of seats says nothing about this order.
++		shownTotal:
++			formattedPrice?.quantity === quantity
++				? formattedPrice.calculatedPrice
++				: undefined,
+ 		organizationId,
+ 	})
+ 
+@@ -245,7 +249,9 @@ const Price = ({
  	const stackableDiscounts = formattedPrice?.stackableDiscounts
  	const stackingPath = formattedPrice?.stackingPath
  
@@ -323,7 +350,7 @@ index d6e62b13d7b2cd13a5ea99b3bd3087fc7695379a..c7109430eb940203616949e0129e4e14
  
  	const specialCredit = stackableDiscounts?.find(
  		(discount) => discount.label === 'Special Credit',
-@@ -262,11 +263,11 @@ const Price = ({
+@@ -262,11 +268,11 @@ const Price = ({
  			: 0
  
  	const percentOffLabel =
@@ -337,7 +364,7 @@ index d6e62b13d7b2cd13a5ea99b3bd3087fc7695379a..c7109430eb940203616949e0129e4e14
  	return (
  		<div className={cn('flex flex-col items-center', className)}>
  			{children || (
-@@ -308,8 +309,8 @@ const Price = ({
+@@ -308,8 +314,8 @@ const Price = ({
  										formatUsd(formattedPrice?.calculatedPrice).dollars}
  									<span
  										className="sup font-heading mt-1 pl-0.5 align-sub text-base text-sm opacity-60"
@@ -347,7 +374,7 @@ index d6e62b13d7b2cd13a5ea99b3bd3087fc7695379a..c7109430eb940203616949e0129e4e14
  										{formattedPrice?.calculatedPrice &&
  											formatUsd(formattedPrice?.calculatedPrice).cents}
  									</span>
-@@ -330,7 +331,7 @@ const Price = ({
+@@ -330,7 +336,7 @@ const Price = ({
  												className="mt-1.5 flex flex-col items-center pl-3 font-normal"
  											>
  												<div className="text-foreground relative flex text-2xl leading-none line-through">
