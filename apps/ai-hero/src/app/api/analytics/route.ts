@@ -281,7 +281,6 @@ export const GET = withSkill(async (request: NextRequest) => {
 	if (!pat && (!ability || !canAccessAnalytics(ability))) {
 		void log.warn('api.analytics.access-denied', {
 			userId: (user as any)?.id ?? null,
-			email: (user as any)?.email ?? null,
 			authMethod: deviceAuth.user ? 'device_token' : 'session',
 			hasAbility: !!ability,
 		})
@@ -657,7 +656,6 @@ export const GET = withSkill(async (request: NextRequest) => {
 	if (!pat)
 		await log.info('api.analytics.query', {
 			userId: (user as any)?.id ?? null,
-			email: (user as any)?.email ?? null,
 			authMethod: deviceAuth.user ? 'device_token' : 'session',
 			surface,
 			range,

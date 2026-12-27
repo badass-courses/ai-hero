@@ -224,7 +224,7 @@ export const cohortsRouter = createTRPCRouter({
 					await log.error('cohorts.reminder.error', {
 						cohortId: input.cohortId,
 						emailId: input.emailId,
-						recipientEmail: recipient.email,
+						userId: recipient.id,
 						error: err instanceof Error ? err.message : String(err),
 					})
 					errorCount++

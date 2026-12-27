@@ -43,7 +43,6 @@ export const userCreated = inngest.createFunction(
 				// throwing NonRetriableError that blocks all onboarding.
 				await log.warn('user-created.preference-config-missing', {
 					userId: event.user.id,
-					email: event.user.email,
 					hasPreferenceType: false,
 					hasPreferenceChannel: !!preferenceChannel,
 				})
@@ -60,7 +59,6 @@ export const userCreated = inngest.createFunction(
 				if (!preferenceType) {
 					await log.warn('user-created.preference-config-missing', {
 						userId: event.user.id,
-						email: event.user.email,
 						preferenceKey: preference.key,
 						hasPreferenceType: false,
 						hasPreferenceChannel: true,
@@ -98,7 +96,6 @@ export const userCreated = inngest.createFunction(
 				} catch (e: any) {
 					await log.error('user-created.email-parse.error', {
 						userId: event.user.id,
-						email: event.user.email,
 						error: String(e),
 					})
 					return email.body
@@ -132,7 +129,6 @@ export const userCreated = inngest.createFunction(
 
 		await log.info('user-created.completed', {
 			userId: event.user.id,
-			email: event.user.email,
 		})
 
 		return { sendResponse, email, user: event.user }

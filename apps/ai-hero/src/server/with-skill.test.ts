@@ -65,6 +65,24 @@ describe('withSkill', () => {
 		expect(payload.referer).toContain('utm_content=%5Bc5-comp-selector%5D')
 	})
 
+	it('redacts an email address, in the referer too, and keeps ids', async () => {
+		const query = 'email=sam%40example.test&userEmail=sam&emailId=email-1'
+		await withSkill(async () => new Response('ok'))(
+			new Request(`https://aihero.dev/api/confirm?${query}`, {
+				headers: { referer: `https://aihero.dev/confirm?${query}` },
+			}),
+		)
+		const safe =
+			'?email=%5BREDACTED%5D&userEmail=%5BREDACTED%5D&emailId=email-1'
+		expect(loggerMocks.info.mock.calls[0]?.[1]).toMatchObject({
+			url: `https://aihero.dev/api/confirm${safe}`,
+			pathWithQuery: `/api/confirm${safe}`,
+			queryString: safe,
+			queryKeys: ['email', 'emailId', 'userEmail'],
+			referer: `https://aihero.dev/confirm${safe}`,
+		})
+	})
+
 	it('emits started/completed events and redacts sensitive query params', async () => {
 		const handler = withSkill(async () => {
 			return new Response(JSON.stringify({ ok: true }), { status: 201 })

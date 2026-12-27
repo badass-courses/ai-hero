@@ -34,7 +34,6 @@ ${process.env.NEXT_PUBLIC_PARTNER_FIRST_NAME} ${process.env.NEXT_PUBLIC_PARTNER_
 				} catch (e: any) {
 					await log.error('notify.signup.error', {
 						userId: event.user.id,
-						email: event.user.email,
 						error: String(e),
 					})
 					return email.body

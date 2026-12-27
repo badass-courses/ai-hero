@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+export { emailLogHash } from '@/lib/email-log-hash'
 
 import {
 	DROVR_AUTHORITY_TENANT_ID,
@@ -81,13 +81,6 @@ export async function resolveBeforeWrite<T>(
 
 export const normalizeResolveEmail = (email: string) =>
 	email.trim().toLowerCase()
-
-/** Log-safe stand-in for an email. Never log the address itself. */
-export const emailLogHash = (email: string) =>
-	createHash('sha256')
-		.update(normalizeResolveEmail(email), 'utf8')
-		.digest('hex')
-		.slice(0, 12)
 
 /**
  * Resolve emails against drovr, read-only. Emails are normalized

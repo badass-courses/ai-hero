@@ -611,7 +611,7 @@ export const handleRefundAndRemoveFromCalendar = inngest.createFunction(
 			}
 		}
 
-		logger.info(`Found user email: ${user.email} for userId: ${userId}`)
+		logger.info(`Found user email for userId: ${userId}`)
 
 		// Fetch and validate Event Resource
 		const validEventResource = await step.run(
@@ -678,7 +678,7 @@ export const handleRefundAndRemoveFromCalendar = inngest.createFunction(
 						)
 
 						logger.info(
-							`Successfully removed user ${user.email} from calendar event ${resource.fields.calendarId}`,
+							`Successfully removed user ${userId} from calendar event ${resource.fields.calendarId}`,
 						)
 						childResults.push({
 							eventId: resource.id,
@@ -688,7 +688,7 @@ export const handleRefundAndRemoveFromCalendar = inngest.createFunction(
 						})
 					} catch (error: any) {
 						logger.error(
-							`Failed to remove user ${user.email} from calendar event ${resource.fields.calendarId}: ${error.message}`,
+							`Failed to remove user ${userId} from calendar event ${resource.fields.calendarId}: ${error.message}`,
 						)
 						childResults.push({
 							eventId: resource.id,
@@ -735,7 +735,7 @@ export const handleRefundAndRemoveFromCalendar = inngest.createFunction(
 					await removeUserFromGoogleCalendarEvent(calendarId, user.email)
 				})
 				logger.info(
-					`Successfully removed user ${user.email} from calendar event ${calendarId}`,
+					`Successfully removed user ${userId} from calendar event ${calendarId}`,
 				)
 				return {
 					outcome: 'success',
@@ -747,7 +747,7 @@ export const handleRefundAndRemoveFromCalendar = inngest.createFunction(
 				}
 			} catch (error: any) {
 				logger.error(
-					`Failed to remove user ${user.email} from calendar event ${calendarId}: ${error.message}`,
+					`Failed to remove user ${userId} from calendar event ${calendarId}: ${error.message}`,
 				)
 				return {
 					outcome: 'failed',

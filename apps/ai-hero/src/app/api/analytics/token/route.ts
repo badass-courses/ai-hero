@@ -52,7 +52,6 @@ export async function POST(_request: NextRequest) {
 
 		void log.info('api.analytics.token-generated', {
 			userId,
-			email: (session.user as any)?.email ?? null,
 			ttlHours: TTL_HOURS,
 		})
 

@@ -19,6 +19,7 @@ import { env } from '@/env.mjs'
 import { dropQueryValues } from './drop-query-values'
 import type { LogContext, LogEntry, LogLevel } from './logger-types'
 import { serializeError } from './logger-utils'
+import { maskAddresses, maskAddressesReplacer } from './mask-addresses'
 
 // Re-export utilities for consumers
 export { serializeError } from './logger-utils'
@@ -130,28 +131,33 @@ function logToConsole(level: LogLevel, entry: LogEntry): void {
 }
 
 function logStructuredToConsole(level: LogLevel, entry: LogEntry): void {
+	const message = JSON.stringify(entry)
+	switch (level) {
+		case 'debug':
+			console.debug(message)
+			break
+		case 'info':
+			console.info(message)
+			break
+		case 'warn':
+			console.warn(message)
+			break
+		case 'error':
+			console.error(message)
+			break
+	}
+}
+
+/** The entry as JSON would write it, with the email addresses in it masked. */
+function cleanEntry(entry: LogEntry): LogEntry {
 	try {
-		const message = JSON.stringify(entry)
-		switch (level) {
-			case 'debug':
-				console.debug(message)
-				break
-			case 'info':
-				console.info(message)
-				break
-			case 'warn':
-				console.warn(message)
-				break
-			case 'error':
-				console.error(message)
-				break
-		}
+		return JSON.parse(JSON.stringify(entry, maskAddressesReplacer))
 	} catch {
-		logToConsole(level, {
+		return {
 			_time: entry._time,
-			level,
-			event: `${entry.event}.console_serialize_failed`,
-		})
+			level: entry.level,
+			event: maskAddresses(`${entry.event}.console_serialize_failed`),
+		}
 	}
 }
 
@@ -217,7 +223,7 @@ async function write(
 
 	// Build log entry
 	const fields = dropQueryValues(data)
-	const entry: LogEntry = {
+	const entry = cleanEntry({
 		_time: new Date().toISOString(),
 		level,
 		event,
@@ -225,7 +231,7 @@ async function write(
 		...(typeof fields === 'string'
 			? { data: fields }
 			: (fields as Record<string, unknown>)),
-	}
+	})
 
 	// Vercel already ships structured console logs to the vercel dataset.
 	// Direct SDK ingest is opt-in because serverless background flushes can time out
@@ -258,7 +264,7 @@ async function write(
  * @example
  * ```ts
  * // Basic logging
- * await log.info('user.login', { userId: '123', email: 'user@example.com' })
+ * await log.info('user.login', { userId: '123' })
  * await log.error('payment.failed', { orderId: '456', error: serializeError(err) })
  *
  * // With request context
