@@ -305,8 +305,8 @@ const fakeDbAdapter = vi.hoisted(() => {
 				? { ...row, merchantCoupon: merchantCoupons[row.merchantCouponId] }
 				: null
 		},
-		availableUpgradesForProduct: async () =>
-			ownsSmallCourse()
+		availableUpgradesForProduct: async (purchases: { productId: string }[]) =>
+			purchases.some(({ productId }) => productId === 'prod-small')
 				? [
 						{
 							upgradableFromId: 'prod-small',
@@ -1134,7 +1134,12 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 					...(body ? { body: JSON.stringify(body) } : {}),
 				}),
 			)
-		const pagePrice = async (bulk = false, quantity = 1, couponId?: string) =>
+		const pagePrice = async (
+			bulk = false,
+			quantity = 1,
+			couponId?: string,
+			upgradeFromPurchaseId?: string,
+		) =>
 			(
 				await post('/api/coursebuilder/prices-formatted', {
 					productId: PRODUCT_ID,
@@ -1142,6 +1147,7 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 					autoApplyPPP: false,
 					bulk,
 					couponId,
+					upgradeFromPurchaseId,
 				})
 			).json()
 		const buy = async (more: Record<string, string | undefined> = {}) => {
@@ -1788,6 +1794,35 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			)
 			expect(metadata.bulk).toBe('false')
 		})
+
+		it.each([
+			['Restricted', 'US', undefined],
+			['Restricted', 'IN', undefined],
+			['Restricted', 'US', 'coupon-bypass'],
+			['Valid', 'US', undefined],
+		])(
+			'sells an ordinary order when it names a %s purchase of something else (%s, link: %s)',
+			async (status, country, link) => {
+				state.country = country
+				const plain = await pagePrice(false, 1, link)
+				state.owned = [own(status, { id: 'mine', productId: 'prod-loose' })]
+				const quote = await pagePrice(false, 1, link, 'mine')
+				expect(quote.calculatedPrice).toBe(plain.calculatedPrice)
+				expect(quote.upgradeFromPurchaseId).toBeUndefined()
+				const { metadata, success_url } = await buy({
+					...MINE,
+					couponId: quote.appliedMerchantCoupon?.id,
+					usedCouponId: quote.usedCouponId,
+				})
+				expect(metadata.expectedTotalCents).toBe(
+					String(Math.round(plain.calculatedPrice * 100)),
+				)
+				expect(metadata.upgradeFromPurchaseId).toBeUndefined()
+				expect(metadata.upgradedFromPurchaseId).toBeUndefined()
+				expect(metadata.appliedPPPStripeCouponId).toBeUndefined()
+				expect(success_url).toContain('/thanks/purchase')
+			},
+		)
 
 		it.each([
 			['names nothing', ['Restricted'], {}],

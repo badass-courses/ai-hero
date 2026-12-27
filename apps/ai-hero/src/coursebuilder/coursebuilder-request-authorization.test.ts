@@ -73,6 +73,10 @@ const createAdapter = ({ entitled = false } = {}) => ({
 		id: 'entitlement-type-special-credit',
 	}),
 	getEntitlementsForUser: async () => (entitled ? [entitlement] : []),
+	getPurchase: async (): Promise<any> => null,
+	// Only the small course has an upgrade.
+	availableUpgradesForProduct: async ([purchase]: any) =>
+		purchase.productId === 'product-small' ? [purchase] : [],
 })
 
 const protect = (
@@ -736,7 +740,11 @@ describe('protectCourseBuilderRequest', () => {
 				...createAdapter({}),
 				getPurchase: async (id: string) =>
 					id === 'purchase-ppp'
-						? { userId: 'user-owner', status: 'Restricted' }
+						? {
+								userId: 'user-owner',
+								productId: 'product-small',
+								status: 'Restricted',
+							}
 						: null,
 			} as never,
 			verifiedUserId: 'user-owner',
@@ -749,6 +757,7 @@ describe('protectCourseBuilderRequest', () => {
 		['a forged purchase id', 'purchase-unknown', 'user-owner'],
 		['someone else’s purchase', 'purchase-ppp', 'user-other'],
 		['a logged-out caller', 'purchase-ppp', undefined],
+		['a purchase with no upgrade to this product', 'purchase-loose', 'user-owner'],
 	])(
 		'pins the country for an upgrade via %s',
 		async (_, upgradeFromPurchaseId, verifiedUserId) => {
@@ -761,9 +770,18 @@ describe('protectCourseBuilderRequest', () => {
 				adapter: {
 					...createAdapter({}),
 					getPurchase: async (id: string) =>
-						id === 'purchase-ppp'
-							? { userId: 'user-owner', status: 'Restricted' }
-							: null,
+						({
+							'purchase-ppp': {
+								userId: 'user-owner',
+								productId: 'product-small',
+								status: 'Restricted',
+							},
+							'purchase-loose': {
+								userId: 'user-owner',
+								productId: 'product-loose',
+								status: 'Restricted',
+							},
+						})[id] ?? null,
 				} as never,
 				verifiedUserId,
 			})

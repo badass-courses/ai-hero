@@ -24,6 +24,8 @@ import {
 	alreadyOwnPath,
 	authoritativeWindowRefusalPath,
 	duplicatePurchaseGuard,
+	INVALID_QUANTITY_PATH,
+	parseCheckoutQuantity,
 } from '@/lib/purchase-guardrails'
 import { getSubscriptionStatus } from '@/lib/subscriptions'
 import { getServerAuthSession } from '@/server/auth'
@@ -49,6 +51,10 @@ export default async function LoginPage({
 }) {
 	await headers()
 	const rawSearchParams = await searchParams
+	// Same strict rule and destination as protectCommerceRequest.
+	const { quantity } = rawSearchParams
+	if (parseCheckoutQuantity(String(quantity ?? '')) === null)
+		return redirect(INVALID_QUANTITY_PATH)
 	const checkoutParams = CheckoutParamsSchema.parse({
 		...rawSearchParams,
 		cancelUrl:

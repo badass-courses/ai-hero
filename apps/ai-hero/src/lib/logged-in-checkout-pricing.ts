@@ -16,6 +16,7 @@ import {
 
 import type { CommerceAdapter } from '@coursebuilder/commerce'
 import { AUTHORITATIVE_PPP_OFFER_ID } from '@coursebuilder/commerce/authoritative-price'
+import { getUpgradeSource } from '@coursebuilder/commerce/get-owned-upgrade-purchase'
 
 export type LoggedInCheckoutPricingResult =
 	| {
@@ -160,14 +161,14 @@ export async function resolveLoggedInCheckoutPricing({
 	// Like the initial checkout route, don't start a regional purchase just
 	// because the buyer signs in from a PPP country. Upgrading a regional
 	// purchase to the same product lifts the limit, so that is never regional.
-	const upgrade = checkoutParams.upgradeFromPurchaseId
-		? await adapter.getPurchase(checkoutParams.upgradeFromPurchaseId)
-		: null
-	const upgradesOwnRegional =
-		upgrade?.userId === verifiedUserId && upgrade.status === 'Restricted'
+	const upgradeSource = await getUpgradeSource(adapter, {
+		purchaseId: checkoutParams.upgradeFromPurchaseId,
+		userId: verifiedUserId,
+		productId: checkoutParams.productId,
+	})
 	if (
-		upgradesOwnRegional
-			? upgrade.productId === checkoutParams.productId
+		upgradeSource?.status === 'Restricted'
+			? upgradeSource.productId === checkoutParams.productId
 			: !couponAuthorization.requestedPPP
 	) {
 		country = 'US'

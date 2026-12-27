@@ -924,15 +924,20 @@ describe('AI Hero single-seat pricing contract', () => {
 				ticked,
 				getPurchase = async () => null,
 				upgradeFromPurchaseId,
+				upgradesFrom,
 			}: {
 				ticked: boolean
 				getPurchase?: CommerceAdapter['getPurchase']
 				upgradeFromPurchaseId?: string
+				/** The one product with an upgrade to this one. */
+				upgradesFrom?: string
 			}) {
 				const appAdapter: CommerceAdapter = {
 					...createAppAdapter(),
 					getDefaultCoupon: async () => null,
 					getPurchase,
+					availableUpgradesForProduct: async ([purchase]) =>
+						purchase.productId === upgradesFrom ? [purchase] : [],
 				}
 				const pricing = await resolveLoggedInCheckoutPricing({
 					adapter: appAdapter,
@@ -992,15 +997,19 @@ describe('AI Hero single-seat pricing contract', () => {
 			)
 
 			it.each([
-				['their own regional purchase', USER_ID, 'Restricted', 'TR'],
-				['their own full purchase', USER_ID, 'Valid', 'US'],
-				["somebody else's regional purchase", 'user_other', 'Restricted', 'US'],
-			])('upgrading %s', async (_, userId, status, country) => {
+				['their own regional purchase', USER_ID, 'Restricted', 'small', 'TR'],
+				['their own full purchase', USER_ID, 'Valid', 'small', 'US'],
+				['a regional purchase without an upgrade', USER_ID, 'Restricted', 'loose', 'US'],
+				["somebody else's regional purchase", 'user_other', 'Restricted', 'small', 'US'],
+			])('upgrading %s', async (_, userId, status, prior, country) => {
 				const { pricing } = await signIn({
 					ticked: false,
 					upgradeFromPurchaseId: 'purchase_prior',
+					upgradesFrom: 'small',
 					getPurchase: async (id) =>
-						(id === 'purchase_prior' ? { id, userId, status } : null) as never,
+						(id === 'purchase_prior'
+							? { id, userId, status, productId: prior }
+							: null) as never,
 				})
 				expect(pricing.country).toBe(country)
 			})
