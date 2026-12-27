@@ -130,6 +130,7 @@ type Usage = {
 	maxUses: number
 	usedCount: number
 	restrictedToProductId?: string | null
+	merchantCouponId?: string | null
 }
 
 async function isTeamCoupon(db: DbExecutor, couponId: string) {
@@ -179,6 +180,20 @@ export async function withEffectivePaidCouponUsage<T extends Usage>(
 	}
 }
 
+/**
+ * Whether a team claims its seats with this coupon. It keeps the discount the
+ * team paid with, but that was for their order, so it never lowers another price.
+ */
+async function carriesTeamDiscount(db: DbExecutor, row: Usage) {
+	if (!row.merchantCouponId) return false
+	const [order] = await db
+		.select({ id: purchases.id })
+		.from(purchases)
+		.where(eq(purchases.bulkCouponId, row.id))
+		.limit(1)
+	return Boolean(order)
+}
+
 /** Only the normal pricing reads are projected. Team redemption owns its counter. */
 export function withPaidCouponUsage<
 	T extends Pick<
@@ -191,12 +206,18 @@ export function withPaidCouponUsage<
 	return Object.assign(cloneAdapter(adapter), {
 		getCouponForDisplay: async (key: string) => {
 			const row = await adapter.getCoupon(key)
-			return row && withEffectivePaidCouponUsage(db, row)
+			if (!row) return null
+			const [usage, teamSeats] = await Promise.all([
+				withEffectivePaidCouponUsage(db, row),
+				carriesTeamDiscount(db, row),
+			])
+			return teamSeats ? { ...usage, teamSeats } : usage
 		},
 		couponForIdOrCode: async (input: Parameters<T['couponForIdOrCode']>[0]) => {
 			const row = await couponForIdOrCode(input)
 			return row &&
-				!(await withEffectivePaidCouponUsage(db, row)).paidCouponUsedUp
+				!(await withEffectivePaidCouponUsage(db, row)).paidCouponUsedUp &&
+				!(await carriesTeamDiscount(db, row))
 				? row
 				: null
 		},

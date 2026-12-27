@@ -1277,6 +1277,56 @@ describe.skipIf(!uri)(
 			expect(params.get('couponId')).not.toBe(merchantId)
 		})
 
+		describe("a team's seat coupon, which carries the discount they paid with", () => {
+			const team = key('seats')
+			beforeAll(async () => {
+				await createCoupon(team, { maxUses: 3, percentageDiscount: '1.0' })
+				await createPurchase(key('seats-order'), null, { bulkCouponId: team })
+			})
+
+			it('lowers no price', async () => {
+				expect(await price(team)).toMatchObject({ calculatedPrice: 299 })
+				expect(await adapter().couponForIdOrCode({ couponId: team })).toBeNull()
+				for (const named of [
+					`couponId=${merchantId}&usedCouponId=${team}`,
+					`usedCouponId=${team}`,
+					`code=${team}`,
+					`couponId=${merchantId}&code=${team}&quantity=3&bulk=true`,
+				]) {
+					const { request: guarded } = await protectCommerceRequest(
+						request(`/checkout/stripe?productId=${productId}&${named}`, {
+							method: 'POST',
+						}),
+						deps,
+					)
+					const { searchParams } = (guarded as NextRequest).nextUrl
+					expect(searchParams.has('usedCouponId')).toBe(false)
+					expect(searchParams.has('code')).toBe(false)
+					expect(searchParams.get('couponId')).not.toBe(merchantId)
+				}
+			})
+
+			it('still claims a seat', async () => {
+				expect(
+					await appGetCouponForCode(team, [productId], adapter()),
+				).toMatchObject({ id: team, isValid: true, isRedeemable: true })
+				expect(await adapter().getCoupon(team)).toMatchObject({
+					id: team,
+					merchantCouponId: merchantId,
+				})
+			})
+
+			it('leaves the same discount alone on a code of its own', async () => {
+				const id = key('own-code')
+				await createCoupon(id, { maxUses: 3 })
+				await createPurchase(key('own-code-order'), id)
+				expect(await price(id)).toMatchObject({
+					calculatedPrice: 199,
+					usedCouponId: id,
+				})
+			})
+		})
+
 		it('previews only unmarked eligible purchases as grouped hashes', async () => {
 			const { createHash } = await import('node:crypto')
 			const id = key('preview')
