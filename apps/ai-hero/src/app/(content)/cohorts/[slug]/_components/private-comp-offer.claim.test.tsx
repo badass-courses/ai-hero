@@ -5,6 +5,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { OUR_ADDRESS_REASON } from '@/lib/login-email'
+
 import { PrivateCompOffer } from './private-comp-offer'
 
 const router = vi.hoisted(() => ({ push: vi.fn() }))
@@ -91,6 +93,20 @@ it("keeps the browser's check for someone signed out", async () => {
 	expect(unchecked()).toBe(false)
 	await type('')
 	expect(unchecked()).toBe(false)
+})
+
+it('says when the address is ours', async () => {
+	request.mockResolvedValueOnce(
+		Response.json({ purchase: null, error: { message: OUR_ADDRESS_REASON } }),
+	)
+	await submit()
+	expect(router.push).not.toHaveBeenCalled()
+	const alert = () => document.querySelector('[role=alert]')?.textContent
+	expect(alert()).toBe("That's our address. Please use your own.")
+
+	request.mockResolvedValueOnce(Response.json({}))
+	await submit()
+	expect(alert()).toContain('This seat could not be claimed.')
 })
 
 it('takes someone already signed in to the welcome page', async () => {

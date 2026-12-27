@@ -4,6 +4,7 @@ import { purchaseUserTransfer as transferTable } from '@/db/schema'
 import { env } from '@/env.mjs'
 import { requireLiveEffect } from '@/lib/preview-effects'
 import { findOrCreateUserWithPersonalOrg } from '@/lib/find-or-create-user'
+import { isOurAddress } from '@/lib/login-email'
 import {
 	IN_FLIGHT_TRANSFER_STATES,
 	isTransferExpired,
@@ -64,7 +65,8 @@ export async function inspectSupportPurchaseTransfer(
 	input: SupportTransferRequest,
 ): Promise<SupportTransferPreflight> {
 	const parsedEmail = z.email().safeParse(input.targetEmail.trim().toLowerCase())
-	if (!parsedEmail.success) return { state: 'blocked', reason: 'invalid_email' }
+	if (!parsedEmail.success || isOurAddress(parsedEmail.data))
+		return { state: 'blocked', reason: 'invalid_email' }
 	const targetEmail = parsedEmail.data
 
 	const purchase = await courseBuilderAdapter.getPurchase(input.purchaseId)

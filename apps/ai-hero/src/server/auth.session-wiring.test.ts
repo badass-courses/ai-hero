@@ -106,6 +106,22 @@ it('the session answer wired into Auth.js never holds the token', async () => {
 	expect(session?.user).toMatchObject({ id: 'u1', image: user.image })
 })
 
+it('Auth.js asks our guard before it sends a login link', async () => {
+	const { authOptions } = await import('./auth')
+	const ask = (email: string) =>
+		authOptions.callbacks!.signIn!({
+			user: { id: 'u1', email },
+			account: {
+				type: 'email',
+				provider: 'postmark',
+				providerAccountId: email,
+			},
+			email: { verificationRequest: true },
+		} as never)
+	expect(await ask('someone@aihero.dev')).toBe('/error?error=OurAddress')
+	expect(await ask('learner@example.com')).toBe(true)
+})
+
 it('sign-out clears the cached access for that token', async () => {
 	const { authOptions } = await import('./auth')
 	await authOptions.events!.signOut!({

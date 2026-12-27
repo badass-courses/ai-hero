@@ -11,6 +11,7 @@ import { createUserWithPersonalOrg } from '@/lib/find-or-create-user'
 import { newCouponId } from '@/lib/coupon-id'
 import { couponTryRefused } from '@/lib/coupon-tries'
 import { answerHeldTeamSeat } from '@/lib/held-team-seat'
+import { isOurAddress, OUR_ADDRESS_REASON } from '@/lib/login-email'
 import { withPrivateCompClaim } from '@/lib/coupon-batches/free-claim-request'
 import {
 	cloneAdapter,
@@ -41,6 +42,13 @@ const visitorActions = {
 	redeemFullPriceCoupon: async (
 		input: Parameters<typeof rawCourseBuilderAdapter.redeemFullPriceCoupon>[0],
 	) => {
+		// A claim makes an account and sends it a login link.
+		if (isOurAddress(input.email))
+			return {
+				purchase: null,
+				redeemingForCurrentUser: false,
+				error: { message: OUR_ADDRESS_REASON },
+			}
 		const refused = await couponTryRefused(input.couponId)
 		return redeemFullPriceCoupon(
 			// An id no row has, so the answer is the one for an unknown code.

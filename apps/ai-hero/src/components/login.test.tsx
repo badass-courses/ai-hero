@@ -99,6 +99,18 @@ describe('inline email sign-in result', () => {
 		)
 		expect(navigate).not.toHaveBeenCalled()
 	})
+	it('says when the address is ours', async () => {
+		vi.mocked(signIn).mockResolvedValue({
+			error: 'OurAddress',
+			ok: true,
+			url: 'https://app.example.test/error?error=OurAddress',
+		} as any)
+		const navigate = vi.fn()
+		expect(
+			await requestEmailLogin('postmark', 'someone@aihero.dev', '/', navigate),
+		).toBe("That's our address. Please use your own.")
+		expect(navigate).not.toHaveBeenCalled()
+	})
 	it('keeps the inactive-recipient message', async () => {
 		vi.mocked(signIn).mockResolvedValue({
 			error: 'CredentialsSignin',
@@ -293,7 +305,12 @@ describe('Login email flow', () => {
 			'Too many sign-in emails were requested. Check your inbox for the last one, or wait a few minutes and try again.',
 		],
 		['unexpected', authErrorView(undefined).message],
-	])('renders %s inline with the email field', async (code, message) => {
+		[
+			'nothing',
+			"That's our address. Please use your own.",
+			'someone@AIHero.dev',
+		],
+	])('renders %s inline with the email field', async (code, message, typed?: string) => {
 		;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 		const csrfFetch = vi.fn(async () => new Response(null, { status: 503 }))
 		vi.stubGlobal('fetch', csrfFetch)
@@ -328,7 +345,7 @@ describe('Login email flow', () => {
 				Object.getOwnPropertyDescriptor(
 					HTMLInputElement.prototype,
 					'value',
-				)!.set!.call(input, 'person@example.test')
+				)!.set!.call(input, typed ?? 'person@example.test')
 				input.dispatchEvent(new Event('input', { bubbles: true }))
 			})
 			expect(csrfFetch).toHaveBeenCalledWith('/api/auth/csrf', {
@@ -346,6 +363,8 @@ describe('Login email flow', () => {
 				container.querySelector('[data-email-error]')?.textContent,
 			).toContain(message)
 			expect(input.getAttribute('aria-invalid')).toBe('true')
+			// An address of ours is refused before anything is asked.
+			expect(signIn).toHaveBeenCalledTimes(typed ? 0 : 1)
 		} finally {
 			await act(async () => root.unmount())
 			container.remove()

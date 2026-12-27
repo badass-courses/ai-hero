@@ -5,6 +5,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { OUR_ADDRESS_MESSAGE, OUR_ADDRESS_REASON } from '@/lib/login-email'
+
 import RedeemDialog from '@coursebuilder/commerce-next/pricing/redeem-dialog'
 
 // The package's real dialog and its real request. Only the network is made up.
@@ -156,6 +158,15 @@ describe('claim dialog', () => {
 		expect(alert()).toContain(
 			'This email address already has access to this product. Sign in with it to start.',
 		)
+	})
+
+	it('says when the address is ours', async () => {
+		request.mockResolvedValueOnce(
+			json({ purchase: null, error: { message: OUR_ADDRESS_REASON } }),
+		)
+		await press()
+		expect(alert()).toContain(OUR_ADDRESS_MESSAGE)
+		expect(button().disabled).toBe(false)
 	})
 
 	it("says the seat is saved when its access isn't there yet", async () => {

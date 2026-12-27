@@ -408,13 +408,16 @@ describe('initiatePurchaseTransfer', () => {
 		expect(mocks.findOrCreateUser).not.toHaveBeenCalled()
 	})
 
-	it('rejects an invalid email with a curated message before creating a user', async () => {
+	it.each([
+		'not-an-email',
+		'Someone@AIHero.dev',
+	])('rejects %s with a curated message before creating a user', async (email) => {
 		asOwner()
 		mocks.getPurchaseUserTransferById.mockResolvedValue(transferRow())
 		await expect(
 			initiatePurchaseTransfer({
 				purchaseUserTransferId: 'put_1',
-				email: 'not-an-email',
+				email,
 			}),
 		).resolves.toMatchObject({ ok: false, code: 'invalid_email' })
 		expect(mocks.findOrCreateUser).not.toHaveBeenCalled()

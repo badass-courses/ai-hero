@@ -99,24 +99,28 @@ describe('email sign-in errors', () => {
 			'SignInLimited',
 			'Too many sign-in emails were requested. Check your inbox for the last one, or wait a few minutes and try again.',
 		],
-	])('renders %s from the error page query', async (code, message) => {
-		const element = await AuthErrorPage({
-			searchParams: Promise.resolve({
-				error: 'CredentialsSignin',
-				code,
-			}),
-		})
-		const texts: string[] = []
-		const walk = (node: unknown): void => {
-			if (typeof node === 'string') texts.push(node)
-			if (!node || typeof node !== 'object') return
-			const props = (node as { props?: Record<string, unknown> }).props
-			if (props) for (const v of Object.values(props)) walk(v)
-			if (Array.isArray(node)) node.forEach(walk)
-		}
-		walk(element)
-		expect(texts.join(' ')).toContain(message)
-	})
+		['OurAddress', "That's our address. Please use your own.", 'OurAddress'],
+	])(
+		'renders %s from the error page query',
+		async (code, message, error?: string) => {
+			const element = await AuthErrorPage({
+				searchParams: Promise.resolve({
+					error: error ?? 'CredentialsSignin',
+					code,
+				}),
+			})
+			const texts: string[] = []
+			const walk = (node: unknown): void => {
+				if (typeof node === 'string') texts.push(node)
+				if (!node || typeof node !== 'object') return
+				const props = (node as { props?: Record<string, unknown> }).props
+				if (props) for (const v of Object.values(props)) walk(v)
+				if (Array.isArray(node)) node.forEach(walk)
+			}
+			walk(element)
+			expect(texts.join(' ')).toContain(message)
+		},
+	)
 })
 
 describe('auth error page login form', () => {

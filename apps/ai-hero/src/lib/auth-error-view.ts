@@ -1,3 +1,5 @@
+import { OUR_ADDRESS_MESSAGE } from './login-email'
+
 /**
  * What the auth error page says for each code Auth.js can send to
  * `pages.error`. One exhaustive record plus one fallback: an unknown code, or
@@ -27,6 +29,7 @@ export const AUTH_ERROR_CODES = [
 	'Callback',
 	'OAuthAccountNotLinked',
 	'EmailSignin',
+	'OurAddress',
 	'CredentialsSignin',
 	'SessionRequired',
 	'EmailInactive',
@@ -109,6 +112,12 @@ export const AUTH_ERROR_VIEWS: Record<AuthErrorCode, AuthErrorView> = {
 		title: 'We could not send that login link',
 		message:
 			'The email did not go out. Check the address and try again, or contact support.',
+		emailForm: true,
+		actions: [],
+	},
+	OurAddress: {
+		title: 'We could not send that login link',
+		message: OUR_ADDRESS_MESSAGE,
 		emailForm: true,
 		actions: [],
 	},

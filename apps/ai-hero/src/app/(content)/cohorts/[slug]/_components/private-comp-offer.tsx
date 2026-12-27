@@ -4,6 +4,10 @@ import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { BROWSER_COMP_CLAIM } from '@/lib/coupon-batches/namespace'
+import { OUR_ADDRESS_MESSAGE, OUR_ADDRESS_REASON } from '@/lib/login-email'
+
+const NOT_CLAIMED =
+	'This seat could not be claimed. If you already enrolled, check your account.'
 
 // The JSON claim handler must be attached before a form can be submitted.
 const subscribeToHydration = () => () => {}
@@ -26,7 +30,7 @@ export function PrivateCompOffer({
 		serverSnapshot,
 	)
 	const [pending, setPending] = useState(false)
-	const [error, setError] = useState(false)
+	const [error, setError] = useState<string | null>(null)
 	// Some old accounts have an address the browser's check refuses.
 	const [ownAddress, setOwnAddress] = useState(Boolean(email))
 	async function claim(event: FormEvent<HTMLFormElement>) {
@@ -34,7 +38,8 @@ export function PrivateCompOffer({
 		if (pending) return
 		const email = new FormData(event.currentTarget).get('email')
 		setPending(true)
-		setError(false)
+		setError(null)
+		let problem = NOT_CLAIMED
 		try {
 			const response = await fetch('/api/coursebuilder/redeem/coupon', {
 				method: 'POST',
@@ -58,11 +63,13 @@ export function PrivateCompOffer({
 					)
 					return
 				}
+				if (result.error?.message === OUR_ADDRESS_REASON)
+					problem = OUR_ADDRESS_MESSAGE
 			}
 		} catch {
 			// Do not log request or response data from this claim.
 		}
-		setError(true)
+		setError(problem)
 		setPending(false)
 	}
 	return (
@@ -97,12 +104,7 @@ export function PrivateCompOffer({
 			) : (
 				<p>Loading claim form…</p>
 			)}
-			{error ? (
-				<p role="alert">
-					This seat could not be claimed. If you already enrolled, check your
-					account.
-				</p>
-			) : null}
+			{error ? <p role="alert">{error}</p> : null}
 			{!email ? (
 				<Link href={`/login?callbackUrl=${encodeURIComponent(path)}`}>
 					Sign in
