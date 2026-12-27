@@ -92,10 +92,10 @@ index e336bd8fb70459a72aa82f0001bce878a78279da..755a45e0fb31163aa3b4465d96243e1b
                                                          appliedFixedDiscount ? (_jsxs("div", { className: "text-primary text-base", children: ["Save $", appliedFixedDiscount.toFixed(2)] })) : (_jsxs("div", { "data-save-percent": "", className: "text-primary text-base", children: ["Save ", percentOff, "%"] }))] }), _jsxs("div", { className: "sr-only", children: [appliedMerchantCoupon?.type === 'bulk' ? (_jsx("div", { children: "Team discount." })) : null, ' ', appliedDiscountType === 'fixed'
                                                          ? fixedDiscountLabel
 diff --git a/dist/pricing/redeem-dialog.js b/dist/pricing/redeem-dialog.js
-index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..93e0ce2410f0771d055a5fd87542bbe1e6652795 100644
+index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..9638d17bd212d79729fe878ea6224eb51304ff3e 100644
 --- a/dist/pricing/redeem-dialog.js
 +++ b/dist/pricing/redeem-dialog.js
-@@ -8,44 +8,63 @@ import Balancer from 'react-wrap-balancer';
+@@ -8,44 +8,71 @@ import Balancer from 'react-wrap-balancer';
  import * as Yup from 'yup';
  import { Alert, AlertDescription, AlertTitle, Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogOverlay, DialogTitle, Input, Label, useToast, } from '@coursebuilder/ui';
  import { redeemFullPriceCoupon } from '../utils/redeem-full-price-coupon';
@@ -164,6 +164,14 @@ index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..93e0ce2410f0771d055a5fd87542bbe1
 +                    setErrorMessage(message);
 +                    toast(message);
 +                }
++                else if (reason === 'our-address') {
++                    const message = {
++                        title: `We were unable to redeem a seat for ${email}.`,
++                        description: "That's our address. Please use your own.",
++                    };
++                    setErrorMessage(message);
++                    toast(message);
++                }
 +                else if (reason === 'team-seat-access-not-ready') {
 +                    const message = {
 +                        title: `Your seat is saved for ${email}.`,
@@ -171,7 +179,7 @@ index 1d40c3b9b0ee9228de9be2cc32c95b11378086e2..93e0ce2410f0771d055a5fd87542bbe1
                      };
                      setErrorMessage(message);
                      toast(message);
-@@ -73,6 +92,6 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
+@@ -73,6 +100,6 @@ const RedeemDialog = ({ open: initialOpen = false, couponId, product, }) => {
          router.push(pathname);
          setOpen(false);
      }
@@ -349,7 +357,7 @@ index d6e62b13d7b2cd13a5ea99b3bd3087fc7695379a..c7109430eb940203616949e0129e4e14
  												{/* Show percentage discount when stacking (40% is the main coupon), not the special credit */}
  												{stackingPath === 'stack' &&
 diff --git a/src/pricing/redeem-dialog.tsx b/src/pricing/redeem-dialog.tsx
-index 69d389835fe0e9df2920da59ab3420eb755c2ee7..af2a7dd4e8fb2663c475a96ebf80e513f7e23faa 100644
+index 69d389835fe0e9df2920da59ab3420eb755c2ee7..f06b57047465f4c8ea4c808d0ea74a862465680c 100644
 --- a/src/pricing/redeem-dialog.tsx
 +++ b/src/pricing/redeem-dialog.tsx
 @@ -26,9 +26,19 @@ import {
@@ -375,7 +383,7 @@ index 69d389835fe0e9df2920da59ab3420eb755c2ee7..af2a7dd4e8fb2663c475a96ebf80e513
  
  interface RedeemDialogProps {
  	open: boolean
-@@ -48,38 +58,56 @@ const RedeemDialog = ({
+@@ -48,38 +58,64 @@ const RedeemDialog = ({
  		description: string
  	} | null>(null)
  	const { data: session } = useSession()
@@ -439,6 +447,14 @@ index 69d389835fe0e9df2920da59ab3420eb755c2ee7..af2a7dd4e8fb2663c475a96ebf80e513
 +
 +					setErrorMessage(message)
 +					toast(message)
++				} else if (reason === 'our-address') {
++					const message = {
++						title: `We were unable to redeem a seat for ${email}.`,
++						description: "That's our address. Please use your own.",
++					}
++
++					setErrorMessage(message)
++					toast(message)
 +				} else if (reason === 'team-seat-access-not-ready') {
 +					const message = {
 +						title: `Your seat is saved for ${email}.`,
@@ -446,7 +462,7 @@ index 69d389835fe0e9df2920da59ab3420eb755c2ee7..af2a7dd4e8fb2663c475a96ebf80e513
  					}
  
  					setErrorMessage(message)
-@@ -150,7 +178,11 @@ const RedeemDialog = ({
+@@ -150,7 +186,11 @@ const RedeemDialog = ({
  					We recommend using an email address you will have access to for years
  					to come. Please triple check the address!
  				</DialogDescription>

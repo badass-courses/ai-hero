@@ -1,3 +1,4 @@
+import { isOurAddress } from '@/lib/login-email'
 import { TeamManagerError } from '@/lib/team-manager-invitations'
 import { isTeamPurchaseManagerRole } from '@/lib/team-roles'
 import { z } from 'zod'
@@ -95,7 +96,7 @@ export function parseSeatEmails(raw: string): {
 	for (const token of raw.split(/[\s,;]+/)) {
 		if (!token) continue
 		const parsed = emailSchema.safeParse(token.replace(/^<|>$/g, ''))
-		if (!parsed.success) {
+		if (!parsed.success || isOurAddress(parsed.data)) {
 			if (!invalid.includes(token)) invalid.push(token)
 			continue
 		}

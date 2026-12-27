@@ -10,7 +10,9 @@ import { authErrorView } from '@/lib/auth-error-view'
 import { oauthAddressProblemMessage } from '@/lib/oauth-address-problem'
 import {
 	INVALID_LOGIN_EMAIL_MESSAGE,
+	isOurAddress,
 	isPlausibleLoginEmail,
+	OUR_ADDRESS_MESSAGE,
 } from '@/lib/login-email'
 import { Provider } from '@/server/auth'
 import { MailIcon } from 'lucide-react'
@@ -48,6 +50,7 @@ export async function requestEmailLogin(
 					: message
 			}
 		}
+		if (result?.error === 'OurAddress') return OUR_ADDRESS_MESSAGE
 		if (result?.ok && !result.error && result.url) {
 			navigate(result.url)
 			return
@@ -196,6 +199,10 @@ export const Login: React.FC<React.PropsWithChildren<LoginTemplateProps>> = ({
 	)
 	const submitEmailSignIn = handleSubmit(async ({ email }) => {
 		if (!emailProvider) return
+		if (isOurAddress(email)) {
+			setError('email', { type: 'validate', message: OUR_ADDRESS_MESSAGE })
+			return
+		}
 		if (!isPlausibleLoginEmail(email)) {
 			setError('email', {
 				type: 'validate',

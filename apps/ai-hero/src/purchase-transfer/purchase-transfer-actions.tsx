@@ -11,6 +11,7 @@ import {
 import { env } from '@/env.mjs'
 import { requireLiveEffect } from '@/lib/preview-effects'
 import { findOrCreateUserWithPersonalOrg } from '@/lib/find-or-create-user'
+import { isOurAddress } from '@/lib/login-email'
 import {
 	evaluateAccept,
 	evaluateCancel,
@@ -495,7 +496,7 @@ export async function initiatePurchaseTransfer(input: {
 		})
 
 	const parsedEmailResult = z.string().email().safeParse(input.email.trim())
-	if (!parsedEmailResult.success) {
+	if (!parsedEmailResult.success || isOurAddress(parsedEmailResult.data)) {
 		return denyTransfer(
 			'initiate',
 			{ ok: false, code: 'invalid_email' },

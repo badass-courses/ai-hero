@@ -253,6 +253,19 @@ describe('addTeamSeatsByEmail', () => {
 		expect(dataSource.sendLoginEmail).toHaveBeenCalledTimes(1)
 	})
 
+	it('takes no seat for our own address', async () => {
+		const { dataSource } = createFakeSeatDataSource({ seats: 5 })
+		const { results } = await add(
+			'<Someone@AIHero.dev> a@mail.aihero.dev',
+			dataSource,
+		)
+		expect(results).toEqual([
+			{ email: 'a@mail.aihero.dev', status: 'added-emailed' },
+			{ email: '<Someone@AIHero.dev>', status: 'invalid' },
+		])
+		expect(dataSource.redeemFullPriceCoupon).toHaveBeenCalledTimes(1)
+	})
+
 	it('reports invalid entries after the processed addresses', async () => {
 		const { dataSource } = createFakeSeatDataSource({ seats: 5 })
 		const { results } = await add('not-an-email a@example.com', dataSource)

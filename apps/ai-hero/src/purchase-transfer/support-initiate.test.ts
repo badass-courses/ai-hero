@@ -107,6 +107,14 @@ describe('support purchase transfer invitation', () => {
 		expect(mocks.sendEmail).not.toHaveBeenCalled()
 	})
 
+	it('refuses our own address before creating a target or sending mail', async () => {
+		expect(
+			await initiateSupportPurchaseTransfer({ ...input, targetEmail: 'Someone@AIHero.dev' }),
+		).toEqual({ state: 'blocked', reason: 'invalid_email' })
+		expect(mocks.findOrCreate).not.toHaveBeenCalled()
+		expect(mocks.sendEmail).not.toHaveBeenCalled()
+	})
+
 	it('denies a non-owner before creating a target or sending mail', async () => {
 		mocks.getPurchase.mockResolvedValue({ id: 'purch-1', userId: 'somebody-else', status: 'Valid' })
 		expect(await initiateSupportPurchaseTransfer(input)).toEqual({
