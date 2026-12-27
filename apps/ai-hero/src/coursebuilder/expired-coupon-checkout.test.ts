@@ -304,7 +304,7 @@ const fakeDbAdapter = vi.hoisted(() => {
 		getMerchantCouponForTypeAndPercent: regionCoupon,
 		couponForIdOrCode: async ({ couponId }: { couponId?: string }) => {
 			const row = couponId ? buildSiteCoupons()[couponId] : null
-			return row
+			return row && !row.teamSeats
 				? { ...row, merchantCoupon: merchantCoupons[row.merchantCouponId] }
 				: null
 		},
@@ -1135,7 +1135,10 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				},
 			)
 
-			it('says so when a code is used up', async () => {
+			it.each([
+				['is used up', { usedCount: 1 }],
+				['cannot be checked', { teamSeats: true }],
+			])('says so when a code %s', async (_, coupon) => {
 				state.verifiedUserId = undefined
 				noSale()
 				const response = await post('/api/coursebuilder/prices-formatted', {
@@ -1146,7 +1149,7 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 				})
 				const page = await response.json()
 				expect(page.calculatedPrice).toBe(199)
-				state.bypassCoupon = { usedCount: 1 }
+				state.bypassCoupon = coupon
 				expect(wentUp(await press(page))).toMatchObject({
 					shownTotalCents: '19900',
 					totalCents: '29900',

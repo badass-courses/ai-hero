@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { log } from '@/server/logger'
 
 /** The order now costs more than the price the buyer clicked. */
 export const PRICE_WENT_UP = 'price-went-up'
@@ -45,5 +46,9 @@ export function stopIfPriceWentUp(
 	)
 		return
 	quote.onHigher(totalCents)
+	void log.info('checkout.price_went_up', {
+		shownCents: quote.quotedCents,
+		totalCents,
+	})
 	throw new Error(PRICE_WENT_UP)
 }

@@ -5,7 +5,9 @@ const mocks = vi.hoisted(() => ({
 	customer: vi.fn(),
 	schedule: vi.fn(),
 	gift: vi.fn(),
+	log: vi.fn(),
 }))
+vi.mock('@/server/logger', () => ({ log: { info: mocks.log } }))
 vi.mock('@/env.mjs', () => ({
 	env: {
 		COURSEBUILDER_URL: 'https://example.test',
@@ -32,6 +34,8 @@ vi.mock('@coursebuilder/commerce/stripe-provider', () => ({
 	},
 }))
 import { withQuotedTotal } from '@/lib/checkout-quoted-total'
+
+import { logger } from '@coursebuilder/utils/logger'
 
 import { stripeProvider } from './stripe-provider'
 
@@ -65,10 +69,25 @@ it('creates nothing at Stripe when the order costs more than the price clicked',
 	await expect(start(25_000)).rejects.toThrow('price-went-up')
 	expect(onHigher).toHaveBeenCalledWith(100_000)
 	expect(mocks.gift).not.toHaveBeenCalled()
+	expect(mocks.log.mock.calls).toEqual([
+		['checkout.price_went_up', { shownCents: 25_000, totalCents: 100_000 }],
+	])
 
 	mocks.gift.mockResolvedValue({ id: 'cs_test' })
 	await expect(start(100_000)).resolves.toEqual({ id: 'cs_test' })
 	expect(onHigher).toHaveBeenCalledOnce()
+	expect(mocks.log).toHaveBeenCalledOnce()
+})
+it('logs a higher price as no error, and every other one as before', () => {
+	const shown = vi.spyOn(console, 'error').mockImplementation(() => {})
+	const context = { context: 'stripe.checkout.session-create' }
+	logger.error(new Error('price-went-up'), context)
+	expect(shown).not.toHaveBeenCalled()
+	logger.error(new Error('provider-total-mismatch'), context)
+	expect(shown.mock.calls[0]).toEqual([
+		expect.stringMatching(/provider-total-mismatch.*session-create/),
+	])
+	shown.mockRestore()
 })
 it('does not report a refused or failed checkout', async () => {
 	mocks.gift.mockRejectedValueOnce(new Error('synthetic refusal'))

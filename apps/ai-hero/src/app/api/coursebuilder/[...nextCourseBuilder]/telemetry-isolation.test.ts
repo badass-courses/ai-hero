@@ -70,7 +70,9 @@ vi.mock('@/lib/buy-path/checkout-context', () => ({
 vi.mock('@/lib/c5-pricing/gift-settlement', () => ({
 	settleGiftSession: mocks.settle,
 }))
-vi.mock('@/server/logger', () => ({ log: { error: mocks.log } }))
+vi.mock('@/server/logger', () => ({
+	log: { error: mocks.log, info: vi.fn() },
+}))
 import { stopIfPriceWentUp } from '@/lib/checkout-quoted-total'
 
 import { GET, POST } from './route'

@@ -1,5 +1,5 @@
 import { env } from '@/env.mjs'
-import { stopIfPriceWentUp } from '@/lib/checkout-quoted-total'
+import { PRICE_WENT_UP, stopIfPriceWentUp } from '@/lib/checkout-quoted-total'
 import { requireLiveEffect } from '@/lib/preview-effects'
 import { CHECKOUT_UNAVAILABLE_PATH } from '@/lib/purchase-guardrails'
 import { scheduleCheckoutProductEvents } from '@/lib/subscriber-marketing/product-events-live'
@@ -7,6 +7,14 @@ import { scheduleCheckoutProductEvents } from '@/lib/subscriber-marketing/produc
 import StripeProvider, {
 	StripePaymentAdapter,
 } from '@coursebuilder/commerce/stripe-provider'
+import { logger } from '@coursebuilder/utils/logger'
+
+// Course Builder logs whatever stops a checkout as an error. A higher price is
+// none: the buyer is told, and `stopIfPriceWentUp` logs it under its own name.
+const { error: logError } = logger
+logger.error = (error, attrs) => {
+	if (error.message !== PRICE_WENT_UP) logError(error, attrs)
+}
 
 const isRefusedEmail = (error: unknown) =>
 	typeof error === 'object' &&

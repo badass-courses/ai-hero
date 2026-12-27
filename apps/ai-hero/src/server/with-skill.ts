@@ -36,13 +36,54 @@ type RequestTelemetry = {
 const SENSITIVE_QUERY_KEY_PATTERN =
 	/(token|secret|password|signature|code|key|auth|jwt|credential|session|e-?mail(?:[-_]?address)?$)/i
 
-function redactSearchParams(params: URLSearchParams): URLSearchParams {
+// Only looked for inside a value: a return address repeats the page's coupon.
+const COUPON_KEY_PATTERN = /^(coupon|claim|(used)?couponId)$/i
+
+const REDACTED = '[REDACTED]'
+const MAX_ADDRESS_DEPTH = 8
+
+/**
+ * A value can be an address with a query of its own, like `cancelUrl`, or like
+ * `callbackUrl` with a `cancelUrl` in it. That query is cleaned by the same
+ * rules. A value with nothing to hide comes back as it was.
+ */
+function redactAddress(value: string, depth: number): string {
+	const queryAt = value.indexOf('?')
+	if (queryAt < 0 && !/%(?:25)*3F/i.test(value)) return value
+	if (depth > MAX_ADDRESS_DEPTH) return REDACTED
+
+	if (queryAt < 0) {
+		// Encoded once more than usual. `decodeURIComponent` throws on some text.
+		const decoded = value.replace(/%([0-7][\da-f])/gi, (_, hex) =>
+			String.fromCharCode(parseInt(hex, 16)),
+		)
+		const safe = redactAddress(decoded, depth + 1)
+		return safe === decoded ? value : safe
+	}
+
+	const before = value.slice(0, queryAt)
+	const isAddress = /^\s*(?:[a-z][a-z\d+.-]*:)?[\\/]/i.test(before)
+	// A question in a search is not an address.
+	if (!isAddress && /\s/.test(before.trim())) return value
+
+	const query = new URLSearchParams(value.slice(queryAt))
+	const safe = redactSearchParams(query, depth + 1).toString()
+	return safe === query.toString() ? value : `${before}?${safe}`
+}
+
+function redactSearchParams(
+	params: URLSearchParams,
+	depth = 0,
+): URLSearchParams {
+	const isSensitive = (key: string) =>
+		SENSITIVE_QUERY_KEY_PATTERN.test(key) ||
+		(depth > 0 && COUPON_KEY_PATTERN.test(key))
 	const safeEntries: [string, string][] = Array.from(params.entries()).map(
 		([key, value]) => [
 			redactCompBearer(key),
-			SENSITIVE_QUERY_KEY_PATTERN.test(key)
-				? '[REDACTED]'
-				: redactCompBearer(value),
+			isSensitive(key)
+				? REDACTED
+				: redactAddress(redactCompBearer(value), depth),
 		],
 	)
 	return new URLSearchParams(safeEntries)
