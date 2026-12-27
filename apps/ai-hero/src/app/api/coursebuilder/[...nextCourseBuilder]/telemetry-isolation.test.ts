@@ -12,9 +12,9 @@ const mocks = vi.hoisted(() => ({
 	paidCouponUsedUp: undefined as true | undefined,
 }))
 vi.mock('@/coursebuilder/course-builder-config', () => ({
-	GET: vi.fn(),
+	GET: mocks.core,
 	POST: mocks.core,
-	commercePricingHandlers: { POST: mocks.legacy },
+	commercePricingHandlers: { GET: mocks.legacy, POST: mocks.legacy },
 }))
 vi.mock('@/coursebuilder/protect-commerce-request', () => ({
 	protectCommerceRequest: async (request: NextRequest) => ({
@@ -71,7 +71,9 @@ vi.mock('@/lib/c5-pricing/gift-settlement', () => ({
 	settleGiftSession: mocks.settle,
 }))
 vi.mock('@/server/logger', () => ({ log: { error: mocks.log } }))
-import { POST } from './route'
+import { stopIfPriceWentUp } from '@/lib/checkout-quoted-total'
+
+import { GET, POST } from './route'
 const session = {
 	id: 'cs_test_gift',
 	amount_total: 90650,
@@ -116,6 +118,37 @@ it('reads the amount from the completed webhook, not a telemetry retrieval', asy
 		'webhook_received',
 		{ amountCents: 90650 },
 	)
+})
+it.each([
+	['POST', 'c5-fixture'],
+	['POST', 'product_fixture'],
+	['GET', 'c5-fixture'],
+	['GET', 'product_fixture'],
+])('says so when a checkout costs more (%s, %s)', async (method, productId) => {
+	const handler = productId === 'c5-fixture' ? mocks.core : mocks.legacy
+	handler.mockImplementation(async () => {
+		try {
+			stopIfPriceWentUp({ expectedTotalCents: '29900' })
+		} catch {
+			return Response.redirect('http://localhost/subscribe/error', 303)
+		}
+		return new Response('to Stripe')
+	})
+	const buy = (shownTotalCents: string) =>
+		(method === 'GET' ? GET : POST)(
+			new NextRequest(
+				`http://localhost/api/coursebuilder/checkout/stripe?${new URLSearchParams({ productId, shownTotalCents })}`,
+				{ method },
+			),
+			{} as never,
+		)
+	const told = await buy('23920')
+	expect(told.status).toBe(303)
+	expect(told.headers.get('location')).toBe(
+		'http://localhost/subscribe/price-went-up?shownTotalCents=23920&totalCents=29900&cancelUrl=',
+	)
+	for (const total of ['29900', '30000', ''])
+		expect(await (await buy(total)).text()).toBe('to Stripe')
 })
 it.each([true, false])(
 	'strips content on price refresh (authoritative: %s)',

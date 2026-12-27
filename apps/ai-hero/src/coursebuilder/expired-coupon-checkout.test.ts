@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as Pricing from '@coursebuilder/commerce-next/pricing/pricing'
+import { buildStripeCheckoutPath } from '@coursebuilder/commerce/build-stripe-checkout-path'
 
 const PRODUCT_ID = 'prod-cohort-1'
 const PRICE_ID = 'price-cohort-1'
@@ -35,6 +36,8 @@ const state = vi.hoisted(() => ({
 	secondCredit: false,
 	secondCreditCents: undefined as number | undefined,
 	quote: undefined as unknown,
+	/** How many seats the page has chosen. */
+	quantity: 1,
 	saleCents: 15_000,
 	/** A share of the price, for a percentage sale. */
 	salePercent: 0,
@@ -392,6 +395,9 @@ vi.mock('@coursebuilder/commerce-next/pricing/pricing-context', () => ({
 		formattedPrice: state.quote,
 		status: 'success',
 		product: { type: 'self-paced' },
+		quantity: state.quantity,
+		isTeamPurchaseActive: state.quantity > 1,
+		options: {},
 	}),
 }))
 vi.mock('next/headers', () => ({
@@ -503,15 +509,19 @@ vi.mock('@/coursebuilder/stripe-provider', async () => {
 // Import the REAL production checkout handler wiring from course-builder-config.ts
 // (which wraps courseBuilderAdapter in paidCouponPricingView at module init)
 // alongside the REAL protectCommerceRequest gate.
+import { withClickedTotal } from '@/coursebuilder/clicked-total'
 import { commercePricingHandlers } from '@/coursebuilder/course-builder-config'
 import { protectCommerceRequest } from '@/coursebuilder/protect-commerce-request'
+import { stopIfPriceWentUp } from '@/lib/checkout-quoted-total'
 
 async function postCheckoutThroughProductionWiring(request: NextRequest) {
 	const { request: protectedRequest } = await protectCommerceRequest(request)
 	if (protectedRequest instanceof Response) return protectedRequest
-	return (
-		commercePricingHandlers.POST as (req: NextRequest) => Promise<Response>
-	)(protectedRequest)
+	return withClickedTotal(protectedRequest, () =>
+		(commercePricingHandlers.POST as (req: NextRequest) => Promise<Response>)(
+			protectedRequest,
+		),
+	)
 }
 
 describe('server checkout path (production commercePricingHandlers wiring) rejects expired coupon IDs', () => {
@@ -562,16 +572,19 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 		)
 		stripeFakes.createCheckoutSession.mockImplementation(
 			async (params: any) => {
+				stopIfPriceWentUp(params.metadata)
+				const subtotalCents =
+					UNIT_AMOUNT_CENTS * (params.line_items?.[0]?.quantity ?? 1)
 				const hasDiscount =
 					Array.isArray(params.discounts) && params.discounts.length > 0
 				const discountCents = hasDiscount
-					? UNIT_AMOUNT_CENTS - Number(params.metadata.expectedTotalCents)
+					? subtotalCents - Number(params.metadata.expectedTotalCents)
 					: 0
 				return {
 					id: 'cs_test_checkout_1',
 					url: 'https://checkout.stripe.test/c/pay/cs_test_checkout_1',
 					status: 'open',
-					amount_subtotal: UNIT_AMOUNT_CENTS,
+					amount_subtotal: subtotalCents,
 					total_details: { amount_discount: discountCents },
 					metadata: params.metadata,
 				}
@@ -827,13 +840,15 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			})
 			for (const [name, value] of Object.entries(coupons))
 				if (value) query.set(name, value)
-			await post(`/api/coursebuilder/checkout/stripe?${query}`)
+			const response = await post(`/api/coursebuilder/checkout/stripe?${query}`)
+			expect(response.headers.get('location')).toContain('checkout.stripe.test')
 			return stripeFakes.createCheckoutSession.mock.calls.at(-1)![0].metadata
 		}
 		const buyFrom = (page: any) =>
 			charge({
 				couponId: page.appliedMerchantCoupon?.id,
 				usedCouponId: page.usedCouponId,
+				shownTotalCents: String(Math.round(page.calculatedPrice * 100)),
 			})
 		const noSale = () => {
 			state.saleCouponExpires = new Date('2026-12-20T00:00:00.000Z')
@@ -1056,6 +1071,126 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			},
 		)
 
+		describe('when the order costs more than the page showed', () => {
+			/** Presses a buy button. Returns where the buyer ends up. */
+			const press = async (page: any) => {
+				const response = await post(
+					buildStripeCheckoutPath({
+						productId: PRODUCT_ID,
+						priceId: PRICE_ID,
+						bulk: page.quantity > 1,
+						quantity: page.quantity,
+						couponId: page.appliedMerchantCoupon?.id,
+						usedCouponId: page.usedCouponId,
+						cancelUrl: `${SITE}/cohorts/test`,
+						shownTotal: page.calculatedPrice,
+					}),
+				)
+				return new URL(response.headers.get('location')!)
+			}
+			// Cohort buyers sign in on their way to Stripe.
+			const started = (url: URL) => url.href.includes('checkout.stripe.test')
+			const wentUp = (url: URL) =>
+				url.origin === SITE &&
+				url.pathname === '/subscribe/price-went-up' &&
+				Object.fromEntries(url.searchParams)
+			const from = `${SITE}/cohorts/test`
+
+			it.each(['', 'user-buyer-1'])(
+				'says so when a sale ended (signed in: "%s")',
+				async (userId) => {
+					state.verifiedUserId = userId || undefined
+					state.hasCredit = false
+					state.saleCents = 0
+					state.salePercent = 0.2
+					const page = await pagePrice()
+					expect(page.calculatedPrice).toBe(239.2)
+					expect(started(await press(page))).toBe(true)
+
+					noSale()
+					expect(wentUp(await press(page))).toEqual({
+						shownTotalCents: '23920',
+						totalCents: '29900',
+						cancelUrl: from,
+					})
+				},
+			)
+
+			it.each([
+				[3, '74700'],
+				[4, null],
+			])(
+				'hears the total of 3 seats from the page when it has %s chosen',
+				(quantity, total) => {
+					state.quantity = quantity
+					state.quote = { id: PRODUCT_ID, quantity: 3, calculatedPrice: 747 }
+					const [, action] = renderToStaticMarkup(
+						createElement(Pricing.Product, null, 'Buy'),
+					).match(/action="([^"]+)"/)!
+					state.quantity = 1
+					const query = new URL(action!.replaceAll('&amp;', '&'), SITE)
+						.searchParams
+					expect(query.get('productId')).toBe(PRODUCT_ID)
+					expect(query.get('shownTotalCents')).toBe(total)
+				},
+			)
+
+			it('says so when a code is used up', async () => {
+				state.verifiedUserId = undefined
+				noSale()
+				const response = await post('/api/coursebuilder/prices-formatted', {
+					productId: PRODUCT_ID,
+					quantity: 1,
+					couponId: 'coupon-bypass',
+					autoApplyPPP: false,
+				})
+				const page = await response.json()
+				expect(page.calculatedPrice).toBe(199)
+				state.bypassCoupon = { usedCount: 1 }
+				expect(wentUp(await press(page))).toMatchObject({
+					shownTotalCents: '19900',
+					totalCents: '29900',
+				})
+			})
+
+			it('compares the whole order for several seats', async () => {
+				state.saleCents = 5_000
+				const response = await post('/api/coursebuilder/prices-formatted', {
+					productId: PRODUCT_ID,
+					quantity: 3,
+					bulk: true,
+					autoApplyPPP: false,
+				})
+				const page = await response.json()
+				expect(page.calculatedPrice).toBe(747)
+				expect(started(await press(page))).toBe(true)
+				noSale()
+				expect(wentUp(await press(page))).toMatchObject({
+					shownTotalCents: '74700',
+					totalCents: '89700',
+				})
+			})
+
+			it('goes straight on when it costs less', async () => {
+				state.verifiedUserId = undefined
+				noSale()
+				const page = await pagePrice()
+				expect(page.calculatedPrice).toBe(299)
+				state.saleCouponExpires = new Date('2026-12-22T00:00:00.000Z')
+				expect(started(await press(page))).toBe(true)
+			})
+
+			it.each([undefined, null])(
+				'goes on as before when the page shows no price (%s)',
+				async (calculatedPrice) => {
+					state.hasCredit = false
+					const page = await pagePrice()
+					noSale()
+					expect(started(await press({ ...page, calculatedPrice }))).toBe(true)
+				},
+			)
+		})
+
 		it('remember no price for an upgrade, or one that cannot be told', async () => {
 			const { quoteBeforeSignIn } = await import('@/lib/checkout-login-quote')
 			const order = { productId: PRODUCT_ID, quantity: 1, country: 'US' }
@@ -1262,6 +1397,61 @@ describe('server checkout path (production commercePricingHandlers wiring) rejec
 			expect(metadata.expectedTotalCents).toBe(String(29900 * Number(quantity)))
 			expect(metadata.upgradedFromPurchaseId).toBeUndefined()
 			expect(metadata.appliedPPPStripeCouponId).toBeUndefined()
+		})
+
+		describe('the regional price on the page', () => {
+			const regional = async (merchantCoupon?: unknown) => {
+				const response = await post('/api/coursebuilder/prices-formatted', {
+					productId: PRODUCT_ID,
+					quantity: 1,
+					autoApplyPPP: false,
+					merchantCoupon,
+				})
+				const { availableCoupons, calculatedPrice } = await response.json()
+				return {
+					offered: availableCoupons.map(
+						(coupon: { percentageDiscount: number }) =>
+							coupon.percentageDiscount,
+					),
+					calculatedPrice,
+				}
+			}
+			beforeEach(() => {
+				state.country = 'IN'
+			})
+
+			it('is not offered to somebody who can lift the limit', async () => {
+				state.owned = [own('Restricted', { totalAmount: 74.75 })]
+				const page = { offered: [], calculatedPrice: 224.25 }
+				expect(await regional()).toEqual(page)
+				// A page opened before that still names the regional coupon.
+				const coupon = await fakeDbAdapter.getMerchantCouponForTypeAndPercent({
+					type: 'ppp',
+					percentageDiscount: 0.75,
+				})
+				expect(await regional(coupon)).toEqual(page)
+			})
+
+			it.each([
+				['nothing', () => [], 299],
+				[
+					'another course at a regional price',
+					() => [
+						own('Restricted', {
+							id: 'small',
+							productId: 'prod-small',
+							totalAmount: 49.75,
+						}),
+					],
+					249.25,
+				],
+			])(
+				'is still offered to somebody who owns %s',
+				async (_, owned, calculatedPrice) => {
+					state.owned = owned()
+					expect(await regional()).toEqual({ offered: [0.75], calculatedPrice })
+				},
+			)
 		})
 
 		it('is quoted the team price for one team seat', async () => {

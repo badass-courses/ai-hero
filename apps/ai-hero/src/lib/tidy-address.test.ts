@@ -167,6 +167,10 @@ describe('what Google is told', () => {
 			'/subscribe/verify-login?productId=a&couponId=b&usedCouponId=c&upgradeFromPurchaseId=d&cancelUrl=%2Fx%3Fcoupon%3De&checkoutUrl=https%3A%2F%2Felsewhere.example%2Ff&ip_address=192.0.2.1&organizationId=g',
 			'/subscribe/verify-login?productId=a',
 		],
+		[
+			'/subscribe/price-went-up?shownTotalCents=1&totalCents=2&cancelUrl=%2Fx',
+			'/subscribe/price-went-up',
+		],
 		['/oauth/authorize/consent?ticket=abc', '/oauth/authorize/consent'],
 		['/?code=d&coupon=c&utm_campaign=sale', '/?utm_campaign=sale'],
 		['/posts?who=a%40example.test&gclid=1', '/posts?gclid=1'],

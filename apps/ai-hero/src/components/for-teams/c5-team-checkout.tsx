@@ -15,6 +15,8 @@ export function c5TeamCheckoutPath(quantity: number, cancelUrl: string) {
 		productId: 'product-s00zs',
 		quantity,
 		bulk: true,
+		// This form shows no price.
+		shownTotal: undefined,
 		cancelUrl,
 	})
 }

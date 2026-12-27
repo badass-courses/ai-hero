@@ -4,6 +4,7 @@ import {
 	commercePricingHandlers,
 	type CourseBuilderRouteContext,
 } from '@/coursebuilder/course-builder-config'
+import { withClickedTotal } from '@/coursebuilder/clicked-total'
 import {
 	authoritativeCheckoutProduct,
 	isProtectedCommerceRequest,
@@ -204,10 +205,12 @@ const courseBuilderGETWithCouponAuthorization = async (
 	const { request: protectedRequest } = await protectCommerceRequest(request)
 	if (protectedRequest instanceof Response) return protectedRequest
 	return withTrustedCountry(request, () =>
-		(isProtectedCommerceRequest(request) &&
-			!authoritativeCheckoutProduct(protectedRequest)
-			? commercePricingHandlers.GET
-			: courseBuilderGET)(protectedRequest),
+		withClickedTotal(protectedRequest, () =>
+			(isProtectedCommerceRequest(request) &&
+				!authoritativeCheckoutProduct(protectedRequest)
+				? commercePricingHandlers.GET
+				: courseBuilderGET)(protectedRequest),
+		),
 	)
 }
 
@@ -245,7 +248,12 @@ const courseBuilderPOSTWithCashBalanceReconciliation = async (
 			: null
 	const { value: response, decisionKind } = await withCheckoutTelemetry(
 		preSessionId,
-		() => withTrustedCountry(request, () => post(protectedRequest, context)),
+		() =>
+			withTrustedCountry(request, () =>
+				withClickedTotal(protectedRequest, () =>
+					post(protectedRequest, context),
+				),
+			),
 	)
 	// The pricing hook refused the enrollment window. Course Builder would send
 	// the buyer to a generic page, so say why instead.

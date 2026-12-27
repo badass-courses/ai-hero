@@ -209,6 +209,27 @@ describe('verify-login checkout handoff', () => {
 		},
 	)
 
+	it.each([
+		['23920', 23_920],
+		['0', 25_000],
+		['23920.5', 25_000],
+		['soon', 25_000],
+	])(
+		'signs the total their page showed (%s), or else our own',
+		async (shownTotalCents, signed) => {
+			mocks.quote.mockResolvedValue(25_000)
+			await VerifyLoginPage({
+				searchParams: Promise.resolve({ ...checkoutParams, shownTotalCents }),
+			})
+			mocks.quote.mockResolvedValue(undefined)
+			expect(mocks.handoffIssue).toHaveBeenCalledWith(
+				expect.objectContaining({
+					payload: expect.objectContaining({ quotedTotalCents: signed }),
+				}),
+			)
+		},
+	)
+
 	it('asks the price of all the seats they chose', async () => {
 		// No regional price: that is for one seat only.
 		mocks.authorizeExclusiveCouponSelection.mockResolvedValueOnce({

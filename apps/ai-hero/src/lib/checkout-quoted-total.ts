@@ -8,10 +8,15 @@ const scope = new AsyncLocalStorage<{
 	onHigher: (totalCents: number) => void
 }>()
 
+/** The total the buyer's page showed, as the buy form sends it. */
+export const readShownTotal = (value: unknown) =>
+	typeof value === 'string' && /^\d{1,9}$/.test(value)
+		? Number(value)
+		: undefined
+
 /**
- * Runs a checkout for somebody who clicked a price of `quotedCents` before they
- * signed in. `onHigher` hears the total when it is more. Without a quote the
- * checkout runs as it is.
+ * Runs a checkout for somebody who clicked a price of `quotedCents`. `onHigher`
+ * hears the total when it is more. Without a quote the checkout runs as it is.
  */
 export function withQuotedTotal<T>(
 	quotedCents: number | undefined,
