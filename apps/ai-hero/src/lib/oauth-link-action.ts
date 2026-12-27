@@ -11,6 +11,7 @@ type OAuthAccountSwitchLoginDependencies = {
 }
 
 type OAuthAccountLinkRequestDependencies = {
+	provider: ConnectableOAuthProvider
 	getAuthenticatedSession: () =>
 		| AuthenticatedSession
 		| null
@@ -43,10 +44,11 @@ export function createOAuthAccountSwitchLogin({
 }
 
 /**
- * The request takes no caller identity or provider. Discord and the target user
- * both come from trusted server state.
+ * The request takes no caller identity or provider. The provider is fixed where
+ * the request is made, and the target user comes from trusted server state.
  */
 export function createOAuthAccountLinkRequest({
+	provider,
 	getAuthenticatedSession,
 	findAccount,
 	issueIntent,
@@ -56,7 +58,6 @@ export function createOAuthAccountLinkRequest({
 		const session = await getAuthenticatedSession()
 		if (!session) return { status: 'unauthenticated' as const }
 
-		const provider = 'discord' satisfies ConnectableOAuthProvider
 		const existingAccount = await findAccount({
 			userId: session.userId,
 			provider,

@@ -6,7 +6,10 @@ import { courseBuilderAdapter, db } from '@/db'
 import { env } from '@/env.mjs'
 import { previewDeploymentOrigin } from '@/lib/preview-deployment.mjs'
 import { withLoginEmailGuard } from '@/lib/login-email'
-import { clearLegacyOAuthLinkCookies } from '@/lib/oauth-link-cookie'
+import {
+	clearLegacyOAuthLinkCookies,
+	clearOAuthLinkIntentCookies,
+} from '@/lib/oauth-link-cookie'
 import {
 	OAUTH_PROVIDER_ACCOUNT_LINKED_EVENT,
 	toOAuthProviderAccountReference,
@@ -32,6 +35,7 @@ import {
 import { redactOAuthLinkRef } from '@/server/oauth-link-intent'
 import { oauthLinkIntentService } from '@/server/oauth-link-intent-drizzle'
 import { observeOAuthLinkCanary } from '@/server/oauth-link-observability'
+import { returnFromGithubLink } from '@/server/oauth-link-return'
 import { createAuthenticatedOAuthLinkSessionResolver } from '@/server/oauth-link-session'
 import { getCurrentOrganizationId } from '@/server/organization-context'
 import {
@@ -251,6 +255,7 @@ export const authOptions: NextAuthConfig = {
 			const cookieStore = await cookies()
 			cookieStore.delete('organizationId')
 			clearLegacyOAuthLinkCookies(cookieStore)
+			clearOAuthLinkIntentCookies(cookieStore)
 		},
 	},
 	callbacks: {
@@ -313,7 +318,8 @@ export const { auth, signIn, signOut } = nextAuth
 export const GET = (request: Parameters<typeof nextAuth.handlers.GET>[0]) =>
 	runWithOAuthContainmentRequest(
 		request,
-		() => nextAuth.handlers.GET(request),
+		async () =>
+			returnFromGithubLink(request, await nextAuth.handlers.GET(request)),
 		observeOAuthLinkCanary,
 	)
 export const POST = (request: Parameters<typeof nextAuth.handlers.POST>[0]) =>

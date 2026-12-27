@@ -14,6 +14,10 @@ import {
 	type OAuthCookieStore,
 } from '@/lib/oauth-link-cookie'
 import {
+	oauthLinkResultPath,
+	type OAuthLinkResult,
+} from '@/lib/oauth-link-result'
+import {
 	getOAuthLinkFlowId,
 	hashOAuthLinkSession,
 	redactOAuthLinkRef,
@@ -322,6 +326,9 @@ export function createOAuthContainmentSignInCallback({
 		if (rawLinkToken) {
 			const flowId = getOAuthLinkFlowId(rawLinkToken)
 			const emit = observe ?? request.observe
+			const { provider } = account
+			const stop = (result: OAuthLinkResult) =>
+				oauthLinkResultPath(provider, result)
 			const callbackBase = {
 				flowId,
 				provider: account.provider,
@@ -344,7 +351,7 @@ export function createOAuthContainmentSignInCallback({
 					action: 'flow_completed',
 					result: 'denied',
 				})
-				return '/discord?link=denied'
+				return stop('denied')
 			}
 			const session = await getAuthenticatedSession()
 			if (!session) {
@@ -359,7 +366,7 @@ export function createOAuthContainmentSignInCallback({
 					action: 'flow_completed',
 					result: 'denied',
 				})
-				return '/discord?link=denied'
+				return stop('denied')
 			}
 			const result = await consumeLinkIntent({
 				rawToken: rawLinkToken,
@@ -367,15 +374,15 @@ export function createOAuthContainmentSignInCallback({
 				sessionBinding: hashOAuthLinkSession(session.sessionToken),
 				account: account as OAuthLinkAccount,
 			})
-			if (result.status === 'expired') return '/discord?link=expired'
+			if (result.status === 'expired') return stop('expired')
 			if (result.status === 'denied') {
 				return result.reasonClass === 'cross-user-owned'
-					? '/discord?link=account-conflict'
-					: '/discord?link=denied'
+					? stop('account-conflict')
+					: stop('denied')
 			}
-			if (!('targetUserId' in result)) return '/discord?link=denied'
+			if (!('targetUserId' in result)) return stop('denied')
 			if (result.targetUserId !== session.userId) {
-				return '/discord?link=denied'
+				return stop('denied')
 			}
 
 			request.authorizedAccount = {

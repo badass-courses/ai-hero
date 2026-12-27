@@ -4,7 +4,6 @@ import React from 'react'
 import Link from 'next/link'
 import { Icon } from '@/components/brand/icons'
 import { disconnectDiscord } from '@/lib/discord-disconnect-action'
-import { disconnectGithub } from '@/lib/github-query'
 import { Provider } from '@/server/auth'
 import { api } from '@/trpc/react'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -24,6 +23,7 @@ import {
 	useToast,
 } from '@coursebuilder/ui'
 
+import { GithubAccount } from './github-account'
 import { LowResolutionToggle } from './low-resolution-toggle'
 
 const formSchema = z.object({
@@ -35,12 +35,14 @@ const EditProfileForm: React.FC<{
 	user: any
 	githubConnected?: boolean
 	githubProvider?: Provider | null
+	githubMessage?: string | null
 	discordConnected?: boolean
 	discordProvider?: Provider | null
 }> = ({
 	user,
 	githubConnected,
 	githubProvider,
+	githubMessage,
 	discordConnected,
 	discordProvider,
 }) => {
@@ -125,31 +127,10 @@ const EditProfileForm: React.FC<{
 							<h3 className="text-lg font-bold">Accounts</h3>
 							<ul className="divide-y border-b">
 								{githubProvider && (
-									<li className="flex items-center justify-between py-3">
-										<h4 className="inline-flex items-center gap-2 font-medium">
-											<Icon name="Github" className="h-5 w-5" />
-											GitHub
-										</h4>
-										<div>
-											{githubConnected ? (
-												<Button
-													type="button"
-													variant="secondary"
-													size="sm"
-													onClick={async () => {
-														await disconnectGithub()
-														window.location.reload()
-													}}
-												>
-													Disconnect
-												</Button>
-											) : (
-												<span className="text-muted-foreground text-sm">
-													Not linked
-												</span>
-											)}
-										</div>
-									</li>
+									<GithubAccount
+										connected={Boolean(githubConnected)}
+										message={githubMessage}
+									/>
 								)}
 								{discordProvider && (
 									<li className="flex items-center justify-between py-3">

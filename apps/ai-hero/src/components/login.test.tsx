@@ -47,9 +47,9 @@ it('says when too many links did not work, above the form', () => {
 it.each([
 	['NoEmail', 'discord', 'Your Discord account has no email address. Sign in with your email here, then connect Discord.'],
 	['UnverifiedEmail', 'discord', 'Your Discord account’s email address isn’t verified. Sign in with your email here, then connect Discord.'],
-	['NoEmail', 'github', 'Your GitHub account has no email address. Sign in with your email here.'],
+	['NoEmail', 'github', 'Your GitHub account has no email address. Sign in with your email here, then connect GitHub.'],
 	['UncheckedEmail', 'github', 'We couldn’t check the email address of your GitHub account. Try again, or sign in with your email here.'],
-	['UnverifiedEmail', 'github', 'Your GitHub account’s email address isn’t verified. Sign in with your email here.'],
+	['UnverifiedEmail', 'github', 'Your GitHub account’s email address isn’t verified. Sign in with your email here, then connect GitHub.'],
 ])('says what to do after %s from %s', (error, provider, sentence) => {
 	search.query = `error=${error}&provider=${provider}`
 	expect(renderToStaticMarkup(<Login providers={{}} />)).toContain(sentence)

@@ -38,11 +38,7 @@ export function oauthAddressProblemMessage(
 ): string | null {
 	if (provider !== 'discord' && provider !== 'github') return null
 	const name = provider === 'discord' ? 'Discord' : 'GitHub'
-	// Only Discord can be connected to an account from inside AI Hero.
-	const next =
-		provider === 'discord'
-			? 'Sign in with your email here, then connect Discord.'
-			: 'Sign in with your email here.'
+	const next = `Sign in with your email here, then connect ${name}.`
 	if (error === 'UncheckedEmail')
 		return `We couldn’t check the email address of your ${name} account. Try again, or sign in with your email here.`
 	if (error === 'NoEmail')

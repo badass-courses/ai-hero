@@ -32,6 +32,11 @@ const authCoreCookieSource = readFileSync(
 
 type Provider = 'github' | 'discord'
 
+const deletedIntentCookies = [
+	['aih-oauth-link-intent'],
+	[{ name: '__Host-aih-oauth-link-intent', path: '/', secure: true }],
+]
+
 function createCookieStore() {
 	return { delete: vi.fn() }
 }
@@ -223,7 +228,7 @@ describe('Auth.js OAuth containment policy', () => {
 		expect(harness.calls.createUser).not.toHaveBeenCalled()
 		expect(harness.calls.providerCall).not.toHaveBeenCalled()
 		expect(cookieStore.delete.mock.calls).toEqual(
-			expect.arrayContaining(oauthLinkIntentCookieNames.map((name) => [name])),
+			expect.arrayContaining(deletedIntentCookies),
 		)
 	})
 
@@ -812,11 +817,10 @@ describe('Auth.js OAuth containment policy', () => {
 			}),
 		)
 
-		expect(cookieStore.delete.mock.calls).toEqual(
-			[...legacyOAuthLinkCookieNames, ...oauthLinkIntentCookieNames].map(
-				(name) => [name],
-			),
-		)
+		expect(cookieStore.delete.mock.calls).toEqual([
+			...legacyOAuthLinkCookieNames.map((name) => [name]),
+			...deletedIntentCookies,
+		])
 		expect(cookieStore.delete.mock.invocationCallOrder.at(-1)).toBeLessThan(
 			findAccountOwner.mock.invocationCallOrder[0] ?? 0,
 		)
@@ -908,6 +912,13 @@ describe('Auth.js containment wiring guards', () => {
 		expect(authSource).toContain('triggerVerifiedOAuthRoleSync')
 		expect(authSource).toContain("action: 'role_sync_trigger'")
 		expect(authSource).toContain("action: 'flow_completed'")
+	})
+
+	it('answers a GitHub connection on the profile, and drops one on sign-out', () => {
+		expect(authSource).toContain(
+			'returnFromGithubLink(request, await nextAuth.handlers.GET(request))',
+		)
+		expect(authSource).toContain('clearOAuthLinkIntentCookies(cookieStore)')
 	})
 
 	it('preserves intentional provider email auto-linking', () => {
