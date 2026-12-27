@@ -79,6 +79,13 @@ const exhaustedPublicCoupon = {
 	paidCouponUsedUp: true as const,
 }
 
+const seatCoupon = {
+	...publicCoupon,
+	id: 'coupon-team-seats',
+	maxUses: 3,
+	teamSeats: true,
+}
+
 const activeEntitlement = {
 	id: 'entitlement-prior-credit',
 	userId: 'user-entitled',
@@ -102,6 +109,7 @@ const siteCoupons = [
 	wrongProductPublicCoupon,
 	expiredPublicCoupon,
 	exhaustedPublicCoupon,
+	seatCoupon,
 ]
 
 const createAdapter = ({
@@ -254,7 +262,7 @@ describe('authorizeExclusiveCouponSelection', () => {
 		expect(wrongProduct.authorized).toBe(false)
 	})
 
-	it.each([expiredPublicCoupon, exhaustedPublicCoupon])(
+	it.each([expiredPublicCoupon, exhaustedPublicCoupon, seatCoupon])(
 		'rejects raw merchant provenance from $id',
 		async (siteCoupon) => {
 			const result = await decide({

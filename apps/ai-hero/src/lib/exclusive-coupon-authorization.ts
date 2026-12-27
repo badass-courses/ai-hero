@@ -24,6 +24,8 @@ type SiteCouponRecord = {
 	maxUses?: number
 	usedCount?: number
 	paidCouponUsedUp?: true
+	/** A team claims its seats with it. It lowers no price. */
+	teamSeats?: boolean
 }
 
 type EntitlementRecord = {
@@ -159,6 +161,7 @@ const isPublicCouponProvenance = ({
 	Boolean(siteCoupon && couponIsActive(siteCoupon, now)) &&
 	siteCoupon?.merchantCouponId === merchantCoupon.id &&
 	siteCoupon.fields?.exclusive !== true &&
+	!siteCoupon.teamSeats &&
 	couponPermitsProduct(siteCoupon, productId)
 
 /**
