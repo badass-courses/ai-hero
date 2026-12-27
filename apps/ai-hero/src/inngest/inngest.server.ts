@@ -269,6 +269,7 @@ import {
 	UserAddedToCohort,
 	UserAddedToWorkshop,
 } from './functions/discord/add-discord-role-workflow'
+import { inngestLogger } from './inngest-logger'
 import { inngestTelemetryMiddleware } from './inngest-telemetry-middleware'
 
 // Create a client to send and receive events
@@ -409,6 +410,7 @@ const middleware = createInngestMiddleware({
 
 export const inngest = new Inngest({
 	id: env.NEXT_PUBLIC_APP_NAME,
+	logger: inngestLogger,
 	middleware: [middleware, inngestTelemetryMiddleware],
 	schemas: new EventSchemas().fromRecord<Events & CourseBuilderCoreEvents>(),
 })

@@ -3,6 +3,7 @@ import { JWT } from 'google-auth-library'
 import { calendar_v3, google } from 'googleapis'
 
 import { env } from '../env.mjs'
+import { emailLogHash } from './email-log-hash'
 
 const SCOPES = ['https://www.googleapis.com/auth/calendar.events']
 
@@ -441,7 +442,7 @@ export async function removeUserFromGoogleCalendarEvent(
 	if (!event) {
 		void log.warn('calendar.attendees.remove.event-not-found', {
 			eventId: calendarEventId,
-			userEmail,
+			email_hash: emailLogHash(userEmail),
 		})
 		return null
 	}
@@ -449,7 +450,7 @@ export async function removeUserFromGoogleCalendarEvent(
 	if (!event.attendees) {
 		void log.warn('calendar.attendees.remove.empty', {
 			eventId: calendarEventId,
-			userEmail,
+			email_hash: emailLogHash(userEmail),
 		})
 		return event
 	}
@@ -462,7 +463,7 @@ export async function removeUserFromGoogleCalendarEvent(
 	if (event.attendees.length === initialAttendeesCount) {
 		void log.warn('calendar.attendees.remove.user-not-found', {
 			eventId: calendarEventId,
-			userEmail,
+			email_hash: emailLogHash(userEmail),
 		})
 	}
 

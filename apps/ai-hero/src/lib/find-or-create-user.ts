@@ -41,7 +41,7 @@ export async function findOrCreateUserWithPersonalOrg(
 ) {
 	return handleOutOfBandUserBoundary(
 		() => courseBuilderAdapter.findOrCreateUser(email, name),
-		personalOrgProvisioning(email, options.tolerateRepairEnqueueFailure),
+		personalOrgProvisioning(options.tolerateRepairEnqueueFailure),
 	)
 }
 
@@ -66,22 +66,18 @@ export async function createUserWithPersonalOrg(data: CourseBuilderUserInput) {
 			user: await createUser(data),
 			isNewUser: true,
 		}),
-		personalOrgProvisioning(data.email),
+		personalOrgProvisioning(),
 	)
 	return user
 }
 
-function personalOrgProvisioning(
-	email: string,
-	tolerateRepairEnqueueFailure = false,
-) {
+function personalOrgProvisioning(tolerateRepairEnqueueFailure = false) {
 	return {
 		provisionPersonalOrganization: (user: PersonalOrganizationUser) =>
 			personalOrganizations.ensurePersonalOrganization(user),
 		enqueueProvisioningRepair: (userId: string, cause: unknown) => {
 			void log.error('user.personal-org-provisioning-failed', {
 				userId,
-				email,
 				error: serializeError(cause),
 			})
 			const send = sendWithRetry({

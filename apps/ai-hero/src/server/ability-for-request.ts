@@ -141,7 +141,6 @@ export async function getUserAbilityForRequest(
 
 	void log.info('auth.user-authenticated', {
 		userId: user.id,
-		email: user.email ?? null,
 		role: user.roles?.map((r) => r.name).join(',') ?? null,
 		scope: scope || null,
 	})

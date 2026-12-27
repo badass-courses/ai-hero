@@ -58,7 +58,6 @@ export const addPurchasesConvertkit = inngest.createFunction(
 				await log.debug('convertkit.sync.lookup', {
 					purchaseId: purchase.id,
 					userId: user.id,
-					email: user.email,
 					tagsSynced: false,
 				})
 				// Keep the DB lookup and TT projection even when the AI Hero mirror is off.
@@ -97,14 +96,12 @@ export const addPurchasesConvertkit = inngest.createFunction(
 					await log.info('convertkit.sync.primary.synced', {
 						purchaseId: purchase.id,
 						userId: user.id,
-						email: user.email,
 						tagsSynced: true,
 					})
 				} else {
 					await log.info('convertkit.sync.primary.skipped', {
 						purchaseId: purchase.id,
 						userId: user.id,
-						email: user.email,
 						tagsSynced: false,
 					})
 				}
@@ -130,14 +127,12 @@ export const addPurchasesConvertkit = inngest.createFunction(
 				await log.info('convertkit.sync.tt.synced', {
 					purchaseId: purchase.id,
 					userId: user.id,
-					email: user.email,
 					tagsSynced: true,
 				})
 			} else {
 				await log.info('convertkit.sync.tt.skipped', {
 					purchaseId: purchase.id,
 					userId: user.id,
-					email: user.email,
 					tagsSynced: false,
 				})
 			}

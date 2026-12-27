@@ -1,0 +1,323 @@
+diff --git a/dist/clean-log.js b/dist/clean-log.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c563c0e40832e471c5861ba462cd68db0b813993
+--- /dev/null
++++ b/dist/clean-log.js
+@@ -0,0 +1,71 @@
++const EMAIL = /([\p{L}\p{N}_])[\p{L}\p{M}\p{N}_.+%'-]{0,63}(@|%(?:25)*40)((?:[\p{L}\p{M}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{M}\p{N}-]{1,62})/giu;
++const QUOTED = /'([\p{L}\p{N}_])[^'@]{0,63}(@(?:[\p{L}\p{M}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{M}\p{N}-]{1,62}\.?')/gu;
++const EMAIL_FIELD = /^to$|e-?mail(?:[-_]?address)?$/i;
++const WHOLE = /^\s*(.?)[^@]*@/su;
++const MAX_DEPTH = 10;
++const ERROR_FIELDS = [
++  "code",
++  "status",
++  "statusCode",
++  "errno",
++  "sqlState"
++];
++function maskEmails(text) {
++  return text.includes("@") || /%(?:25)*40/.test(text) ? text.replace(QUOTED, "'$1***$2").replace(EMAIL, "$1***$2$3") : text;
++}
++function describeError(error, parents) {
++  const fields = error;
++  const described = {
++    name: clean(() => error.name, parents),
++    message: clean(() => error.message, parents)
++  };
++  for (const key of ERROR_FIELDS) {
++    if (["string", "number"].includes(typeof fields[key]))
++      described[key] = clean(() => fields[key], parents);
++  }
++  if (error.cause !== void 0)
++    described.cause = clean(() => error.cause, parents);
++  return described;
++}
++function field(from, key) {
++  const value = from[key];
++  return typeof value === "string" && EMAIL_FIELD.test(key) && value.includes("@") ? value.replace(WHOLE, "$1***@") : value;
++}
++function read(value, parents) {
++  if (typeof value === "string")
++    return maskEmails(value);
++  if (typeof value === "bigint")
++    return String(value);
++  if (typeof value !== "object" || value === null)
++    return value;
++  if (parents.includes(value))
++    return "[circular]";
++  if (parents.length >= MAX_DEPTH)
++    return "[too deep]";
++  const next = [...parents, value];
++  if (value instanceof Error)
++    return describeError(value, next);
++  if (Array.isArray(value))
++    return value.map((item) => clean(() => item, next));
++  if ("toJSON" in value && typeof value.toJSON === "function")
++    return read(value.toJSON(), next);
++  return Object.fromEntries(
++    Object.keys(value).map((key) => [
++      maskEmails(key),
++      clean(() => field(value, key), next)
++    ])
++  );
++}
++function clean(get, parents) {
++  try {
++    return read(get(), parents);
++  } catch {
++    return "[unreadable]";
++  }
++}
++function cleanLog(value) {
++  return clean(() => value, []);
++}
++export {
++  cleanLog
++};
+diff --git a/dist/logger.js b/dist/logger.js
+index 0fe884589fd5699a2f0cae1c033b762e1382ac35..a0288abaf587ea8b7663bc614f322f1998ea3191 100644
+--- a/dist/logger.js
++++ b/dist/logger.js
+@@ -2,6 +2,7 @@ var __defProp = Object.defineProperty;
+ var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+ 
+ // src/logger.ts
++import { cleanLog } from "./clean-log.js";
+ var red = "\x1B[31m";
+ var yellow = "\x1B[33m";
+ var grey = "\x1B[38;5;246m";
+@@ -9,20 +10,20 @@ var reset = "\x1B[0m";
+ function formatAttrs(attrs) {
+   if (!attrs || Object.keys(attrs).length === 0)
+     return "";
+-  return ` ${JSON.stringify(attrs)}`;
++  return ` ${JSON.stringify(cleanLog(attrs))}`;
+ }
+ __name(formatAttrs, "formatAttrs");
+ var logger = {
+   error(error, attrs) {
+     const name = "type" in error && typeof error.type === "string" ? error.type : error.name;
+-    console.error(`${red}[coursebuilder][error]${reset} ${name}: ${error.message}${formatAttrs(attrs)}`);
++    console.error(`${red}[coursebuilder][error]${reset} ${name}: ${cleanLog(error.message)}${formatAttrs(attrs)}`);
+     if (error.cause && typeof error.cause === "object" && "err" in error.cause && error.cause.err instanceof Error) {
+       const { err, ...data } = error.cause;
+-      console.error(`${red}[coursebuilder][cause]${reset}:`, err.stack);
++      console.error(`${red}[coursebuilder][cause]${reset}:`, cleanLog(err.stack));
+       if (data)
+-        console.error(`${red}[coursebuilder][details]${reset}:`, JSON.stringify(data, null, 2));
++        console.error(`${red}[coursebuilder][details]${reset}:`, JSON.stringify(cleanLog(data), null, 2));
+     } else if (error.stack) {
+-      console.error(error.stack.replace(/.*/, "").substring(1));
++      console.error(cleanLog(error.stack.replace(/.*/, "").substring(1)));
+     }
+   },
+   warn(code, attrs) {
+@@ -30,10 +31,10 @@ var logger = {
+     console.warn(`${yellow}[coursebuilder][warn][${code}]${reset}`, `Read more: ${url}${formatAttrs(attrs)}`);
+   },
+   debug(message, metadata) {
+-    console.log(`${grey}[coursebuilder][debug]:${reset} ${message}`, JSON.stringify(metadata, null, 2));
++    console.log(`${grey}[coursebuilder][debug]:${reset} ${cleanLog(message)}`, JSON.stringify(cleanLog(metadata), null, 2));
+   },
+   info(message, attrs) {
+-    console.info(`${grey}[coursebuilder][info]:${reset} ${message}${formatAttrs(attrs)}`);
++    console.info(`${grey}[coursebuilder][info]:${reset} ${cleanLog(message)}${formatAttrs(attrs)}`);
+   }
+ };
+ function setLogger(newLogger = {}, debug) {
+diff --git a/package.json b/package.json
+index 31224c8309f4faf130b583f0c51b51a035fd650c..b8a97d2fa6bda2259abbc916084c8fbdde49f9ab 100644
+--- a/package.json
++++ b/package.json
+@@ -23,6 +23,11 @@
+       "import": "./dist/chicagor-title.js",
+       "default": "./dist/chicagor-title.js"
+     },
++    "./clean-log": {
++      "types": "./src/clean-log.ts",
++      "import": "./dist/clean-log.js",
++      "default": "./dist/clean-log.js"
++    },
+     "./cn": {
+       "types": "./src/cn.ts",
+       "import": "./dist/cn.js",
+diff --git a/src/clean-log.ts b/src/clean-log.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b861f6ced7944931c95d63ac23182b118bbaefe8
+--- /dev/null
++++ b/src/clean-log.ts
+@@ -0,0 +1,107 @@
++// An address, plain or as written in a link. The lengths are capped so that long
++// text without an address stays quick to read. The last part has to be letters:
++// `axios@1.21.1` isn't an address.
++const EMAIL =
++	/([\p{L}\p{N}_])[\p{L}\p{M}\p{N}_.+%'-]{0,63}(@|%(?:25)*40)((?:[\p{L}\p{M}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{M}\p{N}-]{1,62})/giu
++
++// Some older addresses have a space in them. That only shows where the address
++// stands alone: in quotes, the way MySQL writes a value, or in its own field.
++// It ends in letters too, or a missing `'left-pad@1.2.3'` would lose its name.
++const QUOTED =
++	/'([\p{L}\p{N}_])[^'@]{0,63}(@(?:[\p{L}\p{M}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{M}\p{N}-]{1,62}\.?')/gu
++const EMAIL_FIELD = /^to$|e-?mail(?:[-_]?address)?$/i
++// Only for text with an `@`. Without one it tries every way to split the blanks.
++const WHOLE = /^\s*(.?)[^@]*@/su
++
++const MAX_DEPTH = 10
++
++/** The fields of an error that say what went wrong and hold nobody's data. */
++const ERROR_FIELDS = [
++	'code',
++	'status',
++	'statusCode',
++	'errno',
++	'sqlState',
++] as const
++
++function maskEmails(text: string): string {
++	return text.includes('@') || /%(?:25)*40/.test(text)
++		? text.replace(QUOTED, "'$1***$2").replace(EMAIL, '$1***$2$3')
++		: text
++}
++
++function describeError(error: Error, parents: object[]) {
++	const fields = error as Error & Record<string, unknown>
++	const described: Record<string, unknown> = {
++		name: clean(() => error.name, parents),
++		message: clean(() => error.message, parents),
++	}
++	for (const key of ERROR_FIELDS) {
++		if (['string', 'number'].includes(typeof fields[key]))
++			described[key] = clean(() => fields[key], parents)
++	}
++	if (error.cause !== undefined)
++		described.cause = clean(() => error.cause, parents)
++	return described
++}
++
++/** The value of a field, with an address that fills an email field masked. */
++function field(from: object, key: string): unknown {
++	const value = (from as Record<string, unknown>)[key]
++	return typeof value === 'string' &&
++		EMAIL_FIELD.test(key) &&
++		value.includes('@')
++		? value.replace(WHOLE, '$1***@')
++		: value
++}
++
++function read(value: unknown, parents: object[]): unknown {
++	if (typeof value === 'string') return maskEmails(value)
++	if (typeof value === 'bigint') return String(value)
++	if (typeof value !== 'object' || value === null) return value
++	if (parents.includes(value)) return '[circular]'
++	if (parents.length >= MAX_DEPTH) return '[too deep]'
++
++	const next = [...parents, value]
++	if (value instanceof Error) return describeError(value, next)
++	if (Array.isArray(value)) return value.map((item) => clean(() => item, next))
++	if ('toJSON' in value && typeof value.toJSON === 'function')
++		return read(value.toJSON(), next)
++
++	return Object.fromEntries(
++		Object.keys(value).map((key) => [
++			maskEmails(key),
++			clean(() => field(value, key), next),
++		]),
++	)
++}
++
++/** Reads one part on its own, so that a broken one doesn't take the rest along. */
++function clean(get: () => unknown, parents: object[]): unknown {
++	try {
++		return read(get(), parents)
++	} catch {
++		return '[unreadable]'
++	}
++}
++
++/**
++ * Copies a value for a log, without email addresses or whole errors.
++ *
++ * Addresses keep their first letter and domain, wherever they sit in the text.
++ * An error becomes its name, message, code and cause. Everything else comes out
++ * as `JSON.stringify` would write it. It never throws: a part that can't be read
++ * becomes a note, so the rest of the line still gets logged.
++ *
++ * @param value - What is about to be logged. It isn't changed.
++ * @returns A copy that is safe to log and to turn into JSON.
++ *
++ * @example
++ * ```ts
++ * cleanLog({ email: 'sam@example.com', error: new Error('No seat left') })
++ * // { email: 's***@example.com', error: { name: 'Error', message: 'No seat left' } }
++ * ```
++ */
++export function cleanLog(value: unknown): unknown {
++	return clean(() => value, [])
++}
+diff --git a/src/logger.ts b/src/logger.ts
+index e025426df7ebc87e56022da128bbb4943cab5731..604309750e0ff9621c8253318b89c482644782cc 100644
+--- a/src/logger.ts
++++ b/src/logger.ts
+@@ -1,3 +1,5 @@
++import { cleanLog } from './clean-log.js'
++
+ export type WarningCode = string
+ 
+ /**
+@@ -20,7 +22,7 @@ const reset = '\x1b[0m'
+ 
+ function formatAttrs(attrs?: LogAttributes): string {
+ 	if (!attrs || Object.keys(attrs).length === 0) return ''
+-	return ` ${JSON.stringify(attrs)}`
++	return ` ${JSON.stringify(cleanLog(attrs))}`
+ }
+ 
+ export const logger: LoggerInstance = {
+@@ -30,7 +32,7 @@ export const logger: LoggerInstance = {
+ 				? error.type
+ 				: error.name
+ 		console.error(
+-			`${red}[coursebuilder][error]${reset} ${name}: ${error.message}${formatAttrs(attrs)}`,
++			`${red}[coursebuilder][error]${reset} ${name}: ${cleanLog(error.message)}${formatAttrs(attrs)}`,
+ 		)
+ 		if (
+ 			error.cause &&
+@@ -39,14 +41,17 @@ export const logger: LoggerInstance = {
+ 			error.cause.err instanceof Error
+ 		) {
+ 			const { err, ...data } = error.cause
+-			console.error(`${red}[coursebuilder][cause]${reset}:`, err.stack)
++			console.error(
++				`${red}[coursebuilder][cause]${reset}:`,
++				cleanLog(err.stack),
++			)
+ 			if (data)
+ 				console.error(
+ 					`${red}[coursebuilder][details]${reset}:`,
+-					JSON.stringify(data, null, 2),
++					JSON.stringify(cleanLog(data), null, 2),
+ 				)
+ 		} else if (error.stack) {
+-			console.error(error.stack.replace(/.*/, '').substring(1))
++			console.error(cleanLog(error.stack.replace(/.*/, '').substring(1)))
+ 		}
+ 	},
+ 	warn(code, attrs) {
+@@ -58,13 +63,13 @@ export const logger: LoggerInstance = {
+ 	},
+ 	debug(message, metadata) {
+ 		console.log(
+-			`${grey}[coursebuilder][debug]:${reset} ${message}`,
+-			JSON.stringify(metadata, null, 2),
++			`${grey}[coursebuilder][debug]:${reset} ${cleanLog(message)}`,
++			JSON.stringify(cleanLog(metadata), null, 2),
+ 		)
+ 	},
+ 	info(message, attrs) {
+ 		console.info(
+-			`${grey}[coursebuilder][info]:${reset} ${message}${formatAttrs(attrs)}`,
++			`${grey}[coursebuilder][info]:${reset} ${cleanLog(message)}${formatAttrs(attrs)}`,
+ 		)
+ 	},
+ }

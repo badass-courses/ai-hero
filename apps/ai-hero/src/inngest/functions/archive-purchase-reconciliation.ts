@@ -118,7 +118,6 @@ export const archivePurchaseReconciliation = inngest.createFunction(
 							await log.info('archive_purchase.new_content_email_sent', {
 								purchaseId: archivePurchase.id,
 								userId: archivePurchase.user.id,
-								email: archivePurchase.user.email,
 								productId: archivePurchase.product.id,
 								workshopCount: workshops.length,
 								cohortCount: uniqueCohortIds.size,
@@ -136,7 +135,6 @@ export const archivePurchaseReconciliation = inngest.createFunction(
 					await log.info('archive_purchase.reconciled', {
 						purchaseId: archivePurchase.id,
 						userId: archivePurchase.user.id,
-						email: archivePurchase.user.email,
 						productId: archivePurchase.product.id,
 						grantedCount: reconciliation.granted.length,
 						removedCount: reconciliation.removed.length,
@@ -161,7 +159,6 @@ export const archivePurchaseReconciliation = inngest.createFunction(
 				await log.error('archive_purchase.reconciliation_failed', {
 					purchaseId: archivePurchase.id,
 					userId: archivePurchase.user.id,
-					email: archivePurchase.user.email,
 					productId: archivePurchase.product.id,
 					error: error instanceof Error ? error.message : String(error),
 					stack: error instanceof Error ? error.stack : undefined,

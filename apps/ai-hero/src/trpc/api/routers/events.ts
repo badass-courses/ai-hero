@@ -307,7 +307,7 @@ export const eventsRouter = createTRPCRouter({
 					await log.error('events.reminder.error', {
 						eventId: input.eventId,
 						emailId: input.emailId,
-						recipientEmail: purchaser.email,
+						userId: purchaser.id,
 						error: err instanceof Error ? err.message : String(err),
 					})
 					errorCount++

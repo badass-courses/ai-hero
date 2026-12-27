@@ -42,7 +42,6 @@ export const cohortEntitlementSyncUser = inngest.createFunction(
 			await log.info('cohort_entitlement_sync_user.started', {
 				cohortId,
 				userId,
-				userEmail,
 				resourceCount: cohortResourceIds.length,
 			})
 
@@ -68,7 +67,6 @@ export const cohortEntitlementSyncUser = inngest.createFunction(
 				await log.info('cohort_entitlement_sync_user.completed', {
 					cohortId,
 					userId,
-					userEmail,
 					entitlementsAdded: syncResult.toAdd.length,
 					entitlementsRemoved: syncResult.toRemove.length,
 				})

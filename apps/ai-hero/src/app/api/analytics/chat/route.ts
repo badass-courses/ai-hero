@@ -60,7 +60,6 @@ export const POST = withSkill(async (request: NextRequest) => {
 	if (!ability || !canAccessAnalytics(ability)) {
 		void log.warn('api.analytics-chat.access-denied', {
 			userId: (user as any)?.id ?? null,
-			email: (user as any)?.email ?? null,
 			authMethod: deviceAuth.user ? 'device_token' : 'session',
 		})
 		return new Response('Unauthorized', { status: 401 })
@@ -70,7 +69,6 @@ export const POST = withSkill(async (request: NextRequest) => {
 
 	await log.info('api.analytics-chat.query', {
 		userId: (user as any)?.id ?? null,
-		email: (user as any)?.email ?? null,
 		authMethod: deviceAuth.user ? 'device_token' : 'session',
 		messageCount: messages?.length,
 	})

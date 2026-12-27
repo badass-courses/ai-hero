@@ -10,6 +10,7 @@ import ConvertkitProvider, {
 	setConvertkitSubscriberFields as coreSetSubscriberFields,
 } from '@coursebuilder/core/providers/convertkit'
 
+import './core-logger'
 import { withKitCallTiming } from './kit-call-timing'
 import {
 	createKitCustomFieldCache,

@@ -34,7 +34,7 @@ type RequestTelemetry = {
 }
 
 const SENSITIVE_QUERY_KEY_PATTERN =
-	/(token|secret|password|signature|code|key|auth|jwt|credential|session)/i
+	/(token|secret|password|signature|code|key|auth|jwt|credential|session|e-?mail(?:[-_]?address)?$)/i
 
 function redactSearchParams(params: URLSearchParams): URLSearchParams {
 	const safeEntries: [string, string][] = Array.from(params.entries()).map(
