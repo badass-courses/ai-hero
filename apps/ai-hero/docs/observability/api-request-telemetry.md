@@ -61,6 +61,11 @@ Query parameter values are redacted when keys match:
 
 `token|secret|password|signature|code|key|auth|jwt|credential|session`
 
+A value that is itself an address with a query, like `cancelUrl`, is cleaned by
+the same rules, also when it is encoded more than once or holds another address.
+Inside such a value `coupon`, `claim`, `couponId` and `usedCouponId` are redacted
+too.
+
 Redacted values are stored as `[REDACTED]` in both `query` and `queryString`.
 
 ## Route usage

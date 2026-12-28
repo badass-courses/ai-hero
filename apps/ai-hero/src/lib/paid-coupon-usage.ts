@@ -131,6 +131,7 @@ type Usage = {
 	usedCount: number
 	restrictedToProductId?: string | null
 	merchantCouponId?: string | null
+	default?: boolean | null
 }
 
 async function isTeamCoupon(db: DbExecutor, couponId: string) {
@@ -183,15 +184,23 @@ export async function withEffectivePaidCouponUsage<T extends Usage>(
 /**
  * Whether a team claims its seats with this coupon. It keeps the discount the
  * team paid with, but that was for their order, so it never lowers another price.
+ * If we can't tell, the buyer gets the normal price rather than an error.
  */
 async function carriesTeamDiscount(db: DbExecutor, row: Usage) {
-	if (!row.merchantCouponId) return false
-	const [order] = await db
-		.select({ id: purchases.id })
-		.from(purchases)
-		.where(eq(purchases.bulkCouponId, row.id))
-		.limit(1)
-	return Boolean(order)
+	// A sale on the site is nobody's seats.
+	if (!row.merchantCouponId || row.default) return false
+	try {
+		const [order] = await db
+			.select({ id: purchases.id })
+			.from(purchases)
+			.where(eq(purchases.bulkCouponId, row.id))
+			.limit(1)
+		return Boolean(order)
+	} catch {
+		// The error itself can name the coupon.
+		void log.error('coupon_usage.team_check_failed')
+		return true
+	}
 }
 
 /** Only the normal pricing reads are projected. Team redemption owns its counter. */

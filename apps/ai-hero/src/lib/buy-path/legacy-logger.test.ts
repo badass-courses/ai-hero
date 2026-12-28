@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	original: vi.fn(),
+	originalError: vi.fn(),
 	info: vi.fn(),
 	emit: vi.fn(),
 }))
 vi.mock('@coursebuilder/utils/logger', () => {
-	const logger = { info: mocks.original }
+	const logger = { info: mocks.original, error: mocks.originalError }
 	return {
 		logger,
 		setLogger: (methods: Record<string, unknown>) =>
@@ -58,6 +59,24 @@ describe('legacy aliases and request correlation', () => {
 			expect.objectContaining({ productId: 'product_fixture' }),
 		)
 		expect(mocks.emit).toHaveBeenCalledOnce()
+	})
+	it('leaves out only the error for a higher price', () => {
+		installBuyPathLegacyAliases()
+		const context = { context: 'stripe.checkout.session-create' }
+		logger.error(new Error('price-went-up'), context)
+		expect(mocks.originalError).not.toHaveBeenCalled()
+
+		for (const thrown of [
+			new Error('provider-total-mismatch'),
+			undefined,
+			null,
+			'price-went-up',
+			{},
+		]) {
+			logger.error(thrown as Error, context)
+			expect(mocks.originalError).toHaveBeenLastCalledWith(thrown, context)
+		}
+		expect(mocks.originalError).toHaveBeenCalledTimes(5)
 	})
 	it('isolates overlapping authoritative decisions without a global current buyer', async () => {
 		const results = await Promise.all([
