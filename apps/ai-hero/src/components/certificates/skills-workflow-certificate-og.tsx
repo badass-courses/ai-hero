@@ -17,7 +17,7 @@ export async function renderSkillsWorkflowCertificateOpenGraphImage(
 	const fontData = await readFile(
 		join(
 			process.cwd(),
-			'public/fonts/79122e33-d8c9-4b2c-8add-f48bd7b317e0.ttf',
+			'public/fonts/DMSansDisplay-650.ttf',
 		),
 	)
 
@@ -28,7 +28,7 @@ export async function renderSkillsWorkflowCertificateOpenGraphImage(
 				background: '#000000',
 				color: '#ffffff',
 				display: 'flex',
-				fontFamily: 'Maison',
+				fontFamily: 'DM Sans Display',
 				height: '100%',
 				justifyContent: 'center',
 				width: '100%',
@@ -90,7 +90,7 @@ export async function renderSkillsWorkflowCertificateOpenGraphImage(
 			...SKILLS_WORKFLOW_CERTIFICATE_OG_SIZE,
 			fonts: [
 				{
-					name: 'Maison',
+					name: 'DM Sans Display',
 					data: fontData,
 					style: 'normal',
 				},

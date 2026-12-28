@@ -172,7 +172,7 @@ export async function GET(request: Request) {
 		const fontData = await readFile(
 			join(
 				process.cwd(),
-				'public/fonts/79122e33-d8c9-4b2c-8add-f48bd7b317e0.ttf',
+				'public/fonts/DMSansDisplay-650.ttf',
 			),
 		)
 
@@ -180,7 +180,7 @@ export async function GET(request: Request) {
 			<div
 				tw="flex h-full w-full items-center justify-center bg-black flex-col"
 				style={{
-					fontFamily: 'Maison',
+					fontFamily: 'DM Sans Display',
 					background: 'linear-gradient(105deg, #FFF 0.91%, #F7F7F9 100%)',
 					lineHeight: 1,
 					width: 842 * 2,
@@ -218,7 +218,7 @@ export async function GET(request: Request) {
 					<div
 						style={{
 							fontSize: 24,
-							maxWidth: 700,
+							maxWidth: 680,
 							lineHeight: 1.3,
 						}}
 						tw="flex mt-10 w-full flex-col items-center justify-center text-center text-white"
@@ -247,7 +247,7 @@ export async function GET(request: Request) {
 						: undefined,
 				fonts: [
 					{
-						name: 'Maison',
+						name: 'DM Sans Display',
 						data: fontData,
 						style: 'normal',
 					},

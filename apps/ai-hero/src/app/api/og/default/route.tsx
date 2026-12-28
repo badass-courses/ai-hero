@@ -19,7 +19,7 @@ export async function GET(request: Request) {
 		const fontData = await readFile(
 			join(
 				process.cwd(),
-				'public/fonts/79122e33-d8c9-4b2c-8add-f48bd7b317e0.ttf',
+				'public/fonts/DMSansDisplay-650.ttf',
 			),
 		)
 
