@@ -195,6 +195,114 @@ describe('withSkill', () => {
 		}
 	})
 
+	/** What the log says about a request with this address in its query. */
+	async function logged(name: string, address: string) {
+		const query = new URLSearchParams([[name, address]])
+		await withSkill(async () => new Response('ok'))(
+			new Request(`https://aihero.dev/api/x?${query}`, {
+				headers: { referer: `https://aihero.dev/login?${query}` },
+			}),
+		)
+		const payload = loggerMocks.info.mock.calls.at(-1)?.[1] as {
+			url: string
+			referer: string
+		}
+		expect(new URL(payload.referer).search).toBe(new URL(payload.url).search)
+		return {
+			text: JSON.stringify(payload),
+			value: new URL(payload.url).searchParams.get(name),
+		}
+	}
+	const inside = (address: string, name: string, value: string) =>
+		`${address}?${new URLSearchParams([[name, value]])}`
+	const hidden = '%5BREDACTED%5D'
+	const page = 'https://aihero.dev/courses/one'
+
+	it.each([
+		[
+			'an address',
+			`${page}?code=typed&q=keep`,
+			`${page}?code=${hidden}&q=keep`,
+		],
+		['a path', '/courses/one?code=typed', `/courses/one?code=${hidden}`],
+		['no slash', 'courses/one?code=typed', `courses/one?code=${hidden}`],
+		['a space', '/courses/my one?code=typed', `/courses/my one?code=${hidden}`],
+		[
+			'an address and a hash',
+			`${page}?code=typed#typed`,
+			`${page}?code=${hidden}`,
+		],
+		[
+			'a code with an &',
+			`${page}?code=typed%26typed`,
+			`${page}?code=${hidden}`,
+		],
+		[
+			'coupon ids',
+			`${page}?coupon=typed&claim=typed&couponId=typed&usedCouponId=typed`,
+			`${page}?coupon=${hidden}&claim=${hidden}&couponId=${hidden}&usedCouponId=${hidden}`,
+		],
+		['an email', `${page}?email=typed`, `${page}?email=${hidden}`],
+	])('redacts inside a value that is %s', async (_, address, safe) => {
+		const { text, value } = await logged('cancelUrl', address)
+		expect(value).toBe(safe)
+		expect(text).not.toContain('typed')
+	})
+
+	it.each([1, 2, 3])(
+		'redacts an address encoded %i times more',
+		async (more) => {
+			let address = `${page}?code=typed&q=keep`
+			for (let i = 0; i < more; i++) address = encodeURIComponent(address)
+			const { text, value } = await logged('cancelUrl', address)
+			expect(value).toBe(`${page}?code=${hidden}&q=keep`)
+			expect(text).not.toContain('typed')
+		},
+	)
+
+	it('redacts an address inside an address', async () => {
+		const back = inside(
+			'/subscribe/logged-in',
+			'cancelUrl',
+			`${page}?code=typed%26typed`,
+		)
+		const login = inside('/login', 'callbackUrl', back)
+		for (const address of [back, login, encodeURIComponent(login)]) {
+			const { text, value } = await logged('callbackUrl', address)
+			expect(text).not.toContain('typed')
+			expect(value).toContain('REDACTED')
+			expect(value).toContain('courses')
+		}
+	})
+
+	it.each([
+		`${page}?utm_source=mail&q=a+b%20c#top`,
+		page,
+		'/courses/one?x=%E0%A4%A&empty',
+		'%E0%A4%A%3Fq%3D1',
+		'http://[?q=1',
+		'what is a session? auth tokens and code=1',
+		'100% sure?',
+		'?',
+		'',
+	])('leaves %j as it is', async (value) => {
+		expect((await logged('q', value)).value).toBe(value)
+	})
+
+	it('keeps a coupon id in the query itself', async () => {
+		expect((await logged('usedCouponId', 'coupon_1')).value).toBe('coupon_1')
+	})
+
+	it('gives up on an endless address without throwing', async () => {
+		let address = `${page}?code=typed`
+		for (let i = 0; i < 12; i++) address = inside('/login', 'next', address)
+		expect((await logged('next', address)).text).not.toContain('typed')
+		const nested = `${'?a='.repeat(5000)}?code=typed`
+		expect((await logged('next', nested)).text).not.toContain('typed')
+		const encoded = `%${'25'.repeat(5000)}3Fcode=typed`
+		expect((await logged('next', encoded)).value).toBe('[REDACTED]')
+	})
+
 	it('emits null for an invalid or relative referer', async () => {
 		const handler = withSkill(async () => new Response('ok'))
 		for (const referer of ['not a url', '/login?token=ref-secret']) {

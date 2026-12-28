@@ -5,7 +5,9 @@ const mocks = vi.hoisted(() => ({
 	customer: vi.fn(),
 	schedule: vi.fn(),
 	gift: vi.fn(),
+	log: vi.fn(),
 }))
+vi.mock('@/server/logger', () => ({ log: { info: mocks.log } }))
 vi.mock('@/env.mjs', () => ({
 	env: {
 		COURSEBUILDER_URL: 'https://example.test',
@@ -65,10 +67,14 @@ it('creates nothing at Stripe when the order costs more than the price clicked',
 	await expect(start(25_000)).rejects.toThrow('price-went-up')
 	expect(onHigher).toHaveBeenCalledWith(100_000)
 	expect(mocks.gift).not.toHaveBeenCalled()
+	expect(mocks.log.mock.calls).toEqual([
+		['checkout.price_went_up', { shownCents: 25_000, totalCents: 100_000 }],
+	])
 
 	mocks.gift.mockResolvedValue({ id: 'cs_test' })
 	await expect(start(100_000)).resolves.toEqual({ id: 'cs_test' })
 	expect(onHigher).toHaveBeenCalledOnce()
+	expect(mocks.log).toHaveBeenCalledOnce()
 })
 it('does not report a refused or failed checkout', async () => {
 	mocks.gift.mockRejectedValueOnce(new Error('synthetic refusal'))

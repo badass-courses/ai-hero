@@ -1325,6 +1325,49 @@ describe.skipIf(!uri)(
 					usedCouponId: id,
 				})
 			})
+
+			it('keeps prices and claims working when the order lookup fails', async () => {
+				const [code, sale] = [key('lookup-code'), key('lookup-sale')]
+				await createCoupon(code, { maxUses: -1, percentageDiscount: '1.0' })
+				await createCoupon(sale, { maxUses: -1 })
+				const limit = vi.fn(async () => {
+					throw new Error('lost connection')
+				})
+				const select = () => ({ from: () => ({ where: () => ({ limit }) }) })
+				const raw = runtime.rawCourseBuilderAdapter
+				const view = usage.withPaidCouponUsage(
+					{
+						...raw,
+						// Only a site sale carries this mark, and one test at a time
+						// can own the shop's sale, so it isn't stored here.
+						couponForIdOrCode: async (
+							input: Parameters<typeof raw.couponForIdOrCode>[0],
+						) => {
+							const row = await raw.couponForIdOrCode(input)
+							return row && { ...row, default: input.couponId === sale }
+						},
+					},
+					{ select } as never,
+				)
+				const { log } = await import('@/server/logger')
+				vi.mocked(log.error).mockClear()
+				expect(
+					await view.couponForIdOrCode({ couponId: sale }),
+				).toMatchObject({ id: sale })
+				expect(limit).not.toHaveBeenCalled()
+
+				expect(await view.couponForIdOrCode({ couponId: code })).toBeNull()
+				expect(await view.getCouponForDisplay(code)).toMatchObject({
+					id: code,
+					teamSeats: true,
+				})
+				expect(
+					await appGetCouponForCode(code, [productId], view),
+				).toMatchObject({ isValid: true, isRedeemable: true })
+				expect(vi.mocked(log.error).mock.calls).toEqual(
+					Array.from({ length: 3 }, () => ['coupon_usage.team_check_failed']),
+				)
+			})
 		})
 
 		it('previews only unmarked eligible purchases as grouped hashes', async () => {

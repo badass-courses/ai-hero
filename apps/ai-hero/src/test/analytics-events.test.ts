@@ -193,15 +193,18 @@ describe('the event at the start of a checkout', () => {
 			},
 		}
 		const sent: unknown[] = []
+		// Somebody opened the page with a code.
+		const location = new URL('https://shop.example/course?code=half-price')
 		const exports: Record<string, any> = {}
 		new Function('exports', 'require', 'window', outputText)(
 			exports,
 			(name: string) => mocks[name.replace(/\.js$/, '')] ?? nothing,
-			{ gtag: (...entry: unknown[]) => sent.push(entry) },
+			{ gtag: (...entry: unknown[]) => sent.push(entry), location },
 		)
 		const form = exports.Product({ children: null })
 		expect(form.type).toBe('form')
-		form.props.onSubmit()
+		const action = new URL(form.props.action, location).href
+		form.props.onSubmit({ currentTarget: { action } })
 		return sent
 	}
 

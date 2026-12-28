@@ -1,4 +1,5 @@
 import { logger, setLogger } from '@coursebuilder/utils/logger'
+import { PRICE_WENT_UP } from '@/lib/checkout-quoted-total'
 import { log } from '@/server/logger'
 import { emitBuyPath } from './server'
 
@@ -11,7 +12,14 @@ export function installBuyPathLegacyAliases() {
 	if (Object.hasOwn(logger, '__buyPathAliasesInstalled')) return
 	Object.defineProperty(logger, '__buyPathAliasesInstalled', { value: true })
 	const original = logger.info.bind(logger)
+	const originalError = logger.error.bind(logger)
 	setLogger({
+		error: (error, attributes) => {
+			// The SDK logs whatever stops a checkout. The buyer is told about a higher
+			// price, and `stopIfPriceWentUp` logs it under its own name.
+			if (error?.message === PRICE_WENT_UP) return
+			originalError(error, attributes)
+		},
 		info: (event, attributes) => {
 			original(event, attributes)
 			if (
