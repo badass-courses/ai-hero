@@ -3,7 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	createPool: vi.fn(),
 	stripeImport: vi.fn(),
-	adapter: vi.fn((..._args: unknown[]) => ({})),
+	adapter: vi.fn((..._args: unknown[]) => ({
+		redeemFullPriceCoupon: vi.fn(),
+		createMerchantChargeAndPurchase: vi.fn(),
+		getCoupon: vi.fn(),
+		getCouponWithBulkPurchases: vi.fn(),
+		couponForIdOrCode: vi.fn(),
+		getDefaultCoupon: vi.fn(),
+	})),
 }))
 vi.mock('mysql2/promise', () => ({ default: { createPool: mocks.createPool } }))
 vi.mock('@/env.mjs', () => { throw new Error('app env evaluated') })
@@ -50,12 +57,15 @@ describe('shared database client', () => {
 		})
 	})
 
-	it('keeps the app exports and uses the identical client and owned pool', async () => {
+	it('keeps the app exports and uses the identical client and owned pool', async ({ onTestFinished }) => {
+		// Only app composition may load the logger, which reads the app environment.
+		vi.doMock('@/server/logger', () => ({ log: { error: vi.fn() } }))
+		onTestFinished(() => { vi.doUnmock('@/server/logger') })
 		const app = await import('./index')
 		const client = await import('./client')
 		expect(Object.keys(app).sort()).toEqual([
 			'acquireDatabaseConnection', 'closeDatabasePool', 'courseBuilderAdapter',
-			'createDatabaseHandle', 'db',
+			'createDatabaseHandle', 'db', 'rawCourseBuilderAdapter',
 		])
 		for (const key of ['db', 'acquireDatabaseConnection', 'createDatabaseHandle', 'closeDatabasePool'] as const) {
 			expect(app[key]).toBe(client[key])

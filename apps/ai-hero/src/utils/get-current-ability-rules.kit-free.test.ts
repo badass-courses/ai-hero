@@ -25,6 +25,7 @@ vi.mock('@/db', () => ({
 		},
 	},
 	courseBuilderAdapter: { getPurchasesForUser: async () => [] },
+	rawCourseBuilderAdapter: {},
 }))
 vi.mock('react', async (original) => ({
 	...(await original<typeof import('react')>()),
