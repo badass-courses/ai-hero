@@ -41,6 +41,11 @@ export const drovrConfirmationCursor = z.object({
 		.optional(),
 })
 type Position = z.infer<typeof confirmationPositionSchema>
+type Recheck = {
+	position: Position
+	repeat?: boolean
+	complete: (retry: boolean) => Promise<void>
+}
 type Lane = z.infer<typeof laneSchema>
 type Cursor = z.infer<typeof drovrConfirmationCursor>
 type Refusal = { httpStatus?: number; retryAt?: number }
@@ -75,7 +80,8 @@ export async function observeDrovrSignupConfirmations(args: {
 	backfillAfter?: string
 	terminalBefore?: string
 	onPage?: (cursor: Cursor | null, refusal?: Refusal) => Promise<void>
-	rechecks?: { position: Position; complete: () => Promise<void> }[]
+	rechecks?: Recheck[]
+	repeatSignupAt?: (contactId: string) => Promise<string | undefined>
 	onUnconfirmed?: (position: Position) => Promise<void>
 	read: (contactId: string) => Promise<DrovrListStateOutcome>
 	onSubjectError?: (failure: {
@@ -133,7 +139,7 @@ export async function observeDrovrSignupConfirmations(args: {
 		exclusiveUpper: boolean,
 		lane: Lane,
 		maxReads: number,
-		recheck?: Position,
+		recheck?: Recheck,
 	): Promise<Lane | null> {
 		if (now() >= deadline) return lane
 		const after = lane.after && new Date(lane.after.requestedAt)
@@ -176,7 +182,11 @@ export async function observeDrovrSignupConfirmations(args: {
 				.where(
 					and(
 						eq(contactEvent.eventType, DOI_REQUESTED_EVENT_TYPE),
-						recheck ? eq(contactEvent.id, recheck.id) : undefined,
+						recheck?.repeat
+							? eq(contactEvent.contactId, recheck.position.id)
+							: recheck
+								? eq(contactEvent.id, recheck.position.id)
+								: undefined,
 						gte(contactEvent.occurredAt, from),
 						exclusiveUpper
 							? lt(contactEvent.occurredAt, upperBound)
@@ -202,12 +212,13 @@ export async function observeDrovrSignupConfirmations(args: {
 					),
 				)
 				.orderBy(desc(contactEvent.occurredAt), desc(contactEvent.id))
-				.limit(ROW_SCAN_CAP)
+				.limit(recheck ? 1 : ROW_SCAN_CAP)
 		const rows = await selectPage().catch(() => {
 			throw new ConfirmationScanReadError()
 		})
 		counts.selected += rows.length
 		let next = lane
+		let retryRepeat = false
 		const readLimit = counts.read + maxReads
 		for (const row of rows) {
 			if (now() >= deadline) return next
@@ -232,6 +243,9 @@ export async function observeDrovrSignupConfirmations(args: {
 			if (counts.read >= readLimit) return next
 			counts.read++
 			seen.add(contactId)
+			// A successful scan without confirmation (including unknown list
+			// state) is not terminal for a repeat. Refusals return before completion.
+			retryRepeat = recheck?.repeat === true
 			let state: DrovrListStateOutcome
 			try {
 				state = await args.read(contactId)
@@ -299,7 +313,10 @@ export async function observeDrovrSignupConfirmations(args: {
 				eventType: SKILLS_NEWSLETTER_CONFIRMED,
 				occurredAt: form.confirmedAt
 					? new Date(form.confirmedAt).toISOString()
-					: passed.after.requestedAt,
+					: ((recheck?.repeat
+							? recheck.position.requestedAt
+							: await args.repeatSignupAt?.(contactId)) ??
+						passed.after.requestedAt),
 				privacyLevel: 'internal',
 				message:
 					'Observed skills newsletter DOI confirmation in drovr list state',
@@ -326,6 +343,7 @@ export async function observeDrovrSignupConfirmations(args: {
 						},
 					},
 				)
+				retryRepeat = false
 				if (duplicate) {
 					counts.duplicates++
 					warn(contactId, 'confirmation-already-recorded')
@@ -340,6 +358,7 @@ export async function observeDrovrSignupConfirmations(args: {
 				return { ...previous, blocked: passed.after }
 			}
 		}
+		await recheck?.complete(retryRepeat)
 		return rows.length === ROW_SCAN_CAP ? next : null
 	}
 
@@ -353,12 +372,19 @@ export async function observeDrovrSignupConfirmations(args: {
 		args.onPage?.(checkpoint(), control.refusal ?? undefined)
 	// Ten of the recent reads prioritize new requests; the pinned sweep
 	// still reaches every row that was in the 30-day window at cycle start.
-	for (const { position, complete } of args.rechecks ?? []) {
+	for (const recheck of args.rechecks ?? []) {
 		if (control.refusal || now() >= deadline || counts.read >= readCap) break
-		const at = new Date(position.requestedAt)
-		// Exact primary-key lookup; the scheduled retry is separate from coverage.
-		const pending = await scan(at, at, false, { after: null }, 1, position)
-		if (pending === null) await complete()
+		const at = new Date(recheck.position.requestedAt)
+		// A repeat timestamp is not the event timestamp. Find the latest DOI
+		// for that contact; legacy one-shot retries still use the exact row.
+		await scan(
+			recheck.repeat ? new Date(0) : at,
+			recheck.repeat ? to : at,
+			false,
+			{ after: null },
+			1,
+			recheck,
+		)
 	}
 	if (!control.refusal && !daily && !sweep.blocked && (head || sweep.after)) {
 		const from = head?.blocked

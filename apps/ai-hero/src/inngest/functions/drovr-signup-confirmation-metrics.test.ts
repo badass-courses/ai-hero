@@ -528,8 +528,13 @@ it('persists a deduplicated 24-hour recheck, loads at most ten due, and removes 
 	)
 })
 
-it('ZREMs schema-invalid recheck members verbatim before running the good ones', async () => {
-	const invalid = ['garbage', ' { "oops": 1 } ', '2026-11-28T08:00:00.000Z|']
+it('ZREMs expired and schema-invalid recheck members verbatim before running the good ones', async () => {
+	const invalid = [
+		'garbage',
+		' { "oops": 1 } ',
+		'2026-11-28T08:00:00.000Z|',
+		`repeat:${new Date(now - 22 * 86_400_000).toISOString()}|expired`,
+	]
 	const requestedAt = '2026-11-28T08:00:00.000Z'
 	redis.eval.mockResolvedValueOnce(
 		[...invalid, `${requestedAt}|good`].map((member) => `raw:${member}`),

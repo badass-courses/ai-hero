@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
 const replayLiveContactOwnership = vi.hoisted(() => vi.fn(async () => 0))
-vi.mock('./contact-ownership-replay-live', () => ({ replayLiveContactOwnership }))
+vi.mock('./contact-ownership-replay-live', () => ({
+	replayLiveContactOwnership,
+}))
 
 import {
 	contactEmailWriteValues,
@@ -167,6 +169,26 @@ describe('resolveDoiSignupContact', () => {
 				(identity) => identity.provider,
 			),
 		).toEqual(['ai-hero'])
+	})
+
+	it('only reopens a settled request and preserves the original fact', async () => {
+		const repository = setup()
+		const signup = (now: string) =>
+			resolveDoiSignupContact({
+				repository,
+				findContactsByEmailKey: async () => [],
+				onAmbiguousResolved: vi.fn(),
+				email: 'repeat@example.test',
+				drovrFormId: 'skills-newsletter',
+				now,
+			})
+		const original = '2026-11-01T00:00:00.000Z'
+		expect((await signup(original)).lateRepeat).toBe(false)
+		expect((await signup('2026-11-21T00:00:00.000Z')).lateRepeat).toBe(false)
+		expect((await signup('2026-11-23T00:00:00.000Z')).lateRepeat).toBe(true)
+		expect([...repository.contactEvents.values()]).toMatchObject([
+			{ occurredAt: original },
+		])
 	})
 
 	it('reuses the contact that already has this address, never a duplicate', async () => {
@@ -394,13 +416,25 @@ describe('postDrovrSignup (POST /signups)', () => {
 	})
 
 	it('times out the ownership gate even with a custom fetch and never posts signup', async () => {
-		replayLiveContactOwnership.mockImplementationOnce(() => new Promise(() => undefined))
-		const { fetcher, config: c } = config(200, { status: 'awaiting-confirmation' })
-		await expect(postDrovrSignup(request, { ...c, timeoutMs: 30 }))
-			.rejects.toMatchObject({ name: 'DrovrSignupRetryableError', message: expect.stringContaining('timed out') })
+		replayLiveContactOwnership.mockImplementationOnce(
+			() => new Promise(() => undefined),
+		)
+		const { fetcher, config: c } = config(200, {
+			status: 'awaiting-confirmation',
+		})
+		await expect(
+			postDrovrSignup(request, { ...c, timeoutMs: 30 }),
+		).rejects.toMatchObject({
+			name: 'DrovrSignupRetryableError',
+			message: expect.stringContaining('timed out'),
+		})
 		expect(fetcher).not.toHaveBeenCalled()
-		expect(replayLiveContactOwnership).toHaveBeenLastCalledWith(request.contactId,
-			expect.objectContaining({ fetcher, signal: expect.objectContaining({ aborted: true }) }),
+		expect(replayLiveContactOwnership).toHaveBeenLastCalledWith(
+			request.contactId,
+			expect.objectContaining({
+				fetcher,
+				signal: expect.objectContaining({ aborted: true }),
+			}),
 			expect.any(Number),
 		)
 	})

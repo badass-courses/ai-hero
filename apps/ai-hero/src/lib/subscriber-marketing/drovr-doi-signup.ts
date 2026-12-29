@@ -6,6 +6,7 @@ import {
 	type CaptureMarketingRepository,
 } from './capture-contact-event'
 import { emailEquivalenceKey } from './contact-email-equivalence'
+import { CONFIRMATION_TERMINAL_AGE_MS } from './drovr-confirmation-poll-state'
 import { parseRetryAfterMs } from './drovr-retry-after'
 import { DROVR_AUTHORITY_TENANT_ID } from './drovr-shadow-emitter'
 import { normalizeContactEvent } from './normalize-contact-event'
@@ -224,7 +225,7 @@ export async function resolveDoiSignupContact(args: {
 	drovrFormId: string
 	optInAttribution?: OptInAttribution
 	now: string
-}): Promise<{ contactId: string }> {
+}): Promise<{ contactId: string; lateRepeat: boolean }> {
 	const emailKey = emailEquivalenceKey(args.email)
 	const externalId = `doi-email:${emailKey}`
 	const linked = await args.repository.findProviderIdentity(
@@ -283,7 +284,14 @@ export async function resolveDoiSignupContact(args: {
 		}),
 		now: args.now,
 	})
-	return { contactId: capture.contact.id }
+	return {
+		contactId: capture.contact.id,
+		lateRepeat:
+			capture.idempotentNoop &&
+			capture.contactEvent.contactId === capture.contact.id &&
+			Date.parse(args.now) - Date.parse(capture.contactEvent.occurredAt) >
+				CONFIRMATION_TERMINAL_AGE_MS,
+	}
 }
 
 export const DOI_REQUESTED_EVENT_TYPE = 'skills-newsletter.doi-requested'
@@ -380,16 +388,25 @@ export async function postDrovrSignup(
 	try {
 		// Signup can birth the directory without a preceding contact.created.
 		try {
-			const replay = import('./contact-ownership-replay-live').then(({ replayLiveContactOwnership }) =>
-				replayLiveContactOwnership(request.contactId, {
-					ingestUrl: `${config.baseUrl}/events`, apiKey: config.apiKey,
-					fetcher: config.fetch, signal: controller.signal,
-				}, Date.now()),
+			const replay = import('./contact-ownership-replay-live').then(
+				({ replayLiveContactOwnership }) =>
+					replayLiveContactOwnership(
+						request.contactId,
+						{
+							ingestUrl: `${config.baseUrl}/events`,
+							apiKey: config.apiKey,
+							fetcher: config.fetch,
+							signal: controller.signal,
+						},
+						Date.now(),
+					),
 			)
 			await Promise.race([replay, deadline])
 		} catch (error) {
 			if (error instanceof DrovrSignupRetryableError) throw error
-			throw new DrovrSignupRetryableError('contact ownership replay failed before signup')
+			throw new DrovrSignupRetryableError(
+				'contact ownership replay failed before signup',
+			)
 		}
 		let response: Response
 		try {

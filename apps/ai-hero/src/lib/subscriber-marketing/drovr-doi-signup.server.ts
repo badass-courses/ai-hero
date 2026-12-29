@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
+import { after } from 'next/server'
 
 import { db } from '@/db'
 import { contact } from '@/db/schema'
@@ -15,6 +16,7 @@ import {
 	resolveDoiSignupContact,
 } from './drovr-doi-signup'
 import type { OptInAttribution } from './opt-in-attribution'
+import { queueConfirmationRechecks } from './signup-confirmation-rechecks.server'
 
 function contactCreatedAt(value: unknown): string {
 	const timestamp =
@@ -51,7 +53,7 @@ export async function requestDrovrDoiSignup(args: {
 	}
 	const now = new Date().toISOString()
 	const submissionId = randomUUID()
-	const { contactId } = await resolveDoiSignupContact({
+	const { contactId, lateRepeat } = await resolveDoiSignupContact({
 		repository: new DrizzleCaptureMarketingRepository(db),
 		findContactsByEmailKey: async (emailKey) =>
 			(
@@ -86,6 +88,17 @@ export async function requestDrovrDoiSignup(args: {
 			page: args.page,
 		}),
 	})
+	if (lateRepeat) {
+		const warn = () =>
+			log.warn('doi.signup.recheck_failed', {}).catch(() => undefined)
+		try {
+			after(() =>
+				queueConfirmationRechecks([contactId], new Date(now)).catch(warn),
+			)
+		} catch {
+			void warn()
+		}
+	}
 	await log.info('skills.newsletter.doi.requested', {
 		formId: args.kitFormId,
 		contactId,
