@@ -401,9 +401,13 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 
 	const metricsTo = '2026-11-28T14:00:00Z'
 
-	it.skipIf(!process.env.AIH_DISPOSABLE_REDIS_TEST_SOCKET)(
-		'cron, native MySQL and native Redis recover a timed-out checkpoint without duplicate facts',
-		async () => {
+	const withRedis = describe.skipIf(
+		!process.env.AIH_DISPOSABLE_REDIS_TEST_SOCKET,
+	)
+	withRedis('confirmation polling', () => {
+		async function pollFixture(
+			options: { late?: boolean; providerDate?: string } = {},
+		) {
 			const socket = process.env.AIH_DISPOSABLE_REDIS_TEST_SOCKET!
 			const {
 				DROVR_CONFIRMATION_COVERAGE_KEY,
@@ -418,16 +422,26 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 				confirmationQuarterKey,
 				QUARTER_MS,
 			} = await import('./drovr-confirmation-poll-state')
-			const contactId = await doi('cron-redis-retry', '2026-11-28T13:30:00Z')
+			const contactId = await doi(
+				'cron-redis-retry',
+				options.late ? '2026-11-06T14:00:00Z' : '2026-11-28T13:30:00Z',
+			)
 			let now = Date.parse(metricsTo)
 			const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
 			const cli = (args: string[], input?: string) =>
 				execFileSync(
 					'redis-cli',
 					['-s', socket, '-n', '4', '--json', ...args],
-					{ encoding: 'utf8', input, timeout: 600 },
+					{
+						encoding: 'utf8',
+						input,
+						timeout: 600,
+					},
 				)
+			const { repeatSignupKey } =
+				await import('./signup-confirmation-rechecks.server')
 			const keys = [
+				repeatSignupKey(contactId),
 				DROVR_CONFIRMATION_COVERAGE_KEY,
 				DROVR_CONFIRMATION_HOLD_KEY,
 				DROVR_CONFIRMATION_BACKFILL_COVERAGE_KEY,
@@ -447,7 +461,7 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 					: typeof part === 'string'
 						? Buffer.from(part).toString('base64')
 						: part
-			let failCheckpoint = true
+			let failCheckpoint = !options.late
 			let providerReads = 0
 			vi.stubEnv('AIH_DROVR_CONFIRMATION_METRICS_ENABLED', 'true')
 			vi.stubEnv('DROVR_API_BASE_URL', 'https://provider.fixture.test')
@@ -461,7 +475,19 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 					if (url.hostname === 'provider.fixture.test') {
 						providerReads++
 						expect(url.searchParams.get('contactId')).toBe(contactId)
-						return Response.json(confirmedListState(contactId))
+						const state = confirmedListState(contactId)
+						if (options.late) {
+							const pending = now < Date.parse(metricsTo) + 3 * 86_400_000
+							state.state = pending ? 'unconfirmed' : 'confirmed'
+							state.forms = [
+								{
+									formId: 'skills-newsletter',
+									state: state.state,
+									confirmedAt: pending ? undefined : options.providerDate,
+								},
+							]
+						}
+						return Response.json(state)
 					}
 					expect(url.hostname).toBe('redis.fixture.test')
 					const commands = JSON.parse(String(init?.body)) as
@@ -502,20 +528,54 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 			vi.doMock('@/inngest/inngest.server', () => ({
 				inngest: { createFunction: vi.fn() },
 			}))
+			const { runDrovrSignupConfirmationMetrics } =
+				await import('@/inngest/functions/drovr-signup-confirmation-metrics')
+			const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+			return {
+				contactId,
+				queued: () => Number(cli(['ZCARD', DROVR_CONFIRMATION_RECHECK_KEY])),
+				QUARTER_MS,
+				cli,
+				DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY,
+				DROVR_CONFIRMATION_COVERAGE_KEY,
+				DROVR_CONFIRMATION_HOLD_KEY,
+				reads: () => providerReads,
+				advance: (ms: number) => {
+					now += ms
+					keys.push(confirmationQuarterKey(now))
+				},
+				poll: () => runDrovrSignupConfirmationMetrics(logger, database),
+				close: () => {
+					clock.mockRestore()
+					vi.doUnmock('@/inngest/inngest.server')
+					cli(['DEL', ...keys])
+				},
+			}
+		}
+
+		it('cron, native MySQL and native Redis recover a timed-out checkpoint without duplicate facts', async () => {
+			const {
+				poll,
+				close,
+				reads,
+				advance,
+				QUARTER_MS,
+				cli,
+				DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY,
+				DROVR_CONFIRMATION_COVERAGE_KEY,
+				DROVR_CONFIRMATION_HOLD_KEY,
+			} = await pollFixture()
 			try {
-				const { runDrovrSignupConfirmationMetrics } =
-					await import('@/inngest/functions/drovr-signup-confirmation-metrics')
-				const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 				const countFacts = async () => {
 					const [rows] = await pool.query(
 						"SELECT COUNT(*) AS count FROM AI_ContactEvent WHERE eventType = 'skills-newsletter.confirmed'",
 					)
 					return rows
 				}
-				await expect(
-					runDrovrSignupConfirmationMetrics(logger, database),
-				).resolves.toMatchObject({ status: 'redis-backoff' })
-				expect(providerReads).toBe(1)
+				await expect(poll()).resolves.toMatchObject({
+					status: 'redis-backoff',
+				})
+				expect(reads()).toBe(1)
 				expect(await countFacts()).toEqual([{ count: 1 }])
 				expect(
 					JSON.parse(cli(['GET', DROVR_CONFIRMATION_REFUSAL_SAMPLE_KEY])),
@@ -529,27 +589,74 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 				expect(
 					JSON.parse(cli(['GET', DROVR_CONFIRMATION_HOLD_KEY])),
 				).not.toBeNull()
-				now += QUARTER_MS
-				await expect(
-					runDrovrSignupConfirmationMetrics(logger, database),
-				).resolves.toMatchObject({ status: 'backoff' })
-				now += QUARTER_MS
-				await expect(
-					runDrovrSignupConfirmationMetrics(logger, database),
-				).resolves.toMatchObject({ counts: { confirmed: 0, read: 0 } })
-				expect(providerReads).toBe(1)
+				advance(QUARTER_MS)
+				await expect(poll()).resolves.toMatchObject({ status: 'backoff' })
+				advance(QUARTER_MS)
+				await expect(poll()).resolves.toMatchObject({
+					counts: { confirmed: 0, read: 0 },
+				})
+				expect(reads()).toBe(1)
 				expect(await countFacts()).toEqual([{ count: 1 }])
 				expect(
 					JSON.parse(cli(['GET', DROVR_CONFIRMATION_COVERAGE_KEY])),
 				).not.toBeNull()
 				expect(JSON.parse(cli(['GET', DROVR_CONFIRMATION_HOLD_KEY]))).toBeNull()
 			} finally {
-				clock.mockRestore()
-				vi.doUnmock('@/inngest/inngest.server')
-				cli(['DEL', ...keys])
+				close()
 			}
-		},
-	)
+		})
+
+		it.each(['2026-12-01T13:15:00.000Z', undefined])(
+			'rechecks a 22-day-old request through day three, once (provider date %s)',
+			async (providerDate) => {
+				const fixture = await pollFixture({ late: true, providerDate })
+				try {
+					const { queueConfirmationRechecks } =
+						await import('./signup-confirmation-rechecks.server')
+					await queueConfirmationRechecks(
+						[fixture.contactId],
+						new Date(metricsTo),
+						database,
+					)
+					// A delayed callback from a previous submission cannot replace it.
+					await queueConfirmationRechecks(
+						[fixture.contactId],
+						new Date(Date.parse(metricsTo) - 60_000),
+						database,
+					)
+					expect(fixture.queued()).toBe(1)
+					for (let day = 0; day < 3; day++) {
+						await expect(fixture.poll()).resolves.toMatchObject({
+							counts: { confirmed: 0 },
+						})
+						expect(fixture.queued()).toBe(1)
+						fixture.advance(86_400_000)
+					}
+					await expect(fixture.poll()).resolves.toMatchObject({
+						counts: { confirmed: 1 },
+					})
+					fixture.advance(86_400_000)
+					await expect(fixture.poll()).resolves.toMatchObject({
+						counts: { read: 0 },
+					})
+					await queueConfirmationRechecks(
+						[fixture.contactId],
+						new Date(Date.now()),
+						database,
+					)
+					expect(fixture.queued()).toBe(0)
+					const [facts] = await pool.query(
+						"SELECT occurredAt FROM AI_ContactEvent WHERE eventType='skills-newsletter.confirmed'",
+					)
+					expect(facts).toEqual([
+						{ occurredAt: new Date(providerDate ?? metricsTo) },
+					])
+				} finally {
+					fixture.close()
+				}
+			},
+		)
+	})
 
 	async function doi(id: string, addedAt: string) {
 		const row = { id, email: `doi-${id}@example.test`, addedAt }

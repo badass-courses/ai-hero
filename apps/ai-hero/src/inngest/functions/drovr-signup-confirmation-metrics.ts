@@ -38,6 +38,7 @@ import {
 	drovrConfirmationCursor,
 	observeDrovrSignupConfirmations,
 } from '@/lib/subscriber-marketing/drovr-signup-confirmation-metrics.server'
+import { repeatSignupKey } from '@/lib/subscriber-marketing/signup-confirmation-rechecks.server'
 import { SKILLS_CONFIRMATION_POLL_CRON } from './skills-newsletter-confirmation-reconciler'
 
 // Prefix raw members so the SDK cannot reinterpret malformed JSON that ZREM
@@ -226,27 +227,39 @@ export async function runDrovrSignupConfirmationMetrics(
 		const invalidMembers: string[] = []
 		const rechecks = due.flatMap((member) => {
 			const encoded = member.slice('raw:'.length)
-			const separator = encoded.indexOf('|')
+			const repeat = encoded.startsWith('repeat:')
+			const payload = repeat ? encoded.slice('repeat:'.length) : encoded
+			const separator = payload.indexOf('|')
 			const position = confirmationPositionSchema.safeParse(
 				separator < 0
 					? null
 					: {
-							requestedAt: encoded.slice(0, separator),
-							id: encoded.slice(separator + 1),
+							requestedAt: payload.slice(0, separator),
+							id: payload.slice(separator + 1),
 						},
 			)
 			if (!position.success || position.data.requestedAt < terminalBefore) {
 				invalidMembers.push(encoded)
 				return []
 			}
-			const complete = async () => {
+			const complete = async (retry: boolean) => {
 				pendingProgress.push(async () => {
+					if (repeat && retry) {
+						await useRedis('reschedule-recheck', () =>
+							redis.zadd(
+								DROVR_CONFIRMATION_RECHECK_KEY,
+								{ xx: true },
+								{ score: now + CONFIRMATION_RECHECK_DELAY_MS, member: encoded },
+							),
+						)
+						return
+					}
 					await useRedis('complete-recheck', () =>
 						redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, encoded),
 					)
 				})
 			}
-			return [{ position: position.data, complete }]
+			return [{ position: position.data, repeat, complete }]
 		})
 		if (invalidMembers.length > 0)
 			await useRedis('prune-rechecks', () =>
@@ -285,6 +298,14 @@ export async function runDrovrSignupConfirmationMetrics(
 				? await observeDrovrSignupConfirmations({
 						database,
 						tier: 'daily',
+						// Terminal coverage can reach the original request before
+						// its next scheduled recheck. Keep the same proxy date.
+						repeatSignupAt: async (contactId) => {
+							const value = await useRedis('read-repeat-date', () =>
+								redis.get(repeatSignupKey(contactId)),
+							)
+							return typeof value === 'string' ? value : undefined
+						},
 						to,
 						deadline,
 						maxReads: BACKFILL_READ_CAP,

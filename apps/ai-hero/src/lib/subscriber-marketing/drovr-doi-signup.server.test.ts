@@ -2,17 +2,29 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	where: vi.fn(),
+	after: vi.fn(),
+	find: vi.fn(),
+	warn: vi.fn(),
+	redis: vi.fn(),
 	select: vi.fn(),
 	resolve: vi.fn(),
 	send: vi.fn(),
 	info: vi.fn(),
 }))
 
+vi.mock('next/server', () => ({ after: mocks.after }))
+vi.mock('./drovr-confirmation-redis.server', () => ({
+	getConfirmationRedis: mocks.redis,
+}))
 vi.mock('@/db', () => ({ db: { select: mocks.select } }))
 vi.mock('@/inngest/inngest.server', () => ({ inngest: { send: mocks.send } }))
-vi.mock('@/server/logger', () => ({ log: { info: mocks.info } }))
+vi.mock('@/server/logger', () => ({
+	log: { info: mocks.info, warn: mocks.warn },
+}))
 vi.mock('./drizzle-capture-repository', () => ({
-	DrizzleCaptureMarketingRepository: class {},
+	DrizzleCaptureMarketingRepository: class {
+		findContactEventBySemanticKey = mocks.find
+	},
 }))
 vi.mock('./drovr-doi-signup', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./drovr-doi-signup')>()),
@@ -21,7 +33,10 @@ vi.mock('./drovr-doi-signup', async (importOriginal) => ({
 
 import { contact } from '@/db/schema'
 import { requestDrovrDoiSignup } from './drovr-doi-signup.server'
-import { DoiSignupContactAmbiguousError } from './drovr-doi-signup'
+import {
+	DOI_DROVR_FORM_IDS,
+	DoiSignupContactAmbiguousError,
+} from './drovr-doi-signup'
 
 describe('DOI signup contact query and resolution logging', () => {
 	beforeEach(() => {
@@ -131,6 +146,35 @@ describe('DOI signup contact query and resolution logging', () => {
 				}),
 			).rejects.toBeInstanceOf(DoiSignupContactAmbiguousError)
 			expect(mocks.send).not.toHaveBeenCalled()
+		},
+	)
+
+	it.each([true, false])(
+		'defers rechecks and isolates Redis failure (confirmed: %s)',
+		async (confirmed) => {
+			mocks.resolve.mockResolvedValueOnce({
+				contactId: 'repeat',
+				lateRepeat: true,
+			})
+			mocks.find.mockResolvedValueOnce(confirmed ? {} : undefined)
+			mocks.redis.mockImplementation(() => {
+				throw new Error('offline')
+			})
+			mocks.warn.mockResolvedValue(undefined)
+			await expect(
+				requestDrovrDoiSignup({
+					email: 'repeat@example.test',
+					kitFormId: DOI_DROVR_FORM_IDS.keys().next().value!,
+					page: '/',
+					entry: 'form',
+				}),
+			).resolves.toEqual({ contactId: 'repeat' })
+			expect(mocks.send).toHaveBeenCalledOnce()
+			expect(mocks.redis).not.toHaveBeenCalled()
+			expect(mocks.after).toHaveBeenCalledOnce()
+			await mocks.after.mock.calls[0]![0]()
+			expect(mocks.redis).toHaveBeenCalledTimes(confirmed ? 0 : 1)
+			expect(mocks.warn).toHaveBeenCalledTimes(confirmed ? 0 : 1)
 		},
 	)
 
