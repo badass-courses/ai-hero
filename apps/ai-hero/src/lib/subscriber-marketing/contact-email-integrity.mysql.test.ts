@@ -205,6 +205,9 @@ integration('native Contact generated integrity PLAN', () => {
 		})
 	})
 	it('large disposable EXPLAIN seeks both indexes, not a whole-index/table scan', async () => {
+		// A concurrent read view can delay InnoDB purge. Start with fresh indexes
+		// so EXPLAIN doesn't count delete-marked entries from the stale cases above.
+		await pool.query('TRUNCATE TABLE AI_Contact')
 		for (let start = 0; start < 6000; start += 500) {
 			const values = Array.from({ length: 500 }, (_, offset) => {
 				const id = `fixture-${start + offset}`,
