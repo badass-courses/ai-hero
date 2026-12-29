@@ -249,6 +249,9 @@ describe('source-declaration head renders (synthetic fixtures, Next metadata inh
 		expect(markup).not.toContain('"offers"')
 	})
 	it('captures base/head for homepage, both crash courses and a dictionary term', async () => {
+		const { isWithheldFromPublicRoute, publicRouteRobots } = await vi.importActual<
+			typeof import('./public-content-visibility')
+		>('./public-content-visibility')
 		const proof: Record<string, { before: string; after: string }> = {}
 		for (const before of [true, false]) {
 			const phase = before ? 'before' : 'after'
@@ -294,8 +297,10 @@ describe('source-declaration head renders (synthetic fixtures, Next metadata inh
 					metaDescription,
 					buildCourseSchema,
 					StructuredDataScript,
+					isWithheldFromPublicRoute,
+					publicRouteRobots,
 					getCachedMinimalWorkshop: async () => ({
-						fields: { title, description },
+						fields: { title, description, state: 'published', visibility: 'public' },
 					}),
 				}
 				const generate = declaration<MetadataGenerator>(

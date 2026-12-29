@@ -11,6 +11,8 @@ import {
 } from './analytics-agent-api-card'
 
 describe('analytics agent prompt', () => {
+	const issuedAt = new Date('2026-09-22T00:00:00.000Z')
+
 	it('builds a prompt from the generated token without persistence', () => {
 		const prompt = buildAgentPrompt({
 			appName: 'AI Hero',
@@ -30,7 +32,11 @@ describe('analytics agent prompt', () => {
 		expect(prompt).not.toContain('localStorage')
 	})
 
-	it('keeps token generation separate from a copy retry', async () => {
+	it('keeps token generation separate from a copy retry', async ({ onTestFinished }) => {
+		vi.useFakeTimers({ now: issuedAt })
+		onTestFinished(() => {
+			vi.useRealTimers()
+		})
 		const fetchImpl = vi
 			.fn()
 			.mockResolvedValueOnce(
@@ -98,7 +104,7 @@ describe('analytics agent prompt', () => {
 	})
 
 	it('bounds a hung optional catalog and still returns a token prompt', async () => {
-		vi.useFakeTimers()
+		vi.useFakeTimers({ now: issuedAt })
 		try {
 			const fetchImpl = vi
 				.fn()
