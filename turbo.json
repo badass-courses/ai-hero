@@ -80,6 +80,7 @@
 			"persistent": true
 		},
 		"typecheck": {
+			"passThroughEnv": ["GOMAXPROCS"],
 			"outputs": [".tsbuildinfo", "tsconfig.tsbuildinfo"]
 		},
 		"lint": {},
