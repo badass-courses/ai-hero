@@ -53,7 +53,7 @@ export default async function PostsIndexPage() {
 									</summary>
 									<ul className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
 										{indexLinks.map((item) => (
-											<li key={item.path} className="truncate">
+											<li key={item.path} className="break-words">
 												<Link
 													href={item.path}
 													prefetch={false}
