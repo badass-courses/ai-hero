@@ -6,7 +6,6 @@ import {
 	type CaptureMarketingRepository,
 } from './capture-contact-event'
 import { emailEquivalenceKey } from './contact-email-equivalence'
-import { CONFIRMATION_TERMINAL_AGE_MS } from './drovr-confirmation-poll-state'
 import { parseRetryAfterMs } from './drovr-retry-after'
 import { DROVR_AUTHORITY_TENANT_ID } from './drovr-shadow-emitter'
 import { normalizeContactEvent } from './normalize-contact-event'
@@ -225,7 +224,7 @@ export async function resolveDoiSignupContact(args: {
 	drovrFormId: string
 	optInAttribution?: OptInAttribution
 	now: string
-}): Promise<{ contactId: string; lateRepeat: boolean }> {
+}): Promise<{ contactId: string; repeatSignup: boolean }> {
 	const emailKey = emailEquivalenceKey(args.email)
 	const externalId = `doi-email:${emailKey}`
 	const linked = await args.repository.findProviderIdentity(
@@ -286,11 +285,9 @@ export async function resolveDoiSignupContact(args: {
 	})
 	return {
 		contactId: capture.contact.id,
-		lateRepeat:
+		repeatSignup:
 			capture.idempotentNoop &&
-			capture.contactEvent.contactId === capture.contact.id &&
-			Date.parse(args.now) - Date.parse(capture.contactEvent.occurredAt) >
-				CONFIRMATION_TERMINAL_AGE_MS,
+			capture.contactEvent.contactId === capture.contact.id,
 	}
 }
 

@@ -5,6 +5,7 @@ import { readDrovrListStateOutcome } from '@/lib/subscriber-marketing/drovr-list
 import {
 	BACKFILL_READ_CAP,
 	CONFIRMATION_RECHECK_DELAY_MS,
+	CONFIRMATION_TERMINAL_AGE_MS,
 	confirmationCoverage,
 	confirmationHold,
 	confirmationQuarterKey,
@@ -225,6 +226,7 @@ export async function runDrovrSignupConfirmationMetrics(
 			),
 		)
 		const invalidMembers: string[] = []
+		const expiredRepeats: { member: string; contactId: string }[] = []
 		const rechecks = due.flatMap((member) => {
 			const encoded = member.slice('raw:'.length)
 			const repeat = encoded.startsWith('repeat:')
@@ -238,34 +240,70 @@ export async function runDrovrSignupConfirmationMetrics(
 							id: payload.slice(separator + 1),
 						},
 			)
-			if (!position.success || position.data.requestedAt < terminalBefore) {
+			if (
+				!position.success ||
+				(!repeat && position.data.requestedAt < terminalBefore)
+			) {
 				invalidMembers.push(encoded)
 				return []
 			}
+			const end =
+				Date.parse(position.data.requestedAt) + CONFIRMATION_TERMINAL_AGE_MS
+			const expires = end + 3 * 86_400_000
+			if (repeat && now >= expires) {
+				expiredRepeats.push({ member: encoded, contactId: position.data.id })
+				return []
+			}
+			// XX cannot resurrect a recheck replaced by a newer submission.
+			// Defer failures immediately, even if a provider hold skips pending progress.
+			const reschedule = async (score: number) => {
+				await useRedis('reschedule-recheck', () =>
+					redis.zadd(
+						DROVR_CONFIRMATION_RECHECK_KEY,
+						{ xx: true },
+						{ score, member: encoded },
+					),
+				)
+			}
+			const tomorrow = now + CONFIRMATION_RECHECK_DELAY_MS
+			const defer = () =>
+				reschedule(repeat ? Math.min(tomorrow, expires) : tomorrow)
 			const complete = async (retry: boolean) => {
 				pendingProgress.push(async () => {
-					if (repeat && retry) {
-						await useRedis('reschedule-recheck', () =>
-							redis.zadd(
-								DROVR_CONFIRMATION_RECHECK_KEY,
-								{ xx: true },
-								{ score: now + CONFIRMATION_RECHECK_DELAY_MS, member: encoded },
-							),
-						)
-						return
-					}
+					// A delayed poll still owes one last read after the window closes.
+					if (repeat && retry && now < end)
+						return reschedule(Math.min(tomorrow, end))
 					await useRedis('complete-recheck', () =>
 						redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, encoded),
 					)
 				})
 			}
-			return [{ position: position.data, repeat, complete }]
+			return [{ position: position.data, repeat, complete, defer }]
 		})
+		for (const { member, contactId } of expiredRepeats) {
+			const removed = await useRedis('expire-repeat', () =>
+				redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, member),
+			)
+			if (removed)
+				logger.warn('subscriber_funnel.drovr_signup_metrics_repeat_expired', {
+					contactId,
+				})
+		}
 		if (invalidMembers.length > 0)
 			await useRedis('prune-rechecks', () =>
 				redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, ...invalidMembers),
 			)
+		// One failure sample across rechecks, head, sweep and backfill.
+		const health = { reads: 0, failures: 0, timeouts: 0 }
+		const repeatSignupAt = async (contactId: string) => {
+			const value = await useRedis('read-repeat-date', () =>
+				redis.get(repeatSignupKey(contactId)),
+			)
+			return typeof value === 'string' ? value : undefined
+		}
 		const recent = await observeDrovrSignupConfirmations({
+			health,
+			repeatSignupAt,
 			database,
 			rechecks,
 			onUnconfirmed: async ({ requestedAt, id }) => {
@@ -298,14 +336,8 @@ export async function runDrovrSignupConfirmationMetrics(
 				? await observeDrovrSignupConfirmations({
 						database,
 						tier: 'daily',
-						// Terminal coverage can reach the original request before
-						// its next scheduled recheck. Keep the same proxy date.
-						repeatSignupAt: async (contactId) => {
-							const value = await useRedis('read-repeat-date', () =>
-								redis.get(repeatSignupKey(contactId)),
-							)
-							return typeof value === 'string' ? value : undefined
-						},
+						health,
+						repeatSignupAt,
 						to,
 						deadline,
 						maxReads: BACKFILL_READ_CAP,

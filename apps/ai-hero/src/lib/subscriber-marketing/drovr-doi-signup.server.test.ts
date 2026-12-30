@@ -154,7 +154,7 @@ describe('DOI signup contact query and resolution logging', () => {
 		async (confirmed) => {
 			mocks.resolve.mockResolvedValueOnce({
 				contactId: 'repeat',
-				lateRepeat: true,
+				repeatSignup: true,
 			})
 			mocks.find.mockResolvedValueOnce(confirmed ? {} : undefined)
 			mocks.redis.mockImplementation(() => {
@@ -177,6 +177,23 @@ describe('DOI signup contact query and resolution logging', () => {
 			expect(mocks.warn).toHaveBeenCalledTimes(confirmed ? 0 : 1)
 		},
 	)
+
+	it('does not fail an accepted signup when the final log rejects', async () => {
+		mocks.resolve.mockResolvedValueOnce({
+			contactId: 'repeat',
+			repeatSignup: true,
+		})
+		mocks.info.mockRejectedValueOnce(new Error('log offline'))
+		await expect(
+			requestDrovrDoiSignup({
+				email: 'repeat@example.test',
+				kitFormId: DOI_DROVR_FORM_IDS.keys().next().value!,
+				page: '/',
+				entry: 'form',
+			}),
+		).resolves.toEqual({ contactId: 'repeat' })
+		expect(mocks.send).toHaveBeenCalledOnce()
+	})
 
 	it('still submits the signup if the ambiguity log rejects', async () => {
 		mocks.info.mockRejectedValueOnce(new Error('Log transport unavailable'))

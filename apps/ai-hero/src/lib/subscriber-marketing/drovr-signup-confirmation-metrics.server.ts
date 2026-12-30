@@ -45,6 +45,7 @@ type Recheck = {
 	position: Position
 	repeat?: boolean
 	complete: (retry: boolean) => Promise<void>
+	defer: () => Promise<void>
 }
 type Lane = z.infer<typeof laneSchema>
 type Cursor = z.infer<typeof drovrConfirmationCursor>
@@ -80,6 +81,7 @@ export async function observeDrovrSignupConfirmations(args: {
 	backfillAfter?: string
 	terminalBefore?: string
 	onPage?: (cursor: Cursor | null, refusal?: Refusal) => Promise<void>
+	health?: { reads: number; failures: number; timeouts: number }
 	rechecks?: Recheck[]
 	repeatSignupAt?: (contactId: string) => Promise<string | undefined>
 	onUnconfirmed?: (position: Position) => Promise<void>
@@ -106,6 +108,7 @@ export async function observeDrovrSignupConfirmations(args: {
 	const confirmed = alias(contactEvent, 'confirmed')
 	const newer = alias(contactEvent, 'newer_request')
 	const repository = new DrizzleCaptureMarketingRepository(database)
+	const health = args.health ?? { reads: 0, failures: 0, timeouts: 0 }
 	const seen = new Set<string>()
 	const counts = {
 		selected: 0,
@@ -218,14 +221,19 @@ export async function observeDrovrSignupConfirmations(args: {
 		})
 		counts.selected += rows.length
 		let next = lane
+		// Keep the earliest missed position if the poll stops, but continue
+		// reading other contacts while the failure may be isolated.
+		let missed: Lane | undefined
 		let retryRepeat = false
 		const readLimit = counts.read + maxReads
 		for (const row of rows) {
-			if (now() >= deadline) return next
+			if (now() >= deadline) return missed ?? next
 			const { contactId, contactExists, providerIdentityId } = row
 			const passed = {
 				after: { id: row.id, requestedAt: row.requestedAt.toISOString() },
 			}
+			if (recheck?.repeat && !row.alreadyConfirmed && seen.has(contactId))
+				return lane
 			if (
 				row.alreadyConfirmed ||
 				Number(row.repeatedRequest) ||
@@ -240,40 +248,61 @@ export async function observeDrovrSignupConfirmations(args: {
 				next = passed
 				continue
 			}
-			if (counts.read >= readLimit) return next
+			if (counts.read >= readLimit) return daily && missed ? missed : next
 			counts.read++
 			seen.add(contactId)
 			// A successful scan without confirmation (including unknown list
 			// state) is not terminal for a repeat. Refusals return before completion.
 			retryRepeat = recheck?.repeat === true
 			let state: DrovrListStateOutcome
+			let threw = false
 			try {
 				state = await args.read(contactId)
 			} catch {
-				unavailable(contactId, 'list-state-read-failed')
-				control.refusal = {}
-				return { ...next, blocked: passed.after }
+				threw = true
+				state = { unavailable: 'transport' }
 			}
+			health.reads++
+			health.timeouts =
+				'unavailable' in state && state.unavailable === 'timeout'
+					? health.timeouts + 1
+					: 0
 			if ('unavailable' in state) {
-				unavailable(contactId, state.unavailable)
+				unavailable(
+					contactId,
+					threw ? 'list-state-read-failed' : state.unavailable,
+				)
+				await recheck?.defer()
+				const transient =
+					state.unavailable === 'transport' ||
+					state.unavailable === 'timeout' ||
+					state.unavailable === 'invalid-body'
+				if (transient) {
+					missed ??= { ...next, blocked: passed.after }
+				}
+				if (transient || state.httpStatus !== undefined) health.failures++
 				const status = state.httpStatus
 				if (
 					status === 401 ||
 					status === 403 ||
 					status === 429 ||
 					(status !== undefined && status >= 500 && status < 600) ||
-					state.unavailable === 'transport' ||
-					state.unavailable === 'timeout' ||
-					state.unavailable === 'invalid-body'
+					health.timeouts >= 3 ||
+					(health.reads === 3 && health.failures === 3)
 				) {
 					control.refusal = {
 						...(status === undefined ? {} : { httpStatus: status }),
 						...(state.retryAt === undefined ? {} : { retryAt: state.retryAt }),
 					}
-					// A provider refusal applies to the whole poll. Resume at
-					// this row; no contact-level failure counter or skip.
-					return { ...next, blocked: passed.after }
+					// Don't pin the cursor forever on a cluster of permanent 4xx.
+					return (
+						missed ??
+						(status === 400 || status === 404 || status === 422
+							? passed
+							: { ...next, blocked: passed.after })
+					)
 				}
+				if (recheck) return lane
 				next = passed
 				continue
 			}
@@ -285,6 +314,10 @@ export async function observeDrovrSignupConfirmations(args: {
 			}
 			if (state.contactId !== contactId) {
 				unavailable(contactId, 'contact-mismatch')
+				if (recheck) {
+					await recheck.defer()
+					return lane
+				}
 				continue
 			}
 			// Form consent is historical evidence, independent of later
@@ -355,10 +388,13 @@ export async function observeDrovrSignupConfirmations(args: {
 			} catch {
 				failed(contactId, 'event-write-failed')
 				control.refusal = {}
-				return { ...previous, blocked: passed.after }
+				return missed ?? { ...previous, blocked: passed.after }
 			}
 		}
 		await recheck?.complete(retryRepeat)
+		// Terminal coverage cannot advance past a missed read. Recent
+		// requests come around again when the sweep wraps.
+		if (daily && missed) return missed
 		return rows.length === ROW_SCAN_CAP ? next : null
 	}
 
