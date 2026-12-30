@@ -528,12 +528,84 @@ it('persists a deduplicated 24-hour recheck, loads at most ten due, and removes 
 	)
 })
 
+it('schedules the final repeat read at the window boundary rather than a day later', async () => {
+	const requestedAt = new Date(now - 21 * 86_400_000).toISOString()
+	const member = 'repeat:' + requestedAt + '|last'
+	redis.eval.mockResolvedValueOnce(['raw:' + member])
+	observe.mockImplementationOnce(async ({ rechecks }) => {
+		await rechecks[0].complete(true)
+		return receipt({ read: 1 })
+	})
+	await run()
+	expect(redis.zadd).toHaveBeenCalledWith(
+		DROVR_CONFIRMATION_RECHECK_KEY,
+		{ xx: true },
+		{ score: now + 1000, member },
+	)
+})
+
+it.each(['', 'repeat:'])(
+	'defers a failed %s recheck one day without restoring a removed member',
+	async (prefix) => {
+		const member = prefix + new Date(now - 86_400_000).toISOString() + '|failed'
+		redis.eval.mockResolvedValueOnce(['raw:' + member])
+		observe.mockImplementationOnce(async ({ rechecks }) => {
+			await rechecks[0].defer()
+			return receipt({ read: 1, unavailable: 1 }, { httpStatus: 503 })
+		})
+		await run()
+		expect(redis.zadd).toHaveBeenCalledWith(
+			DROVR_CONFIRMATION_RECHECK_KEY,
+			{ xx: true },
+			{ score: now + 86_400_000, member },
+		)
+		expect(redis.zrem).not.toHaveBeenCalled()
+	},
+)
+
+it('warns once and drops a repeat three days after its final read was due', async () => {
+	const member =
+		'repeat:' + new Date(now - 24 * 86_400_000 - 1000).toISOString() + '|missed'
+	redis.eval.mockResolvedValueOnce(['raw:' + member])
+	redis.zrem.mockResolvedValueOnce(1)
+	const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+	await run(logger)
+	expect(observe.mock.calls[0]?.[0].rechecks).toEqual([])
+	expect(redis.zrem).toHaveBeenCalledWith(
+		DROVR_CONFIRMATION_RECHECK_KEY,
+		member,
+	)
+	expect(logger.warn).toHaveBeenCalledWith(
+		'subscriber_funnel.drovr_signup_metrics_repeat_expired',
+		{ contactId: 'missed' },
+	)
+})
+
+it('gives an overdue repeat a final read and retires it even if still unconfirmed', async () => {
+	const requestedAt = new Date(now - 22 * 86_400_000).toISOString()
+	const member = 'repeat:' + requestedAt + '|last'
+	redis.eval.mockResolvedValueOnce(['raw:' + member])
+	observe.mockImplementationOnce(async ({ rechecks }) => {
+		expect(rechecks).toMatchObject([
+			{ repeat: true, position: { requestedAt, id: 'last' } },
+		])
+		await rechecks[0].complete(true)
+		return receipt({ read: 1 })
+	})
+	await run()
+	expect(redis.zrem).toHaveBeenCalledWith(
+		DROVR_CONFIRMATION_RECHECK_KEY,
+		member,
+	)
+	expect(redis.zadd).not.toHaveBeenCalled()
+})
+
 it('ZREMs expired and schema-invalid recheck members verbatim before running the good ones', async () => {
 	const invalid = [
 		'garbage',
 		' { "oops": 1 } ',
 		'2026-11-28T08:00:00.000Z|',
-		`repeat:${new Date(now - 22 * 86_400_000).toISOString()}|expired`,
+		`${new Date(now - 22 * 86_400_000).toISOString()}|expired`,
 	]
 	const requestedAt = '2026-11-28T08:00:00.000Z'
 	redis.eval.mockResolvedValueOnce(
@@ -666,7 +738,7 @@ it.each([
 	[429, null, 'rate-limited', QUARTER_MS],
 	[401, null, 'unauthorized', QUARTER_MS],
 	[403, null, 'other-4xx', QUARTER_MS],
-	[500, null, '5xx', QUARTER_MS],
+	[503, '120', '5xx', 120_000],
 ] as const)(
 	'stops both lanes globally on HTTP %s / Retry-After %s',
 	async (status, header, reason, delay) => {

@@ -53,7 +53,7 @@ export async function requestDrovrDoiSignup(args: {
 	}
 	const now = new Date().toISOString()
 	const submissionId = randomUUID()
-	const { contactId, lateRepeat } = await resolveDoiSignupContact({
+	const { contactId, repeatSignup } = await resolveDoiSignupContact({
 		repository: new DrizzleCaptureMarketingRepository(db),
 		findContactsByEmailKey: async (emailKey) =>
 			(
@@ -88,9 +88,13 @@ export async function requestDrovrDoiSignup(args: {
 			page: args.page,
 		}),
 	})
-	if (lateRepeat) {
-		const warn = () =>
-			log.warn('doi.signup.recheck_failed', {}).catch(() => undefined)
+	if (repeatSignup) {
+		// The signup is already handed off, so not even the warning may fail it.
+		const warn = async () => {
+			try {
+				await log.warn('doi.signup.recheck_failed', {})
+			} catch {}
+		}
 		try {
 			after(() =>
 				queueConfirmationRechecks([contactId], new Date(now)).catch(warn),
@@ -99,11 +103,15 @@ export async function requestDrovrDoiSignup(args: {
 			void warn()
 		}
 	}
-	await log.info('skills.newsletter.doi.requested', {
-		formId: args.kitFormId,
-		contactId,
-		entry: args.entry,
-		hasAttribution: Boolean(args.optInAttribution),
-	})
+	try {
+		await log.info('skills.newsletter.doi.requested', {
+			formId: args.kitFormId,
+			contactId,
+			entry: args.entry,
+			hasAttribution: Boolean(args.optInAttribution),
+		})
+	} catch {
+		// The signup has already been handed off. Do not invite a resubmission.
+	}
 	return { contactId }
 }

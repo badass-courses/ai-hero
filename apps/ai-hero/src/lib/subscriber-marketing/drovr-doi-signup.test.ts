@@ -171,7 +171,7 @@ describe('resolveDoiSignupContact', () => {
 		).toEqual(['ai-hero'])
 	})
 
-	it('only reopens a settled request and preserves the original fact', async () => {
+	it('rechecks even a day-20 repeat and preserves the original fact', async () => {
 		const repository = setup()
 		const signup = (now: string) =>
 			resolveDoiSignupContact({
@@ -183,9 +183,9 @@ describe('resolveDoiSignupContact', () => {
 				now,
 			})
 		const original = '2026-11-01T00:00:00.000Z'
-		expect((await signup(original)).lateRepeat).toBe(false)
-		expect((await signup('2026-11-21T00:00:00.000Z')).lateRepeat).toBe(false)
-		expect((await signup('2026-11-23T00:00:00.000Z')).lateRepeat).toBe(true)
+		expect((await signup(original)).repeatSignup).toBe(false)
+		expect((await signup('2026-11-21T00:00:00.000Z')).repeatSignup).toBe(true)
+		expect((await signup('2026-11-23T00:00:00.000Z')).repeatSignup).toBe(true)
 		expect([...repository.contactEvents.values()]).toMatchObject([
 			{ occurredAt: original },
 		])

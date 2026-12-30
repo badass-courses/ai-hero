@@ -3,6 +3,11 @@ name: Evergreen Journey MySQL
 on:
   pull_request:
     paths:
+      - "apps/ai-hero/src/inngest/functions/drovr-signup-confirmation-metrics*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/drovr-signup-confirmation-metrics*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/drovr-confirmation-*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/drovr-doi-signup*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/signup-confirmation-rechecks*"
       - "apps/ai-hero/src/proxy.ts"
       - "apps/ai-hero/scripts/commerce-rig/comp-browser.mjs"
       - "apps/ai-hero/scripts/test-cohort-bearer-headers.mjs"
@@ -165,6 +170,11 @@ on:
   push:
     branches: [main]
     paths:
+      - "apps/ai-hero/src/inngest/functions/drovr-signup-confirmation-metrics*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/drovr-signup-confirmation-metrics*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/drovr-confirmation-*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/drovr-doi-signup*"
+      - "apps/ai-hero/src/lib/subscriber-marketing/signup-confirmation-rechecks*"
       - "apps/ai-hero/src/proxy.ts"
       - "apps/ai-hero/scripts/commerce-rig/comp-browser.mjs"
       - "apps/ai-hero/scripts/test-cohort-bearer-headers.mjs"
@@ -370,8 +380,22 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Start disposable socket Redis for confirmation polling
+        timeout-minutes: 4
+        run: |
+          sudo apt-get -o Acquire::Retries=1 update -qq
+          sudo apt-get -o Acquire::Retries=1 install -y redis-server redis-tools
+          socket="$RUNNER_TEMP/confirmation.sock"
+          redis-server --port 0 --unixsocket "$socket" --unixsocketperm 700 --save '' --daemonize yes --dir "$RUNNER_TEMP"
+          for _ in {1..50}; do
+            if redis-cli -s "$socket" ping | grep -qx PONG; then exit 0; fi
+            sleep 0.1
+          done
+          exit 1
+
       - name: Run guarded journey and course persistence suite
         env:
+          AIH_DISPOSABLE_REDIS_TEST_SOCKET: ${{ runner.temp }}/confirmation.sock
           AIH_EVERGREEN_JOURNEY_MYSQL_TEST_SERVER_URL: mysql://root:aih_test_password@127.0.0.1:3307/mysql
           AIH_EVERGREEN_COUPON_MYSQL_TEST_SERVER_URL: mysql://root:aih_test_password@127.0.0.1:3307/mysql
           AIH_PURCHASE_DISPUTES_MYSQL_URL: mysql://root:aih_test_password@127.0.0.1:3307/purchase_disputes_test
@@ -390,6 +414,7 @@ jobs:
           src/lib/subscriber-marketing/contact-integrity-maintenance.mysql.test.ts
           src/lib/test-principals/test-principal.mysql.test.ts
           src/lib/subscriber-marketing/signup-confirmation-reconciler.mysql.test.ts
+          src/inngest/functions/drovr-signup-confirmation-metrics.test.ts
           src/lib/subscriber-marketing/contact-sync-stores.mysql.test.ts
           src/lib/subscriber-marketing/contact-sync-reconcile.mysql.test.ts
           src/lib/subscriber-marketing/contact-sync-backfill.mysql.test.ts
