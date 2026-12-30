@@ -272,13 +272,13 @@ describe("where a run starts", () => {
       DROVR_SUPPRESSION_PULL_START,
     );
     expect(
-      suppressionPullSince({ any, full: "2026-12-19T11:00:01.000Z" }, now),
+      suppressionPullSince({ any, full: "2026-12-25T11:00:01.000Z" }, now),
     ).toBe("2026-12-19T10:00:00.000Z");
   });
 
-  it("is the first stop again once a week", () => {
+  it("is the first stop again after a day", () => {
     expect(
-      suppressionPullSince({ any, full: "2026-12-19T11:00:00.000Z" }, now),
+      suppressionPullSince({ any, full: "2026-12-25T11:00:00.000Z" }, now),
     ).toBe(DROVR_SUPPRESSION_PULL_START);
   });
 });

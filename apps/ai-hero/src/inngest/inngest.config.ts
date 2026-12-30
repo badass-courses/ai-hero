@@ -52,6 +52,7 @@ import { drovrContactProfileSync } from './functions/drovr-contact-profile-sync'
 import { drovrContactSyncBackfill } from './functions/drovr-contact-sync-backfill'
 import { drovrContactSyncRetry } from './functions/drovr-contact-sync-retry'
 import { drovrContactSyncReconcile } from './functions/drovr-contact-sync-reconcile'
+import { waitingProfiles } from './functions/waiting-profiles'
 import { drovrProfileRestatementSweep } from './functions/drovr-profile-restatement-sweep'
 import { drovrOwnerBirthGuard } from './functions/drovr-owner-birth-guard'
 import { drovrSuppressionPull } from './functions/drovr-suppression-pull'
@@ -228,6 +229,7 @@ const allFunctions = [
 	couponBatchAlarms,
 	drovrContactProfileSync,
 	drovrContactSyncReconcile,
+	waitingProfiles,
 	drovrProfileRestatementSweep,
 	drovrOwnerBirthGuard,
 	// Off means not registered, so it costs no runs.
