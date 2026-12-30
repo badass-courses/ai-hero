@@ -52,6 +52,8 @@ const event = {
 
 beforeEach(() => {
 	vi.clearAllMocks()
+	mocks.log.error.mockReset()
+	mocks.log.info.mockReset()
 	Object.assign(mocks.env, {
 		DROVR_DOI_FORMS: '9376133',
 		DROVR_API_BASE_URL: 'https://drovr.test',
@@ -97,6 +99,27 @@ describe('drovr-signup-deliver (owns the retry of POST /signups)', () => {
 		)
 	})
 
+	it.each([
+		['suppressed', 'error'],
+		['already-confirmed', 'info'],
+		['awaiting-confirmation', 'info'],
+	] as const)(
+		'keeps %s final even when the %s log fails',
+		async (status, level) => {
+			const fetch = vi.fn(async () => Response.json({ status }))
+			vi.stubGlobal('fetch', fetch)
+			mocks.log[level].mockRejectedValueOnce(new Error('logger offline'))
+			await expect(handler({ event, step })).resolves.toEqual({ status })
+			expect(mocks.log[level]).toHaveBeenCalledWith('drovr.signup.recorded', {
+				contactId: event.data.contactId,
+				formId: event.data.formId,
+				status,
+			})
+			expect(fetch).toHaveBeenCalledOnce()
+			expect(mocks.capture).not.toHaveBeenCalled()
+		},
+	)
+
 	it('an active stop stays stopped: drovr answers suppressed, ai-hero records it once and sends nothing else', async () => {
 		const fetch = vi.fn(async () => Response.json({ status: 'suppressed' }))
 		vi.stubGlobal('fetch', fetch)
@@ -121,7 +144,8 @@ describe('drovr-signup-deliver (owns the retry of POST /signups)', () => {
 		)
 	})
 
-	it('ends with NonRetriableError on a permanent refusal, and logs it', async () => {
+	it('ends with NonRetriableError even if logging a permanent refusal fails', async () => {
+		mocks.log.error.mockRejectedValueOnce(new Error('logger offline'))
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async () =>
