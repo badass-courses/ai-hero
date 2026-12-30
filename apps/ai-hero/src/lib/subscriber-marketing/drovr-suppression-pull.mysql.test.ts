@@ -8,12 +8,11 @@ import mysql, { type Pool } from "mysql2/promise";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { validateMySqlIntegrationServerUrl } from "../team-purchase-mysql-test-guard";
-import {
-  activeContactStops,
-  CONTACT_STOP_EVENT_TYPES,
-} from "./contact-stop-rule";
+import { activeContactStops, CONTACT_STOP_EVENT_TYPES } from "./contact-stop-rule";
 import { createDrizzleBackfillScan } from "./contact-sync-backfill-drizzle";
 import {
+  suppressionPullSince,
+  DROVR_SUPPRESSION_PULL_START,
   pullSuppressionPage,
   type DrovrSuppression,
 } from "./drovr-suppression-pull";
@@ -53,12 +52,11 @@ integration("drovr's stops in our records, on MySQL", () => {
     for (const migration of [
       "20260504_ai_hero_subscriber_marketing_gate_a.sql",
       "20260926_ai_hero_contact_sync.sql",
+      "20260926_ai_hero_contact_profile_hash.sql",
+      "20260927_ai_hero_contact_profile_ack.sql",
     ])
       await pool.query(
-        await fs.readFile(
-          new URL(`../../db/migrations/${migration}`, import.meta.url),
-          "utf8",
-        ),
+        await fs.readFile(new URL(`../../db/migrations/${migration}`, import.meta.url), "utf8"),
       );
     // SAFETY: the same schema and driver as the app, on a throwaway database.
     database = drizzle(pool, {
@@ -77,6 +75,7 @@ integration("drovr's stops in our records, on MySQL", () => {
     for (const table of [
       "ContactEvent",
       "ContactSyncCursor",
+      "ContactProfileVersion",
       "ProviderIdentity",
       "Contact",
     ])
@@ -129,8 +128,7 @@ integration("drovr's stops in our records, on MySQL", () => {
     );
     return counts;
   };
-  const pull = (...suppressions: DrovrSuppression[]) =>
-    pullWith({}, ...suppressions);
+  const pull = (...suppressions: DrovrSuppression[]) => pullWith({}, ...suppressions);
 
   const resubscribed = (contactId: string, at: string) =>
     pool.query(
@@ -187,9 +185,7 @@ integration("drovr's stops in our records, on MySQL", () => {
       bounceAdded: 1,
     });
     await resubscribed("c1", "2026-11-01T00:00:00.000Z");
-    const ours = await createDrizzleSuppressionPullStore(database).readContacts(
-      ["c1", "c2"],
-    );
+    const ours = await createDrizzleSuppressionPullStore(database).readContacts(["c1", "c2"]);
     expect(activeContactStops(ours.get("c1")!.signals)).toEqual({
       unsubscribed: false,
       bounced: true,
@@ -214,9 +210,7 @@ integration("drovr's stops in our records, on MySQL", () => {
   });
 
   it("writes no more than the limit in all, over runs and retries", async () => {
-    const stops = ["c1", "c2", "c3"].map((id) =>
-      stop(id, "2026-10-04T10:00:00.000Z"),
-    );
+    const stops = ["c1", "c2", "c3"].map((id) => stop(id, "2026-10-04T10:00:00.000Z"));
     for (const stopped of [3, 2])
       expect(await pullWith({ limit: 2 }, ...stops)).toMatchObject({
         written: 1,
@@ -235,23 +229,89 @@ integration("drovr's stops in our records, on MySQL", () => {
     pool.query(
       `INSERT INTO AI_ContactEvent (id, contactId, providerIdentityId, provider, providerEventId, providerReference, eventType, semanticIdempotencyKey, privacyLevel, identityEvidence, payloadSummary, schemaVersion, occurredAt)
        VALUES (?, ?, 'pi', 'kit', ?, 'kit:email-preference:newsletter', 'contact.unsubscribed', ?, 'internal', '{}', '{}', 1, ?)`,
-      [
-        `own-${contactId}`,
-        contactId,
-        `own-${contactId}`,
-        `own-${contactId}`,
-        new Date(at),
-      ],
+      [`own-${contactId}`, contactId, `own-${contactId}`, `own-${contactId}`, new Date(at)],
     );
 
+  it("discovers yesterday's missed lift without removing a concurrent stop", async () => {
+    const at = "2026-10-04T10:00:00.000Z";
+    await pull(stop("c1", at));
+    const since = suppressionPullSince({ any: RUN, full: RUN }, "2026-12-27T10:20:00.123Z");
+    expect(since).toBe(DROVR_SUPPRESSION_PULL_START);
+    const store = createDrizzleSuppressionPullStore(database);
+    await pullSuppressionPage(
+      {
+        ...store,
+        readPage: async () => ({
+          ok: true,
+          page: { suppressions: [stop("c1", at, { lifted: true })], nextCursor: null },
+        }),
+        writeStops: async () => {
+          throw Error();
+        },
+        removePulled: async (ids) => {
+          await ownStop("c1", "2026-12-27T10:21:00.000Z");
+          return store.removePulled(ids);
+        },
+      },
+      { since },
+      {},
+    );
+    expect(await events()).toEqual(["c1 2026-12-27"]);
+  });
+  it("counts only stale confirmed unstopped versions and rotates past refused profiles", async () => {
+    const { findWaitingProfiles, rememberRequests, evidenceQuery } =
+      await import("./waiting-profiles");
+    // 60 stale, one accepted, one fresh, one unconfirmed and one stopped.
+    for (let n = 0; n < 64; n++) {
+      const id = "reader-" + n;
+      await pool.query(
+        "INSERT INTO AI_ContactProfileVersion (contactId,profileVersion,acknowledgedVersion,updatedAt) VALUES (?,2,?,?)",
+        [
+          id,
+          n === 60 ? 2 : n === 61 ? 1 : null,
+          new Date(Date.parse(RUN) - (n === 61 ? 3600000 : 4 * 86_400_000 + n * 1000)),
+        ],
+      );
+      if (n !== 62)
+        await pool.query(
+          `INSERT INTO AI_ContactEvent (id,contactId,providerIdentityId,provider,providerEventId,providerReference,eventType,semanticIdempotencyKey,privacyLevel,identityEvidence,payloadSummary,schemaVersion,occurredAt)
+VALUES (?,?,'pi','ai-hero',?,'ref','skills-newsletter.confirmed',?,'internal','{}','{}',1,?)`,
+          [id, id, id, id, new Date(RUN)],
+        );
+    }
+    await ownStop("reader-63", RUN);
+    const query = evidenceQuery(database, ["reader-1", "reader-2"]).toSQL();
+    const [plan] = await pool.query("EXPLAIN " + query.sql, query.params);
+    expect(plan).toMatchObject([{ key: "ContactEvent_contactId_idx", type: "range" }]);
+    const first = await findWaitingProfiles(database, RUN, 13);
+    expect(first).toMatchObject({ count: 60, newCount: 0, level: "info" });
+    expect(first.contactIds).toHaveLength(20);
+    expect((await evidenceQuery(database, ["reader-1"]))[0]?.occurredAt).toBeInstanceOf(Date);
+    await pool.query(
+      "UPDATE AI_ContactProfileVersion SET updatedAt=? WHERE contactId='reader-61'",
+      [new Date(Date.parse(RUN) - 2.5 * 86_400_000)],
+    );
+    const mixed = await findWaitingProfiles(database, RUN);
+    expect(mixed).toMatchObject({ count: 61, newCount: 1, level: "error", ids: first.ids });
+    expect(mixed.contactIds).toHaveLength(20);
+    expect(mixed.contactIds[0]).toBe("reader-61");
+    expect(first.ids).toEqual(Array.from({ length: 50 }, (_, i) => "reader-" + (59 - i)));
+    await pool.query(
+      "UPDATE AI_ContactProfileVersion SET acknowledgedVersion=2 WHERE contactId='reader-61'",
+    );
+    await rememberRequests(database, RUN, first.ids);
+    expect((await findWaitingProfiles(database, RUN)).ids).toEqual([]);
+    const next = await findWaitingProfiles(database, "2026-12-27T10:20:00.123Z");
+    expect(next.ids).toEqual(Array.from({ length: 10 }, (_, i) => "reader-" + (9 - i)));
+    expect((await findWaitingProfiles(database, "2027-01-02T10:20:00.123Z")).ids).toEqual(
+      first.ids,
+    );
+  });
   it("follows a lift at drovr, and leaves a stop of our own", async () => {
     const at = "2026-10-04T10:00:00.000Z";
     await pull(stop("c1", at), stop("c2", at), stop("c3", at));
     await ownStop("c2", "2026-10-06T00:00:00.000Z");
-    const lifts = [
-      stop("c1", at, { lifted: true }),
-      stop("c2", at, { lifted: true }),
-    ];
+    const lifts = [stop("c1", at, { lifted: true }), stop("c2", at, { lifted: true })];
     expect(await pull(...lifts, stop("c3", at))).toMatchObject({
       removed: 2,
       liftedButStopped: 1,
@@ -271,10 +331,7 @@ integration("drovr's stops in our records, on MySQL", () => {
     const at = "2026-10-20T10:00:00.000Z";
     const wrong = "list-import:2026-10-20/a";
     await pull(stop("c1", at), stop("c2", at, { source: wrong }));
-    await pullWith(
-      { run: "2026-12-26T11:20:00.000Z" },
-      stop("c3", at, { source: null }),
-    );
+    await pullWith({ run: "2026-12-26T11:20:00.000Z" }, stop("c3", at, { source: null }));
     await pool.query(
       `INSERT INTO AI_ContactEvent (id, contactId, providerIdentityId, provider, providerEventId, providerReference, eventType, semanticIdempotencyKey, privacyLevel, identityEvidence, payloadSummary, schemaVersion, occurredAt)
        VALUES ('page', 'c2', 'pi', 'ai-hero', 'page', 'contact:unsubscribe-page', 'contact.unsubscribed', 'page', 'internal', '{}', '{}', 1, ?)`,
@@ -302,14 +359,8 @@ integration("drovr's stops in our records, on MySQL", () => {
       kept.push(...rows);
     });
     expect(removed).toBe(1);
-    expect(kept).toMatchObject([
-      { contactId: "c2", semanticIdempotencyKey: expect.any(String) },
-    ]);
-    expect((await events()).sort()).toEqual([
-      "c1 2026-10-20",
-      "c2 2026-10-20",
-      "c3 2026-10-20",
-    ]);
+    expect(kept).toMatchObject([{ contactId: "c2", semanticIdempotencyKey: expect.any(String) }]);
+    expect((await events()).sort()).toEqual(["c1 2026-10-20", "c2 2026-10-20", "c3 2026-10-20"]);
   });
 
   it("remembers when the last runs started", async () => {

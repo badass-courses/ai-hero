@@ -17,7 +17,7 @@ import {
  * Reading the same stop twice is harmless: the second time we hold it
  * already. drovr dates a stop again when it applies again after a lift, but
  * not when an unsubscribe becomes a bounce or when it lifts one. So once a
- * week a run reads the whole list. Nothing is sent to drovr, where the stop
+ * day a run reads the whole list. Nothing is sent to drovr, where the stop
  * came from.
  *
  * A row follows its stop: once drovr has lifted it, the pull deletes its own
@@ -49,7 +49,7 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 export const SUPPRESSION_PULL_OVERLAP_MS = WEEK_MS;
 
 /** How often a run reads the whole list again. */
-export const SUPPRESSION_PULL_FULL_EVERY_MS = WEEK_MS;
+export const SUPPRESSION_PULL_FULL_EVERY_MS = 24 * 60 * 60 * 1000;
 
 export const SUPPRESSION_PULL_PAGE_LIMIT = 1000;
 

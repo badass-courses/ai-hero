@@ -19,6 +19,7 @@ export const DROVR_OUTBOX_POST_TIMEOUT_MS = 10_000
 export type DrovrOutboxPostPorts = {
 	ingestUrl: string
 	readBirthOptOuts(contactIds: readonly string[]): Promise<readonly string[]>
+	error?(event: string, fields: Record<string, unknown>): unknown
 	info(event: string, fields: Record<string, unknown>): unknown
 	apiKeyFor(tenantId: string): string | undefined
 	deliver(args: {
@@ -46,6 +47,18 @@ const isTransientStatus = (httpStatus: number | undefined) =>
 	httpStatus === 408 ||
 	httpStatus === 429
 
+async function recordSignup(
+	write: DrovrOutboxPostPorts['error'],
+	event: string,
+	fields: Record<string, unknown>,
+) {
+	try {
+		await write?.(event, fields)
+	} catch {
+		// A logging failure cannot change a delivery verdict.
+	}
+}
+
 async function postSignup(
 	row: DrovrOutboxRow,
 	ports: DrovrOutboxPostPorts,
@@ -56,17 +69,31 @@ async function postSignup(
 			transient: false,
 			reason: 'drovr signups are not configured',
 		}
+	const request = row.body as DrovrSignupRequest
 	try {
-		await ports.signup.post(row.body as DrovrSignupRequest)
+		const status = await ports.signup.post(request)
+		await recordSignup(
+			status === 'suppressed' ? ports.error : ports.info,
+			'drovr.signup.outcome',
+			{ contactId: request.contactId, status },
+		)
 		return { kind: 'delivered', httpStatus: 200 }
 	} catch (error) {
-		if (error instanceof DrovrSignupRefusedError)
+		if (error instanceof DrovrSignupRefusedError) {
+			await recordSignup(ports.error, 'drovr.signup.rejected', {
+				contactId: request.contactId,
+				httpStatus: error.httpStatus,
+				problemType: error.problemType?.includes('@')
+					? undefined
+					: error.problemType,
+			})
 			return {
 				kind: 'rejected',
 				httpStatus: error.httpStatus,
 				detail: error.message,
 				idempotencyKey: row.idempotencyKey,
 			}
+		}
 		if (error instanceof DrovrSignupRetryableError)
 			return {
 				kind: 'failed',

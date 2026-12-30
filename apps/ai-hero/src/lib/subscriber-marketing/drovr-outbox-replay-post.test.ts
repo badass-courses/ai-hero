@@ -339,6 +339,43 @@ describe('postDrovrOutboxRow', () => {
 		}
 		const row = asRow(outboxEntryForSignup(request) as never)
 
+		it.each([
+			'awaiting-confirmation',
+			'already-confirmed',
+			'suppressed',
+		] as const)('records %s without changing delivery', async (status) => {
+			const error = vi.fn(async () => {
+				throw new Error('log offline')
+			})
+			const p = ports({ error, signup: { post: async () => status } })
+			expect(await postDrovrOutboxRow(row, p)).toEqual({
+				kind: 'delivered',
+				httpStatus: 200,
+			})
+			expect(status === 'suppressed' ? error : p.info).toHaveBeenCalledWith(
+				'drovr.signup.outcome',
+				{ contactId: request.contactId, status },
+			)
+		})
+		it('records only the problem type on a final refusal', async () => {
+			const error = vi.fn()
+			const p = ports({
+				error,
+				signup: {
+					post: async () => {
+						throw new DrovrSignupRefusedError(422, 'invalid')
+					},
+				},
+			})
+			expect(await postDrovrOutboxRow(row, p)).toMatchObject({
+				kind: 'rejected',
+			})
+			expect(error).toHaveBeenCalledWith('drovr.signup.rejected', {
+				contactId: request.contactId,
+				problemType: 'invalid',
+				httpStatus: 422,
+			})
+		})
 		it('re-posts the signup and answers delivered', async () => {
 			const post = vi.fn(async () => 'awaiting-confirmation' as const)
 			expect(
