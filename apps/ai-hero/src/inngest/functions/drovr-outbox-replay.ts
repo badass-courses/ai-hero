@@ -78,6 +78,7 @@ export const drovrOutboxReplay = inngest.createFunction(
 							readBirthOptOuts: (ids) =>
 								readUnsubscribedValuePathContactIds(ids, db),
 							info: log.info,
+							error: log.error,
 							apiKeyFor: (tenantId) =>
 								drovrApiKeyForTenant(
 									tenantId as Parameters<typeof drovrApiKeyForTenant>[0],

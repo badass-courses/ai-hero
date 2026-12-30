@@ -20,7 +20,8 @@ export const drovrSuppressionPull = inngest.createFunction(
     retries: 3,
     concurrency: [{ limit: 1 }],
     singleton: { mode: "skip" },
-    // A first run reads every stop; the others read one page.
+    // Daily full reads and hourly catch-ups share this singleton. Each page
+    // gets its own step; finish bounds the entire run.
     timeouts: { finish: "50m" },
   },
   { cron: "TZ=UTC 20 * * * *" },

@@ -347,9 +347,11 @@ export class DrovrSignupRetryableError extends Error {
 /** drovr refused the signup for good (a 4xx); retrying cannot help. */
 export class DrovrSignupRefusedError extends Error {
 	readonly httpStatus: number
+	readonly problemType?: string
 	constructor(httpStatus: number, slug?: string) {
 		super(`drovr refused the signup: ${httpStatus}${slug ? ` ${slug}` : ''}`)
 		this.name = 'DrovrSignupRefusedError'
+		this.problemType = slug
 		this.httpStatus = httpStatus
 	}
 }
