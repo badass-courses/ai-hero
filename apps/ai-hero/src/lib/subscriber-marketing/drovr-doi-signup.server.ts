@@ -89,8 +89,12 @@ export async function requestDrovrDoiSignup(args: {
 		}),
 	})
 	if (repeatSignup) {
-		const warn = () =>
-			log.warn('doi.signup.recheck_failed', {}).catch(() => undefined)
+		// The signup is already handed off, so not even the warning may fail it.
+		const warn = async () => {
+			try {
+				await log.warn('doi.signup.recheck_failed', {})
+			} catch {}
+		}
 		try {
 			after(() =>
 				queueConfirmationRechecks([contactId], new Date(now)).catch(warn),
