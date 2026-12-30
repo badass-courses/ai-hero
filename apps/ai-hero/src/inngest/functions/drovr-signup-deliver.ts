@@ -21,6 +21,18 @@ import { isSyntheticPrincipalId } from '@/lib/synthetic-principal'
 import { log } from '@/server/logger'
 import { NonRetriableError } from 'inngest'
 
+async function logSignupVerdict(
+	level: 'info' | 'error',
+	event: 'drovr.signup.recorded' | 'drovr.signup.refused',
+	fields: Record<string, unknown>,
+) {
+	try {
+		await log[level](event, fields)
+	} catch {
+		// A logger outage must not retry or outbox a final verdict.
+	}
+}
+
 type PostSignupStep =
 	| { status: DrovrSignupStatus }
 	| { refused: number; reason: string }
@@ -102,7 +114,7 @@ export const drovrSignupDeliver = inngest.createFunction(
 						return { status: await postDrovrSignup(event.data, config) }
 					} catch (error) {
 						if (!(error instanceof DrovrSignupRefusedError)) throw error
-						await log.error('drovr.signup.refused', {
+						await logSignupVerdict('error', 'drovr.signup.refused', {
 							contactId: event.data.contactId,
 							formId: event.data.formId,
 							httpStatus: error.httpStatus,
@@ -120,7 +132,8 @@ export const drovrSignupDeliver = inngest.createFunction(
 		if ('refused' in posted) throw new NonRetriableError(posted.reason)
 		if ('outboxed' in posted) return { status: 'outboxed' as const }
 		const { status } = posted
-		await log.info('drovr.signup.recorded', {
+		const level = status === 'suppressed' ? 'error' : 'info'
+		await logSignupVerdict(level, 'drovr.signup.recorded', {
 			contactId: event.data.contactId,
 			formId: event.data.formId,
 			status,
