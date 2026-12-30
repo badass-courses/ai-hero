@@ -56,6 +56,7 @@ export default async function PostsIndexPage() {
 											<li key={item.path} className="truncate">
 												<Link
 													href={item.path}
+													prefetch={false}
 													className="text-muted-foreground hover:text-foreground underline-offset-4 hover:underline"
 												>
 													{item.title}
