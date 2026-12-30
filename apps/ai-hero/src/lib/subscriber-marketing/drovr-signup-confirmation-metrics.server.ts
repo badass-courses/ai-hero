@@ -81,7 +81,7 @@ export async function observeDrovrSignupConfirmations(args: {
 	backfillAfter?: string
 	terminalBefore?: string
 	onPage?: (cursor: Cursor | null, refusal?: Refusal) => Promise<void>
-	health?: { reads: number; failures: number; timeouts: number }
+	health?: { reads: number; failures: number; consecutiveTimeoutsOr5xx: number }
 	rechecks?: Recheck[]
 	repeatSignupAt?: (contactId: string) => Promise<string | undefined>
 	onUnconfirmed?: (position: Position) => Promise<void>
@@ -108,7 +108,11 @@ export async function observeDrovrSignupConfirmations(args: {
 	const confirmed = alias(contactEvent, 'confirmed')
 	const newer = alias(contactEvent, 'newer_request')
 	const repository = new DrizzleCaptureMarketingRepository(database)
-	const health = args.health ?? { reads: 0, failures: 0, timeouts: 0 }
+	const health = args.health ?? {
+		reads: 0,
+		failures: 0,
+		consecutiveTimeoutsOr5xx: 0,
+	}
 	const seen = new Set<string>()
 	const counts = {
 		selected: 0,
@@ -263,9 +267,13 @@ export async function observeDrovrSignupConfirmations(args: {
 				state = { unavailable: 'transport' }
 			}
 			health.reads++
-			health.timeouts =
-				'unavailable' in state && state.unavailable === 'timeout'
-					? health.timeouts + 1
+			// A single contact can consistently return 503 while the rest are healthy.
+			const status = 'unavailable' in state ? state.httpStatus : undefined
+			const serverError = status !== undefined && status >= 500 && status < 600
+			health.consecutiveTimeoutsOr5xx =
+				serverError ||
+				('unavailable' in state && state.unavailable === 'timeout')
+					? health.consecutiveTimeoutsOr5xx + 1
 					: 0
 			if ('unavailable' in state) {
 				unavailable(
@@ -274,6 +282,7 @@ export async function observeDrovrSignupConfirmations(args: {
 				)
 				await recheck?.defer()
 				const transient =
+					serverError ||
 					state.unavailable === 'transport' ||
 					state.unavailable === 'timeout' ||
 					state.unavailable === 'invalid-body'
@@ -281,13 +290,12 @@ export async function observeDrovrSignupConfirmations(args: {
 					missed ??= { ...next, blocked: passed.after }
 				}
 				if (transient || state.httpStatus !== undefined) health.failures++
-				const status = state.httpStatus
 				if (
 					status === 401 ||
 					status === 403 ||
 					status === 429 ||
-					(status !== undefined && status >= 500 && status < 600) ||
-					health.timeouts >= 3 ||
+					(serverError && state.retryAt !== undefined) ||
+					health.consecutiveTimeoutsOr5xx >= 3 ||
 					(health.reads === 3 && health.failures === 3)
 				) {
 					control.refusal = {

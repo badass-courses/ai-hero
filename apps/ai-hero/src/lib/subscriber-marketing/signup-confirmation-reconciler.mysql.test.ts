@@ -1021,6 +1021,14 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 
 	it.each([
 		['timeout,ok,timeout,timeout,ok', 5, false],
+		['503,ok,ok,ok', 4, false],
+		['ok,503,timeout,503,ok', 4, true],
+		['503,503,503,503,503', 3, true],
+		['503,timeout,ok,503,ok', 5, false],
+		['503-retry,ok', 1, true],
+		['401,ok', 1, true],
+		['403,ok', 1, true],
+		['429,ok', 1, true],
 		['ok,timeout,timeout,timeout,ok', 4, true],
 		['timeout,transport,invalid-body,ok', 3, true],
 		['ok,ok,timeout,ok', 4, false],
@@ -1038,6 +1046,19 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 				tier: 'recent',
 				read: async (id) => {
 					const answer = answers.shift()
+					if (answer === '503' || answer === '503-retry')
+						return {
+							unavailable: '5xx' as const,
+							httpStatus: 503,
+							...(answer === '503-retry'
+								? { retryAt: Date.parse(metricsTo) + 60_000 }
+								: {}),
+						}
+					if (answer === '401' || answer === '403' || answer === '429')
+						return {
+							unavailable: 'other-4xx' as const,
+							httpStatus: Number(answer),
+						}
 					if (
 						answer === 'timeout' ||
 						answer === 'transport' ||
@@ -1048,7 +1069,15 @@ integration('skills confirmation reconciler on disposable MySQL', () => {
 				},
 			})
 			expect(result.counts.read).toBe(reads)
+			expect(result.counts.confirmed).toBe(
+				pattern
+					.split(',')
+					.slice(0, reads)
+					.filter((answer) => answer === 'ok').length,
+			)
 			expect(Boolean(result.refusal)).toBe(paused)
+			if (pattern.startsWith('503-retry'))
+				expect(result.refusal?.retryAt).toBe(Date.parse(metricsTo) + 60_000)
 		},
 	)
 

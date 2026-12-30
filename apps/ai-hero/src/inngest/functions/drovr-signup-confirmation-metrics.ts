@@ -294,7 +294,7 @@ export async function runDrovrSignupConfirmationMetrics(
 				redis.zrem(DROVR_CONFIRMATION_RECHECK_KEY, ...invalidMembers),
 			)
 		// One failure sample across rechecks, head, sweep and backfill.
-		const health = { reads: 0, failures: 0, timeouts: 0 }
+		const health = { reads: 0, failures: 0, consecutiveTimeoutsOr5xx: 0 }
 		const repeatSignupAt = async (contactId: string) => {
 			const value = await useRedis('read-repeat-date', () =>
 				redis.get(repeatSignupKey(contactId)),

@@ -738,7 +738,7 @@ it.each([
 	[429, null, 'rate-limited', QUARTER_MS],
 	[401, null, 'unauthorized', QUARTER_MS],
 	[403, null, 'other-4xx', QUARTER_MS],
-	[500, null, '5xx', QUARTER_MS],
+	[503, '120', '5xx', 120_000],
 ] as const)(
 	'stops both lanes globally on HTTP %s / Retry-After %s',
 	async (status, header, reason, delay) => {
