@@ -16,6 +16,11 @@ import { retryTransientDatabaseRead } from '@/lib/transient-database-read'
 import { sql } from 'drizzle-orm'
 import { unstable_cache } from 'next/cache'
 
+export interface PublicPostIndexLink {
+	path: string
+	title: string
+}
+
 interface SitemapEntry {
 	url: string
 	title: string
@@ -223,6 +228,8 @@ async function buildIndex(mode: IndexMode): Promise<SitemapEntry[]> {
 		cr.type, cr.updatedAt DESC
 	`)
 
+	const postAndListDates: Array<Date | undefined> = []
+
 	otherContentItems.rows.forEach((item: any) => {
 		if (item.state !== 'published' || item.visibility !== 'public') return
 		// Alias URLs (same content as /skills or /skills/<changelog>) are not listed.
@@ -253,15 +260,18 @@ async function buildIndex(mode: IndexMode): Promise<SitemapEntry[]> {
 				return // Skip unknown types
 		}
 
+		const lastModified = publicationDate(
+			item.updatedAt,
+			item.publishedAt,
+			item.createdAt,
+		)
+		postAndListDates.push(lastModified)
+
 		sitemapEntries.push({
 			url,
 			title: item.title,
 			description: item.description || '',
-			lastModified: publicationDate(
-				item.updatedAt,
-				item.publishedAt,
-				item.createdAt,
-			),
+			lastModified,
 			changeFrequency,
 			priority,
 		})
@@ -341,6 +351,19 @@ async function buildIndex(mode: IndexMode): Promise<SitemapEntry[]> {
 	const skillChangelogEntries = await getSkillChangelogEntries({ limit: 100 })
 	const skillsUpdatedAt = pageUpdatedAt('skills-children')
 	const staticAcquisitionEntries: SitemapEntry[] = [
+		...(mode === 'sitemap'
+			? [
+					{
+						url: `${process.env.COURSEBUILDER_URL}/posts`,
+						title: 'AI Engineering Posts by Matt Pocock',
+						description:
+							'Browse every AI Hero article, tutorial, and guide on AI engineering with TypeScript.',
+						lastModified: latestTimestamp(postAndListDates),
+						changeFrequency: 'daily' as const,
+						priority: 0.9,
+					},
+				]
+			: []),
 		{
 			url: `${process.env.COURSEBUILDER_URL}/newsletter`,
 			title: 'AI Hero Newsletter by Matt Pocock',
@@ -445,4 +468,53 @@ export async function getPublicFeedEntries() {
 		...entry,
 		lastModified: new Date(entry.lastModified ?? 0),
 	}))
+}
+
+async function buildPublicPostIndexLinks(): Promise<PublicPostIndexLink[]> {
+	const result = await db.execute(sql`
+	SELECT
+		cr.fields->>'$.slug' AS slug,
+		cr.fields->>'$.title' AS title,
+		cr.fields->>'$.state' AS state,
+		cr.fields->>'$.visibility' AS visibility
+	FROM
+		${contentResource} cr
+	WHERE
+		cr.type IN ('post', 'list')
+		AND cr.fields->>'$.state' = 'published'
+		AND cr.fields->>'$.visibility' = 'public'
+		AND cr.deletedAt IS NULL
+	ORDER BY
+		COALESCE(cr.fields->>'$.publishedAt', cr.createdAt) DESC,
+		cr.updatedAt DESC
+	`)
+
+	const seen = new Set<string>()
+	const links: PublicPostIndexLink[] = []
+	for (const item of result.rows as Array<Record<string, unknown>>) {
+		if (item.state !== 'published' || item.visibility !== 'public') continue
+		const slug = typeof item.slug === 'string' ? item.slug.trim() : ''
+		const title = typeof item.title === 'string' ? item.title.trim() : ''
+		if (!slug || !title) continue
+		if (isAliasSlug(slug) || seen.has(slug)) continue
+		seen.add(slug)
+		links.push({ path: `/${slug}`, title })
+	}
+	return links
+}
+
+const getCachedPublicPostIndexLinks = unstable_cache(
+	async () => retryTransientDatabaseRead(buildPublicPostIndexLinks),
+	['public-post-index-links-v1'],
+	{
+		revalidate: 3600,
+		tags: ['posts', 'lists'],
+	},
+)
+
+/** Complete SSR link list for /posts so older published posts remain crawlable beyond page 1 of search. */
+export async function getPublicPostIndexLinks(): Promise<
+	PublicPostIndexLink[]
+> {
+	return getCachedPublicPostIndexLinks()
 }

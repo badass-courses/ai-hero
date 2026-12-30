@@ -24,6 +24,10 @@ vi.mock('@/lib/skill-changelog-query', () => ({
 	getSkillChangelogEntries: mocks.skills,
 }))
 import sitemap from './sitemap'
+import {
+	getPublicFeedEntries,
+	getPublicPostIndexLinks,
+} from '@/lib/public-content-index'
 
 const published = {
 	state: 'published',
@@ -221,5 +225,39 @@ describe('content-derived sitemap timestamps', () => {
 		const urls = (await sitemap()).map((entry) => entry.url)
 		expect(urls).not.toContain('https://www.aihero.dev/draft-post')
 		expect(urls).not.toContain('https://www.aihero.dev/unlisted-post')
+	})
+	it('includes /posts in the sitemap with the latest post timestamp, but not in the RSS feed', async () => {
+		const entries = await sitemap()
+		const postsEntry = entries.find(
+			(entry) => entry.url === 'https://www.aihero.dev/posts',
+		)
+		expect(postsEntry?.lastModified?.toISOString()).toBe(
+			'2026-10-15T00:00:00.000Z',
+		)
+
+		mocks.execute.mockReset()
+		mocks.execute
+			.mockResolvedValueOnce({ rows: [] })
+			.mockResolvedValueOnce({ rows: [published] })
+		const feedUrls = (await getPublicFeedEntries()).map((entry) => entry.url)
+		expect(feedUrls).not.toContain('https://www.aihero.dev/posts')
+	})
+	it('builds SSR /posts index links for published public posts and lists without drafts, unlisted, or aliases', async () => {
+		mocks.execute.mockReset()
+		mocks.execute.mockResolvedValueOnce({
+			rows: [
+				published,
+				{ ...published, slug: 'draft-post', state: 'draft' },
+				{ ...published, slug: 'unlisted-post', visibility: 'unlisted' },
+				{ ...published, slug: 'skills-catalog', title: 'Skills Catalog' },
+				{
+					...published,
+					slug: 'skills-changelog-v13-example',
+					title: 'Changelog',
+				},
+			],
+		})
+		const links = await getPublicPostIndexLinks()
+		expect(links).toEqual([{ path: '/public-post', title: 'Public' }])
 	})
 })
