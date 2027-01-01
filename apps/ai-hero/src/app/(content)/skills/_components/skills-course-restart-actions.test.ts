@@ -142,16 +142,19 @@ describe('resendSkillsCourseLessonOne', () => {
 			mocks.standing.mockResolvedValue({
 				state: 'subscribed',
 				contactId: 'contact_41',
-				drovrCourse: { sentAt: lesson('drovr').at },
+				drovrCourse: {
+					sentAt: lesson('drovr').at,
+					phase: running ? 'live' : 'ended',
+					running,
+				},
 			})
-			mocks.running.mockResolvedValue(running)
 			expect(await resendSkillsCourseLessonOne()).toEqual({
 				success: false,
 				reason: 'already-sent',
 				sentAt: '2026-12-03T10:00:00Z',
 				running,
 			})
-			expect(mocks.running).toHaveBeenCalledWith('contact_41', 4_000)
+			expect(mocks.running).not.toHaveBeenCalled()
 			expect(mocks.progress).toHaveBeenCalledWith('contact_41')
 			expect(mocks.inngestSend).not.toHaveBeenCalled()
 		})

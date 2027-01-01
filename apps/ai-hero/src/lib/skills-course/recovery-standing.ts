@@ -10,6 +10,8 @@ import { DROVR_SKILLS_COURSE_JOURNEY_ID } from "@/lib/subscriber-marketing/drovr
 import { SKILLS_WORKFLOW_VALUE_PATH } from "@/lib/subscriber-marketing/skills-newsletter-path-entry";
 import type { ContactEventRecord } from "@/lib/subscriber-marketing/types";
 
+import { courseStepIsCurrent } from "./course-running";
+
 /**
  * Whether an email may get a skills-course lesson-one recovery, answered from
  * AI Hero's own records and drovr instead of Kit (off-Kit family 8).
@@ -29,7 +31,7 @@ export type RecoveryStanding =
       contactId: string;
       email: string;
       kitSubscriberId?: string;
-      drovrCourse?: { sentAt?: string; pending?: boolean };
+      drovrCourse?: DrovrCourse & { running: boolean };
       previousCourseEnded?: boolean;
     }
   | {
@@ -54,6 +56,12 @@ export type RecoveryStanding =
         | "drovr-course-unreadable";
     };
 
+type DrovrCourse = {
+  phase?: "live" | "ended";
+  dueAt?: string;
+  sentAt?: string;
+};
+
 export type RecoveryStandingReader = {
   findContactByEmail(
     email: string,
@@ -63,9 +71,7 @@ export type RecoveryStandingReader = {
     contactId: string,
     eventType: string,
   ): Promise<ContactEventRecord[]>;
-  readDrovrCourse(
-    contactId: string,
-  ): Promise<{ sentAt?: string; pending?: boolean } | undefined>;
+  readDrovrCourse(contactId: string): Promise<DrovrCourse | undefined>;
   /** Read the contact and older aliases. Throws when unreadable. */
   readDrovrStops(
     contactId: string,
@@ -173,7 +179,13 @@ export async function readRecoveryStanding(args: {
     contactId,
     email,
     kitSubscriberId,
-    drovrCourse,
+    drovrCourse: drovrCourse && {
+      ...drovrCourse,
+      running:
+        list.confirmed &&
+        drovrCourse.phase === "live" &&
+        courseStepIsCurrent(drovrCourse.dueAt),
+    },
     ...(previousCourseEnded && { previousCourseEnded }),
   };
 }

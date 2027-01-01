@@ -18,6 +18,10 @@ vi.mock('@/coursebuilder/email-list-provider', () => ({
 	emailListProvider: { getSubscriberByEmail: kit.getSubscriberByEmail },
 }))
 
+vi.mock('@/lib/skills-course/course-progress.server', () => ({
+	isCourseRunning: vi.fn(async () => true),
+}))
+
 vi.mock('@/env.mjs', () => ({
 	env: {
 		SUPPORT_WEBHOOK_SECRET: 'test-support-secret',
@@ -246,6 +250,82 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 			}
 		}
 
+		it.each(['preview', 'readback', 'apply'])(
+			'answers %s without a Kit id or a legacy send',
+			async (operation) => {
+				const reader = standingReader()
+				reader.findKitSubscriberIds = async () => []
+				reader.findContactEventsByType = async () => []
+				reader.readDrovrCourse = async () => ({
+					sentAt: '2026-09-01T10:00:00Z',
+				})
+				const { handler, deps } = handlerWith(reader)
+				vi.mocked(deps.store.findContext).mockResolvedValue({
+					contactId: 'contact_41',
+				})
+				const response = await handler(
+					request({
+						...BODY,
+						operation,
+						identity: { email: BODY.identity.email },
+						...(operation === 'apply' && {
+							allowWrite: true,
+							previewToken: `${Date.now() + 60_000}.sig`,
+						}),
+					}),
+				)
+				const result = await response.json()
+				if (operation === 'apply')
+					expect(result).toEqual({
+						state: 'blocked',
+						reason: 'course-enrollment-not-found',
+					})
+				else
+					expect(result).toEqual({
+						state: 'read-only',
+						contactId: 'contact_41',
+						sentAt: '2026-09-01T10:00:00Z',
+						running: true,
+					})
+				expect(result.previewToken).toBeUndefined()
+				expect(deps.store.createIntent).not.toHaveBeenCalled()
+				expect(deps.provider.send).not.toHaveBeenCalled()
+				expect(deps.email.build).not.toHaveBeenCalled()
+			},
+		)
+
+		it('reports a stop reason without an alias', async () => {
+			const reader = standingReader({ drovrStops: [{ reason: 'complained' }] })
+			reader.findKitSubscriberIds = async () => []
+			const { handler, deps } = handlerWith(reader)
+			const response = await handler(
+				request({ ...BODY, identity: { email: BODY.identity.email } }),
+			)
+			expect(await response.json()).toMatchObject({
+				state: 'blocked',
+				reason: 'contact-stopped',
+				stopReason: 'complained',
+			})
+			expect(deps.email.build).not.toHaveBeenCalled()
+		})
+
+		it('never previews when a Kit alias exists but there is no legacy intent', async () => {
+			const reader = standingReader()
+			reader.readDrovrCourse = async () => ({})
+			const { handler, deps } = handlerWith(reader)
+			vi.mocked(deps.store.findContext).mockResolvedValue({
+				contactId: 'contact_41',
+			})
+			const response = await handler(request(BODY))
+			expect(await response.json()).toEqual({
+				state: 'read-only',
+				contactId: 'contact_41',
+				sentAt: null,
+				running: true,
+			})
+			expect(deps.email.build).not.toHaveBeenCalled()
+		})
+
 		it('subscribed: previews without asking Kit', async () => {
 			const { handler } = handlerWith(standingReader())
 			const response = await handler(request(BODY))
@@ -272,6 +352,7 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 			expect(await response.json()).toEqual({
 				state: 'blocked',
 				reason: 'contact-stopped',
+				stopReason: 'unsubscribed',
 			})
 			expect(deps.store.createIntent).not.toHaveBeenCalled()
 			expect(deps.provider.send).not.toHaveBeenCalled()
@@ -286,6 +367,7 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 			expect(await response.json()).toEqual({
 				state: 'blocked',
 				reason: 'contact-stopped',
+				stopReason: 'complained',
 			})
 		})
 

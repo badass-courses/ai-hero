@@ -14,6 +14,7 @@ import { readDrovrListState } from "@/lib/subscriber-marketing/drovr-list-state"
 import { DROVR_SKILLS_COURSE_JOURNEY_ID } from "@/lib/subscriber-marketing/drovr-shadow-emitter";
 import { readDrovrOptOuts } from "@/lib/subscriber-marketing/drovr-opt-out-reader";
 
+import { coursePhase } from "./course-running";
 import type { RecoveryStandingReader } from "./recovery-standing";
 
 export function createRecoveryStandingReader(
@@ -47,16 +48,22 @@ export function createRecoveryStandingReader(
         }),
         readDrovrEmailDelivery({ ...args, email: SKILLS_WORKFLOW_EMAIL_ZERO }),
       ]);
-      if (!actor.ok || !lesson.ok)
-        throw new Error("Recovery course unavailable");
+      if (!lesson.ok) throw new Error("Recovery course unavailable");
+      const snapshot = actor.ok && actor.found ? actor : undefined;
+      const phase = snapshot && coursePhase(snapshot.stateName);
       const { status, deliveredAt } = lesson.delivery;
       if (status === "delivered") {
         if (!deliveredAt || !Number.isFinite(Date.parse(deliveredAt)))
           throw new Error("Recovery delivery date unavailable");
-        return { sentAt: deliveredAt };
+        // Delivery is known even if we can't predict the next lesson.
+        return { phase, dueAt: snapshot?.dueAt, sentAt: deliveredAt };
       }
-      if (status === "pending") return { pending: true };
-      return actor.found ? {} : undefined;
+      if (!actor.ok || (actor.found && !phase))
+        throw new Error("Recovery course state unavailable");
+      // A pending route can outlive the course that chose it.
+      return actor.found || status === "pending"
+        ? { phase, dueAt: snapshot?.dueAt }
+        : undefined;
     },
     async readDrovrStops(contactId, aliases) {
       // A historical Kit alias may resolve to another directory row. Keep

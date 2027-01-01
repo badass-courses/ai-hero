@@ -21,6 +21,7 @@ vi.mock('@/lib/preview-effects', () => ({
 }))
 vi.mock('@/lib/skills-course/course-progress.server', () => ({
 	readSkillsCourseProgress: mocks.progress,
+	isCourseRunning: vi.fn(),
 }))
 vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
 	createRecoveryStandingReader: () => ({

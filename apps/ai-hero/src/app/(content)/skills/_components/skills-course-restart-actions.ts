@@ -13,7 +13,6 @@ import {
 } from '@/inngest/events/skills-newsletter'
 import { inngest } from '@/inngest/inngest.server'
 import {
-	isCourseRunning,
 	readSkillsCourseProgress,
 	readSentLesson,
 } from '@/lib/skills-course/course-progress.server'
@@ -113,15 +112,9 @@ async function recoverLessonOne(resubscribe: boolean) {
 		if (progress === 'unknown') throw new Error('Course progress unavailable')
 		// A fresh opt-in changes today's standing, not permission for an old send.
 		let sentAt = standing.drovrCourse?.sentAt
-		if (
-			!sentAt &&
-			standing.previousCourseEnded &&
-			!standing.drovrCourse?.pending &&
-			!(
-				standing.drovrCourse &&
-				(await isCourseRunning(contactId, RECOVERY_LIST_TIMEOUT_MS))
-			)
-		) {
+		if (!sentAt && standing.drovrCourse?.phase === 'ended')
+			return { success: false as const, reason: 'course-ended' as const }
+		if (!sentAt && standing.previousCourseEnded && !standing.drovrCourse) {
 			const lesson = await readSentLesson(contactId, 1)
 			if (lesson === 'unknown') throw new Error('Delivery unavailable')
 			if (!lesson)
@@ -133,7 +126,7 @@ async function recoverLessonOne(resubscribe: boolean) {
 				success: false as const,
 				reason: 'already-sent' as const,
 				sentAt,
-				running: await isCourseRunning(contactId, RECOVERY_LIST_TIMEOUT_MS),
+				running: standing.drovrCourse?.running ?? false,
 			}
 		}
 		const requestId = randomUUID()

@@ -7,7 +7,10 @@ import { z } from 'zod'
 import { db } from '@/db'
 import { sideEffectIntent } from '@/db/schema'
 import { env } from '@/env.mjs'
-import { readSkillsCourseProgress } from '@/lib/skills-course/course-progress.server'
+import {
+	isCourseRunning,
+	readSkillsCourseProgress,
+} from '@/lib/skills-course/course-progress.server'
 import { buildSkillsCourseLessonOneEmail } from '@/lib/skills-course/lesson-one-email'
 import { createPostmarkSkillsLessonOneRecoveryProvider } from '@/lib/skills-course/postmark-lesson-one-recovery'
 import {
@@ -25,6 +28,7 @@ import {
 	type SkillsLessonOneRecoveryDependencies,
 } from '@/lib/skills-course/support-lesson-one-recovery'
 import { isMysqlDuplicateEntryError } from '@/lib/mysql-primary-key-retry'
+import { isDrovrOwnedIntent } from '@/lib/subscriber-marketing/drovr-ownership'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
 import {
 	SKILLS_WORKFLOW_EMAIL_ZERO,
@@ -41,7 +45,7 @@ import { withSkill } from '@/server/with-skill'
 const identitySchema = z
 	.object({
 		email: z.string().email(),
-		kitSubscriberId: z.string().min(1).max(64),
+		kitSubscriberId: z.string().min(1).max(64).optional(),
 	})
 	.strict()
 
@@ -112,7 +116,7 @@ export function createSkillsLessonOneRecoveryPostHandler(args: {
 			args.dependencies ?? createProductionDependencies(args.webhookSecret)
 		const result = await runSupportSkillsLessonOneRecovery({
 			command,
-			dependencies,
+			dependencies: { courseRunning: isCourseRunning, ...dependencies },
 		})
 		await log.info('skills.course.lesson_one_support_recovery', {
 			operation: command.operation,
@@ -162,16 +166,18 @@ export function createLocalRecoverySubscribers(
 			)
 			switch (standing.state) {
 				case 'subscribed':
-					if (standing.previousCourseEnded) return { state: 'stopped' }
-					if (!standing.kitSubscriberId) return { state: 'invalid' }
+					if (standing.previousCourseEnded)
+						return { state: 'stopped', reason: 'course-ended' }
 					return {
 						state: 'found',
 						id: standing.kitSubscriberId,
+						contactId: standing.contactId,
+						sentAt: standing.drovrCourse?.sentAt,
 						email: standing.email,
 						subscriberState: 'active',
 					}
 				case 'stopped':
-					return { state: 'stopped' }
+					return { state: 'stopped', reason: standing.reason }
 				case 'unknown':
 					return { state: 'unknown' }
 				case 'not-found':
@@ -211,6 +217,7 @@ function createProductionDependencies(
 					)
 				const sourceIntent = intents.find(
 					(intent) =>
+						!isDrovrOwnedIntent(intent) &&
 						intent.metadata.valuePathSlug === SKILLS_WORKFLOW_VALUE_PATH &&
 						intent.metadata.emailResourceId === SKILLS_WORKFLOW_EMAIL_ZERO,
 				)
@@ -390,6 +397,7 @@ function resultStatus(
 	result: Awaited<ReturnType<typeof runSupportSkillsLessonOneRecovery>>,
 ) {
 	switch (result.state) {
+		case 'read-only':
 		case 'ready':
 		case 'completed':
 		case 'pending':

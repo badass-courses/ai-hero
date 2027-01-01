@@ -14,6 +14,7 @@ import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubsc
 import { valuePathIntentCompletedAt } from '@/lib/subscriber-marketing/value-path-completion'
 
 import type { SentLesson } from './course-lessons'
+import { coursePhase, courseStepIsCurrent } from './course-running'
 
 const PERSONAL = 'ai-hero-skills-workflow.email-'
 const TEAM = 'ai-hero-skills-team-workflow.team-email-'
@@ -54,9 +55,6 @@ export async function readSentLesson(
 	return { number, at, by, ...(number > 1 && { path }) }
 }
 
-/** drovr calls a send stuck once it has waited this long. */
-const STUCK_AFTER_MS = 60 * 60 * 1000
-
 /**
  * Whether drovr is still sending someone the course, so more lessons really
  * will come. False for anyone who stopped mail, whose address bounced or whose
@@ -81,8 +79,8 @@ export async function isCourseRunning(
 		return (
 			course.ok &&
 			course.found &&
-			/^(email|teamEmail)\d\.(waiting|pending)$/.test(course.stateName) &&
-			Date.parse(course.dueAt ?? '') > Date.now() - STUCK_AFTER_MS &&
+			coursePhase(course.stateName) === 'live' &&
+			courseStepIsCurrent(course.dueAt) &&
 			list?.state === 'confirmed' &&
 			!list.stops.some(({ scope }) =>
 				['all', DROVR_SKILLS_COURSE_JOURNEY_ID].includes(scope),

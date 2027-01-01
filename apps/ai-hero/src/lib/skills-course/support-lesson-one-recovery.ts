@@ -20,7 +20,7 @@ export type SkillsLessonOneRecoveryAudit = {
 
 export type SkillsLessonOneRecoveryIdentity = {
 	email: string
-	kitSubscriberId: string
+	kitSubscriberId?: string
 }
 
 type RecoveryRequestBase = {
@@ -39,11 +39,18 @@ export type SkillsLessonOneRecoveryCommand =
 	| (RecoveryRequestBase & { operation: 'readback' })
 
 export type RecoverySubscriberLookup =
-	| { state: 'found'; id: string; email: string; subscriberState?: string }
+	| {
+			state: 'found'
+			id?: string
+			contactId?: string
+			sentAt?: string
+			email: string
+			subscriberState?: string
+	  }
 	| { state: 'missing' }
 	| { state: 'invalid' }
 	/** A local or drovr stop: no recovery send. */
-	| { state: 'stopped' }
+	| { state: 'stopped'; reason?: string }
 	/** The stop state could not be read: fail closed, no send. */
 	| { state: 'unknown' }
 
@@ -97,10 +104,11 @@ export type RecoveryProviderSendResult =
 	| { state: 'ambiguous'; reason: string }
 
 export type SkillsLessonOneRecoveryDependencies = {
+	courseRunning?: (contactId: string) => Promise<boolean>
 	subscribers: {
 		findByEmail(
 			email: string,
-			expectedKitSubscriberId: string,
+			expectedKitSubscriberId?: string,
 		): Promise<RecoverySubscriberLookup>
 	}
 	store: {
@@ -145,6 +153,12 @@ export type SkillsLessonOneRecoveryDependencies = {
 
 export type SkillsLessonOneRecoveryResult =
 	| {
+			state: 'read-only'
+			contactId: string
+			sentAt: string | null
+			running: boolean
+	  }
+	| {
 			state: 'ready'
 			operation: 'preview'
 			previewToken: string
@@ -180,6 +194,7 @@ export type SkillsLessonOneRecoveryResult =
 		  }
 	| {
 			state: 'blocked'
+			stopReason?: string
 			reason:
 				| 'kit-subscriber-not-found'
 				| 'kit-subscriber-invalid'
@@ -290,14 +305,19 @@ async function prepareRecovery(
 		return { state: 'blocked', reason: 'kit-subscriber-invalid' }
 	}
 	if (subscriber.state === 'stopped') {
-		return { state: 'blocked', reason: 'contact-stopped' }
+		return {
+			state: 'blocked',
+			reason: 'contact-stopped',
+			...(subscriber.reason && { stopReason: subscriber.reason }),
+		}
 	}
 	if (subscriber.state === 'unknown') {
 		return { state: 'blocked', reason: 'stop-state-unknown' }
 	}
 	if (
 		normalizeEmail(subscriber.email) !== email ||
-		subscriber.id !== command.identity.kitSubscriberId
+		(command.identity.kitSubscriberId !== undefined &&
+			subscriber.id !== command.identity.kitSubscriberId)
 	) {
 		return { state: 'blocked', reason: 'identity-mismatch' }
 	}
@@ -312,8 +332,27 @@ async function prepareRecovery(
 	if (!context) {
 		return { state: 'blocked', reason: 'contact-not-found' }
 	}
-	if (!context.sourceIntentId || !context.sourceNextActionId) {
-		return { state: 'blocked', reason: 'course-enrollment-not-found' }
+	if (subscriber.contactId && context.contactId !== subscriber.contactId)
+		return { state: 'blocked', reason: 'identity-mismatch' }
+	// Email-only requests are lookup only. The legacy send still requires
+	// the caller's trusted alias and both original intent references.
+	if (
+		!command.identity.kitSubscriberId ||
+		!context.sourceIntentId ||
+		!context.sourceNextActionId
+	) {
+		if (
+			command.operation === 'apply' ||
+			!subscriber.contactId ||
+			!dependencies.courseRunning
+		)
+			return { state: 'blocked', reason: 'course-enrollment-not-found' }
+		return {
+			state: 'read-only',
+			contactId: context.contactId,
+			sentAt: subscriber.sentAt ?? null,
+			running: await dependencies.courseRunning(context.contactId),
+		}
 	}
 	if (
 		context.sourceKitSubscriberId &&
