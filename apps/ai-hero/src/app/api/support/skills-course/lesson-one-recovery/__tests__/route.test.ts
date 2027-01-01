@@ -224,6 +224,7 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 				findKitSubscriberIds: async () => ['kit_41'],
 				findContactEventsByType: async (_id, type) =>
 					events.filter((entry) => entry.eventType === type),
+				readDrovrCourse: async () => undefined,
 				readDrovrStops: async () => {
 					if (options.drovrDown) throw new Error('drovr 503')
 					return options.drovrStops ?? []

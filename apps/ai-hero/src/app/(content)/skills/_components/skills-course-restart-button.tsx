@@ -5,19 +5,72 @@ import {
 	FinishedCourse,
 	LessonAlreadySent,
 } from '@/components/skills/course-lessons'
+import { env } from '@/env.mjs'
 import Spinner from '@/components/spinner'
 
 import { cn } from '@coursebuilder/utils/cn'
 
-import { resendSkillsCourseLessonOne } from './skills-course-restart-actions'
+import {
+	resendSkillsCourseLessonOne,
+	subscribeAgainForSkills,
+} from './skills-course-restart-actions'
 
 export type LessonOneResult =
-	| { state: 'sent' | 'finished' | 'error' }
+	| {
+			state:
+				| 'sent'
+				| 'finished'
+				| 'error'
+				| 'undeliverable'
+				| 'not-identified'
+				| 'standing-changed'
+	  }
+	| { state: 'unsubscribed'; subscribe: () => void; pending: boolean }
 	| { state: 'already-sent'; sentAt: string; running: boolean }
 
 /** What the button found out. */
 export function LessonOneAnswer({ result }: { result: LessonOneResult }) {
 	switch (result.state) {
+		case 'unsubscribed':
+			return (
+				<div
+					className="flex w-full flex-wrap items-center gap-3 text-sm leading-relaxed"
+					role="status"
+				>
+					<p>You unsubscribed from our emails, so the lessons stopped.</p>
+					<button
+						type="button"
+						disabled={result.pending}
+						onClick={result.subscribe}
+						className="bg-primary text-primary-foreground focus-visible:ring-ring min-h-11 cursor-pointer rounded-md px-4 font-semibold focus-visible:ring-2 disabled:opacity-60"
+					>
+						{result.pending ? 'Sending confirmation…' : 'Subscribe again'}
+					</button>
+				</div>
+			)
+		case 'undeliverable':
+			return (
+				<p className="w-full text-sm leading-relaxed" role="status">
+					Our emails aren’t getting through to this address. For help, email{' '}
+					<a
+						className="text-primary break-all underline"
+						href={`mailto:${env.NEXT_PUBLIC_SUPPORT_EMAIL}`}
+					>
+						{env.NEXT_PUBLIC_SUPPORT_EMAIL}
+					</a>
+					.
+				</p>
+			)
+		case 'not-identified':
+			return (
+				<p role="status">Sign in with the email you used for the course.</p>
+			)
+		case 'standing-changed':
+			return (
+				<p role="status">
+					Your subscription changed. Refresh the page to check it.
+				</p>
+			)
 		case 'sent':
 			return (
 				<p className="text-primary w-full text-sm font-medium" role="status">
@@ -62,10 +115,11 @@ export function SkillsCourseRestartButton({
 	const [isPending, startTransition] = React.useTransition()
 	const [result, setResult] = React.useState<LessonOneResult | null>(null)
 
-	const resend = () => {
-		setResult(null)
+	const recover = (subscribe = false) => {
 		startTransition(async () => {
-			const response = await resendSkillsCourseLessonOne()
+			const response = await (
+				subscribe ? subscribeAgainForSkills() : resendSkillsCourseLessonOne()
+			).catch(() => ({ success: false, reason: 'request-failed' }) as const)
 			if (response.success) {
 				setResult({ state: 'sent' })
 			} else if (response.reason === 'finished') {
@@ -75,18 +129,31 @@ export function SkillsCourseRestartButton({
 				setResult({ state: 'already-sent', sentAt, running })
 			} else if (response.reason === 'confirmation-required') {
 				window.location.assign(response.confirmationUrl)
+			} else if (response.reason === 'unsubscribed') {
+				setResult({
+					state: 'unsubscribed',
+					subscribe: () => recover(true),
+					pending: false,
+				})
+			} else if (response.reason !== 'request-failed') {
+				setResult({ state: response.reason })
 			} else {
 				setResult({ state: 'error' })
 			}
 		})
 	}
 
+	if (result?.state === 'unsubscribed')
+		return <LessonOneAnswer result={{ ...result, pending: isPending }} />
+	if (result?.state === 'undeliverable')
+		return <LessonOneAnswer result={result} />
+
 	return (
 		<>
 			<button
 				type="button"
 				data-recovery-surface={source}
-				onClick={resend}
+				onClick={() => recover()}
 				disabled={isPending || (result !== null && result.state !== 'error')}
 				className={cn(
 					'border-primary text-primary hover:bg-primary/10 focus-visible:ring-ring inline-flex h-11 min-w-[184px] cursor-pointer items-center justify-center rounded-[9px] border bg-transparent px-5 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60',

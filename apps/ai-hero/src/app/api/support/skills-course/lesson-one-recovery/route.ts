@@ -162,6 +162,7 @@ export function createLocalRecoverySubscribers(
 			)
 			switch (standing.state) {
 				case 'subscribed':
+					if (!standing.kitSubscriberId) return { state: 'invalid' }
 					return {
 						state: 'found',
 						id: standing.kitSubscriberId,

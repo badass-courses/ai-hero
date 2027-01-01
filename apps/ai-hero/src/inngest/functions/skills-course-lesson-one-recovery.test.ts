@@ -80,7 +80,8 @@ type TestEvent = {
 		requestId: string
 		recoveryKey: string
 		requestedAt: string
-		kitSubscriberId: string
+		kitSubscriberId?: string
+		contactId?: string
 		source: 'authenticated-session' | 'signed-recovery-token'
 	}
 }
@@ -518,6 +519,39 @@ describe('skills course lesson-one recovery', () => {
 					...extra,
 				},
 			})
+
+		it('waits for a course observed in drovr without an owner event', async () => {
+			delivery('pending')
+			const { step } = createDurableStep()
+			const data = {
+				...event.data,
+				contactId: 'local',
+				kitSubscriberId: undefined,
+				drovrCourse: true,
+			}
+			await expect(
+				fn.handler({ event: { ...event, data }, step }),
+			).rejects.toThrow()
+			expect(mocks.readDrovrDelivery).toHaveBeenCalledOnce()
+			expect(mocks.sendDelivery).not.toHaveBeenCalled()
+		})
+
+		it('checks contact-only requests without a Kit lookup and waits for drovr', async () => {
+			drovrOwned()
+			delivery('not-started')
+			const { step } = createDurableStep()
+			const data = {
+				...event.data,
+				contactId: 'contact-private-41',
+				kitSubscriberId: undefined,
+			}
+			await expect(
+				fn.handler({ event: { ...event, data }, step }),
+			).rejects.toThrow()
+			expect(mocks.findProviderIdentity).not.toHaveBeenCalled()
+			expect(mocks.readDrovrDelivery).toHaveBeenCalledOnce()
+			expect(mocks.sendDelivery).not.toHaveBeenCalled()
+		})
 
 		it('is satisfied, with no send, once drovr delivered lesson one (even before the request)', async () => {
 			// cabzpvlx: PostShiba delivered at 15:07:42Z, the automatic

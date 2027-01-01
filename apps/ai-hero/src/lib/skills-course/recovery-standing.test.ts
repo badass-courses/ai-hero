@@ -60,6 +60,7 @@ function reader(
       if (options.failEvents) throw new Error("database down");
       return events.filter((entry) => entry.eventType === type);
     }),
+    readDrovrCourse: async () => undefined,
     readDrovrStops: vi.fn(async () => {
       if (options.failDrovr) throw new Error("drovr 503");
       return options.drovrStops ?? [];
@@ -161,7 +162,7 @@ describe("readRecoveryStanding (off Kit)", () => {
       reason: "unsubscribed",
       source: "drovr",
     });
-    expect(r.readDrovrStops).toHaveBeenCalledWith("41");
+    expect(r.readDrovrStops).toHaveBeenCalledWith("contact_41", ["41"]);
   });
 
   it("unknown: drovr unreadable fails closed", async () => {
@@ -196,15 +197,14 @@ describe("readRecoveryStanding (off Kit)", () => {
     expect(r.readDrovrStops).not.toHaveBeenCalled();
   });
 
-  it("unknown: two Kit aliases with no trusted id to pick one", async () => {
-    const standing = await readRecoveryStanding({
-      email: EMAIL,
-      reader: reader({ kitIds: ["41", "52"] }),
+  it("uses the contact without guessing between aliases, checking both", async () => {
+    const r = reader({ kitIds: ["41", "52"] });
+    const standing = await readRecoveryStanding({ email: EMAIL, reader: r });
+    expect(standing).toMatchObject({
+      state: "subscribed",
+      contactId: "contact_41",
     });
-    expect(standing).toEqual({
-      state: "unknown",
-      reason: "kit-identity-ambiguous",
-    });
+    expect(r.readDrovrStops).toHaveBeenCalledWith("contact_41", ["41", "52"]);
   });
 
   it("a trusted Kit id picks its alias", async () => {

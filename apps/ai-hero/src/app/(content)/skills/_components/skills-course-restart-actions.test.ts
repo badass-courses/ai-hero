@@ -6,14 +6,19 @@ const mocks = vi.hoisted(() => ({
 	log: { error: vi.fn(), info: vi.fn() },
 	readRecoveryToken: vi.fn(),
 	requestDoi: vi.fn(),
-	env: { DROVR_API_BASE_URL: 'https://drovr.test', DROVR_API_KEY_ORG_AIHERO: 'test-key' } as Record<string, string | undefined>,
+	env: {
+		DROVR_API_BASE_URL: 'https://drovr.test',
+		DROVR_API_KEY_ORG_AIHERO: 'test-key',
+	} as Record<string, string | undefined>,
 	standing: vi.fn(),
 	progress: vi.fn(),
-	lesson: vi.fn(),
 	running: vi.fn(),
 }))
 
 vi.mock('@/env.mjs', () => ({ env: mocks.env }))
+vi.mock('@/lib/subscribe-bot-defense.server', () => ({
+	guardSubscribe: async () => null,
+}))
 vi.mock('next/headers', () => ({
 	cookies: async () => ({ get: () => undefined }),
 	headers: async () => new Headers(),
@@ -27,7 +32,6 @@ vi.mock('@/lib/skills-course/recovery-standing', () => ({
 }))
 vi.mock('@/lib/skills-course/course-progress.server', () => ({
 	readSkillsCourseProgress: mocks.progress,
-	readSentLesson: mocks.lesson,
 	isCourseRunning: mocks.running,
 }))
 vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
@@ -64,7 +68,6 @@ describe('resendSkillsCourseLessonOne', () => {
 		})
 		mocks.log.info.mockResolvedValue(undefined)
 		mocks.progress.mockResolvedValue('not-finished')
-		mocks.lesson.mockResolvedValue(undefined)
 		mocks.running.mockResolvedValue(true)
 		mocks.readRecoveryToken.mockResolvedValue({
 			valid: false,
@@ -90,6 +93,7 @@ describe('resendSkillsCourseLessonOne', () => {
 				requestId: expect.any(String),
 				recoveryKey: expect.stringMatching(/^[a-f0-9]{64}$/),
 				requestedAt: expect.any(String),
+				contactId: 'contact_41',
 				kitSubscriberId: '41',
 				source: 'authenticated-session',
 			},
@@ -107,12 +111,26 @@ describe('resendSkillsCourseLessonOne', () => {
 
 		it.each([
 			['the course has finished', 'finished', undefined, 'finished'],
-			['it finished, and lesson 1 is known', 'finished', lesson('drovr'), 'finished'],
+			[
+				'it finished, and lesson 1 is known',
+				'finished',
+				lesson('drovr'),
+				'finished',
+			],
 			["we can't tell if it finished", 'unknown', undefined, 'request-failed'],
-			["we can't tell if it went out", 'not-finished', 'unknown', 'request-failed'],
+			[
+				"we can't tell if it went out",
+				'not-finished',
+				'unknown',
+				'request-failed',
+			],
 		])('queues nothing when %s', async (_, progress, sent, reason) => {
 			mocks.progress.mockResolvedValue(progress)
-			mocks.lesson.mockResolvedValue(sent)
+			if (sent === 'unknown')
+				mocks.standing.mockResolvedValue({
+					state: 'unknown',
+					reason: 'drovr-course-unreadable',
+				})
 			expect(await resendSkillsCourseLessonOne()).toEqual({
 				success: false,
 				reason,
@@ -121,7 +139,11 @@ describe('resendSkillsCourseLessonOne', () => {
 		})
 
 		it.each([true, false])('says when drovr sent it (%s)', async (running) => {
-			mocks.lesson.mockResolvedValue(lesson('drovr'))
+			mocks.standing.mockResolvedValue({
+				state: 'subscribed',
+				contactId: 'contact_41',
+				drovrCourse: { sentAt: lesson('drovr').at },
+			})
 			mocks.running.mockResolvedValue(running)
 			expect(await resendSkillsCourseLessonOne()).toEqual({
 				success: false,
@@ -131,12 +153,10 @@ describe('resendSkillsCourseLessonOne', () => {
 			})
 			expect(mocks.running).toHaveBeenCalledWith('contact_41')
 			expect(mocks.progress).toHaveBeenCalledWith('contact_41')
-			expect(mocks.lesson).toHaveBeenCalledWith('contact_41', 1)
 			expect(mocks.inngestSend).not.toHaveBeenCalled()
 		})
 
 		it('still sends another copy of one we sent ourselves', async () => {
-			mocks.lesson.mockResolvedValue(lesson('ai-hero'))
 			expect(await resendSkillsCourseLessonOne()).toEqual({ success: true })
 			expect(mocks.inngestSend).toHaveBeenCalledTimes(1)
 		})
@@ -269,7 +289,6 @@ describe('resendSkillsCourseLessonOne', () => {
 	})
 
 	describe('local standing', () => {
-
 		it('subscribed: queues with the directory Kit alias', async () => {
 			mocks.standing.mockResolvedValue({
 				state: 'subscribed',
@@ -335,7 +354,7 @@ describe('resendSkillsCourseLessonOne', () => {
 			expect(mocks.inngestSend).not.toHaveBeenCalled()
 		})
 
-		it('stopped: queues nothing and offers no resubscribe detour', async () => {
+		it('stopped: offers resubscription without sending anything', async () => {
 			mocks.standing.mockResolvedValue({
 				state: 'stopped',
 				reason: 'unsubscribed',
@@ -344,7 +363,7 @@ describe('resendSkillsCourseLessonOne', () => {
 
 			await expect(resendSkillsCourseLessonOne()).resolves.toEqual({
 				success: false,
-				reason: 'stopped',
+				reason: 'unsubscribed',
 			})
 			expect(mocks.inngestSend).not.toHaveBeenCalled()
 			expect(mocks.requestDoi).not.toHaveBeenCalled()
@@ -367,7 +386,7 @@ describe('resendSkillsCourseLessonOne', () => {
 			expect(mocks.inngestSend).not.toHaveBeenCalled()
 		})
 
-		it('not found: not identified', async () => {
+		it('not found: signed-in readers can confirm', async () => {
 			mocks.standing.mockResolvedValue({
 				state: 'not-found',
 				reason: 'contact-not-found',
@@ -375,7 +394,8 @@ describe('resendSkillsCourseLessonOne', () => {
 
 			await expect(resendSkillsCourseLessonOne()).resolves.toEqual({
 				success: false,
-				reason: 'not-identified',
+				reason: 'confirmation-required',
+				confirmationUrl: '/confirm',
 			})
 			expect(mocks.inngestSend).not.toHaveBeenCalled()
 			expect(JSON.stringify(mocks.log.info.mock.calls)).not.toContain(

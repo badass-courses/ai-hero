@@ -39,6 +39,7 @@ vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
 						},
 					]
 				: [],
+		readDrovrCourse: async () => undefined,
 		readDrovrStops: async () => [],
 	}),
 }))

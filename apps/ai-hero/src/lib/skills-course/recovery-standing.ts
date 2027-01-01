@@ -1,6 +1,5 @@
 import {
   activeContactStops,
-  firstActiveStop,
   readContactStopSignals,
 } from "@/lib/subscriber-marketing/contact-stop-rule";
 import {
@@ -15,9 +14,9 @@ import type { ContactEventRecord } from "@/lib/subscriber-marketing/types";
  * Whether an email may get a skills-course lesson-one recovery, answered from
  * AI Hero's own records and drovr instead of Kit (off-Kit family 8).
  *
- * - Who: the directory contact for the email and its Kit id alias.
- * - On the course: a `value-path.entered` for the skills path, or a drovr
- *   owner assignment for the skills journey.
+ * - Who: the directory contact for the email and, when supplied, its trusted Kit alias.
+ * - On the course: drovr's Skills actor or delivery, or a local course
+ *   entry or owner assignment.
  * - Stopped: the local stop rule (planned at course entry, so a lift after
  *   entry never restarts the course) or any active drovr stop.
  *
@@ -29,7 +28,8 @@ export type RecoveryStanding =
       state: "subscribed";
       contactId: string;
       email: string;
-      kitSubscriberId: string;
+      kitSubscriberId?: string;
+      drovrCourse?: { sentAt?: string };
     }
   | { state: "stopped"; reason: string; source: "local" | "drovr" }
   | {
@@ -43,9 +43,9 @@ export type RecoveryStanding =
       state: "unknown";
       reason:
         | "directory-unreadable"
-        | "kit-identity-ambiguous"
         | "local-stops-unreadable"
-        | "drovr-stops-unreadable";
+        | "drovr-stops-unreadable"
+        | "drovr-course-unreadable";
     };
 
 export type RecoveryStandingReader = {
@@ -57,8 +57,12 @@ export type RecoveryStandingReader = {
     contactId: string,
     eventType: string,
   ): Promise<ContactEventRecord[]>;
-  /** drovr's active all-scope stops for a Kit id. Throws when unreadable. */
-  readDrovrStops(kitSubscriberId: string): Promise<{ reason: string }[]>;
+  readDrovrCourse(contactId: string): Promise<{ sentAt?: string } | undefined>;
+  /** Read the contact and older aliases. Throws when unreadable. */
+  readDrovrStops(
+    contactId: string,
+    kitSubscriberIds: string[],
+  ): Promise<{ reason: string }[]>;
 };
 
 const SKILLS_PATH_REFERENCE = `value-path:${SKILLS_WORKFLOW_VALUE_PATH}`;
@@ -85,7 +89,7 @@ export async function readRecoveryStanding(args: {
     return { state: "unknown", reason: "directory-unreadable" };
   }
 
-  let kitSubscriberId: string;
+  let kitSubscriberId: string | undefined;
   if (args.expectedKitSubscriberId !== undefined) {
     if (!kitSubscriberIds.includes(args.expectedKitSubscriberId)) {
       return { state: "not-found", reason: "kit-identity-not-found" };
@@ -93,38 +97,56 @@ export async function readRecoveryStanding(args: {
     kitSubscriberId = args.expectedKitSubscriberId;
   } else if (kitSubscriberIds.length === 1 && kitSubscriberIds[0]) {
     kitSubscriberId = kitSubscriberIds[0];
-  } else if (kitSubscriberIds.length === 0) {
-    return { state: "not-found", reason: "kit-identity-not-found" };
-  } else {
-    return { state: "unknown", reason: "kit-identity-ambiguous" };
   }
 
   let enteredAt: string | undefined;
   let localStop: string | undefined;
   try {
     enteredAt = await readCourseEnteredAt(reader, contactId);
-    if (!enteredAt) {
-      return { state: "not-found", reason: "course-entry-not-found" };
-    }
     const { signals } = await readContactStopSignals(reader, contactId);
-    localStop = firstActiveStop(activeContactStops(signals, enteredAt));
+    const stops = activeContactStops(signals, enteredAt);
+    if (stops.bounced || stops.complained)
+      return {
+        state: "stopped",
+        reason: stops.bounced ? "bounced" : "complained",
+        source: "local",
+      };
+    if (stops.unsubscribed) localStop = "unsubscribed";
   } catch {
     return { state: "unknown", reason: "local-stops-unreadable" };
   }
-  if (localStop)
-    return { state: "stopped", reason: localStop, source: "local" };
-
   let drovrStops: { reason: string }[];
   try {
-    drovrStops = await reader.readDrovrStops(kitSubscriberId);
+    drovrStops = await reader.readDrovrStops(contactId, kitSubscriberIds);
   } catch {
     return { state: "unknown", reason: "drovr-stops-unreadable" };
   }
-  if (drovrStops[0]) {
-    return { state: "stopped", reason: drovrStops[0].reason, source: "drovr" };
+  // A permanent stop always outranks an unsubscribe, even across sources.
+  const hardStop = drovrStops.find(({ reason }) => reason !== "unsubscribed");
+  if (hardStop)
+    return { state: "stopped", reason: hardStop.reason, source: "drovr" };
+  if (localStop)
+    return { state: "stopped", reason: localStop, source: "local" };
+  if (drovrStops.length)
+    return { state: "stopped", reason: "unsubscribed", source: "drovr" };
+  // Double opt-in can start a course entirely in drovr. A local DOI
+  // request alone is not entry, and a failed read is not absence.
+  let drovrCourse;
+  try {
+    drovrCourse = await reader.readDrovrCourse(contactId);
+  } catch {
+    return { state: "unknown", reason: "drovr-course-unreadable" };
   }
+  if (!drovrCourse && !enteredAt)
+    return { state: "not-found", reason: "course-entry-not-found" };
 
-  return { state: "subscribed", contactId, email, kitSubscriberId };
+  return {
+    state: "subscribed",
+    contactId,
+    email,
+    kitSubscriberId,
+    drovrCourse,
+  };
 }
 
 /** The earliest readable skills-course entry, if the contact has one. */

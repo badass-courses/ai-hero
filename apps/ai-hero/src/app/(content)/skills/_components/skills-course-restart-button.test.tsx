@@ -1,6 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 
+vi.mock('@/env.mjs', () => ({
+	env: { NEXT_PUBLIC_SUPPORT_EMAIL: 'help@example.test' },
+}))
 vi.mock('./skills-course-restart-actions', () => ({
 	resendSkillsCourseLessonOne: vi.fn(),
 }))
@@ -15,6 +18,19 @@ const answer = (result: LessonOneResult) =>
 
 const sentOne = (running = true, sentAt = '2026-12-03T10:00:00Z') =>
 	answer({ state: 'already-sent', sentAt, running })
+
+it('offers confirmation without promising a restart, or support for delivery stops', () => {
+	const stopped = answer({
+		state: 'unsubscribed',
+		subscribe: vi.fn(),
+		pending: false,
+	})
+	expect(stopped).toContain('Subscribe again')
+	expect(stopped).not.toContain('restart')
+	const blocked = answer({ state: 'undeliverable' })
+	expect(blocked).toContain('mailto:help@example.test')
+	expect(blocked).not.toContain('Subscribe again')
+})
 
 it('says when lesson one went out, and what was in it', () => {
 	const markup = sentOne()
