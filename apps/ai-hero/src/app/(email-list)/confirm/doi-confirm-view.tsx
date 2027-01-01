@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import LayoutClient from '@/components/layout-client'
+import { SkillsLessonList } from '@/components/skills/course-lessons'
 import type { ConfirmPageView } from '@/lib/subscriber-marketing/drovr-confirm-page'
 
 import { PendingSubmitButton } from './pending-submit-button'
@@ -36,13 +37,30 @@ function content(view: ConfirmPageView, token: string): ReactNode {
 				<>
 					<Heading>Confirm your subscription</Heading>
 					<p className="text-lg leading-relaxed">
-						Press the button to confirm your email address and start the AI Hero
-						Skills course.
+						{view.resubscribe
+							? 'Press the button to confirm your email address and get AI Hero emails.'
+							: 'Press the button to confirm your email address and start the AI Hero Skills course.'}
 					</p>
 					<SubmitButton token={token} action="confirm" label="Confirm" />
 				</>
 			)
 		case 'confirmed':
+			if (view.resubscribe) {
+				return (
+					<>
+						<Heading>You&apos;re back</Heading>
+						<p className="text-lg leading-relaxed">
+							You&apos;re on the AI Hero email list. If a Skills lesson is due,
+							it usually arrives within a few minutes.
+						</p>
+						<p className="text-lg leading-relaxed">
+							Here&apos;s what the Skills lessons cover, in order. You
+							don&apos;t need to sign in.
+						</p>
+						<SkillsLessonList />
+					</>
+				)
+			}
 			return view.justConfirmed ? (
 				<>
 					<Heading>You&apos;re in</Heading>

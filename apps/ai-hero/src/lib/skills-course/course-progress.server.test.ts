@@ -30,6 +30,7 @@ vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 
 import {
 	isCourseRunning,
+	readCourseRunning,
 	readSentLesson,
 	readSkillsCourseProgress,
 } from './course-progress.server'
@@ -188,6 +189,23 @@ describe('whether more lessons are coming', () => {
 		expect(await isCourseRunning('c')).toBe(false)
 	})
 
+	it('tells support when the actor or list could not be read', async () => {
+		expect(await readCourseRunning('c')).toBe(true)
+		course('completed')
+		expect(await readCourseRunning('c')).toBe(false)
+		course('renamed-step')
+		expect(await readCourseRunning('c')).toBe('unknown')
+		mocks.course.mockResolvedValue({ ok: false })
+		expect(await readCourseRunning('c')).toBe('unknown')
+		mocks.course.mockResolvedValue({ ok: true, found: false })
+		expect(await readCourseRunning('c')).toBe(false)
+		course('email2.waiting', minutes(600))
+		mocks.list.mockResolvedValue(null)
+		expect(await readCourseRunning('c')).toBe('unknown')
+		mocks.list.mockRejectedValue(new Error('down'))
+		expect(await readCourseRunning('c')).toBe('unknown')
+	})
+
 	it('runs on for someone who only stopped other mail', async () => {
 		list('confirmed', 'course:something-else')
 		expect(await isCourseRunning('c')).toBe(true)
@@ -251,6 +269,29 @@ describe('when a lesson went out', () => {
 		delivered('ai-hero-skills-workflow.email-1')
 		expect(await readSentLesson('c', 3)).toBeUndefined()
 	})
+
+	it.each(['pending', 'not-routed'])(
+		'keeps earlier lesson one for support only when drovr says %s',
+		async (status) => {
+			mocks.delivery.mockResolvedValue({
+				ok: true,
+				delivery: { status, deliveredAt: null },
+			})
+			mocks.emails.mockResolvedValue([
+				ourRecord('ai-hero-skills-workflow.email-0'),
+			])
+			expect(await readSentLesson('c', 1)).toBeUndefined()
+			expect(await readSentLesson('c', 1, 'any-course')).toEqual({
+				number: 1,
+				at: '2026-07-01T00:00:00.000Z',
+				by: 'ai-hero',
+			})
+			mocks.emails.mockResolvedValue([])
+			expect(await readSentLesson('c', 1, 'any-course')).toBeUndefined()
+			mocks.emails.mockRejectedValue(new Error('unavailable'))
+			expect(await readSentLesson('c', 1, 'any-course')).toBe('unknown')
+		},
+	)
 
 	it('uses our own record for someone drovr never sent the course', async () => {
 		mocks.delivery.mockResolvedValue({

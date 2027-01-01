@@ -13,6 +13,8 @@ export const DrovrConfirmState = z.object({
 	status: z.enum(['awaiting', 'confirmed', 'expired', 'suppressed']),
 	formId: z.string().min(1),
 	tenantId: z.string().min(1),
+	// This flag only picks the copy. Never hide the button over it.
+	resubscribe: z.literal(true).optional().catch(undefined),
 })
 export type DrovrConfirmState = z.infer<typeof DrovrConfirmState>
 
@@ -171,8 +173,8 @@ export async function requestConfirmResend(
 export type ConfirmPageView =
 	| { kind: 'invalid' }
 	| { kind: 'unavailable'; canRetry: boolean }
-	| { kind: 'awaiting' }
-	| { kind: 'confirmed'; justConfirmed: boolean }
+	| { kind: 'awaiting'; resubscribe?: true }
+	| { kind: 'confirmed'; justConfirmed: boolean; resubscribe?: true }
 	| { kind: 'expired'; resent: boolean }
 	| { kind: 'suppressed' }
 
@@ -208,15 +210,19 @@ export function confirmPageView(
 	if (lookup.status === 'unavailable') {
 		return { kind: 'unavailable', canRetry: false }
 	}
+	// The state read covers the initial link, POST redirect and later visits.
+	// Resubscription tells us nothing about lessons sent before drovr.
+	const { resubscribe } = lookup.state
 	switch (lookup.state.status) {
 		case 'awaiting':
 			return result === 'unavailable'
 				? { kind: 'unavailable', canRetry: true }
-				: { kind: 'awaiting' }
+				: { kind: 'awaiting', resubscribe }
 		case 'confirmed':
 			return {
 				kind: 'confirmed',
 				justConfirmed: result === 'confirmed',
+				resubscribe,
 			}
 		case 'expired':
 			return { kind: 'expired', resent: result === 'resent' }

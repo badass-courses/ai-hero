@@ -18,8 +18,12 @@ vi.mock('@/coursebuilder/email-list-provider', () => ({
 	emailListProvider: { getSubscriberByEmail: kit.getSubscriberByEmail },
 }))
 
+const progress = vi.hoisted(() => ({
+	readCourseRunning: vi.fn(async (): Promise<boolean | 'unknown'> => true),
+	readSentLesson: vi.fn(),
+}))
 vi.mock('@/lib/skills-course/course-progress.server', () => ({
-	isCourseRunning: vi.fn(async () => true),
+	...progress,
 }))
 
 vi.mock('@/env.mjs', () => ({
@@ -293,6 +297,57 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 				expect(deps.email.build).not.toHaveBeenCalled()
 			},
 		)
+
+		it.each([
+			[
+				{ by: 'ai-hero', at: '2026-09-01T10:00:00Z', number: 1 },
+				false,
+				'2026-09-01T10:00:00Z',
+			],
+			['unknown', true, 'unknown'],
+			[undefined, 'unknown', null],
+		] as const)(
+			'looks up local delivery %j independently of running %s',
+			async (lesson, running, sentAt) => {
+				const { handler, deps } = handlerWith(standingReader())
+				progress.readSentLesson.mockResolvedValueOnce(lesson)
+				progress.readCourseRunning.mockResolvedValueOnce(running)
+				const response = await handler(
+					request({ ...BODY, identity: { email: BODY.identity.email } }),
+				)
+				expect(await response.json()).toEqual({
+					state: 'read-only',
+					contactId: 'contact_41',
+					sentAt,
+					running,
+				})
+				expect(progress.readSentLesson).toHaveBeenCalledWith(
+					'contact_41',
+					1,
+					'any-course',
+				)
+				expect(deps.email.build).not.toHaveBeenCalled()
+				expect(deps.provider.send).not.toHaveBeenCalled()
+			},
+		)
+
+		it('keeps the known delivery date when the course cannot be checked', async () => {
+			const reader = standingReader()
+			reader.readDrovrCourse = async () => ({ sentAt: '2026-09-01T10:00:00Z' })
+			const { handler } = handlerWith(reader)
+			progress.readSentLesson.mockClear()
+			progress.readCourseRunning.mockResolvedValueOnce('unknown')
+			const response = await handler(
+				request({ ...BODY, identity: { email: BODY.identity.email } }),
+			)
+			expect(await response.json()).toEqual({
+				state: 'read-only',
+				contactId: 'contact_41',
+				sentAt: '2026-09-01T10:00:00Z',
+				running: 'unknown',
+			})
+			expect(progress.readSentLesson).not.toHaveBeenCalled()
+		})
 
 		it('reports a stop reason without an alias', async () => {
 			const reader = standingReader({ drovrStops: [{ reason: 'complained' }] })
