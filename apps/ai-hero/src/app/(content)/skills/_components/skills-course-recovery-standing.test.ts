@@ -160,7 +160,7 @@ it.each([true, false])(
 			f.delivery.mockReturnValue({ status: 'delivered', deliveredAt: at })
 		expect(await resendSkillsCourseLessonOne()).toMatchObject(
 			delivered
-				? { reason: 'already-sent', sentAt: at, running: true }
+				? { reason: 'already-sent', sentAt: at, running: false }
 				: { reason: 'course-ended' },
 		)
 		expect(await subscribeAgainForSkills()).toMatchObject({
@@ -272,6 +272,87 @@ it('allows a slow recovery list read past the ordinary signup deadline', async (
 	} finally {
 		vi.useRealTimers()
 	}
+})
+it.each([
+	['unsubscribed', 'course-ended'],
+	['blocked', 'course-ended'],
+	['undeliverable', 'course-ended'],
+	['completed', 'course-ended'],
+	['email0.pending', 'queued'],
+	['email6.waiting', 'queued'],
+	['teamEmail1.waiting', 'queued'],
+	['teamEmail7.pending', 'queued'],
+	['email7.waiting', 'request-failed'],
+	['teamEmail0.pending', 'request-failed'],
+	['entry', 'request-failed'],
+	['future-state', 'request-failed'],
+])(
+	'uses the first actor snapshot for %s even with a pending route',
+	async (stateName, expected) => {
+		const fetch = f.list.getMockImplementation()!
+		f.list.mockImplementation(async (url: string) => {
+			if (url.includes('/contacts?')) return Response.json({ stateName })
+			if (url.includes('/contact-list-state'))
+				return Response.json(list('confirmed'))
+			return fetch(url)
+		})
+		f.delivery.mockReturnValue({ status: 'pending', deliveredAt: null })
+		const result = await resendSkillsCourseLessonOne()
+		expect(result.success ? 'queued' : result.reason).toBe(expected)
+		expect(f.send).toHaveBeenCalledTimes(expected === 'queued' ? 1 : 0)
+		expect(f.doi).not.toHaveBeenCalled()
+		expect(
+			f.list.mock.calls.filter(([url]) => url.includes('/contacts?')),
+		).toHaveLength(1)
+	},
+)
+it.each([
+	['email1.waiting', -61, 'confirmed', false],
+	['email1.waiting', 5, 'confirmed', true],
+	['email1.waiting', 5, 'unconfirmed', false],
+	['renamed-step', 5, 'confirmed', false],
+] as const)(
+	'keeps the delivery date for %s due in %i minutes (%s)',
+	async (stateName, minutes, state, running) => {
+		const fetch = f.list.getMockImplementation()!
+		f.list.mockImplementation(async (url: string) => {
+			if (url.includes('/contacts?'))
+				return Response.json({
+					stateName,
+					wakes: [
+						{ at: new Date(Date.now() + minutes * 60_000).toISOString() },
+					],
+				})
+			if (url.includes('/contact-list-state')) return Response.json(list(state))
+			return fetch(url)
+		})
+		f.delivery.mockReturnValue({ status: 'delivered', deliveredAt: at })
+		expect(await resendSkillsCourseLessonOne()).toMatchObject({
+			reason: 'already-sent',
+			sentAt: at,
+			running,
+		})
+		expect(
+			f.list.mock.calls.filter(([url]) => url.includes('/contacts?')),
+		).toHaveLength(1)
+		expect(f.send).not.toHaveBeenCalled()
+		expect(f.doi).not.toHaveBeenCalled()
+	},
+)
+it('reports a delivered lesson without treating an ended actor as running', async () => {
+	const fetch = f.list.getMockImplementation()!
+	f.list.mockImplementation(async (url: string) =>
+		url.includes('/contacts?')
+			? Response.json({ stateName: 'unsubscribed' })
+			: fetch(url),
+	)
+	f.delivery.mockReturnValue({ status: 'delivered', deliveredAt: at })
+	expect(await resendSkillsCourseLessonOne()).toMatchObject({
+		reason: 'already-sent',
+		sentAt: at,
+		running: false,
+	})
+	expect(f.send).not.toHaveBeenCalled()
 })
 it('distinguishes a Skills-only stop on a confirmed list', async () => {
 	f.list.mockImplementation(async () =>
