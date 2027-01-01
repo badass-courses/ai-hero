@@ -467,6 +467,7 @@ export async function runContactProfileSync(args: {
 	/** Records that drovr fully accepted this version (the version store). */
 	acknowledge: (contactId: string, profileVersion: number) => Promise<void>
 }): Promise<ContactProfileSyncReceipt> {
+	const admission = args.event.data.reason === 'skills-admission'
 	const config = parseDrovrProfileSyncConfig(args.env)
 	if (!config.enabled) return { status: 'skipped', reason: config.reason }
 	const { contactId, valuePathSlug } = args.event.data
@@ -478,7 +479,8 @@ export async function runContactProfileSync(args: {
 	const inScope = (await args.step.run('sending-journey', () =>
 		args.onSendingJourney(contactId),
 	)) as boolean
-	if (!inScope) {
+	// A signed-in request also needs an address before it owns any journey.
+	if (!inScope && !admission) {
 		const buyer = (await args.step.run('buyer-fact', async () =>
 			args.hasBuyerFact ? args.hasBuyerFact(contactId) : false,
 		)) as boolean
@@ -514,7 +516,9 @@ export async function runContactProfileSync(args: {
 	let restatedAt: number | undefined
 	const weekMs = 7 * 24 * 60 * 60 * 1000
 	const sweepDue = args.event.data.reason === 'restatement-due'
-	if (acknowledged) {
+	// An ordinary sync can acknowledge an outbox handoff. Admission needs
+	// the receiver's answer, even for unchanged content (same event key).
+	if (acknowledged && !admission) {
 		if (args.event.data.reason !== 'reconcile' && !sweepDue)
 			return { status: 'skipped', reason: 'unchanged' }
 		const at = (await args.step.run('profile-restatement-at', async () =>
@@ -528,11 +532,12 @@ export async function runContactProfileSync(args: {
 			return { status: 'skipped', reason: 'unchanged' }
 		restatedAt = at
 	}
+	const profileOnly = restatedAt !== undefined || admission
 	const events = buildContactProfileEvents({
 		contactId,
 		profileVersion,
 		...snapshot,
-		...(restatedAt !== undefined ? { links: [], offers: [] } : {}),
+		...(profileOnly ? { links: [], offers: [] } : {}),
 		occurredAt:
 			restatedAt !== undefined ? new Date(restatedAt).toISOString() : since,
 	})
@@ -564,6 +569,13 @@ export async function runContactProfileSync(args: {
 	const deferred = resolved.deferred
 	const accepted = delivered.accepted + resolved.accepted
 	const rejected = delivered.rejected + resolved.rejected
+	// Admission has its own bounded readback and confirmation fallback.
+	// Never let a delayed retry acknowledge a partial profile-only batch.
+	if (admission && accepted !== 1)
+		return {
+			status: 'skipped',
+			reason: deferred[0]?.reason ?? 'drovr-rejected',
+		}
 	if (deferred.length > 0) {
 		const at = (await args.step.run('defer-at', async () =>
 			(args.now ?? Date.now)(),
@@ -602,16 +614,21 @@ export async function runContactProfileSync(args: {
 	if (rejected > 0) {
 		return { status: 'skipped', reason: 'drovr-rejected' }
 	}
-	// A full accept: nothing rejected or deferred. Only this vouches for
-	// the version, so a refused or failed push is pushed again.
-	await args.step.run('acknowledge-version', () =>
-		args.acknowledge(contactId, profileVersion),
-	)
+	// Admission only proves the address. Don't acknowledge unsent links or
+	// offers, or move the restatement clock for a replayed profile.
+	if (
+		!admission ||
+		(!acknowledged && !snapshot.links.length && !snapshot.offers.length)
+	) {
+		await args.step.run('acknowledge-version', () =>
+			args.acknowledge(contactId, profileVersion),
+		)
+	}
 	return {
 		status: 'sent',
 		profileVersion,
-		links: restatedAt !== undefined ? 0 : snapshot.links.length,
-		offers: restatedAt !== undefined ? 0 : snapshot.offers.length,
+		links: profileOnly ? 0 : snapshot.links.length,
+		offers: profileOnly ? 0 : snapshot.offers.length,
 		accepted,
 		rejected,
 	}

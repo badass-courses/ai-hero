@@ -62,6 +62,33 @@ describe('DOI signup contact query and resolution logging', () => {
 		])
 	})
 
+	it('replays the same handoff and submission after a lost acknowledgement', async () => {
+		mocks.resolve
+			.mockResolvedValueOnce({ contactId: 'contact-a' })
+			.mockResolvedValueOnce({ contactId: 'contact-a' })
+		mocks.send.mockRejectedValueOnce(new Error('lost response'))
+		const input = {
+			email: 'synthetic',
+			kitFormId: 9376133,
+			page: '/skills',
+			entry: 'tag-me' as const,
+			submission: {
+				id: 'skills-click',
+				occurredAt: '2026-07-16T00:00:00.000Z',
+			},
+		}
+		await expect(requestDrovrDoiSignup(input)).rejects.toThrow('lost response')
+		await requestDrovrDoiSignup(input)
+		expect(mocks.send.mock.calls[0]).toEqual(mocks.send.mock.calls[1])
+		expect(mocks.send.mock.calls[0]![0]).toMatchObject({
+			id: 'drovr-signup:skills-click',
+			data: {
+				submissionId: 'skills-click',
+				occurredAt: input.submission.occurredAt,
+			},
+		})
+	})
+
 	it('fetches all ordering metadata and logs only the candidate count and rule', async () => {
 		mocks.resolve.mockImplementationOnce(async (args) => {
 			const candidates = await args.findContactsByEmailKey('synthetic-key')

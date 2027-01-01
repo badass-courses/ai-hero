@@ -4,6 +4,8 @@ import { DROVR_SKILLS_COURSE_JOURNEY_ID } from './drovr-shadow-emitter'
 export type OwnedSkillsAdmission =
 	| { status: 'allow'; list: DrovrListState }
 	| { status: 'doi'; list: DrovrListState }
+	| { status: 'blocked' }
+	| { status: 'needs-profile' }
 	| { status: 'unavailable' }
 
 /** The signed-in click is consent. A failed stop read is not consent evidence. */
@@ -11,25 +13,26 @@ export function ownedSkillsAdmission(
 	list: DrovrListState | null,
 ): OwnedSkillsAdmission {
 	if (!list) return { status: 'unavailable' }
+	const stops = list.stops.filter(
+		(stop) =>
+			stop.scope === 'all' ||
+			stop.scope === `course:${DROVR_SKILLS_COURSE_JOURNEY_ID}`,
+	)
+	if (stops.some((stop) => stop.reason !== 'unsubscribed'))
+		return { status: 'blocked' }
+	// An address block can coexist with a course unsubscribe. Only a
+	// listed full unsubscribe explains a stopped global state.
+	if (list.state === 'stopped' && !stops.some((stop) => stop.scope === 'all'))
+		return { status: 'blocked' }
+	if (stops.length) return { status: 'doi', list }
+	if (list.state === 'confirmed') return { status: 'allow', list }
 	if (
-		list.state === 'stopped' ||
-		list.stops.some(
-			(stop) =>
-				stop.scope === 'all' ||
-				stop.scope === `course:${DROVR_SKILLS_COURSE_JOURNEY_ID}`,
-		)
-	) {
-		return { status: 'doi', list }
-	}
-	if (
-		list.state === 'confirmed' ||
 		list.state === 'unconfirmed' ||
 		(list.state === 'unknown' &&
-			(list.unknownReason === 'no-consent-evidence' ||
-				list.unknownReason === 'no-contact'))
-	) {
-		return { status: 'allow', list }
-	}
+			(list.unknownReason === 'no-contact' ||
+				list.unknownReason === 'no-consent-evidence'))
+	)
+		return { status: 'needs-profile' }
 	return { status: 'unavailable' }
 }
 

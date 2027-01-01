@@ -34,20 +34,6 @@ describe('owned signed-in Skills stop admission', () => {
 			'unrelated confirmed form',
 			{ ...base, forms: [{ formId: 'other', state: 'confirmed' }] },
 		],
-		['unconfirmed', { ...base, state: 'unconfirmed' }],
-		[
-			'no consent evidence',
-			{ ...base, state: 'unknown', unknownReason: 'no-consent-evidence' },
-		],
-		[
-			'no drovr identity',
-			{
-				...base,
-				contactId: null,
-				state: 'unknown',
-				unknownReason: 'no-contact',
-			},
-		],
 	])(
 		'%s allows the verified signed-in click, without a Kit call',
 		async (_name, list) => {
@@ -61,6 +47,15 @@ describe('owned signed-in Skills stop admission', () => {
 			)
 		},
 	)
+
+	it.each([
+		{ ...base, state: 'unconfirmed' },
+		{ ...base, state: 'unknown', unknownReason: 'no-consent-evidence' },
+	])('requires proof for $state', async (list) => {
+		expect(await readOwnedSkillsAdmission('contact-1', config(list))).toEqual({
+			status: 'needs-profile',
+		})
+	})
 
 	it.each(['all', 'course:value-path-skills-course'])(
 		'a %s stop takes DOI',

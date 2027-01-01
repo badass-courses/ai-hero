@@ -38,11 +38,7 @@ function harness(
 			| 'not-configured'
 		onSendingJourney?: boolean
 		hasBuyerFact?: boolean
-		reason?:
-			| 'journey-entered'
-			| 'offer-issued'
-			| 'reconcile'
-			| 'restatement-due'
+		reason?: import('@/inngest/events/drovr').DrovrContactProfileSyncRequested['data']['reason']
 		acknowledged?: boolean
 		acknowledgedAt?: string | null
 	} = {},
@@ -118,6 +114,90 @@ function harness(
 }
 
 describe('drovr contact profile sync function', () => {
+	it.each([
+		{ accepted: 0, rejected: 1 },
+		{ accepted: 0, rejected: 0 },
+		'not-configured' as const,
+	])(
+		'returns a receipt for an unaccepted admission profile before journey ownership: %j',
+		async (delivered) => {
+			const h = harness({
+				reason: 'skills-admission',
+				onSendingJourney: false,
+				acknowledged: true,
+				delivered,
+			})
+			await expect(h.run()).resolves.toMatchObject({ status: 'skipped' })
+			expect(h.acknowledge).not.toHaveBeenCalled()
+			h.deliver.mockResolvedValueOnce({ accepted: 1, rejected: 0 })
+			await expect(h.run()).resolves.toMatchObject({
+				status: 'sent',
+				accepted: 1,
+			})
+			expect(h.deliver.mock.calls[0]).toEqual(h.deliver.mock.calls[1])
+			expect(h.deliver.mock.calls[0]![0]).toEqual([
+				expect.objectContaining({
+					type: 'contact.profile.updated',
+					payload: expect.objectContaining({ email: snapshot.profile.email }),
+				}),
+			])
+		},
+	)
+
+	// The admission exception must not turn another writer's skipped,
+	// deferred or already-acknowledged sync into a profile push.
+	it.each([
+		'journey-entered',
+		'offer-issued',
+		'kit-identity-linked',
+		'contact-resubscribed',
+		'state-initialized',
+		'reconcile',
+		'restatement-due',
+	] as const)(
+		'preserves scope, replay and refusal outcomes for %s',
+		async (reason) => {
+			const outside = harness({ reason, onSendingJourney: false })
+			expect(await outside.run()).toEqual({
+				status: 'skipped',
+				reason: 'no-sending-journey',
+			})
+			expect(outside.deliver).not.toHaveBeenCalled()
+			const replay = harness({
+				reason,
+				acknowledged: true,
+				acknowledgedAt: new Date(now).toISOString(),
+			})
+			expect((await replay.run()).status).toBe(
+				reason === 'restatement-due' ? 'sent' : 'skipped',
+			)
+			const refused = harness({
+				reason,
+				delivered: { accepted: 0, rejected: 1 },
+			})
+			expect(await refused.run()).toEqual({
+				status: 'skipped',
+				reason: 'drovr-rejected',
+			})
+			expect(refused.acknowledge).not.toHaveBeenCalled()
+			const deferred = harness({ reason })
+			deferred.deliver.mockImplementationOnce(async (events) => ({
+				accepted: 0,
+				rejected: 0,
+				deferred: events.map((event) => ({
+					event,
+					reason: 'event-not-live' as const,
+				})),
+			}))
+			expect(await deferred.run()).toMatchObject({
+				status: 'deferred',
+				reason: 'event-not-live',
+			})
+			expect(deferred.step.sendEvent).toHaveBeenCalledOnce()
+			expect(deferred.acknowledge).not.toHaveBeenCalled()
+		},
+	)
+
 	it('does nothing at all while the flag is off', async () => {
 		const h = harness({ env: {} })
 		await expect(h.run()).resolves.toEqual({
@@ -149,6 +229,29 @@ describe('drovr contact profile sync function', () => {
 		expect(h.readSnapshot).not.toHaveBeenCalled()
 		expect(h.versionFor).not.toHaveBeenCalled()
 		expect(h.deliver).not.toHaveBeenCalled()
+	})
+
+	it('does not send or acknowledge unrelated offers during admission', async () => {
+		const h = harness({
+			reason: 'skills-admission',
+			snapshot: {
+				...snapshot,
+				offers: [
+					{
+						journeyId: 'crash-course-evergreen-offer',
+						couponId: 'coupon-1',
+						variables: {},
+					},
+				],
+			},
+		})
+		await expect(h.run()).resolves.toMatchObject({
+			status: 'sent',
+			accepted: 1,
+			offers: 0,
+		})
+		expect(h.deliver.mock.calls[0]![0]).toHaveLength(1)
+		expect(h.acknowledge).not.toHaveBeenCalled()
 	})
 
 	it('sends only the unchanged email-bearing profile for a fact holder without a journey', async () => {

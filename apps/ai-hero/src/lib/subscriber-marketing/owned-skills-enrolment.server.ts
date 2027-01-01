@@ -56,6 +56,8 @@ export async function requestOwnedSkillsEnrolment(args: {
 		contactId,
 		parseDrovrSignupDeliveryConfig(env),
 	).catch(() => ({ status: 'unavailable' as const }))
+	if (admission.status === 'blocked')
+		return { success: false as const, reason: 'request-failed' as const }
 	if (admission.status === 'doi') {
 		await requestDrovrDoiSignup({
 			email: args.email,
@@ -72,7 +74,7 @@ export async function requestOwnedSkillsEnrolment(args: {
 			confirmationEmail: args.email,
 		}
 	}
-	// Both allowed and unavailable requests are durable. The worker must read
+	// Queue even missing profiles and unavailable reads. The worker must read
 	// stops successfully before enrolment; an unavailable read retries, not DOI.
 	let page = '/skills'
 	try {
