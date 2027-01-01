@@ -19,6 +19,7 @@ import type { RecoveryStandingReader } from "./recovery-standing";
 
 export function createRecoveryStandingReader(
   listTimeoutMs?: number,
+  courseTimeoutMs = 2_000,
 ): RecoveryStandingReader {
   const repository = new DrizzleCaptureMarketingRepository(db);
   const drovrConfig = parseDrovrSignupDeliveryConfig(env);
@@ -40,7 +41,7 @@ export function createRecoveryStandingReader(
       repository.findContactEventsByType(contactId, eventType),
     async readDrovrCourse(contactId) {
       if (!drovrConfig) throw new Error("Recovery course unavailable");
-      const args = { contactId, config: drovrConfig, timeoutMs: 2_000 };
+      const args = { contactId, config: drovrConfig, timeoutMs: courseTimeoutMs };
       const [actor, lesson] = await Promise.all([
         readDrovrContactActor({
           ...args,

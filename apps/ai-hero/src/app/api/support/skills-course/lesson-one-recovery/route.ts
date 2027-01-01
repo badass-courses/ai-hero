@@ -9,6 +9,7 @@ import { sideEffectIntent } from '@/db/schema'
 import { env } from '@/env.mjs'
 import {
 	readCourseRunning,
+	readLastLesson,
 	readSentLesson,
 	readSkillsCourseProgress,
 } from '@/lib/skills-course/course-progress.server'
@@ -29,6 +30,7 @@ import {
 	type SkillsLessonOneRecoveryDependencies,
 } from '@/lib/skills-course/support-lesson-one-recovery'
 import { isMysqlDuplicateEntryError } from '@/lib/mysql-primary-key-retry'
+import { DROVR_READ_BUDGET_MS } from '@/lib/subscriber-marketing/drovr-opt-out-reader'
 import { isDrovrOwnedIntent } from '@/lib/subscriber-marketing/drovr-ownership'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
 import {
@@ -113,14 +115,29 @@ export function createSkillsLessonOneRecoveryPostHandler(args: {
 		}
 
 		const command: SkillsLessonOneRecoveryCommand = parsed.data
+		// The first and last lesson may both need the same local history.
+		// Share it only within this request, including a legacy context read.
+		const history = new Map<string, Promise<SideEffectIntent[]>>()
+		const readLocal = (id: string) => {
+			const cached = history.get(id)
+			if (cached) return cached
+			const pending = new DrizzleCaptureMarketingRepository(db)
+				.findValuePathEmailSideEffectIntentsByContact(id)
+			history.set(id, pending)
+			return pending
+		}
 		const dependencies =
-			args.dependencies ?? createProductionDependencies(args.webhookSecret)
+			args.dependencies ??
+			createProductionDependencies(args.webhookSecret, readLocal)
 		const result = await runSupportSkillsLessonOneRecovery({
 			command,
 			dependencies: {
-				courseRunning: readCourseRunning,
-				readSentLesson: (contactId, number) =>
-					readSentLesson(contactId, number, 'any-course'),
+				courseRunning: (id) =>
+					readCourseRunning(id, DROVR_READ_BUDGET_MS, DROVR_READ_BUDGET_MS),
+				readLastLesson: (id, hasDrovrCourse) =>
+					readLastLesson(id, hasDrovrCourse, readLocal),
+				readSentLesson: (id, number) =>
+					readSentLesson(id, number, 'any-course', readLocal, DROVR_READ_BUDGET_MS),
 				...dependencies,
 			},
 		})
@@ -179,6 +196,7 @@ export function createLocalRecoverySubscribers(
 						id: standing.kitSubscriberId,
 						contactId: standing.contactId,
 						sentAt: standing.drovrCourse?.sentAt,
+						hasDrovrCourse: !!standing.drovrCourse,
 						email: standing.email,
 						subscriberState: 'active',
 					}
@@ -195,6 +213,7 @@ export function createLocalRecoverySubscribers(
 
 function createProductionDependencies(
 	previewSecret: string,
+	readLocal: (id: string) => Promise<SideEffectIntent[]>,
 ): SkillsLessonOneRecoveryDependencies {
 	const repository = new DrizzleCaptureMarketingRepository(db)
 	const provider = createPostmarkSkillsLessonOneRecoveryProvider({
@@ -211,7 +230,7 @@ function createProductionDependencies(
 
 	return {
 		subscribers: createLocalRecoverySubscribers(
-			createRecoveryStandingReader(),
+			createRecoveryStandingReader(DROVR_READ_BUDGET_MS, DROVR_READ_BUDGET_MS),
 		),
 		store: {
 			async findContext(email, lookupOnly) {
@@ -220,10 +239,7 @@ function createProductionDependencies(
 				// The lesson reader handles unreadable intents as unknown. Don't
 				// require a separate legacy send-authority read for an email lookup.
 				if (lookupOnly) return { contactId: contact.id }
-				const intents =
-					await repository.findValuePathEmailSideEffectIntentsByContact(
-						contact.id,
-					)
+				const intents = await readLocal(contact.id)
 				const sourceIntent = intents.find(
 					(intent) =>
 						!isDrovrOwnedIntent(intent) &&

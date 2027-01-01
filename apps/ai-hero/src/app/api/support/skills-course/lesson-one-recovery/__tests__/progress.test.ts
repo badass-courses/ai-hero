@@ -3,7 +3,10 @@ import { createHmac } from 'node:crypto'
 import { NextRequest } from 'next/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ progress: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+	progress: vi.fn(),
+	intents: vi.fn(),
+}))
 vi.mock('@/db', () => ({ db: {} }))
 vi.mock('@/env.mjs', () => ({
 	env: {
@@ -21,11 +24,27 @@ vi.mock('@/lib/preview-effects', () => ({
 }))
 vi.mock('@/lib/skills-course/course-progress.server', () => ({
 	readSkillsCourseProgress: mocks.progress,
-	readCourseRunning: vi.fn(),
-	readSentLesson: vi.fn(),
+	readCourseRunning: async () => false,
+	readLastLesson: async (
+		id: string,
+		_: boolean,
+		read: (id: string) => Promise<unknown>,
+	) => {
+		await read(id)
+		return null
+	},
+	readSentLesson: async (
+		id: string,
+		_: number,
+		_scope: string,
+		read: (id: string) => Promise<unknown>,
+	) => {
+		await read(id)
+		return undefined
+	},
 }))
 vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
-	createRecoveryStandingReader: () => ({
+	createRecoveryStandingReader: vi.fn(() => ({
 		findContactByEmail: async () => ({
 			id: 'contact_41',
 			email: 'learner@example.com',
@@ -43,21 +62,24 @@ vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
 				: [],
 		readDrovrCourse: async () => undefined,
 		readDrovrStops: async () => ({ confirmed: true, stops: [] }),
-	}),
+	})),
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {
 		findContactByEmail = async () => ({ id: 'contact_41' })
-		findValuePathEmailSideEffectIntentsByContact = async () => [
-			{
-				id: 'intent_1',
-				nextActionId: 'action_1',
-				metadata: {
-					valuePathSlug: 'ai-hero-skills-workflow',
-					emailResourceId: 'ai-hero-skills-workflow.email-0',
+		findValuePathEmailSideEffectIntentsByContact = async (id: string) => {
+			mocks.intents(id)
+			return [
+				{
+					id: 'intent_1',
+					nextActionId: 'action_1',
+					metadata: {
+						valuePathSlug: 'ai-hero-skills-workflow',
+						emailResourceId: 'ai-hero-skills-workflow.email-0',
+					},
 				},
-			},
-		]
+			]
+		}
 		findSideEffectIntentByIdempotencyKey = async () => undefined
 	},
 }))
@@ -78,13 +100,18 @@ vi.mock('@/lib/subscriber-marketing/value-path-email-executor', () => ({
 	}),
 }))
 
+import { createRecoveryStandingReader } from '@/lib/skills-course/recovery-standing.server'
+
 import { POST } from '../route'
 
 /** The preview support reads, from the route as it runs in production. */
-const preview = async () => {
+const preview = async (lookupOnly = false) => {
 	const body = JSON.stringify({
 		operation: 'preview',
-		identity: { email: 'learner@example.com', kitSubscriberId: 'kit_41' },
+		identity: {
+			email: 'learner@example.com',
+			...(!lookupOnly && { kitSubscriberId: 'kit_41' }),
+		},
 		recoveryId: 'case-1',
 		audit: {
 			runId: 'run_1',
@@ -108,11 +135,28 @@ const preview = async () => {
 		}),
 	)
 	expect(response.status).toBe(200)
-	return (await response.json()).message
+	const result = await response.json()
+	return lookupOnly ? result : result.message
 }
 
 beforeEach(() => {
 	vi.stubEnv('AI_HERO_VALUE_PATH_TOKEN_SECRET', 'path-secret')
+})
+
+it('allows six seconds for both standing reads on support lookups', async () => {
+	await preview(true)
+	expect(createRecoveryStandingReader).toHaveBeenCalledWith(6_000, 6_000)
+})
+
+it('shares one local delivery read per lookup, never across lookups', async () => {
+	mocks.intents.mockClear()
+	expect(await preview(true)).toMatchObject({
+		state: 'read-only',
+		lastLesson: null,
+	})
+	expect(mocks.intents).toHaveBeenCalledTimes(1)
+	await preview(true)
+	expect(mocks.intents).toHaveBeenCalledTimes(2)
 })
 
 it.each([

@@ -6,6 +6,7 @@ import {
 
 import type { SideEffectIntentStatus } from '@/lib/subscriber-marketing/types'
 
+import type { SentLesson } from './course-lessons'
 import type { buildSkillsCourseLessonOneEmail } from './lesson-one-email'
 
 const PREVIEW_TTL_MS = 5 * 60 * 1000
@@ -44,6 +45,7 @@ export type RecoverySubscriberLookup =
 			id?: string
 			contactId?: string
 			sentAt?: string
+			hasDrovrCourse?: boolean
 			email: string
 			subscriberState?: string
 	  }
@@ -105,6 +107,10 @@ export type RecoveryProviderSendResult =
 
 export type SkillsLessonOneRecoveryDependencies = {
 	courseRunning?: (contactId: string) => Promise<boolean | 'unknown'>
+	readLastLesson?: (
+		contactId: string,
+		hasDrovrCourse: boolean,
+	) => Promise<SentLesson | null | 'unknown'>
 	readSentLesson?: (
 		contactId: string,
 		number: number,
@@ -165,6 +171,9 @@ export type SkillsLessonOneRecoveryResult =
 			/** ISO date, null for no delivery, or 'unknown' if the read failed. */
 			sentAt: string | null
 			running: boolean | 'unknown'
+			/** Latest delivery in the current course only, unlike sentAt.
+			 * Null means none recorded; 'unknown' means we couldn't check. */
+			lastLesson: SentLesson | null | 'unknown'
 	  }
 	| {
 			state: 'ready'
@@ -360,17 +369,20 @@ async function prepareRecovery(
 		)
 			return { state: 'blocked', reason: 'course-enrollment-not-found' }
 		const { contactId } = context
-		const [lesson, running] = await Promise.all([
+		const [lesson, running, lastLesson] = await Promise.all([
 			subscriber.sentAt
 				? { at: subscriber.sentAt }
 				: dependencies.readSentLesson(contactId, 1),
 			dependencies.courseRunning(contactId),
+			dependencies.readLastLesson?.(contactId, !!subscriber.hasDrovrCourse) ??
+				('unknown' as const),
 		])
 		return {
 			state: 'read-only',
 			contactId,
 			sentAt: lesson === 'unknown' ? 'unknown' : (lesson?.at ?? null),
 			running,
+			lastLesson,
 		}
 	}
 	if (
