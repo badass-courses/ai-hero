@@ -76,6 +76,12 @@ vi.mock('@/inngest/inngest.server', () => ({
 
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {
+		findCurrentContactState() {
+			return { lifecycle: 'new' }
+		}
+		findValuePathEmailSideEffectIntentsByContact() {
+			return []
+		}
 		findContactEventsByType(...args: unknown[]) {
 			return mocks.readLocalStopEvents(...args)
 		}

@@ -85,6 +85,7 @@ vi.mock('@/inngest/inngest.server', () => ({
 }))
 
 import { env } from '@/env.mjs'
+import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
 import { skillsNewsletterPathEntry } from '@/inngest/functions/skills-newsletter-path-entry'
 import { requestOwnedSkillsEnrolment } from '@/lib/subscriber-marketing/owned-skills-enrolment.server'
 
@@ -113,14 +114,30 @@ type Stop = {
 	createdAt: string
 }
 const drovr = {
-	rows: new Map<string, { email: string }>(),
+	rows: new Map<string, { email: string; holds?: string[] }>(),
+	confirmed: new Set<string>(),
+	project(id: string, email: string, holds: string[]) {
+		const conflict = [...this.rows].some(
+			([other, row]) => other !== id && row.email === email,
+		)
+		this.rows.set(id, {
+			email,
+			holds: conflict ? [...holds, 'identity-conflict'] : holds,
+		})
+	},
 	actors: new Map<string, 'live' | 'v1' | 'final' | 'refused'>(),
 	stops: new Map<string, Stop[]>(),
 	lagReads: 0, // reads answered from the old rows after an accepted profile
-	pending: [] as { id: string; email: string; reads: number }[],
+	pending: [] as {
+		id: string
+		email: string
+		reads: number
+		holds: string[]
+	}[],
 	calls: [] as string[],
 	reset() {
 		this.rows.clear()
+		this.confirmed.clear()
 		this.actors.clear()
 		this.stops.clear()
 		this.lagReads = 0
@@ -129,7 +146,7 @@ const drovr = {
 	},
 	listState(contactId: string) {
 		for (const p of this.pending)
-			if (p.reads-- <= 0) this.rows.set(p.id, { email: p.email })
+			if (p.reads-- <= 0) this.project(p.id, p.email, p.holds)
 		this.pending = this.pending.filter((p) => !this.rows.has(p.id))
 		const row = this.rows.get(contactId)
 		const own = this.stops.get(contactId) ?? []
@@ -140,8 +157,12 @@ const drovr = {
 						(this.stops.get(id) ?? []).filter((s) => s.scope === 'all'),
 					)
 			: []
+		const consented = this.confirmed.has(contactId)
+		const effective = twins.filter(
+			(s) => !consented || s.reason !== 'unsubscribed',
+		)
 		const stops = [
-			...new Map([...own, ...twins].map((s) => [s.scope, s])).values(),
+			...new Map([...own, ...effective].map((s) => [s.scope, s])).values(),
 		]
 		const base = {
 			contactId,
@@ -153,10 +174,10 @@ const drovr = {
 		}
 		if (stops.some((s) => s.scope === 'all'))
 			return { ...base, evidence: null, state: 'stopped', unknownReason: null }
-		if (row)
+		if (consented || (row && !row.holds?.length))
 			return {
 				...base,
-				evidence: 'profile',
+				evidence: consented ? 'consent' : 'profile',
 				state: 'confirmed',
 				unknownReason: null,
 			}
@@ -191,7 +212,7 @@ const drovr = {
 		if (actor === 'refused') return refuse('malformed')
 		// These actor refusals still project the address before returning.
 		if (actor === 'v1' || actor === 'final')
-			this.rows.set(e.contactId, { email: e.payload.email })
+			this.project(e.contactId, e.payload.email, e.payload.holds)
 		if (actor === 'v1') return refuse('event-not-live')
 		if (actor === 'final') return refuse('contact-final')
 		if (e.type === 'contact.profile.updated' && !this.rows.has(e.contactId))
@@ -199,6 +220,7 @@ const drovr = {
 				id: e.contactId,
 				email: e.payload.email,
 				reads: this.lagReads,
+				holds: e.payload.holds,
 			})
 		return { status: 'accepted' }
 	},
@@ -314,10 +336,12 @@ describe.skipIf(!mysqlUrl)(
 			h.sent = []
 			h.logs = []
 			vi.stubEnv('AIH_DROVR_PROFILE_SYNC', 'true')
+			vi.stubEnv('AIH_DROVR_OWNER_PERCENT', '100')
 		})
 		let n = 0
 		async function play(
 			options: {
+				email?: string
 				lag?: number
 				actor?: 'live' | 'v1' | 'final' | 'refused'
 				stop?: Stop['reason']
@@ -325,7 +349,9 @@ describe.skipIf(!mysqlUrl)(
 				replay?: boolean
 			} = {},
 		) {
-			const email = `learner-${++n}@example.test`
+			h.sent = []
+			n++
+			const email = options.email ?? `learner-${n}@example.test`
 			if (options.stop) {
 				drovr.rows.set('older', { email })
 				drovr.stops.set('older', [
@@ -337,7 +363,9 @@ describe.skipIf(!mysqlUrl)(
 				])
 			}
 			drovr.lagReads = options.lag ?? 0
-			h.session = { session: { user: { id: `user-${n}`, email } } }
+			h.session = {
+				session: { user: { id: `user-${email.split('@')[0]}`, email } },
+			}
 			expect(
 				await requestOwnedSkillsEnrolment({
 					email,
@@ -362,6 +390,7 @@ describe.skipIf(!mysqlUrl)(
 			expect(JSON.stringify(h.logs)).not.toContain(email)
 			return {
 				status: result.status,
+				...(result.reason === 'legacy-owner' ? { reason: result.reason } : {}),
 				requests: new Set(confirmations.map((e) => e.id)).size,
 				facts: (rows as { eventType: string }[])
 					.map((row) => row.eventType)
@@ -375,6 +404,123 @@ describe.skipIf(!mysqlUrl)(
 			facts: ['journey.owner.assigned', 'value-path.entered'],
 		}
 		const confirmation = { status: 'blocked', requests: 1, facts: [] }
+		async function imported(email: string) {
+			const repository = new DrizzleCaptureMarketingRepository(
+				h.db as typeof import('@/db').db,
+			)
+			const at = '2026-09-01T00:00:00.000Z'
+			const contact = await repository.createContact(
+				{
+					email,
+					lifecycle: 'new',
+					isProvisional: true,
+					createdAt: at,
+					updatedAt: at,
+				},
+				{ suppressBirthDelivery: true },
+			)
+			expect(
+				await repository.findCurrentContactState(contact.id),
+			).toBeUndefined()
+			return contact.id
+		}
+		it('seeds missing directory state before sending a clear profile', async () => {
+			const email = 'imported@example.test'
+			const id = await imported(email)
+			expect(await play({ email })).toEqual(entered)
+			expect(drovr.rows.get(id)?.holds).toEqual([])
+		})
+		it('a state row alone neither grants access nor blocks entry after link confirmation', async () => {
+			const email = 'returning@example.test'
+			const id = await imported(email)
+			expect(await play({ email, stop: 'unsubscribed', replay: true })).toEqual(
+				confirmation,
+			)
+			expect(drovr.rows.get(id)?.holds).toEqual(['identity-conflict'])
+			const [events] = await pool.query(
+				'SELECT eventType FROM AI_ContactEvent WHERE contactId = ?',
+				[id],
+			)
+			expect(events).toEqual([{ eventType: 'skills-newsletter.doi-requested' }])
+			// A later link confirmation supersedes only the older twin unsubscribe.
+			drovr.confirmed.add(id)
+			expect(await play({ email, replay: true })).toEqual(entered)
+		})
+		it.each(['support', 'flag-off'])(
+			'keeps the existing Skills owner with %s',
+			async (scenario) => {
+				const email = `owner-${scenario}@example.test`
+				const id = await imported(email)
+				expect(await play({ email })).toEqual(entered)
+				drovr.rows.delete(id)
+				if (scenario === 'support') {
+					await pool.query(
+						'UPDATE AI_ContactState SET reviewSignals = ? WHERE contactId = ?',
+						[JSON.stringify(['support']), id],
+					)
+				} else vi.stubEnv('AIH_DROVR_PROFILE_SYNC', 'false')
+				expect(await play({ email })).toEqual(entered)
+				expect(drovr.calls.at(-1)).toBe('read:unknown/no-consent-evidence')
+				if (scenario === 'support')
+					expect(drovr.rows.get(id)?.holds).toContain('support-intent')
+			},
+		)
+		it('preserves the legacy result for a prior signed-in capture with a held profile', async () => {
+			const email = 'legacy@example.test'
+			const id = await imported(email)
+			vi.stubEnv('AIH_DROVR_OWNER_PERCENT', '0')
+			const legacy = {
+				status: 'blocked',
+				reason: 'legacy-owner',
+				requests: 0,
+				facts: [],
+			}
+			expect(await play({ email })).toEqual(legacy)
+			drovr.rows.delete(id)
+			await pool.query(
+				'UPDATE AI_ContactState SET reviewSignals = ? WHERE contactId = ?',
+				[JSON.stringify(['support']), id],
+			)
+			expect(await play({ email })).toEqual(legacy)
+			expect(drovr.rows.get(id)?.holds).toContain('support-intent')
+		})
+		it('recognizes an existing legacy Skills intent even under full drovr rollout', async () => {
+			const email = 'legacy-intent@example.test'
+			const id = await imported(email)
+			await pool.query(
+				`INSERT INTO AI_SideEffectIntent (id, nextActionId, contactId, provider, type, status, idempotencyKey, gates, reviewReasons, metadata)
+				 VALUES (?, ?, ?, 'kit', 'send-value-path-email', 'completed', ?, '{}', '[]', ?)`,
+				[
+					'legacy-send',
+					'legacy-action',
+					id,
+					'legacy-send',
+					JSON.stringify({ valuePathSlug: 'ai-hero-skills-workflow' }),
+				],
+			)
+			vi.stubEnv('AIH_DROVR_PROFILE_SYNC', 'false')
+			expect(await play({ email })).toEqual({
+				status: 'blocked',
+				reason: 'legacy-owner',
+				requests: 0,
+				facts: [],
+			})
+		})
+		it.each(['bounced', 'complained', 'unsubscribed'] as const)(
+			'a late %s still wins over an existing course owner',
+			async (stop) => {
+				const email = `owner-${stop}@example.test`
+				const id = await imported(email)
+				expect(await play({ email })).toEqual(entered)
+				drovr.rows.delete(id)
+				expect(await play({ email, stop, lag: 3 })).toEqual({
+					...entered,
+					status: 'blocked',
+					requests: stop === 'unsubscribed' ? 1 : 0,
+				})
+				expect(drovr.calls.at(-1)).toBe('read:stopped/null')
+			},
+		)
 		it.each([0, 1, 2, 3])(
 			'admits a clear profile after %i stale reads',
 			async (lag) => {
@@ -398,13 +544,16 @@ describe.skipIf(!mysqlUrl)(
 				})
 			},
 		)
-		it('ignores an unrelated course stop', async () => {
+		it('asks for confirmation because of the shared address hold, not the unrelated course stop', async () => {
 			expect(
 				await play({ stop: 'unsubscribed', scope: 'course:other' }),
-			).toEqual(entered)
+			).toEqual(confirmation)
+			expect(drovr.calls.at(-1)).toBe('read:unknown/no-consent-evidence')
 		})
 		it('requests one confirmation if a refused push never projects', async () => {
-			expect(await play({ actor: 'refused', replay: true })).toEqual(confirmation)
+			expect(await play({ actor: 'refused', replay: true })).toEqual(
+				confirmation,
+			)
 			expect(drovr.calls.at(-1)).toBe('read:unknown/no-consent-evidence')
 		})
 		it.each(['v1', 'final'] as const)(

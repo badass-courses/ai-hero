@@ -4,7 +4,11 @@ import {
 	isContactStopped,
 	readActiveContactStops,
 } from '@/lib/subscriber-marketing/contact-stop-rule'
-import { enterOwnedSkillsSubscriber } from '@/lib/subscriber-marketing/owned-skills-enrolment'
+import {
+	ensureSkillsProfileState,
+	enterOwnedSkillsSubscriber,
+	hasExistingSkillsOwner,
+} from '@/lib/subscriber-marketing/owned-skills-enrolment'
 import { readOwnedSkillsAdmission } from '@/lib/subscriber-marketing/owned-skills-list-state'
 import { parseDrovrSignupDeliveryConfig } from '@/lib/subscriber-marketing/drovr-doi-signup'
 import { requestDrovrDoiSignup } from '@/lib/subscriber-marketing/drovr-doi-signup.server'
@@ -155,7 +159,13 @@ export const skillsNewsletterPathEntry = inngest.createFunction(
 					return { status: 'blocked' as const, reason: 'contact-stopped' }
 				if (admission.status === 'needs-profile' && !lastRead)
 					return { status: 'needs-profile' as const }
-				if (admission.status === 'doi' || admission.status === 'needs-profile') {
+				const repository = new DrizzleCaptureMarketingRepository(db)
+				const ownership = parseDrovrOwnershipConfig(process.env)
+				if (
+					admission.status === 'doi' ||
+					(admission.status === 'needs-profile' &&
+						!(await hasExistingSkillsOwner(repository, input, ownership)))
+				) {
 					await requestDrovrDoiSignup({
 						email: input.email,
 						name: input.name,
@@ -176,15 +186,18 @@ export const skillsNewsletterPathEntry = inngest.createFunction(
 								: 'address-unproven',
 					}
 				}
-				return enterOwnedSkillsSubscriber({
-					repository: new DrizzleCaptureMarketingRepository(db),
-					input,
-					ownership: parseDrovrOwnershipConfig(process.env),
-				})
+				return enterOwnedSkillsSubscriber({ repository, input, ownership })
 			}
 			let profilePush: string | undefined
 			let result = await step.run('check-skills-address', () => enter())
 			if (result.status === 'needs-profile') {
+				await step.run('ensure-skills-profile-state', () =>
+					ensureSkillsProfileState(
+						new DrizzleCaptureMarketingRepository(db),
+						input,
+						event.id,
+					),
+				)
 				// Bound the parent's wait, not the shared worker's retry policy.
 				const receipt = await step
 					.invoke('sync-skills-address', {
