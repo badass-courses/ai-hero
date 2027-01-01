@@ -10,8 +10,11 @@ type ContentNavigationContextValue =
 	  })
 	| null
 
-const ContentNavigationContext =
-	React.createContext<ContentNavigationContextValue>(null)
+// undefined: no provider. null: a provider that found no navigation, for
+// example on the address of a workshop that doesn't exist.
+const ContentNavigationContext = React.createContext<
+	ContentNavigationContextValue | undefined
+>(undefined)
 
 /**
  * Generic content navigation provider
@@ -46,10 +49,10 @@ export const ContentNavigationProvider = ({
  */
 export const useContentNavigation = () => {
 	const context = React.useContext(ContentNavigationContext)
-	if (!context) {
+	if (context === undefined) {
 		console.error(
 			'useContentNavigation must be used within ContentNavigationProvider',
 		)
 	}
-	return context
+	return context ?? null
 }
