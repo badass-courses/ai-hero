@@ -329,6 +329,12 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 					1,
 					'any-course',
 					expect.any(Function),
+					6_000,
+				)
+				expect(progress.readCourseRunning).toHaveBeenCalledWith(
+					'contact_41',
+					6_000,
+					6_000,
 				)
 				expect(deps.email.build).not.toHaveBeenCalled()
 				expect(deps.provider.send).not.toHaveBeenCalled()

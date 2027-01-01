@@ -44,7 +44,7 @@ vi.mock('@/lib/skills-course/course-progress.server', () => ({
 	},
 }))
 vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
-	createRecoveryStandingReader: () => ({
+	createRecoveryStandingReader: vi.fn(() => ({
 		findContactByEmail: async () => ({
 			id: 'contact_41',
 			email: 'learner@example.com',
@@ -62,7 +62,7 @@ vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
 				: [],
 		readDrovrCourse: async () => undefined,
 		readDrovrStops: async () => ({ confirmed: true, stops: [] }),
-	}),
+	})),
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {
@@ -99,6 +99,8 @@ vi.mock('@/lib/subscriber-marketing/value-path-email-executor', () => ({
 		},
 	}),
 }))
+
+import { createRecoveryStandingReader } from '@/lib/skills-course/recovery-standing.server'
 
 import { POST } from '../route'
 
@@ -139,6 +141,11 @@ const preview = async (lookupOnly = false) => {
 
 beforeEach(() => {
 	vi.stubEnv('AI_HERO_VALUE_PATH_TOKEN_SECRET', 'path-secret')
+})
+
+it('allows six seconds for both standing reads on support lookups', async () => {
+	await preview(true)
+	expect(createRecoveryStandingReader).toHaveBeenCalledWith(6_000, 6_000)
 })
 
 it('shares one local delivery read per lookup, never across lookups', async () => {

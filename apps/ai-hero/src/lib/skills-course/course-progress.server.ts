@@ -7,6 +7,7 @@ import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/dr
 import { readDrovrContactActor } from '@/lib/subscriber-marketing/drovr-contact-actor'
 import { readDrovrEmailDelivery } from '@/lib/subscriber-marketing/drovr-email-delivery'
 import { readDrovrListState } from '@/lib/subscriber-marketing/drovr-list-state'
+import { DROVR_READ_BUDGET_MS } from '@/lib/subscriber-marketing/drovr-opt-out-reader'
 import { isDrovrOwnedIntent } from '@/lib/subscriber-marketing/drovr-ownership'
 import {
 	DROVR_AUTHORITY_TENANT_ID,
@@ -52,6 +53,7 @@ export async function readSentLesson(
 	number: number,
 	scope: 'current-course' | 'any-course' = 'current-course',
 	readLocal = readLocalIntents,
+	timeoutMs = 2_000,
 ): Promise<(SentLesson & { by: 'drovr' | 'ai-hero' }) | undefined | 'unknown'> {
 	// Emails count from 0. The team path starts at lesson 2.
 	const personal = `${PERSONAL}${number - 1}`
@@ -60,6 +62,7 @@ export async function readSentLesson(
 		number === 1 ? [personal] : [personal, `${TEAM}${number - 1}`],
 		scope,
 		readLocal,
+		timeoutMs,
 	)
 	if (!sent || sent === 'unknown') return sent
 	const { email, at, by } = sent
@@ -83,6 +86,7 @@ export async function isCourseRunning(
 export async function readCourseRunning(
 	contactId: string,
 	listTimeoutMs?: number,
+	actorTimeoutMs = 2_000,
 ): Promise<boolean | 'unknown'> {
 	try {
 		const { baseUrl, apiKey } = drovrConfig()
@@ -92,7 +96,7 @@ export async function readCourseRunning(
 				contactId,
 				journeyId: DROVR_SKILLS_COURSE_JOURNEY_ID,
 				config: { baseUrl, apiKey },
-				timeoutMs: 2_000,
+				timeoutMs: actorTimeoutMs,
 			}),
 			readDrovrListState({ contactId }, { baseUrl, apiKey }, listTimeoutMs),
 		])
@@ -178,7 +182,7 @@ export async function readLastLesson(
 					'content-type': 'application/json',
 				},
 				body: JSON.stringify({ items }),
-				signal: AbortSignal.timeout(2_000),
+				signal: AbortSignal.timeout(DROVR_READ_BUDGET_MS),
 				cache: 'no-store',
 			},
 		)
@@ -240,6 +244,7 @@ async function findSentEmail(
 	emails: string[],
 	scope: 'current-course' | 'any-course' = 'current-course',
 	readLocal = readLocalIntents,
+	timeoutMs = 2_000,
 ) {
 	try {
 		const config = drovrConfig()
@@ -250,7 +255,7 @@ async function findSentEmail(
 					contactId,
 					email,
 					config,
-					timeoutMs: 2_000,
+					timeoutMs,
 				}),
 			})),
 		)

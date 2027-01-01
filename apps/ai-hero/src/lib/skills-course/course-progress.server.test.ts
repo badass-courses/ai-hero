@@ -280,7 +280,12 @@ describe('last lesson received, not the last scheduled step', () => {
 
 	it('checks both paths in one bounded request and skips the follow-up after lesson 7', async () => {
 		batch({ [first]: '2026-09-01T00:00:00Z', [team]: at })
-		expect(await readLastLesson('c', true)).toEqual({
+		const timeout = vi.spyOn(AbortSignal, 'timeout')
+		const lesson = await readLastLesson('c', true)
+		const calls = timeout.mock.calls.slice()
+		timeout.mockRestore()
+		expect(calls).toEqual([[6_000]])
+		expect(lesson).toEqual({
 			number: 7,
 			path: 'team',
 			at,

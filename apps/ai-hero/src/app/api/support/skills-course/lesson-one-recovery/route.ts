@@ -30,6 +30,7 @@ import {
 	type SkillsLessonOneRecoveryDependencies,
 } from '@/lib/skills-course/support-lesson-one-recovery'
 import { isMysqlDuplicateEntryError } from '@/lib/mysql-primary-key-retry'
+import { DROVR_READ_BUDGET_MS } from '@/lib/subscriber-marketing/drovr-opt-out-reader'
 import { isDrovrOwnedIntent } from '@/lib/subscriber-marketing/drovr-ownership'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
 import {
@@ -131,11 +132,12 @@ export function createSkillsLessonOneRecoveryPostHandler(args: {
 		const result = await runSupportSkillsLessonOneRecovery({
 			command,
 			dependencies: {
-				courseRunning: readCourseRunning,
+				courseRunning: (id) =>
+					readCourseRunning(id, DROVR_READ_BUDGET_MS, DROVR_READ_BUDGET_MS),
 				readLastLesson: (id, hasDrovrCourse) =>
 					readLastLesson(id, hasDrovrCourse, readLocal),
 				readSentLesson: (id, number) =>
-					readSentLesson(id, number, 'any-course', readLocal),
+					readSentLesson(id, number, 'any-course', readLocal, DROVR_READ_BUDGET_MS),
 				...dependencies,
 			},
 		})
@@ -228,7 +230,7 @@ function createProductionDependencies(
 
 	return {
 		subscribers: createLocalRecoverySubscribers(
-			createRecoveryStandingReader(),
+			createRecoveryStandingReader(DROVR_READ_BUDGET_MS, DROVR_READ_BUDGET_MS),
 		),
 		store: {
 			async findContext(email, lookupOnly) {
