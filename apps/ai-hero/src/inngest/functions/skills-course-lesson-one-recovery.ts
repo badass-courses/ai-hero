@@ -5,14 +5,19 @@ import { readSkillsCourseProgress } from '@/lib/skills-course/course-progress.se
 import { buildSkillsCourseLessonOneEmail } from '@/lib/skills-course/lesson-one-email'
 import {
 	firstActiveStop,
-	readActiveContactStops,
+	activeContactStops,
+	readContactStopSignals,
 } from '@/lib/subscriber-marketing/contact-stop-rule'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
 import { readDrovrEmailDelivery } from '@/lib/subscriber-marketing/drovr-email-delivery'
-import { findJourneyOwnerAssignment } from '@/lib/subscriber-marketing/drovr-ownership'
+import { readCourseEnteredAt } from '@/lib/skills-course/recovery-standing'
+import {
+	findJourneyOwnerAssignment,
+	isDrovrOwnedIntent,
+	isOnDrovrSkillsCourse,
+} from '@/lib/subscriber-marketing/drovr-ownership'
 import {
 	DROVR_AUTHORITY_TENANT_ID,
-	DROVR_SKILLS_COURSE_JOURNEY_ID,
 	drovrApiKeyForTenant,
 } from '@/lib/subscriber-marketing/drovr-shadow-emitter'
 import { resolveDrovrApiBaseUrl } from '@/lib/subscriber-marketing/drovr-unsubscribe-page'
@@ -46,7 +51,7 @@ export const SKILLS_COURSE_RECOVERY_DELIVERY_RETRY_MS = 5 * 60 * 1000
 export const SKILLS_COURSE_RECOVERY_DROVR_PENDING_RETRY_MS = 30 * 60 * 1000
 
 /**
- * Resolves the Kit identity created by canonical path entry before sending.
+ * Resolves the contact directly, or by Kit alias for older queued requests.
  * The event carries no email, and the function never enrolls a Kit sequence.
  */
 export const skillsCourseLessonOneRecovery = inngest.createFunction(
@@ -69,14 +74,18 @@ export const skillsCourseLessonOneRecovery = inngest.createFunction(
 			'wait-for-trusted-recovery-identity-and-canonical-send',
 			async () => {
 				const repository = new DrizzleCaptureMarketingRepository(db)
-				const providerIdentity = await repository.findProviderIdentity(
-					'kit',
-					event.data.kitSubscriberId,
-				)
-				const contact = providerIdentity
-					? await repository.findContactById(providerIdentity.contactId)
+				const contactId =
+					event.data.contactId ??
+					(
+						await repository.findProviderIdentity(
+							'kit',
+							event.data.kitSubscriberId,
+						)
+					)?.contactId
+				const contact = contactId
+					? await repository.findContactById(contactId)
 					: undefined
-				if (!providerIdentity || !contact?.email) {
+				if (!contact?.email) {
 					return retryIdentity(event.data.requestId, 'identity-not-ready')
 				}
 
@@ -97,11 +106,10 @@ export const skillsCourseLessonOneRecovery = inngest.createFunction(
 				// recovery verifies or waits, never resends on drovr's side, and
 				// never falls back to a send while drovr is unreadable. A legacy
 				// contact (drovr reads it as not-started) keeps the path below.
-				const drovrOwned = await findJourneyOwnerAssignment(
-					repository,
-					contact.id,
-					DROVR_SKILLS_COURSE_JOURNEY_ID,
-				)
+				const drovrOwned =
+					event.data.drovrCourse ||
+					(await isOnDrovrSkillsCourse(repository, contact.id))
+				let requireLocalCompletion = false
 				if (drovrOwned) {
 					const read = await readDrovrEmailDelivery({
 						contactId: contact.id,
@@ -131,9 +139,19 @@ export const skillsCourseLessonOneRecovery = inngest.createFunction(
 						return retryIdentity(event.data.requestId, 'drovr-send-pending')
 					}
 					if (read.delivery.status === 'not-started') {
-						return retryIdentity(event.data.requestId, 'drovr-send-not-started')
+						// A later signup form can leave a DOI request without starting
+						// a course. Never override an observed actor or assigned owner.
+						if (
+							event.data.drovrCourse ||
+							(await findJourneyOwnerAssignment(repository, contact.id))
+						)
+							return retryIdentity(
+								event.data.requestId,
+								'drovr-send-not-started',
+							)
+						requireLocalCompletion = true
 					}
-					// not-routed: the Kit path owns it, as below.
+					// not-routed keeps the existing legacy path.
 				}
 
 				const intents =
@@ -141,6 +159,13 @@ export const skillsCourseLessonOneRecovery = inngest.createFunction(
 						contact.id,
 					)
 				const canonicalIntent = findCanonicalEmailZeroIntent(intents)
+				if (
+					requireLocalCompletion &&
+					(!canonicalIntent ||
+						canonicalIntent.status !== 'completed' ||
+						isDrovrOwnedIntent(canonicalIntent))
+				)
+					return retryIdentity(event.data.requestId, 'drovr-send-not-started')
 				if (!canonicalIntent) {
 					return retryIdentity(event.data.requestId, 'canonical-send-not-ready')
 				}
@@ -307,11 +332,12 @@ async function readRecoveryStop(
 	contactId: string,
 	requestedAt: string,
 ) {
-	return firstActiveStop(
-		await readActiveContactStops(repository, contactId, {
-			plannedAt: requestedAt,
-		}),
-	)
+	const { signals } = await readContactStopSignals(repository, contactId)
+	const stop = firstActiveStop(activeContactStops(signals, requestedAt))
+	if (stop || !signals.some(({ kind }) => kind === 'unsubscribed')) return stop
+	// Even a lift before the request can't revive work from an earlier course.
+	const enteredAt = await readCourseEnteredAt(repository, contactId)
+	return firstActiveStop(activeContactStops(signals, enteredAt))
 }
 
 async function retryIdentity(

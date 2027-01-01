@@ -56,8 +56,12 @@ export type SkillsCourseLessonOneRecoveryRequested = {
 		/** Stable HMAC used for durable idempotency without exposing customer data. */
 		recoveryKey: string
 		requestedAt: string
-		/** Trusted lookup key; never copy it into application logs. */
-		kitSubscriberId: string
+		/** A course can exist in drovr without any local ownership event. */
+		drovrCourse?: boolean
 		source: SkillsCourseRecoverySource
-	}
+	} & (
+		| { contactId: string; kitSubscriberId?: string }
+		// Recovery requests queued before contact-based lookup.
+		| { contactId?: never; kitSubscriberId: string }
+	)
 }

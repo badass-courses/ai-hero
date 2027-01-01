@@ -80,7 +80,8 @@ type TestEvent = {
 		requestId: string
 		recoveryKey: string
 		requestedAt: string
-		kitSubscriberId: string
+		kitSubscriberId?: string
+		contactId?: string
 		source: 'authenticated-session' | 'signed-recovery-token'
 	}
 }
@@ -143,7 +144,11 @@ function serveContactEvents(events: StoredEvent[]) {
 		async (_contactId: string, eventType: string) =>
 			events
 				.filter(([type]) => type === eventType)
-				.map(([type, occurredAt]) => ({ eventType: type, occurredAt })),
+				.map(([type, occurredAt]) => ({
+					eventType: type,
+					occurredAt,
+					providerReference: 'value-path:ai-hero-skills-workflow',
+				})),
 	)
 }
 
@@ -359,6 +364,19 @@ describe('skills course lesson-one recovery', () => {
 		)
 	})
 
+	it('never revives a course entered before a later unsubscribe and lift', async () => {
+		serveContactEvents([
+			['value-path.entered', '2026-08-18T09:00:00.000Z'],
+			['contact.unsubscribed', '2026-08-19T09:00:00.000Z'],
+			['contact.resubscribed', '2026-08-19T10:00:00.000Z'],
+		])
+		const { step } = createDurableStep()
+		await expect(fn.handler({ event, step })).resolves.toMatchObject({
+			outcome: 'contact-stopped',
+		})
+		expect(mocks.sendDelivery).not.toHaveBeenCalled()
+	})
+
 	it('sends after a double opt-in resubscribe recorded before the request', async () => {
 		serveContactEvents([
 			['contact.unsubscribed', '2026-08-19T09:00:00.000Z'],
@@ -518,6 +536,73 @@ describe('skills course lesson-one recovery', () => {
 					...extra,
 				},
 			})
+
+		it('sends a completed local copy despite a later confirmation request alone', async () => {
+			serveContactEvents([
+				['skills-newsletter.doi-requested', '2026-08-20T11:00:00Z'],
+			])
+			delivery('not-started')
+			const { step } = createDurableStep()
+			await fn.handler({ event, step })
+			expect(mocks.readDrovrDelivery).toHaveBeenCalledOnce()
+			expect(mocks.sendDelivery).toHaveBeenCalledOnce()
+		})
+
+		it.each(['actor', 'drovr-intent', 'failed', 'missing'])(
+			'does not fall back from not-started with %s evidence',
+			async (evidence) => {
+				serveContactEvents([
+					['skills-newsletter.doi-requested', '2026-08-20T11:00:00Z'],
+				])
+				delivery('not-started')
+				const intent = canonicalIntent({ completedAt: '2026-08-20T10:00:00Z' })
+				if (evidence === 'drovr-intent')
+					Object.assign(intent.metadata, { drovr: { tenantId: 'test' } })
+				if (evidence === 'failed') Object.assign(intent, { status: 'failed' })
+				mocks.findValuePathEmailSideEffectIntentsByContact.mockResolvedValue(
+					evidence === 'missing' ? [] : [intent],
+				)
+				const { step } = createDurableStep()
+				const data = { ...event.data, drovrCourse: evidence === 'actor' }
+				await expect(
+					fn.handler({ event: { ...event, data }, step }),
+				).rejects.toBeInstanceOf(RetryAfterError)
+				expect(mocks.sendDelivery).not.toHaveBeenCalled()
+			},
+		)
+
+		it('waits for a course observed in drovr without an owner event', async () => {
+			delivery('pending')
+			const { step } = createDurableStep()
+			const data = {
+				...event.data,
+				contactId: 'local',
+				kitSubscriberId: undefined,
+				drovrCourse: true,
+			}
+			await expect(
+				fn.handler({ event: { ...event, data }, step }),
+			).rejects.toThrow()
+			expect(mocks.readDrovrDelivery).toHaveBeenCalledOnce()
+			expect(mocks.sendDelivery).not.toHaveBeenCalled()
+		})
+
+		it('checks contact-only requests without a Kit lookup and waits for drovr', async () => {
+			drovrOwned()
+			delivery('not-started')
+			const { step } = createDurableStep()
+			const data = {
+				...event.data,
+				contactId: 'contact-private-41',
+				kitSubscriberId: undefined,
+			}
+			await expect(
+				fn.handler({ event: { ...event, data }, step }),
+			).rejects.toThrow()
+			expect(mocks.findProviderIdentity).not.toHaveBeenCalled()
+			expect(mocks.readDrovrDelivery).toHaveBeenCalledOnce()
+			expect(mocks.sendDelivery).not.toHaveBeenCalled()
+		})
 
 		it('is satisfied, with no send, once drovr delivered lesson one (even before the request)', async () => {
 			// cabzpvlx: PostShiba delivered at 15:07:42Z, the automatic

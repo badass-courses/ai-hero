@@ -39,7 +39,8 @@ vi.mock('@/lib/skills-course/recovery-standing.server', () => ({
 						},
 					]
 				: [],
-		readDrovrStops: async () => [],
+		readDrovrCourse: async () => undefined,
+		readDrovrStops: async () => ({ confirmed: true, stops: [] }),
 	}),
 }))
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
