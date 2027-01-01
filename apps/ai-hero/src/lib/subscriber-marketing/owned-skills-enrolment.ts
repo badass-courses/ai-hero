@@ -6,7 +6,10 @@ import {
 } from './capture-contact-event'
 import { isContactStopped, readActiveContactStops } from './contact-stop-rule'
 import { normalizeContactEvent } from './normalize-contact-event'
+import { CONTACT_STATE_SCHEMA_VERSION } from './types'
 import {
+	decideJourneyOwner,
+	findJourneyOwnerAssignment,
 	isDrovrOwnedIntent,
 	isHeldSignup,
 	recordJourneyOwnerAssigned,
@@ -53,6 +56,75 @@ export async function resolveOwnedSkillsContact(args: {
 		}),
 	})
 	return capture.contact.id
+}
+
+/** Directory imports may have no capture history. Seed only the directory
+ * facts, not a classification, consent event, transition or action. */
+export async function ensureSkillsProfileState(
+	repository: CaptureMarketingRepository,
+	input: OwnedSkillsNewsletterSubscribed['data'],
+	eventId: string | undefined,
+) {
+	if (await repository.findCurrentContactState(input.contactId)) return
+	const contact = await repository.findContactById(input.contactId)
+	if (
+		!contact?.email ||
+		contact.email.trim().toLowerCase() !== input.email.trim().toLowerCase()
+	)
+		throw new Error('Owned enrolment contact mismatch')
+	if (!repository.insertContactStateIfAbsent)
+		throw new Error('Owned enrolment state writer unavailable')
+	await repository.insertContactStateIfAbsent({
+		id: repository.newId('state'),
+		contactId: contact.id,
+		lifecycle: contact.lifecycle,
+		primaryBucket: 'unclear',
+		allBuckets: [],
+		whySignals: [],
+		whoSignals: [],
+		confidence: 0,
+		rationale: [],
+		reviewSignals: [],
+		humanReview: contact.lifecycle === 'human-review',
+		lastEventId: `skills-request:${eventId ?? `${contact.id}:${input.subscribedAt}`}`,
+		schemaVersion: CONTACT_STATE_SCHEMA_VERSION,
+		updatedAt: input.subscribedAt,
+	})
+}
+
+/** A newsletter assignment, pending DOI or state row is not a course owner. */
+export async function hasExistingSkillsOwner(
+	repository: CaptureMarketingRepository,
+	input: OwnedSkillsNewsletterSubscribed['data'],
+	config: DrovrOwnershipConfig,
+) {
+	if (await findJourneyOwnerAssignment(repository, input.contactId)) return true
+	const intents =
+		await repository.findValuePathEmailSideEffectIntentsByContact?.(
+			input.contactId,
+		)
+	if (
+		intents?.some(
+			(intent) =>
+				intent.metadata.valuePathSlug === 'ai-hero-skills-workflow' &&
+				!isDrovrOwnedIntent(intent),
+		)
+	)
+		return true
+	// A prior signed-in capture routed to legacy has no planner intent. Never
+	// use the rollout alone, or that capture to grant new drovr ownership.
+	if (decideJourneyOwner({ ...input, config }) !== 'legacy') return false
+	const captures = await repository.findContactEventsByType?.(
+		input.contactId,
+		'skills-newsletter.subscribed',
+	)
+	return Boolean(
+		captures?.some(
+			(event) =>
+				event.providerEventId ===
+				`skills-form:${input.formId}:contact:${input.contactId}`,
+		),
+	)
 }
 
 /** Owned entry only. Never starts the legacy planner or a newsletter journey. */

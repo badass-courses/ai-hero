@@ -30,8 +30,12 @@ vi.mock(
 			>()
 		return {
 			...actual,
-			readOwnedSkillsAdmission: async () =>
-				actual.ownedSkillsAdmission((await mocks.readOwnedEvidence()).list),
+			readOwnedSkillsAdmission: async (contactId: string) => {
+				const evidence = await mocks.readOwnedEvidence()
+				return evidence.fetch
+					? actual.readOwnedSkillsAdmission(contactId, evidence)
+					: actual.ownedSkillsAdmission(evidence.list)
+			},
 		}
 	},
 )
@@ -72,6 +76,12 @@ vi.mock('@/inngest/inngest.server', () => ({
 
 vi.mock('@/lib/subscriber-marketing/drizzle-capture-repository', () => ({
 	DrizzleCaptureMarketingRepository: class {
+		findCurrentContactState() {
+			return { lifecycle: 'new' }
+		}
+		findValuePathEmailSideEffectIntentsByContact() {
+			return []
+		}
 		findContactEventsByType(...args: unknown[]) {
 			return mocks.readLocalStopEvents(...args)
 		}
@@ -172,6 +182,10 @@ function createDurableStep({
 	return {
 		results,
 		step: {
+			sleep: vi.fn(),
+			invoke: vi
+				.fn()
+				.mockResolvedValue({ status: 'sent', accepted: 1, rejected: 0 }),
 			run: vi.fn(async (id: string, callback: () => Promise<unknown>) => {
 				if (results.has(id)) return results.get(id)
 				const result = await callback()
@@ -283,10 +297,255 @@ describe('skills newsletter path entry', () => {
 		).not.toHaveBeenCalled()
 		expect(mocks.mirrorForm).not.toHaveBeenCalled()
 		expect(mocks.subscribeToKitListWithoutFields).not.toHaveBeenCalled()
+		expect(step.invoke).not.toHaveBeenCalled()
 		expect(step.run.mock.calls.map(([id]) => id)).toEqual([
-			'enter-owned-skills-course',
+			'check-skills-address',
 		])
 	})
+
+	it.each([
+		['unsubscribed', 'all', 'blocked', 1],
+		['bounced', 'all', 'blocked', 0],
+		['complained', 'all', 'blocked', 0],
+		['unsubscribed', 'course:other', 'drovr-owned', 0],
+		[null, null, 'drovr-owned', 0],
+	] as const)(
+		'checks an older contact’s %s stop (%s) only visible after profile acceptance',
+		async (reason, scope, status, requests) => {
+			vi.stubEnv('AIH_KIT_MIRROR_WRITES_ENABLED', 'false')
+			const contactId = 'new-contact'
+			const { step } = createDurableStep()
+			let visible = false
+			const fetch = vi.fn(async () => {
+				const stopped = visible && scope === 'all'
+				return Response.json({
+					tenantId: 'org-aihero',
+					scope: 'all',
+					kitSubscriberId: null,
+					forms: [],
+					contactId,
+					state: stopped ? 'stopped' : visible ? 'confirmed' : 'unknown',
+					unknownReason: visible ? null : 'no-consent-evidence',
+					stops:
+						visible && reason
+							? [{ reason, scope, createdAt: event.data.subscribedAt }]
+							: [],
+				})
+			})
+			mocks.readOwnedEvidence.mockResolvedValue({
+				baseUrl: 'https://drovr.example.test',
+				apiKey: 'synthetic',
+				fetch,
+			})
+			const { runContactProfileSync } =
+				await import('@/lib/subscriber-marketing/drovr-contact-profile-sync')
+			step.invoke.mockImplementation(async (id, { data }) =>
+				step.run(id, () =>
+					runContactProfileSync({
+						event: { data },
+						step: { run: async (_, fn) => fn(), sendEvent: vi.fn() },
+						env: { AIH_DROVR_PROFILE_SYNC: 'true' },
+						onSendingJourney: async () => false,
+						ownedPath: async () => undefined,
+						readSnapshot: async () => ({
+							occurredAt: event.data.subscribedAt,
+							profile: { email: event.data.email, firstName: null, holds: [] },
+							links: [],
+							offers: [],
+						}),
+						versionFor: async () => ({
+							profileVersion: 1,
+							since: event.data.subscribedAt,
+							acknowledged: false,
+							acknowledgedAt: null,
+						}),
+						deliver: async ([profile]) => {
+							visible =
+								profile?.type === 'contact.profile.updated' &&
+								profile.contactId === contactId &&
+								profile.payload !== undefined &&
+								'email' in profile.payload &&
+								profile.payload.email === event.data.email
+							return { accepted: visible ? 1 : 0, rejected: visible ? 0 : 1 }
+						},
+						birth: vi.fn(),
+						acknowledge: vi.fn(),
+					}),
+				),
+			)
+			mocks.enterOwnedSkillsSubscriber.mockResolvedValue({
+				status: 'drovr-owned',
+				contactId,
+			})
+			const args = {
+				event: {
+					...event,
+					data: { ...event.data, contactId, kitSubscriberId: undefined },
+				},
+				step,
+				attempt: 0,
+				maxAttempts: 7,
+			}
+			expect(await handler(args)).toMatchObject({ status })
+			expect(await handler(args)).toMatchObject({ status })
+			expect(fetch).toHaveBeenCalledTimes(2)
+			expect(mocks.enterOwnedSkillsSubscriber).toHaveBeenCalledTimes(
+				status === 'blocked' ? 0 : 1,
+			)
+			expect(mocks.requestDoi).toHaveBeenCalledTimes(requests)
+			if (requests)
+				expect(mocks.requestDoi).toHaveBeenCalledWith(
+					expect.objectContaining({
+						submission: {
+							id: `skills-${event.id}`,
+							occurredAt: event.data.subscribedAt,
+						},
+					}),
+				)
+		},
+	)
+
+	it('holds an address block that appears after the first post-push read', async () => {
+		const { step, results } = createDurableStep()
+		// A waiting run from the previous version cannot decide the new step.
+		results.set('enter-owned-skills-course', { status: 'needs-profile' })
+		const pending = {
+			list: { state: 'unknown', unknownReason: 'no-consent-evidence', stops: [] },
+		}
+		mocks.readOwnedEvidence
+			.mockResolvedValueOnce(pending)
+			.mockResolvedValueOnce(pending)
+			.mockResolvedValueOnce({ list: { state: 'stopped', stops: [] } })
+		expect(
+			await handler({
+				event: { ...event, data: { ...event.data, contactId: 'new-contact' } },
+				step,
+				attempt: 0,
+				maxAttempts: 7,
+			}),
+		).toMatchObject({ status: 'blocked', reason: 'contact-stopped' })
+		expect(step.sleep).toHaveBeenCalledOnce()
+		expect(mocks.requestDoi).not.toHaveBeenCalled()
+		expect(mocks.enterOwnedSkillsSubscriber).not.toHaveBeenCalled()
+	})
+
+	it.each(['unknown', 'unconfirmed'])(
+		'waits for %s to settle, then requests confirmation once',
+		async (state) => {
+			const { step } = createDurableStep()
+			mocks.readOwnedEvidence.mockResolvedValue({
+				list: {
+					state,
+					unknownReason: state === 'unknown' ? 'no-consent-evidence' : null,
+					stops: [],
+				},
+			})
+			const args = {
+				event: { ...event, data: { ...event.data, contactId: 'new-contact' } },
+				step,
+				attempt: 0,
+				maxAttempts: 7,
+			}
+			expect(await handler(args)).toMatchObject({ reason: 'address-unproven' })
+			expect(step.sleep.mock.calls.map(([, delay]) => delay)).toEqual([
+				'3s',
+				'15s',
+				'60s',
+			])
+			expect(mocks.readOwnedEvidence).toHaveBeenCalledTimes(5)
+			expect(mocks.log.info).toHaveBeenCalledWith(
+				'skills.owned-enrolment.result',
+				expect.objectContaining({ reason: 'address-unproven' }),
+			)
+			await handler(args)
+			expect(mocks.enterOwnedSkillsSubscriber).not.toHaveBeenCalled()
+			expect(mocks.requestDoi).toHaveBeenCalledOnce()
+		},
+	)
+
+	it('admits on the 15s read after a timed-out push becomes visible', async () => {
+		vi.stubEnv('AIH_KIT_MIRROR_WRITES_ENABLED', 'false')
+		const { step } = createDurableStep()
+		step.invoke.mockRejectedValue(new Error('timeout'))
+		const pending = {
+			list: { state: 'unknown', unknownReason: 'no-consent-evidence', stops: [] },
+		}
+		mocks.readOwnedEvidence
+			.mockResolvedValueOnce(pending)
+			.mockResolvedValueOnce(pending)
+			.mockResolvedValueOnce(pending)
+		mocks.enterOwnedSkillsSubscriber.mockResolvedValue({
+			status: 'drovr-owned',
+			contactId: 'owned-1',
+		})
+		expect(
+			await handler({
+				event: { ...event, data: { ...event.data, contactId: 'owned-1' } },
+				step,
+				attempt: 0,
+				maxAttempts: 7,
+			}),
+		).toMatchObject({ status: 'drovr-owned' })
+		expect(step.sleep.mock.calls.map(([, delay]) => delay)).toEqual([
+			'3s',
+			'15s',
+		])
+		expect(mocks.enterOwnedSkillsSubscriber).toHaveBeenCalledOnce()
+		expect(mocks.requestDoi).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['timeout', 'invoke-failed'],
+		['refused', 'refused'],
+		['outboxed', 'sent'],
+	])(
+		'reads stops after a %s push and retries unavailable reads',
+		async (failure, profilePush) => {
+			const { step } = createDurableStep()
+			if (failure === 'timeout')
+				step.invoke.mockRejectedValue(new Error('timeout'))
+			else
+				step.invoke.mockResolvedValue(
+					failure === 'refused'
+						? { status: 'skipped', reason: 'drovr-rejected' }
+						: { status: 'sent', accepted: 0, rejected: 0 },
+				)
+			mocks.readOwnedEvidence
+				.mockResolvedValueOnce({
+					list: {
+						state: 'unknown',
+						unknownReason: 'no-consent-evidence',
+						stops: [],
+					},
+				})
+				.mockResolvedValueOnce({ list: null })
+				.mockResolvedValue({ list: { state: 'unconfirmed', stops: [] } })
+			const args = {
+				event: { ...event, data: { ...event.data, contactId: 'new-contact' } },
+				step,
+				attempt: 0,
+				maxAttempts: 7,
+			}
+			await expect(handler(args)).rejects.toThrow('stop read unavailable')
+			expect(mocks.requestDoi).not.toHaveBeenCalled()
+			expect(await handler(args)).toMatchObject({ reason: 'address-unproven' })
+			expect(step.sleep.mock.calls.map(([, delay]) => delay)).toEqual([
+				'3s',
+				'15s',
+				'60s',
+			])
+			expect(mocks.log.info).toHaveBeenCalledWith(
+				'skills.owned-enrolment.result',
+				expect.objectContaining({
+					reason: 'address-unproven',
+					profilePush,
+				}),
+			)
+			await handler(args)
+			expect(mocks.enterOwnedSkillsSubscriber).not.toHaveBeenCalled()
+			expect(mocks.requestDoi).toHaveBeenCalledOnce()
+		},
+	)
 
 	it('an unreachable optional Kit form mirror cannot undo owned access', async () => {
 		vi.stubEnv('AIH_KIT_MIRROR_WRITES_ENABLED', 'true')
@@ -385,7 +644,7 @@ describe('skills newsletter path entry', () => {
 			contactId: 'owned-1',
 		})
 		const { step } = createDurableStep({
-			yieldAfterSuccess: new Set(['enter-owned-skills-course']),
+			yieldAfterSuccess: new Set(['check-skills-address']),
 		})
 		const args = {
 			event: { ...event, data: { ...event.data, contactId: 'owned-1' } },

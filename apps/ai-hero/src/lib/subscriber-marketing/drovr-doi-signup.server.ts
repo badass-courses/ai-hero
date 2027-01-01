@@ -44,6 +44,8 @@ export async function requestDrovrDoiSignup(args: {
 	optInAttribution?: OptInAttribution
 	/** Which entry point, for the log. */
 	entry: 'form' | 'tag-me' | 'recovery'
+	/** Replaying a durable click must not ask for a resend. */
+	submission?: { id: string; occurredAt: string }
 }): Promise<{ contactId: string }> {
 	const drovrFormId = DOI_DROVR_FORM_IDS.get(args.kitFormId)
 	if (!drovrFormId) {
@@ -51,8 +53,8 @@ export async function requestDrovrDoiSignup(args: {
 			`Kit form ${args.kitFormId} has no drovr double opt-in form`,
 		)
 	}
-	const now = new Date().toISOString()
-	const submissionId = randomUUID()
+	const now = args.submission?.occurredAt ?? new Date().toISOString()
+	const submissionId = args.submission?.id ?? randomUUID()
 	const { contactId, repeatSignup } = await resolveDoiSignupContact({
 		repository: new DrizzleCaptureMarketingRepository(db),
 		findContactsByEmailKey: async (emailKey) =>

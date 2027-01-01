@@ -1,9 +1,14 @@
 import { db } from '@/db'
+import { drovrContactProfileSync } from './drovr-contact-profile-sync'
 import {
 	isContactStopped,
 	readActiveContactStops,
 } from '@/lib/subscriber-marketing/contact-stop-rule'
-import { enterOwnedSkillsSubscriber } from '@/lib/subscriber-marketing/owned-skills-enrolment'
+import {
+	ensureSkillsProfileState,
+	enterOwnedSkillsSubscriber,
+	hasExistingSkillsOwner,
+} from '@/lib/subscriber-marketing/owned-skills-enrolment'
 import { readOwnedSkillsAdmission } from '@/lib/subscriber-marketing/owned-skills-list-state'
 import { parseDrovrSignupDeliveryConfig } from '@/lib/subscriber-marketing/drovr-doi-signup'
 import { requestDrovrDoiSignup } from '@/lib/subscriber-marketing/drovr-doi-signup.server'
@@ -132,7 +137,7 @@ export const skillsNewsletterPathEntry = inngest.createFunction(
 		// The flag controls admission, not the interpretation of an admitted id.
 		if (event.data.contactId) {
 			const input = { ...event.data, contactId: event.data.contactId }
-			const result = await step.run('enter-owned-skills-course', async () => {
+			const enter = async (lastRead = false) => {
 				const authorization = await readActiveGateDRuntimeAllowlist({ redis })
 				if (
 					!authorization.passed ||
@@ -150,7 +155,17 @@ export const skillsNewsletterPathEntry = inngest.createFunction(
 				)
 				if (admission.status === 'unavailable')
 					throw new Error('Owned Skills stop read unavailable')
-				if (admission.status === 'doi') {
+				if (admission.status === 'blocked')
+					return { status: 'blocked' as const, reason: 'contact-stopped' }
+				if (admission.status === 'needs-profile' && !lastRead)
+					return { status: 'needs-profile' as const }
+				const repository = new DrizzleCaptureMarketingRepository(db)
+				const ownership = parseDrovrOwnershipConfig(process.env)
+				if (
+					admission.status === 'doi' ||
+					(admission.status === 'needs-profile' &&
+						!(await hasExistingSkillsOwner(repository, input, ownership)))
+				) {
 					await requestDrovrDoiSignup({
 						email: input.email,
 						name: input.name,
@@ -158,20 +173,58 @@ export const skillsNewsletterPathEntry = inngest.createFunction(
 						page: input.page ?? 'https://www.aihero.dev/skills',
 						optInAttribution: input.optInAttribution,
 						entry: 'tag-me',
+						submission: {
+							id: `skills-${event.id ?? `${input.contactId}-${input.subscribedAt}`}`,
+							occurredAt: input.subscribedAt,
+						},
 					})
 					return {
 						status: 'blocked' as const,
-						reason: 'skills-resubscribe-required',
+						reason:
+							admission.status === 'doi'
+								? 'skills-resubscribe-required'
+								: 'address-unproven',
 					}
 				}
-				return enterOwnedSkillsSubscriber({
-					repository: new DrizzleCaptureMarketingRepository(db),
-					input,
-					ownership: parseDrovrOwnershipConfig(process.env),
-				})
-			})
+				return enterOwnedSkillsSubscriber({ repository, input, ownership })
+			}
+			let profilePush: string | undefined
+			let result = await step.run('check-skills-address', () => enter())
+			if (result.status === 'needs-profile') {
+				await step.run('ensure-skills-profile-state', () =>
+					ensureSkillsProfileState(
+						new DrizzleCaptureMarketingRepository(db),
+						input,
+						event.id,
+					),
+				)
+				// Bound the parent's wait, not the shared worker's retry policy.
+				const receipt = await step
+					.invoke('sync-skills-address', {
+						function: drovrContactProfileSync,
+						data: { contactId: input.contactId, reason: 'skills-admission' },
+						timeout: '30s',
+					})
+					.catch(() => null)
+				profilePush =
+					receipt?.status === 'skipped' && receipt.reason === 'drovr-rejected'
+						? 'refused'
+						: receipt?.status ?? 'invoke-failed'
+				// A refused push can still project the address, and an accepted
+				// one can lag. Only the fresh list read decides admission.
+				result = await step.run('read-pushed-skills-address', () => enter())
+				for (const delay of ['3s', '15s', '60s']) {
+					if (result.status !== 'needs-profile') break
+					await step.sleep(`wait-skills-address-${delay}`, delay)
+					result = await step.run(`read-skills-address-${delay}`, () =>
+						enter(delay === '60s'),
+					)
+				}
+			}
 			await log.info('skills.owned-enrolment.result', {
 				status: result.status,
+				reason: 'reason' in result ? result.reason : undefined,
+				profilePush,
 				formId: input.formId,
 			})
 			// Course entry grants no newsletter assignment or old-sequence request.

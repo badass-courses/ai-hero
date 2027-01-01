@@ -105,6 +105,8 @@ export type DrovrContactProfileSyncRequested = {
 		contactId: string
 		reason:
 			| 'journey-entered'
+			/** Establish the address before deciding a signed-in Skills click. */
+			| 'skills-admission'
 			| 'offer-issued'
 			/** A contact's first Kit subscriber id: its answer links change. */
 			| 'kit-identity-linked'
