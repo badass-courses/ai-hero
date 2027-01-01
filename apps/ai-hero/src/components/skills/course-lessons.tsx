@@ -32,7 +32,9 @@ function LessonLine({ number }: { number: number }) {
 export function FinishedCourse({
 	heading: Heading,
 	compact = false,
+	showOriginals = true,
 }: {
+	showOriginals?: boolean
 	/** Leave out where the page already says it. */
 	heading?: 'h2' | 'p'
 	compact?: boolean
@@ -78,14 +80,16 @@ export function FinishedCourse({
 					</li>
 				))}
 			</ol>
-			<p
-				className={cn(
-					'text-muted-foreground',
-					compact ? 'text-sm' : 'text-base leading-7',
-				)}
-			>
-				{COURSE_FINISHED.originals}
-			</p>
+			{showOriginals ? (
+				<p
+					className={cn(
+						'text-muted-foreground',
+						compact ? 'text-sm' : 'text-base leading-7',
+					)}
+				>
+					{COURSE_FINISHED.originals}
+				</p>
+			) : null}
 		</section>
 	)
 }

@@ -56,14 +56,16 @@ export type DrovrListStateOutcome =
 export async function readDrovrListState(
 	identity: ListStateIdentity,
 	config: ListStateConfig | undefined,
+	timeoutMs?: number,
 ): Promise<DrovrListState | null> {
-	const result = await readDrovrListStateOutcome(identity, config)
+	const result = await readDrovrListStateOutcome(identity, config, timeoutMs)
 	return 'unavailable' in result ? null : result
 }
 
 export async function readDrovrListStateOutcome(
 	identity: ListStateIdentity,
 	config: ListStateConfig | undefined,
+	timeoutMs = 1500,
 ): Promise<DrovrListStateOutcome> {
 	const entries = Object.entries(identity)
 	if (
@@ -144,7 +146,7 @@ export async function readDrovrListStateOutcome(
 				timer = setTimeout(() => {
 					resolve({ unavailable: 'timeout' })
 					controller.abort()
-				}, 1500)
+				}, timeoutMs)
 			}),
 		])
 	} catch {

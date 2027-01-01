@@ -16,7 +16,9 @@ import { readDrovrOptOuts } from "@/lib/subscriber-marketing/drovr-opt-out-reade
 
 import type { RecoveryStandingReader } from "./recovery-standing";
 
-export function createRecoveryStandingReader(): RecoveryStandingReader {
+export function createRecoveryStandingReader(
+  listTimeoutMs?: number,
+): RecoveryStandingReader {
   const repository = new DrizzleCaptureMarketingRepository(db);
   const drovrConfig = parseDrovrSignupDeliveryConfig(env);
   return {
@@ -53,13 +55,14 @@ export function createRecoveryStandingReader(): RecoveryStandingReader {
           throw new Error("Recovery delivery date unavailable");
         return { sentAt: deliveredAt };
       }
-      return actor.found || status === "pending" ? {} : undefined;
+      if (status === "pending") return { pending: true };
+      return actor.found ? {} : undefined;
     },
     async readDrovrStops(contactId, aliases) {
       // A historical Kit alias may resolve to another directory row. Keep
       // its stops as well as the contact's own and address-level stops.
       const [list, ...legacy] = await Promise.all([
-        readDrovrListState({ contactId }, drovrConfig),
+        readDrovrListState({ contactId }, drovrConfig, listTimeoutMs),
         ...aliases.map((id) => readDrovrOptOuts(id, drovrConfig)),
       ]);
       if (!list) throw new Error("Recovery list unavailable");
@@ -74,8 +77,11 @@ export function createRecoveryStandingReader(): RecoveryStandingReader {
         list.state === "stopped" &&
         !stops.some(({ scope }) => scope === "all")
       )
-        return [{ reason: "blocked" }];
-      return [...stops, ...legacy.flat()];
+        return { confirmed: false, stops: [{ reason: "blocked" }] };
+      return {
+        confirmed: list.state === "confirmed",
+        stops: [...stops, ...legacy.flat()],
+      };
     },
   };
 }

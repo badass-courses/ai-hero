@@ -227,7 +227,7 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 				readDrovrCourse: async () => undefined,
 				readDrovrStops: async () => {
 					if (options.drovrDown) throw new Error('drovr 503')
-					return options.drovrStops ?? []
+					return { confirmed: true, stops: options.drovrStops ?? [] }
 				},
 			}
 		}

@@ -33,6 +33,8 @@ import { log } from '@/server/logger'
 
 import { SKILLS_FORM_ID } from './skills-newsletter-config'
 
+const RECOVERY_LIST_TIMEOUT_MS = 4_000
+
 type RecoveryIdentity = {
 	email: string
 	expectedKitSubscriberId?: string
@@ -111,7 +113,15 @@ async function recoverLessonOne(resubscribe: boolean) {
 		if (progress === 'unknown') throw new Error('Course progress unavailable')
 		// A fresh opt-in changes today's standing, not permission for an old send.
 		let sentAt = standing.drovrCourse?.sentAt
-		if (!sentAt && standing.previousCourseEnded) {
+		if (
+			!sentAt &&
+			standing.previousCourseEnded &&
+			!standing.drovrCourse?.pending &&
+			!(
+				standing.drovrCourse &&
+				(await isCourseRunning(contactId, RECOVERY_LIST_TIMEOUT_MS))
+			)
+		) {
 			const lesson = await readSentLesson(contactId, 1)
 			if (lesson === 'unknown') throw new Error('Delivery unavailable')
 			if (!lesson)
@@ -123,7 +133,7 @@ async function recoverLessonOne(resubscribe: boolean) {
 				success: false as const,
 				reason: 'already-sent' as const,
 				sentAt,
-				running: await isCourseRunning(contactId),
+				running: await isCourseRunning(contactId, RECOVERY_LIST_TIMEOUT_MS),
 			}
 		}
 		const requestId = randomUUID()
@@ -204,7 +214,8 @@ async function resolveRecoveryStanding(
 	const standing = await readRecoveryStanding({
 		email,
 		expectedKitSubscriberId,
-		reader: createRecoveryStandingReader(),
+		reader: createRecoveryStandingReader(RECOVERY_LIST_TIMEOUT_MS),
+		forReaderAnswer: true,
 	})
 	// No identity in the log line: state and reason only.
 	await log.info('skills.course.lesson_one_recovery_standing', {

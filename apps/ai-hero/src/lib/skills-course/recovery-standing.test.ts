@@ -63,7 +63,7 @@ function reader(
     readDrovrCourse: async () => undefined,
     readDrovrStops: vi.fn(async () => {
       if (options.failDrovr) throw new Error("drovr 503");
-      return options.drovrStops ?? [];
+      return { confirmed: true, stops: options.drovrStops ?? [] };
     }),
   } satisfies RecoveryStandingReader;
 }

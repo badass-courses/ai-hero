@@ -62,7 +62,10 @@ const STUCK_AFTER_MS = 60 * 60 * 1000
  * will come. False for anyone who stopped mail, whose address bounced or whose
  * course is stuck, and when drovr doesn't answer. Read only, never throws.
  */
-export async function isCourseRunning(contactId: string): Promise<boolean> {
+export async function isCourseRunning(
+	contactId: string,
+	listTimeoutMs?: number,
+): Promise<boolean> {
 	try {
 		const { baseUrl, apiKey } = drovrConfig()
 		if (!baseUrl || !apiKey) return false
@@ -73,7 +76,7 @@ export async function isCourseRunning(contactId: string): Promise<boolean> {
 				config: { baseUrl, apiKey },
 				timeoutMs: 2_000,
 			}),
-			readDrovrListState({ contactId }, { baseUrl, apiKey }),
+			readDrovrListState({ contactId }, { baseUrl, apiKey }, listTimeoutMs),
 		])
 		return (
 			course.ok &&

@@ -29,7 +29,7 @@ export type RecoveryStanding =
       contactId: string;
       email: string;
       kitSubscriberId?: string;
-      drovrCourse?: { sentAt?: string };
+      drovrCourse?: { sentAt?: string; pending?: boolean };
       previousCourseEnded?: boolean;
     }
   | {
@@ -63,12 +63,17 @@ export type RecoveryStandingReader = {
     contactId: string,
     eventType: string,
   ): Promise<ContactEventRecord[]>;
-  readDrovrCourse(contactId: string): Promise<{ sentAt?: string } | undefined>;
+  readDrovrCourse(
+    contactId: string,
+  ): Promise<{ sentAt?: string; pending?: boolean } | undefined>;
   /** Read the contact and older aliases. Throws when unreadable. */
   readDrovrStops(
     contactId: string,
     kitSubscriberIds: string[],
-  ): Promise<{ reason: string; scope?: string }[]>;
+  ): Promise<{
+    confirmed: boolean;
+    stops: { reason: string; scope?: string }[];
+  }>;
 };
 
 const SKILLS_PATH_REFERENCE = `value-path:${SKILLS_WORKFLOW_VALUE_PATH}`;
@@ -78,6 +83,7 @@ export async function readRecoveryStanding(args: {
   /** The Kit id the caller already trusts (signed token, support request). */
   expectedKitSubscriberId?: string;
   reader: RecoveryStandingReader;
+  forReaderAnswer?: boolean;
 }): Promise<RecoveryStanding> {
   const email = args.email.trim().toLowerCase();
   const { reader } = args;
@@ -124,18 +130,24 @@ export async function readRecoveryStanding(args: {
   } catch {
     return { state: "unknown", reason: "local-stops-unreadable" };
   }
-  let drovrStops: { reason: string; scope?: string }[];
+  let list;
   try {
-    drovrStops = await reader.readDrovrStops(contactId, kitSubscriberIds);
+    list = await reader.readDrovrStops(contactId, kitSubscriberIds);
   } catch {
     return { state: "unknown", reason: "drovr-stops-unreadable" };
   }
+  const { stops: drovrStops } = list;
   // A permanent stop always outranks an unsubscribe, even across sources.
   const hardStop = drovrStops.find(({ reason }) => reason !== "unsubscribed");
   if (hardStop)
     return { state: "stopped", reason: hardStop.reason, source: "drovr" };
-  if (localStop)
-    return { state: "stopped", reason: localStop, source: "local" };
+  if (localStop) {
+    // The local lift can lag confirmation. Answer from drovr only when
+    // every alias is clear; this never authorizes a local resend.
+    if (!args.forReaderAnswer || !list.confirmed || drovrStops.length)
+      return { state: "stopped", reason: localStop, source: "local" };
+    previousCourseEnded = true;
+  }
   if (drovrStops.length)
     return {
       state: "stopped",
@@ -153,7 +165,7 @@ export async function readRecoveryStanding(args: {
   } catch {
     return { state: "unknown", reason: "drovr-course-unreadable" };
   }
-  if (!drovrCourse && !enteredAt)
+  if (!drovrCourse && !enteredAt && !previousCourseEnded)
     return { state: "not-found", reason: "course-entry-not-found" };
 
   return {

@@ -97,7 +97,7 @@ export function LessonOneAnswer({ result }: { result: LessonOneResult }) {
 				</div>
 			)
 		case 'course-ended':
-			return <FinishedCourse compact />
+			return <FinishedCourse compact showOriginals={false} />
 		case 'finished':
 			return (
 				<div className="w-full" role="status">

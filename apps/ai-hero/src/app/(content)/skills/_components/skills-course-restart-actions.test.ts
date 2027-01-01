@@ -151,7 +151,7 @@ describe('resendSkillsCourseLessonOne', () => {
 				sentAt: '2026-12-03T10:00:00Z',
 				running,
 			})
-			expect(mocks.running).toHaveBeenCalledWith('contact_41')
+			expect(mocks.running).toHaveBeenCalledWith('contact_41', 4_000)
 			expect(mocks.progress).toHaveBeenCalledWith('contact_41')
 			expect(mocks.inngestSend).not.toHaveBeenCalled()
 		})

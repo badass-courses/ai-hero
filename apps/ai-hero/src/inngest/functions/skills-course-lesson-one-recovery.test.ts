@@ -537,6 +537,40 @@ describe('skills course lesson-one recovery', () => {
 				},
 			})
 
+		it('sends a completed local copy despite a later confirmation request alone', async () => {
+			serveContactEvents([
+				['skills-newsletter.doi-requested', '2026-08-20T11:00:00Z'],
+			])
+			delivery('not-started')
+			const { step } = createDurableStep()
+			await fn.handler({ event, step })
+			expect(mocks.readDrovrDelivery).toHaveBeenCalledOnce()
+			expect(mocks.sendDelivery).toHaveBeenCalledOnce()
+		})
+
+		it.each(['actor', 'drovr-intent', 'failed', 'missing'])(
+			'does not fall back from not-started with %s evidence',
+			async (evidence) => {
+				serveContactEvents([
+					['skills-newsletter.doi-requested', '2026-08-20T11:00:00Z'],
+				])
+				delivery('not-started')
+				const intent = canonicalIntent({ completedAt: '2026-08-20T10:00:00Z' })
+				if (evidence === 'drovr-intent')
+					Object.assign(intent.metadata, { drovr: { tenantId: 'test' } })
+				if (evidence === 'failed') Object.assign(intent, { status: 'failed' })
+				mocks.findValuePathEmailSideEffectIntentsByContact.mockResolvedValue(
+					evidence === 'missing' ? [] : [intent],
+				)
+				const { step } = createDurableStep()
+				const data = { ...event.data, drovrCourse: evidence === 'actor' }
+				await expect(
+					fn.handler({ event: { ...event, data }, step }),
+				).rejects.toBeInstanceOf(RetryAfterError)
+				expect(mocks.sendDelivery).not.toHaveBeenCalled()
+			},
+		)
+
 		it('waits for a course observed in drovr without an owner event', async () => {
 			delivery('pending')
 			const { step } = createDurableStep()

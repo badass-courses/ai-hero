@@ -170,6 +170,109 @@ it.each([true, false])(
 		expect(f.send).not.toHaveBeenCalled()
 	},
 )
+it.each(['pending', 'live'])(
+	'puts a %s drovr lesson ahead of an ended local course',
+	async (status) => {
+		const events = f.events.getMockImplementation()!
+		f.events.mockImplementation(async (id, type) => {
+			if (type === 'contact.unsubscribed')
+				return [{ occurredAt: '2026-01-02T00:00:00Z' }]
+			if (type === 'contact.resubscribed')
+				return [{ occurredAt: '2026-01-03T00:00:00Z' }]
+			return events(id, type)
+		})
+		const fetch = f.list.getMockImplementation()!
+		f.list.mockImplementation(async (url: string) => {
+			if (url.includes('/contact-list-state'))
+				return Response.json(list('confirmed'))
+			if (status === 'live' && url.includes('/contacts?'))
+				return Response.json({
+					stateName: 'email0.pending',
+					wakes: [{ at: new Date(Date.now() + 60000).toISOString() }],
+				})
+			return fetch(url)
+		})
+		if (status === 'pending')
+			f.delivery.mockReturnValue({ status: 'pending', deliveredAt: null })
+		expect(await resendSkillsCourseLessonOne()).toEqual({ success: true })
+		expect(f.send).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ drovrCourse: true }),
+			}),
+		)
+		expect(f.doi).not.toHaveBeenCalled()
+	},
+)
+it.each(['pending', 'delivered', 'absent', 'alias', 'bounce', 'course'])(
+	'answers from confirmed standing during a local lift delay: %s',
+	async (scenario) => {
+		f.events.mockImplementation(async (_, type) =>
+			type === 'contact.unsubscribed' ||
+			(scenario === 'bounce' && type === 'contact.bounced')
+				? [{ occurredAt: at }]
+				: [],
+		)
+		if (scenario === 'alias')
+			f.aliases.mockResolvedValue([{ externalId: 'old' }])
+		const fetch = f.list.getMockImplementation()!
+		f.list.mockImplementation(async (url: string) => {
+			if (url.includes('/contact-list-state'))
+				return Response.json({
+					...list('confirmed'),
+					stops:
+						scenario === 'course'
+							? [
+									{
+										scope: 'course:value-path-skills-course',
+										reason: 'unsubscribed',
+										createdAt: at,
+									},
+								]
+							: [],
+				})
+			if (url.includes('kit-subscriber-stops'))
+				return Response.json({
+					kitSubscriberId: 'old',
+					stops: [{ scope: 'all', reason: 'unsubscribed' }],
+				})
+			return fetch(url)
+		})
+		if (scenario === 'pending' || scenario === 'delivered')
+			f.delivery.mockReturnValue({
+				status: scenario,
+				deliveredAt: scenario === 'delivered' ? at : null,
+			})
+		const expected = {
+			pending: { success: true },
+			delivered: { reason: 'already-sent', sentAt: at },
+			absent: { reason: 'course-ended' },
+			alias: { reason: 'unsubscribed' },
+			bounce: { reason: 'undeliverable' },
+			course: { reason: 'unsubscribed' },
+		}
+		expect(await resendSkillsCourseLessonOne()).toMatchObject(
+			expected[scenario as keyof typeof expected],
+		)
+		if (scenario !== 'pending') expect(f.send).not.toHaveBeenCalled()
+		expect(f.doi).not.toHaveBeenCalled()
+	},
+)
+it('allows a slow recovery list read past the ordinary signup deadline', async () => {
+	vi.useFakeTimers()
+	try {
+		const fetch = f.list.getMockImplementation()!
+		f.list.mockImplementation(async (url: string) => {
+			if (url.includes('/contact-list-state'))
+				await new Promise((resolve) => setTimeout(resolve, 3000))
+			return fetch(url)
+		})
+		const answer = resendSkillsCourseLessonOne()
+		await vi.advanceTimersByTimeAsync(3100)
+		expect(await answer).toEqual({ success: true })
+	} finally {
+		vi.useRealTimers()
+	}
+})
 it('distinguishes a Skills-only stop on a confirmed list', async () => {
 	f.list.mockImplementation(async () =>
 		Response.json({
