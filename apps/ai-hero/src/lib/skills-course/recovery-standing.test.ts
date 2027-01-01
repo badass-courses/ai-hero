@@ -120,7 +120,7 @@ describe("readRecoveryStanding (off Kit)", () => {
     });
   });
 
-  it("stopped: a fresh opt-in after course entry never restarts the course", async () => {
+  it("a fresh opt-in restores current standing but not the old course", async () => {
     const standing = await readRecoveryStanding({
       email: EMAIL,
       reader: reader({
@@ -134,8 +134,8 @@ describe("readRecoveryStanding (off Kit)", () => {
       }),
     });
     expect(standing).toMatchObject({
-      state: "stopped",
-      reason: "unsubscribed",
+      state: "subscribed",
+      previousCourseEnded: true,
     });
   });
 

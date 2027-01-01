@@ -144,7 +144,11 @@ function serveContactEvents(events: StoredEvent[]) {
 		async (_contactId: string, eventType: string) =>
 			events
 				.filter(([type]) => type === eventType)
-				.map(([type, occurredAt]) => ({ eventType: type, occurredAt })),
+				.map(([type, occurredAt]) => ({
+					eventType: type,
+					occurredAt,
+					providerReference: 'value-path:ai-hero-skills-workflow',
+				})),
 	)
 }
 
@@ -358,6 +362,19 @@ describe('skills course lesson-one recovery', () => {
 			'skills.course.lesson_one_resent',
 			expect.anything(),
 		)
+	})
+
+	it('never revives a course entered before a later unsubscribe and lift', async () => {
+		serveContactEvents([
+			['value-path.entered', '2026-08-18T09:00:00.000Z'],
+			['contact.unsubscribed', '2026-08-19T09:00:00.000Z'],
+			['contact.resubscribed', '2026-08-19T10:00:00.000Z'],
+		])
+		const { step } = createDurableStep()
+		await expect(fn.handler({ event, step })).resolves.toMatchObject({
+			outcome: 'contact-stopped',
+		})
+		expect(mocks.sendDelivery).not.toHaveBeenCalled()
 	})
 
 	it('sends after a double opt-in resubscribe recorded before the request', async () => {

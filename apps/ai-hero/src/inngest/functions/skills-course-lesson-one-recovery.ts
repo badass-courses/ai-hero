@@ -5,10 +5,12 @@ import { readSkillsCourseProgress } from '@/lib/skills-course/course-progress.se
 import { buildSkillsCourseLessonOneEmail } from '@/lib/skills-course/lesson-one-email'
 import {
 	firstActiveStop,
-	readActiveContactStops,
+	activeContactStops,
+	readContactStopSignals,
 } from '@/lib/subscriber-marketing/contact-stop-rule'
 import { DrizzleCaptureMarketingRepository } from '@/lib/subscriber-marketing/drizzle-capture-repository'
 import { readDrovrEmailDelivery } from '@/lib/subscriber-marketing/drovr-email-delivery'
+import { readCourseEnteredAt } from '@/lib/skills-course/recovery-standing'
 import { isOnDrovrSkillsCourse } from '@/lib/subscriber-marketing/drovr-ownership'
 import {
 	DROVR_AUTHORITY_TENANT_ID,
@@ -308,11 +310,12 @@ async function readRecoveryStop(
 	contactId: string,
 	requestedAt: string,
 ) {
-	return firstActiveStop(
-		await readActiveContactStops(repository, contactId, {
-			plannedAt: requestedAt,
-		}),
-	)
+	const { signals } = await readContactStopSignals(repository, contactId)
+	const stop = firstActiveStop(activeContactStops(signals, requestedAt))
+	if (stop || !signals.some(({ kind }) => kind === 'unsubscribed')) return stop
+	// Even a lift before the request can't revive work from an earlier course.
+	const enteredAt = await readCourseEnteredAt(repository, contactId)
+	return firstActiveStop(activeContactStops(signals, enteredAt))
 }
 
 async function retryIdentity(

@@ -17,8 +17,8 @@ import type { ContactEventRecord } from "@/lib/subscriber-marketing/types";
  * - Who: the directory contact for the email and, when supplied, its trusted Kit alias.
  * - On the course: drovr's Skills actor or delivery, or a local course
  *   entry or owner assignment.
- * - Stopped: the local stop rule (planned at course entry, so a lift after
- *   entry never restarts the course) or any active drovr stop.
+ * - Current stops decide what to tell the reader. A later opt-in does
+ *   not authorize sending an old course again.
  *
  * Every read failure is `unknown`, never `subscribed`: callers send nothing
  * and report why.
@@ -30,8 +30,14 @@ export type RecoveryStanding =
       email: string;
       kitSubscriberId?: string;
       drovrCourse?: { sentAt?: string };
+      previousCourseEnded?: boolean;
     }
-  | { state: "stopped"; reason: string; source: "local" | "drovr" }
+  | {
+      state: "stopped";
+      reason: string;
+      source: "local" | "drovr";
+      courseOnly?: boolean;
+    }
   | {
       state: "not-found";
       reason:
@@ -62,7 +68,7 @@ export type RecoveryStandingReader = {
   readDrovrStops(
     contactId: string,
     kitSubscriberIds: string[],
-  ): Promise<{ reason: string }[]>;
+  ): Promise<{ reason: string; scope?: string }[]>;
 };
 
 const SKILLS_PATH_REFERENCE = `value-path:${SKILLS_WORKFLOW_VALUE_PATH}`;
@@ -101,10 +107,13 @@ export async function readRecoveryStanding(args: {
 
   let enteredAt: string | undefined;
   let localStop: string | undefined;
+  let previousCourseEnded = false;
   try {
     enteredAt = await readCourseEnteredAt(reader, contactId);
     const { signals } = await readContactStopSignals(reader, contactId);
-    const stops = activeContactStops(signals, enteredAt);
+    const stops = activeContactStops(signals);
+    previousCourseEnded =
+      !!enteredAt && activeContactStops(signals, enteredAt).unsubscribed;
     if (stops.bounced || stops.complained)
       return {
         state: "stopped",
@@ -115,7 +124,7 @@ export async function readRecoveryStanding(args: {
   } catch {
     return { state: "unknown", reason: "local-stops-unreadable" };
   }
-  let drovrStops: { reason: string }[];
+  let drovrStops: { reason: string; scope?: string }[];
   try {
     drovrStops = await reader.readDrovrStops(contactId, kitSubscriberIds);
   } catch {
@@ -128,7 +137,14 @@ export async function readRecoveryStanding(args: {
   if (localStop)
     return { state: "stopped", reason: localStop, source: "local" };
   if (drovrStops.length)
-    return { state: "stopped", reason: "unsubscribed", source: "drovr" };
+    return {
+      state: "stopped",
+      reason: "unsubscribed",
+      source: "drovr",
+      ...(drovrStops.every(({ scope }) => scope && scope !== "all") && {
+        courseOnly: true,
+      }),
+    };
   // Double opt-in can start a course entirely in drovr. A local DOI
   // request alone is not entry, and a failed read is not absence.
   let drovrCourse;
@@ -146,12 +162,13 @@ export async function readRecoveryStanding(args: {
     email,
     kitSubscriberId,
     drovrCourse,
+    ...(previousCourseEnded && { previousCourseEnded }),
   };
 }
 
 /** The earliest readable skills-course entry, if the contact has one. */
-async function readCourseEnteredAt(
-  reader: RecoveryStandingReader,
+export async function readCourseEnteredAt(
+  reader: Pick<RecoveryStandingReader, "findContactEventsByType">,
   contactId: string,
 ): Promise<string | undefined> {
   const [entries, owners] = await Promise.all([

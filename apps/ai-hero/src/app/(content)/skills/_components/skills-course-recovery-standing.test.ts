@@ -49,6 +49,7 @@ vi.mock(
 )
 vi.mock('@/lib/skills-course/course-progress.server', () => ({
 	readSkillsCourseProgress: async () => 'not-finished',
+	readSentLesson: async () => undefined,
 	isCourseRunning: async () => true,
 }))
 import {
@@ -138,6 +139,59 @@ it.each(['delivered', 'pending', 'not-started', 'unavailable'])(
 		expect(f.doi).not.toHaveBeenCalled()
 	},
 )
+it.each([true, false])(
+	'answers a returning confirmed reader without reviving old mail (delivered: %s)',
+	async (delivered) => {
+		const events = f.events.getMockImplementation()!
+		f.events.mockImplementation(async (id, type) => {
+			if (type === 'contact.unsubscribed')
+				return [{ occurredAt: '2026-01-02T00:00:00Z' }]
+			if (type === 'contact.resubscribed')
+				return [{ occurredAt: '2026-01-03T00:00:00Z' }]
+			return events(id, type)
+		})
+		const fetch = f.list.getMockImplementation()!
+		f.list.mockImplementation(async (url: string) =>
+			url.includes('/contact-list-state')
+				? Response.json(list('confirmed'))
+				: fetch(url),
+		)
+		if (delivered)
+			f.delivery.mockReturnValue({ status: 'delivered', deliveredAt: at })
+		expect(await resendSkillsCourseLessonOne()).toMatchObject(
+			delivered
+				? { reason: 'already-sent', sentAt: at, running: true }
+				: { reason: 'course-ended' },
+		)
+		expect(await subscribeAgainForSkills()).toMatchObject({
+			reason: 'standing-changed',
+		})
+		expect(f.doi).not.toHaveBeenCalled()
+		expect(f.send).not.toHaveBeenCalled()
+	},
+)
+it('distinguishes a Skills-only stop on a confirmed list', async () => {
+	f.list.mockImplementation(async () =>
+		Response.json({
+			...list('confirmed'),
+			stops: [
+				{
+					scope: 'course:value-path-skills-course',
+					reason: 'unsubscribed',
+					createdAt: at,
+				},
+			],
+		}),
+	)
+	expect(await resendSkillsCourseLessonOne()).toMatchObject({
+		reason: 'unsubscribed',
+		courseOnly: true,
+	})
+	expect(f.doi).not.toHaveBeenCalled()
+	await subscribeAgainForSkills()
+	expect(f.doi).toHaveBeenCalledOnce()
+	expect(f.send).not.toHaveBeenCalled()
+})
 it('reports a delivered lesson for a contact without Kit', async () => {
 	f.delivery.mockReturnValue({ status: 'delivered', deliveredAt: at })
 	expect(await resendSkillsCourseLessonOne()).toMatchObject({

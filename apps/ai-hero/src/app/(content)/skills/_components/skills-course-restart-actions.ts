@@ -15,6 +15,7 @@ import { inngest } from '@/inngest/inngest.server'
 import {
 	isCourseRunning,
 	readSkillsCourseProgress,
+	readSentLesson,
 } from '@/lib/skills-course/course-progress.server'
 import {
 	readRecoveryStanding,
@@ -68,7 +69,11 @@ async function recoverLessonOne(resubscribe: boolean) {
 			if (standing.reason !== 'unsubscribed')
 				return { success: false as const, reason: 'undeliverable' as const }
 			if (!resubscribe)
-				return { success: false as const, reason: 'unsubscribed' as const }
+				return {
+					success: false as const,
+					reason: 'unsubscribed' as const,
+					courseOnly: standing.courseOnly,
+				}
 			// A mailed token can identify a course, but cannot authorize new mail
 			// to a different account than the one currently signed in.
 			if (source === SKILLS_COURSE_RECOVERY_SOURCE.signedRecoveryToken) {
@@ -104,11 +109,20 @@ async function recoverLessonOne(resubscribe: boolean) {
 			return { success: false as const, reason: 'finished' as const }
 		}
 		if (progress === 'unknown') throw new Error('Course progress unavailable')
-		if (standing.drovrCourse?.sentAt) {
+		// A fresh opt-in changes today's standing, not permission for an old send.
+		let sentAt = standing.drovrCourse?.sentAt
+		if (!sentAt && standing.previousCourseEnded) {
+			const lesson = await readSentLesson(contactId, 1)
+			if (lesson === 'unknown') throw new Error('Delivery unavailable')
+			if (!lesson)
+				return { success: false as const, reason: 'course-ended' as const }
+			sentAt = lesson.at
+		}
+		if (sentAt) {
 			return {
 				success: false as const,
 				reason: 'already-sent' as const,
-				sentAt: standing.drovrCourse.sentAt,
+				sentAt,
 				running: await isCourseRunning(contactId),
 			}
 		}

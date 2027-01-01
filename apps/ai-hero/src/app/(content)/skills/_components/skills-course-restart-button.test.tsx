@@ -26,6 +26,18 @@ it('offers confirmation without promising a restart, or support for delivery sto
 		pending: false,
 	})
 	expect(stopped).toContain('Subscribe again')
+	const course = answer({
+		state: 'unsubscribed',
+		courseOnly: true,
+		subscribe: vi.fn(),
+		pending: false,
+	})
+	expect(course).toContain(
+		'You unsubscribed from this course, so the lessons stopped.',
+	)
+	expect(course).not.toContain('from our emails')
+	expect(course).toContain('Subscribe again')
+	expect(answer({ state: 'course-ended' })).toContain('npx skills@latest')
 	expect(stopped).not.toContain('restart')
 	const blocked = answer({ state: 'undeliverable' })
 	expect(blocked).toContain('mailto:help@example.test')

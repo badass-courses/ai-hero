@@ -20,12 +20,18 @@ export type LessonOneResult =
 			state:
 				| 'sent'
 				| 'finished'
+				| 'course-ended'
 				| 'error'
 				| 'undeliverable'
 				| 'not-identified'
 				| 'standing-changed'
 	  }
-	| { state: 'unsubscribed'; subscribe: () => void; pending: boolean }
+	| {
+			state: 'unsubscribed'
+			courseOnly?: boolean
+			subscribe: () => void
+			pending: boolean
+	  }
 	| { state: 'already-sent'; sentAt: string; running: boolean }
 
 /** What the button found out. */
@@ -37,7 +43,11 @@ export function LessonOneAnswer({ result }: { result: LessonOneResult }) {
 					className="flex w-full flex-wrap items-center gap-3 text-sm leading-relaxed"
 					role="status"
 				>
-					<p>You unsubscribed from our emails, so the lessons stopped.</p>
+					<p>
+						{result.courseOnly
+							? 'You unsubscribed from this course, so the lessons stopped.'
+							: 'You unsubscribed from our emails, so the lessons stopped.'}
+					</p>
 					<button
 						type="button"
 						disabled={result.pending}
@@ -86,6 +96,8 @@ export function LessonOneAnswer({ result }: { result: LessonOneResult }) {
 					/>
 				</div>
 			)
+		case 'course-ended':
+			return <FinishedCourse compact />
 		case 'finished':
 			return (
 				<div className="w-full" role="status">
@@ -132,6 +144,7 @@ export function SkillsCourseRestartButton({
 			} else if (response.reason === 'unsubscribed') {
 				setResult({
 					state: 'unsubscribed',
+					courseOnly: response.courseOnly,
 					subscribe: () => recover(true),
 					pending: false,
 				})
