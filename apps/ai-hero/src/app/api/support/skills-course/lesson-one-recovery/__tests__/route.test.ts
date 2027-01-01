@@ -19,6 +19,7 @@ vi.mock('@/coursebuilder/email-list-provider', () => ({
 }))
 
 const progress = vi.hoisted(() => ({
+	readLastLesson: vi.fn().mockResolvedValue(null),
 	readCourseRunning: vi.fn(async (): Promise<boolean | 'unknown'> => true),
 	readSentLesson: vi.fn(),
 }))
@@ -290,6 +291,7 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 						contactId: 'contact_41',
 						sentAt: '2026-09-01T10:00:00Z',
 						running: true,
+						lastLesson: null,
 					})
 				expect(result.previewToken).toBeUndefined()
 				expect(deps.store.createIntent).not.toHaveBeenCalled()
@@ -320,11 +322,13 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 					contactId: 'contact_41',
 					sentAt,
 					running,
+					lastLesson: null,
 				})
 				expect(progress.readSentLesson).toHaveBeenCalledWith(
 					'contact_41',
 					1,
 					'any-course',
+					expect.any(Function),
 				)
 				expect(deps.email.build).not.toHaveBeenCalled()
 				expect(deps.provider.send).not.toHaveBeenCalled()
@@ -345,11 +349,46 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 				contactId: 'contact_41',
 				sentAt: '2026-09-01T10:00:00Z',
 				running: 'unknown',
+				lastLesson: null,
 			})
 			expect(progress.readSentLesson).not.toHaveBeenCalled()
 		})
 
+		it.each([
+			{ number: 2, at: '2026-09-02T10:00:00Z', path: 'team' },
+			'unknown',
+		])(
+			'reports the current course’s last lesson independently: %j',
+			async (lastLesson) => {
+				const reader = standingReader()
+				reader.readDrovrCourse = async () => ({ phase: 'live' })
+				const { handler, deps } = handlerWith(reader)
+				progress.readSentLesson.mockResolvedValueOnce({
+					at: '2026-08-01T00:00:00Z',
+				})
+				progress.readLastLesson.mockResolvedValueOnce(lastLesson)
+				const response = await handler(
+					request({ ...BODY, identity: { email: BODY.identity.email } }),
+				)
+				expect(await response.json()).toEqual({
+					state: 'read-only',
+					contactId: 'contact_41',
+					running: true,
+					sentAt: '2026-08-01T00:00:00Z',
+					lastLesson,
+				})
+				expect(progress.readLastLesson).toHaveBeenCalledWith(
+					'contact_41',
+					true,
+					expect.any(Function),
+				)
+				expect(deps.store.createIntent).not.toHaveBeenCalled()
+				expect(deps.provider.send).not.toHaveBeenCalled()
+			},
+		)
+
 		it('reports a stop reason without an alias', async () => {
+			progress.readLastLesson.mockClear()
 			const reader = standingReader({ drovrStops: [{ reason: 'complained' }] })
 			reader.findKitSubscriberIds = async () => []
 			const { handler, deps } = handlerWith(reader)
@@ -361,6 +400,7 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 				reason: 'contact-stopped',
 				stopReason: 'complained',
 			})
+			expect(progress.readLastLesson).not.toHaveBeenCalled()
 			expect(deps.email.build).not.toHaveBeenCalled()
 		})
 
@@ -377,6 +417,7 @@ describe('POST /api/support/skills-course/lesson-one-recovery', () => {
 				contactId: 'contact_41',
 				sentAt: null,
 				running: true,
+				lastLesson: null,
 			})
 			expect(deps.email.build).not.toHaveBeenCalled()
 		})
