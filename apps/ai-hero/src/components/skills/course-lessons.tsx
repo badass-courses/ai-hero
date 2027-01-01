@@ -28,6 +28,29 @@ function LessonLine({ number }: { number: number }) {
 	)
 }
 
+export function SkillsLessonList({ compact = false }: { compact?: boolean }) {
+	return (
+		<ol className="divide-border border-border divide-y border-y">
+			{SKILLS_COURSE_LESSONS.map((_, index) => (
+				<li
+					key={index}
+					className={cn(
+						'flex gap-4',
+						compact ? 'py-2 text-sm leading-6' : 'py-4 leading-7',
+					)}
+				>
+					<span className="text-muted-foreground w-4 shrink-0 tabular-nums">
+						{index + 1}
+					</span>
+					<p className="min-w-0 break-words">
+						<LessonLine number={index + 1} />
+					</p>
+				</li>
+			))}
+		</ol>
+	)
+}
+
 /** Every lesson, for someone the course has nothing left to send. */
 export function FinishedCourse({
 	heading: Heading,
@@ -62,24 +85,7 @@ export function FinishedCourse({
 			>
 				{COURSE_FINISHED.intro}
 			</p>
-			<ol className="divide-border border-border divide-y border-y">
-				{SKILLS_COURSE_LESSONS.map((_, index) => (
-					<li
-						key={index}
-						className={cn(
-							'flex gap-4',
-							compact ? 'py-2 text-sm leading-6' : 'py-4 leading-7',
-						)}
-					>
-						<span className="text-muted-foreground w-4 shrink-0 tabular-nums">
-							{index + 1}
-						</span>
-						<p className="min-w-0 break-words">
-							<LessonLine number={index + 1} />
-						</p>
-					</li>
-				))}
-			</ol>
+			<SkillsLessonList compact={compact} />
 			{showOriginals ? (
 				<p
 					className={cn(

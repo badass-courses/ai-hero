@@ -42,12 +42,14 @@ export async function readSkillsCourseProgress(
 export async function readSentLesson(
 	contactId: string,
 	number: number,
+	scope: 'current-course' | 'any-course' = 'current-course',
 ): Promise<(SentLesson & { by: 'drovr' | 'ai-hero' }) | undefined | 'unknown'> {
 	// Emails count from 0. The team path starts at lesson 2.
 	const personal = `${PERSONAL}${number - 1}`
 	const sent = await findSentEmail(
 		contactId,
 		number === 1 ? [personal] : [personal, `${TEAM}${number - 1}`],
+		scope,
 	)
 	if (!sent || sent === 'unknown') return sent
 	const { email, at, by } = sent
@@ -64,9 +66,17 @@ export async function isCourseRunning(
 	contactId: string,
 	listTimeoutMs?: number,
 ): Promise<boolean> {
+	return (await readCourseRunning(contactId, listTimeoutMs)) === true
+}
+
+/** Support must distinguish a failed read from a course that has stopped. */
+export async function readCourseRunning(
+	contactId: string,
+	listTimeoutMs?: number,
+): Promise<boolean | 'unknown'> {
 	try {
 		const { baseUrl, apiKey } = drovrConfig()
-		if (!baseUrl || !apiKey) return false
+		if (!baseUrl || !apiKey) return 'unknown'
 		const [course, list] = await Promise.all([
 			readDrovrContactActor({
 				contactId,
@@ -76,18 +86,20 @@ export async function isCourseRunning(
 			}),
 			readDrovrListState({ contactId }, { baseUrl, apiKey }, listTimeoutMs),
 		])
+		if (!course.ok || !list || list.state === 'unknown') return 'unknown'
+		if (!course.found) return false
+		const phase = coursePhase(course.stateName)
+		if (!phase) return 'unknown'
 		return (
-			course.ok &&
-			course.found &&
-			coursePhase(course.stateName) === 'live' &&
+			phase === 'live' &&
 			courseStepIsCurrent(course.dueAt) &&
-			list?.state === 'confirmed' &&
+			list.state === 'confirmed' &&
 			!list.stops.some(({ scope }) =>
 				['all', DROVR_SKILLS_COURSE_JOURNEY_ID].includes(scope),
 			)
 		)
 	} catch {
-		return false
+		return 'unknown'
 	}
 }
 
@@ -102,10 +114,14 @@ const drovrConfig = () => ({
 /**
  * The first of these emails someone was sent.
  *
- * drovr decides. Our own record of the emails counts only for someone drovr has
- * never sent this course, because people have taken it a second time there.
+ * For progress, never count an earlier course against a new one in drovr.
+ * Support asks whether a lesson ever went out, even before the new course.
  */
-async function findSentEmail(contactId: string, emails: string[]) {
+async function findSentEmail(
+	contactId: string,
+	emails: string[],
+	scope: 'current-course' | 'any-course' = 'current-course',
+) {
 	try {
 		const config = drovrConfig()
 		const reads = await Promise.all(
@@ -129,7 +145,11 @@ async function findSentEmail(contactId: string, emails: string[]) {
 				: 'unknown'
 		}
 		if (statuses.includes(false)) return 'unknown'
-		if (statuses.some((status) => status !== 'not-started')) return undefined
+		if (
+			scope === 'current-course' &&
+			statuses.some((status) => status !== 'not-started')
+		)
+			return undefined
 
 		const ours = await new DrizzleCaptureMarketingRepository(
 			db,

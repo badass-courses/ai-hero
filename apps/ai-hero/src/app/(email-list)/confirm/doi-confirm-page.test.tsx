@@ -27,12 +27,13 @@ let fetcher: ReturnType<
 	typeof vi.fn<[string | URL | Request, RequestInit?], Promise<Response>>
 >
 
-const stateIs = (status: string) => {
+const stateIs = (status: string, returning = false) => {
 	fetcher.mockImplementation(async () =>
 		Response.json({
 			status,
 			formId: 'skills-newsletter',
 			tenantId: 'org-aihero',
+			...(returning && { resubscribe: true, courseRestarted: false }),
 		}),
 	)
 }
@@ -98,6 +99,60 @@ describe('/confirm?t= (drovr double opt-in): opening the link confirms nothing',
 		)
 		expect(await render({ t: token })).toContain('already confirmed')
 	})
+
+	it.each([false, null])(
+		'keeps the ordinary confirmation button for resubscribe: %j',
+		async (resubscribe) => {
+			fetcher.mockResolvedValueOnce(
+				Response.json({
+					status: 'awaiting',
+					formId: 'skills-newsletter',
+					tenantId: 'org-aihero',
+					resubscribe,
+				}),
+			)
+			const markup = await render({ t: token })
+			expect(markup).toContain('start the AI Hero Skills course')
+			expect(markup).toContain('action="/confirm/submit"')
+		},
+	)
+
+	it('only offers to restore email when drovr identifies a returning reader', async () => {
+		stateIs('awaiting', true)
+		const markup = await render({ t: token, result: 'confirmed' })
+		expect(markup).toContain('get AI Hero emails.')
+		expect(markup).not.toContain('again')
+		expect(markup).not.toContain('start the AI Hero Skills course')
+		expect(markup).toContain('action="/confirm/submit"')
+		stateIs('awaiting')
+		expect(await render({ t: token })).toContain(
+			'start the AI Hero Skills course',
+		)
+	})
+
+	it.each(['confirmed', 'already-confirmed', undefined])(
+		'confirms a return without promising a lesson (result: %s)',
+		async (result) => {
+			stateIs('confirmed', true)
+			const markup = await render(result ? { t: token, result } : { t: token })
+			expect(markup).toContain('You&#x27;re back')
+			expect(markup).toContain(
+				'on the AI Hero email list. If a Skills lesson is due, it usually arrives within a few minutes.',
+			)
+			expect(markup).toContain(
+				'Here&#x27;s what the Skills lessons cover, in order. You don&#x27;t need to sign in.',
+			)
+			expect(markup.match(/<li\b/g)).toHaveLength(7)
+			expect(markup).toContain('/setup-matt-pocock-skills')
+			expect(markup).toContain('href="https://www.aihero.dev/grill-with-docs"')
+			expect(markup).toContain('The full loop, start to finish')
+			expect(markup).not.toMatch(
+				/find lesson one|first lesson|already finished|no more lesson emails|spam|again|<form/,
+			)
+			expect(fetcher).toHaveBeenCalledTimes(1)
+			expect(fetcher.mock.calls[0]?.[1]?.method).toBe('GET')
+		},
+	)
 
 	it('keeps the plain check-your-inbox page when there is no token', async () => {
 		const markup = await render({})

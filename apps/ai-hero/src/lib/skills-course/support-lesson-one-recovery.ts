@@ -104,7 +104,11 @@ export type RecoveryProviderSendResult =
 	| { state: 'ambiguous'; reason: string }
 
 export type SkillsLessonOneRecoveryDependencies = {
-	courseRunning?: (contactId: string) => Promise<boolean>
+	courseRunning?: (contactId: string) => Promise<boolean | 'unknown'>
+	readSentLesson?: (
+		contactId: string,
+		number: number,
+	) => Promise<{ at: string } | undefined | 'unknown'>
 	subscribers: {
 		findByEmail(
 			email: string,
@@ -112,7 +116,10 @@ export type SkillsLessonOneRecoveryDependencies = {
 		): Promise<RecoverySubscriberLookup>
 	}
 	store: {
-		findContext(email: string): Promise<RecoveryContext | null>
+		findContext(
+			email: string,
+			lookupOnly: boolean,
+		): Promise<RecoveryContext | null>
 		findIntent(idempotencyKey: string): Promise<RecoveryIntent | null>
 		createIntent(input: RecoveryIntentInput): Promise<RecoveryIntent>
 		claimIntent(args: {
@@ -155,8 +162,9 @@ export type SkillsLessonOneRecoveryResult =
 	| {
 			state: 'read-only'
 			contactId: string
+			/** ISO date, null for no delivery, or 'unknown' if the read failed. */
 			sentAt: string | null
-			running: boolean
+			running: boolean | 'unknown'
 	  }
 	| {
 			state: 'ready'
@@ -328,7 +336,10 @@ async function prepareRecovery(
 		}
 	}
 
-	const context = await dependencies.store.findContext(email)
+	const context = await dependencies.store.findContext(
+		email,
+		!command.identity.kitSubscriberId,
+	)
 	if (!context) {
 		return { state: 'blocked', reason: 'contact-not-found' }
 	}
@@ -344,14 +355,22 @@ async function prepareRecovery(
 		if (
 			command.operation === 'apply' ||
 			!subscriber.contactId ||
-			!dependencies.courseRunning
+			!dependencies.courseRunning ||
+			!dependencies.readSentLesson
 		)
 			return { state: 'blocked', reason: 'course-enrollment-not-found' }
+		const { contactId } = context
+		const [lesson, running] = await Promise.all([
+			subscriber.sentAt
+				? { at: subscriber.sentAt }
+				: dependencies.readSentLesson(contactId, 1),
+			dependencies.courseRunning(contactId),
+		])
 		return {
 			state: 'read-only',
-			contactId: context.contactId,
-			sentAt: subscriber.sentAt ?? null,
-			running: await dependencies.courseRunning(context.contactId),
+			contactId,
+			sentAt: lesson === 'unknown' ? 'unknown' : (lesson?.at ?? null),
+			running,
 		}
 	}
 	if (

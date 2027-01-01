@@ -8,7 +8,8 @@ import { db } from '@/db'
 import { sideEffectIntent } from '@/db/schema'
 import { env } from '@/env.mjs'
 import {
-	isCourseRunning,
+	readCourseRunning,
+	readSentLesson,
 	readSkillsCourseProgress,
 } from '@/lib/skills-course/course-progress.server'
 import { buildSkillsCourseLessonOneEmail } from '@/lib/skills-course/lesson-one-email'
@@ -116,7 +117,12 @@ export function createSkillsLessonOneRecoveryPostHandler(args: {
 			args.dependencies ?? createProductionDependencies(args.webhookSecret)
 		const result = await runSupportSkillsLessonOneRecovery({
 			command,
-			dependencies: { courseRunning: isCourseRunning, ...dependencies },
+			dependencies: {
+				courseRunning: readCourseRunning,
+				readSentLesson: (contactId, number) =>
+					readSentLesson(contactId, number, 'any-course'),
+				...dependencies,
+			},
 		})
 		await log.info('skills.course.lesson_one_support_recovery', {
 			operation: command.operation,
@@ -208,9 +214,12 @@ function createProductionDependencies(
 			createRecoveryStandingReader(),
 		),
 		store: {
-			async findContext(email) {
+			async findContext(email, lookupOnly) {
 				const contact = await repository.findContactByEmail(email)
 				if (!contact) return null
+				// The lesson reader handles unreadable intents as unknown. Don't
+				// require a separate legacy send-authority read for an email lookup.
+				if (lookupOnly) return { contactId: contact.id }
 				const intents =
 					await repository.findValuePathEmailSideEffectIntentsByContact(
 						contact.id,
