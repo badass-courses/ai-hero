@@ -11,6 +11,8 @@ import {
 	checkCohortCertificateEligibility,
 } from '@/lib/certificates'
 import { drawableName } from '@/lib/certificate-names/drawable-name'
+import { extraFonts } from '@/lib/certificate-names/extra-fonts'
+import { loadHarfbuzz } from '@/lib/certificate-names/load-harfbuzz'
 import { certificateTitleFor } from '@/lib/certificate-title'
 import { workshopAwardsCertificate } from '@/lib/workshops'
 import {
@@ -177,6 +179,8 @@ export async function GET(request: Request) {
 				maxWidth: 700,
 			}))
 
+		const extra = await extraFonts(certificateName ?? '', loadHarfbuzz)
+
 		const fontData = await readFile(
 			join(
 				process.cwd(),
@@ -259,6 +263,7 @@ export async function GET(request: Request) {
 						data: fontData,
 						style: 'normal',
 					},
+					...extra,
 				],
 			},
 		)

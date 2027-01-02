@@ -1,6 +1,6 @@
 import bidiFactory from 'bidi-js'
 import hbjs from 'harfbuzzjs/hbjs.js'
-import { tryTwice } from './try-twice'
+import { failedWith, FinalError, keepTrying } from './keep-trying'
 
 /**
  * Scripts that the picture library draws wrongly or not at all: it can't join
@@ -72,7 +72,9 @@ export async function shapeName(
 	const fontData = await Promise.all(
 		Array.from(textOf, async ([script, text]) => ({
 			script,
-			data: await tryTwice((signal) => fetchFont(FONTS[script], text, signal)),
+			data: await keepTrying((signal) =>
+				fetchFont(FONTS[script], text, signal),
+			),
 		})),
 	)
 
@@ -109,6 +111,12 @@ export async function shapeName(
 		return { width, glyphs }
 	})
 }
+
+/** What `shapeName` leaves to the picture library. */
+export const textToLeave = (name: string) =>
+	splitRuns(name)
+		.map(({ text, script }) => (script ? '' : text))
+		.join('')
 
 function splitRuns(name: string) {
 	const bidi = bidiFactory()
@@ -175,7 +183,11 @@ function inDrawingOrder(runs: Run[]) {
 }
 
 /** The same source as the picture library's own extra fonts. */
-async function fetchFont(family: string, text: string, signal: AbortSignal) {
+export async function fetchFont(
+	family: string,
+	text: string,
+	signal: AbortSignal,
+) {
 	// The font needs each letter once. In this order nobody can read the name.
 	const letters = Array.from(new Set(text + ' '))
 		.sort()
@@ -193,10 +205,13 @@ async function fetchFont(family: string, text: string, signal: AbortSignal) {
 			},
 		},
 	)
+	const failure = `Could not get ${family}`
+	if (!css.ok) throw failedWith(css.status, failure)
 	const url = (await css.text()).match(
 		/src: url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\) format\('truetype'\)/,
 	)?.[1]
-	const font = url && (await fetch(url, { signal }))
-	if (!font || !font.ok) throw new Error(`Could not get ${family}`)
+	if (!url) throw new FinalError(failure)
+	const font = await fetch(url, { signal })
+	if (!font.ok) throw failedWith(font.status, failure)
 	return font.arrayBuffer()
 }

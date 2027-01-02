@@ -107,7 +107,7 @@ it.each([
 	expect(count).toEqual(pieces)
 })
 
-it('tries a font twice, within the time limit', async () => {
+it('tries a font again, within the time limit', async () => {
 	const limit = new AbortController().signal
 	const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit)
 	fetchMock.mockRejectedValueOnce(new Error('ETIMEDOUT'))
@@ -120,10 +120,25 @@ it('tries a font twice, within the time limit', async () => {
 
 it('fails when a letter or the whole font is missing', async () => {
 	await expect(shape('گ')).rejects.toThrow('Noto Sans Arabic lacks a letter')
-	fetchMock.mockImplementation(async (url: string) =>
-		url === FONT_URL ? answer('Not found', false) : answer(CSS),
-	)
-	await expect(shape('علي')).rejects.toThrow('Could not get Noto Sans Arabic')
-	fetchMock.mockImplementation(async () => answer('Busy', false))
-	await expect(shape('علي')).rejects.toThrow('Could not get Noto Sans Arabic')
+	// One request for the list, one for the font, and no more.
+	const asked = async (...answers: [string, number][]) => {
+		fetchMock.mockReset()
+		for (const [body, status] of answers) {
+			fetchMock.mockResolvedValueOnce(answer(body, status))
+		}
+		await expect(shape('علي')).rejects.toThrow('Could not get Noto Sans Arabic')
+		return fetchMock.mock.calls.length
+	}
+	expect(await asked(['Not found', 404])).toBe(1)
+	expect(await asked(['no font in here', 200])).toBe(1)
+	expect(await asked([CSS, 200], ['Not found', 404])).toBe(2)
+})
+
+it('asks again when Google is busy', async () => {
+	fetchMock
+		.mockResolvedValueOnce(answer('Busy', 503))
+		.mockResolvedValueOnce(answer(CSS))
+		.mockResolvedValueOnce(answer('Busy', 503))
+	expect(order(await shape('علي'))).toEqual([4])
+	expect(fetchMock).toHaveBeenCalledTimes(5)
 })

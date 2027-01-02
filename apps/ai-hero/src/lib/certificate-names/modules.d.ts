@@ -17,7 +17,10 @@ declare module 'harfbuzzjs/hbjs.js' {
 	}
 	export default function hbjs(instance: WebAssembly.Instance): {
 		createBlob(font: ArrayBuffer): object
-		createFace(blob: object, index: number): { upem: number }
+		createFace(
+			blob: object,
+			index: number,
+		): { upem: number; collectUnicodes(): Uint32Array }
 		createFont(face: object): Font
 		createBuffer(): Buffer
 		shape(font: Font, buffer: Buffer): void
