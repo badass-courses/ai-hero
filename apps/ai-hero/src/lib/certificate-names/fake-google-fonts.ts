@@ -60,8 +60,8 @@ const LACKS: Record<string, string> = {
 	'Noto Sans JP': '们嘅咗',
 	'Noto Sans SC': '嘅咗',
 	'Noto Sans TC': '咗',
-	'Noto Sans Symbols': '★ᛮ',
-	'Noto Sans': 'ᏣᎳ\u1ab0ᛮⅧ\uf8ff',
+	'Noto Sans Symbols': '★\u2189',
+	'Noto Sans': '\u1ab0\u2189Ⅷ①ↁ\uf8ff',
 }
 
 /** For tests: a `fetch` that has Google's fonts, in two steps like the real one, and emoji. */

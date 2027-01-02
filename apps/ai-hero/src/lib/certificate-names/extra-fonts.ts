@@ -3,6 +3,7 @@ import { keepTrying } from './keep-trying'
 import {
 	fetchFont,
 	joinAccents,
+	logMissing,
 	textToLeave,
 	type LoadHarfbuzz,
 } from './shape-name'
@@ -25,7 +26,6 @@ export const HAVE = new RegExp(
 )
 /** The picture library draws these from pictures, and fails without them. */
 const EMOJI = new RegExp('\\p{Emoji}', 'u')
-const LETTER = new RegExp('[\\p{L}\\p{M}\\p{N}]', 'u')
 
 const CHINESE = new RegExp('[\\p{scx=Han}\\p{scx=Bopo}]', 'u')
 const SYMBOL = new RegExp('\\p{S}', 'u')
@@ -112,9 +112,6 @@ export async function extraFonts(name: string, loadHarfbuzz: LoadHarfbuzz) {
 		})
 		missing = missing.filter((sign) => !found.includes(sign))
 	}
-	// A logo or an ornament may stay out, a part of the name may not.
-	if (missing.some((sign) => LETTER.test(sign))) {
-		throw new Error('No font has all letters of this name')
-	}
+	logMissing(missing)
 	return fonts
 }

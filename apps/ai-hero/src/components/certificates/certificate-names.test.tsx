@@ -135,18 +135,29 @@ describe.each(Object.entries(routes))('the name on the %s', (which, get) => {
 })
 
 describe('a failure is an error, not an empty file', () => {
+	const notFound = () =>
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('Not found', { status: 404 })),
+		)
 	const failures = {
 		'the picture fails': () => {
 			named('Ada Lovelace')
 			mocks.draw.mockRejectedValue(new Error('No picture'))
 		},
-		'a letter is missing': () => named('گ'),
+		'the font of a script is missing': () => {
+			named('علي')
+			notFound()
+		},
 		'the picture of an emoji is missing': () => {
 			named('Ada 🎉')
 			vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort())
 			vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ETIMEDOUT')))
 		},
-		'no font has a letter': () => named('Ada ᏣᎳ'),
+		'the font for a letter is missing': () => {
+			named('王')
+			notFound()
+		},
 	}
 	it.each(Object.entries(failures))('when %s', async (_, fail) => {
 		fail()

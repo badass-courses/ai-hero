@@ -42,6 +42,7 @@ it.each([
 	'José 👩🏽‍💻 🇳🇱 1️⃣ ❤️',
 	'محمد علي',
 	'राहुल',
+	'ᏣᎳᎩ 𑘦𑘻𑘚𑘲',
 	'',
 ])('needs no font for %p', async (name) => {
 	expect(await familiesFor(name)).toEqual([])
@@ -62,6 +63,7 @@ it.each([
 	['علي Иван', ['Noto Sans']],
 	['ـAdaـ', ['Noto Sans Arabic']],
 	['Ada Ⅷ', ['Noto Sans Symbols']],
+	['①Ada ↁ', ['Noto Sans Symbols']],
 	['★Ⅷ', ['Noto Sans Symbols 2', 'Noto Sans Symbols']],
 	['ㄅㄆㄇ', ['Noto Sans JP']],
 ])('gets a font for %p', async (name, families) => {
@@ -100,16 +102,16 @@ it('asks for an accent together with its letter', async () => {
 	expect(asked()).toEqual([['Noto Sans', 'Νίκος'.split('').sort().join('')]])
 })
 
-it.each([
-	['letter', 'Ada ᏣᎳ'],
-	['mark', 'Ada\u1ab0'],
-	['digit', 'Ada ᛮ'],
-])('fails for a %s that no font has', async (_, name) => {
-	await expect(familiesFor(name)).rejects.toThrow('No font has all letters')
-})
-
-it('leaves an ornament out that no font has', async () => {
-	expect(await familiesFor('Ada \uf8ff')).toEqual([])
+it('leaves out what no font has, and logs the number of the sign', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	expect(await familiesFor('Ada\uf8ff \u2189\u1ab0')).toEqual([])
+	expect(warn.mock.calls).toEqual([
+		['Certificate without signs that no font has: U+1AB0 U+2189 U+F8FF'],
+	])
+	warn.mockClear()
+	expect(await familiesFor('王')).toHaveLength(1)
+	expect(warn).not.toHaveBeenCalled()
+	warn.mockRestore()
 })
 
 it("knows every sign in the certificates' own font, and no other", async () => {
