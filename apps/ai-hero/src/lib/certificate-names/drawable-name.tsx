@@ -1,5 +1,5 @@
 import { loadHarfbuzz } from './load-harfbuzz'
-import { shapeName } from './shape-name'
+import { joinAccents, shapeName } from './shape-name'
 
 // Room around the letters, for tall ones and for accents that stick out.
 const PADDING = 0.6
@@ -11,7 +11,7 @@ const BASELINE = 0.85
  * letters for a script that the picture library can't write.
  */
 export async function drawableName(
-	name: string,
+	fullName: string,
 	{
 		color,
 		size,
@@ -22,6 +22,7 @@ export async function drawableName(
 		maxWidth: number
 	},
 ) {
+	const name = joinAccents(fullName)
 	const runs = await shapeName(name, loadHarfbuzz)
 	if (!runs) return name
 

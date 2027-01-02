@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 
 import { answer, CSS, fakeGoogleFonts, FONT_URL } from './fake-google-fonts'
 import { loadHarfbuzz as load } from './load-harfbuzz'
-import { shapeName, type ShapedRun } from './shape-name'
+import { joinAccents, shapeName, type ShapedRun } from './shape-name'
 
 const loadHarfbuzz = vi.fn(load)
 const fetchMock = vi.fn()
@@ -141,4 +141,18 @@ it('asks again when Google is busy', async () => {
 		.mockResolvedValueOnce(answer('Busy', 503))
 	expect(order(await shape('علي'))).toEqual([4])
 	expect(fetchMock).toHaveBeenCalledTimes(5)
+})
+
+it.each([
+	['Zoe\u0308', 'Zo\u00eb'],
+	['Νι\u0301κος', 'Ν\u03afκος'],
+	['и\u0306', '\u0439'],
+	['\u1100\u1175\u11b7', '\uae40'],
+	// No single sign for it.
+	['Ива\u0301н', 'Ива\u0301н'],
+	// These are only other forms of 塚 and Å, and the name may need this one.
+	['\ufa10', '\ufa10'],
+	['\u212b', '\u212b'],
+])('joins the accents of %j', (name, joined) => {
+	expect(joinAccents(name)).toBe(joined)
 })

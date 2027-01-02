@@ -17,7 +17,11 @@ beforeEach(() => {
 })
 
 const familiesFor = async (name: string) =>
-	(await extraFonts(name, loadHarfbuzz)).map((font) => font.name)
+	(await extraFonts(name, loadHarfbuzz)).map(({ name }, index) => {
+		// The picture library takes only one font of each name.
+		expect(name).toMatch(new RegExp(` ${index}$`))
+		return name.slice(0, name.lastIndexOf(' '))
+	})
 /** Which font was asked for which signs. */
 const asked = () =>
 	fetchMock.mock.calls
@@ -32,6 +36,8 @@ it.each([
 	'Ada Lovelace',
 	"Łukasz Żółć-O'Neil “Q”",
 	'Zoe\u0308',
+	'Vũ Nghĩa Məmməd Ţurcanu Ẽmi',
+	'Vu\u0303',
 	'A\u200bB\u00adC',
 	'José 👩🏽‍💻 🇳🇱 1️⃣ ❤️',
 	'محمد علي',
@@ -54,20 +60,26 @@ it.each([
 	['𝓙𝓸𝓮', ['Noto Sans Math']],
 	['Ada ♫', ['Noto Sans Symbols']],
 	['علي Иван', ['Noto Sans']],
+	['ـAdaـ', ['Noto Sans Arabic']],
+	['Ada Ⅷ', ['Noto Sans Symbols']],
+	['★Ⅷ', ['Noto Sans Symbols 2', 'Noto Sans Symbols']],
+	['ㄅㄆㄇ', ['Noto Sans JP']],
 ])('gets a font for %p', async (name, families) => {
 	expect(await familiesFor(name)).toEqual(families)
 })
 
 it('asks the next font for what the last one lacks', async () => {
-	expect(await familiesFor('王们嘅 Ada')).toEqual([
+	expect(await familiesFor('王们嘅咗 Ada')).toEqual([
 		'Noto Sans JP',
 		'Noto Sans SC',
 		'Noto Sans TC',
+		'Noto Sans HK',
 	])
 	expect(asked()).toEqual([
-		['Noto Sans JP', '们嘅王'],
-		['Noto Sans SC', '们嘅'],
-		['Noto Sans TC', '嘅'],
+		['Noto Sans JP', '们咗嘅王'],
+		['Noto Sans SC', '们咗嘅'],
+		['Noto Sans TC', '咗嘅'],
+		['Noto Sans HK', '咗'],
 	])
 	fetchMock.mockClear()
 	expect(await familiesFor('★')).toEqual(['Noto Sans Symbols 2'])
@@ -79,12 +91,28 @@ it('tries again when it gets no answer', async () => {
 	expect(fetchMock).toHaveBeenCalledTimes(3)
 })
 
-it('fails for a letter that no font has, but not for an ornament', async () => {
-	await expect(familiesFor('Ada ᏣᎳ')).rejects.toThrow('No font has all letters')
+it('asks for an accent together with its letter', async () => {
+	await familiesFor('Ива\u0301н')
+	expect(asked()).toEqual([['Noto Sans', '\u0301Иавн']])
+	fetchMock.mockClear()
+	// There is one sign for this letter and its accent.
+	await familiesFor('Νι\u0301κος')
+	expect(asked()).toEqual([['Noto Sans', 'Νίκος'.split('').sort().join('')]])
+})
+
+it.each([
+	['letter', 'Ada ᏣᎳ'],
+	['mark', 'Ada\u1ab0'],
+	['digit', 'Ada ᛮ'],
+])('fails for a %s that no font has', async (_, name) => {
+	await expect(familiesFor(name)).rejects.toThrow('No font has all letters')
+})
+
+it('leaves an ornament out that no font has', async () => {
 	expect(await familiesFor('Ada \uf8ff')).toEqual([])
 })
 
-it("counts on nothing that the certificates' own font lacks", async () => {
+it("knows every sign in the certificates' own font, and no other", async () => {
 	const file = readFileSync(
 		join(process.cwd(), 'public/fonts/DMSansDisplay-650.ttf'),
 	)
@@ -92,12 +120,12 @@ it("counts on nothing that the certificates' own font lacks", async () => {
 	const blob = hb.createBlob(new Uint8Array(file).buffer)
 	const signs = new Set(hb.createFace(blob, 0).collectUnicodes())
 	const unseen = new RegExp('\\p{C}|\\p{Variation_Selector}|\\u20e3', 'u')
-	const lacking = Array.from({ length: 0xffff }, (_, code) => code).filter(
-		(code) => {
-			const sign = String.fromCodePoint(code)
-			return HAVE.test(sign) && !unseen.test(sign) && !signs.has(code)
-		},
+	const visible = Array.from({ length: 0xffff }, (_, code) => code).filter(
+		(code) => !unseen.test(String.fromCodePoint(code)),
 	)
-	expect(signs.size).toBeGreaterThan(300)
-	expect(lacking).toEqual([])
+	const has = visible.filter((code) => signs.has(code))
+	expect(has.length).toBeGreaterThan(300)
+	expect(
+		visible.filter((code) => HAVE.test(String.fromCodePoint(code))),
+	).toEqual(has)
 })

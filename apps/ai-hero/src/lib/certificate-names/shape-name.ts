@@ -112,6 +112,19 @@ export async function shapeName(
 	})
 }
 
+/**
+ * One sign for a letter and its accents, and for the parts of a Korean letter,
+ * where there is one: the picture library would draw them side by side.
+ */
+export const joinAccents = (name: string) =>
+	name.replace(
+		new RegExp(
+			'[\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}]\\p{M}+|[\\u1100-\\u11ff]+',
+			'gu',
+		),
+		(letter) => letter.normalize('NFC'),
+	)
+
 /** What `shapeName` leaves to the picture library. */
 export const textToLeave = (name: string) =>
 	splitRuns(name)

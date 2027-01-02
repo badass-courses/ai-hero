@@ -57,10 +57,11 @@ export const fontWith = (signs: string) => {
 const EXTRA_FONT = /^Noto Sans( (JP|SC|TC|HK|KR|Symbols|Symbols 2|Math))?$/
 // What some of them lack.
 const LACKS: Record<string, string> = {
-	'Noto Sans JP': '们嘅',
-	'Noto Sans SC': '嘅',
-	'Noto Sans Symbols': '★',
-	'Noto Sans': 'ᏣᎳ\uf8ff',
+	'Noto Sans JP': '们嘅咗',
+	'Noto Sans SC': '嘅咗',
+	'Noto Sans TC': '咗',
+	'Noto Sans Symbols': '★ᛮ',
+	'Noto Sans': 'ᏣᎳ\u1ab0ᛮⅧ\uf8ff',
 }
 
 /** For tests: a `fetch` that has Google's fonts, in two steps like the real one. */
@@ -68,7 +69,8 @@ export const fakeGoogleFonts = async (url: string) => {
 	const { searchParams } = new URL(url)
 	const family = searchParams.get('family') ?? ''
 	const letters = searchParams.get('text') ?? ''
-	if (EXTRA_FONT.test(family)) {
+	// The stretch sign isn't in our Arabic font.
+	if (EXTRA_FONT.test(family) || (family && letters.includes('ـ'))) {
 		const has = Array.from(letters).filter((l) => !LACKS[family]?.includes(l))
 		return answer(
 			`src: url(https://fonts.gstatic.com/l/font?text=${encodeURIComponent(
