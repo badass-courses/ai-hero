@@ -1,4 +1,5 @@
 import { inngestConfig } from '@/inngest/inngest.config'
+import { withPlainSyncAddress } from '@/inngest/plain-sync'
 import { inngestServeHost } from '@/inngest/serve-host'
 import { withInngestFailureLogging } from '@/inngest/serve-failure-logging'
 import { withSkill } from '@/server/with-skill'
@@ -15,4 +16,4 @@ const inngest = serve({
 
 export const GET = withSkill(inngest.GET)
 export const POST = withSkill(withInngestFailureLogging(inngest.POST))
-export const PUT = withSkill(inngest.PUT)
+export const PUT = withSkill(withPlainSyncAddress(inngest.PUT))
