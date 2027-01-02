@@ -1,0 +1,129 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+
+import { answer, CSS, fakeGoogleFonts, FONT_URL } from './fake-google-fonts'
+import { loadHarfbuzz as load } from './load-harfbuzz'
+import { shapeName, type ShapedRun } from './shape-name'
+
+const loadHarfbuzz = vi.fn(load)
+const fetchMock = vi.fn()
+
+beforeEach(() => {
+	loadHarfbuzz.mockClear()
+	fetchMock.mockReset().mockImplementation(fakeGoogleFonts)
+	vi.stubGlobal('fetch', fetchMock)
+	return () => vi.unstubAllGlobals()
+})
+
+const shape = (name: string) => shapeName(name, loadHarfbuzz)
+const glyphsOf = (run?: ShapedRun) => (run && 'glyphs' in run ? run.glyphs : [])
+const order = (runs: ShapedRun[] | null) =>
+	runs?.map((run) => ('text' in run ? run.text : glyphsOf(run).length))
+
+it.each([
+	'Ada Lovelace',
+	'Łukasz Żółć',
+	'Nguyễn Thị Hương',
+	'Дмитрий Иванов',
+	'Γιώργος',
+	'王小明',
+	'さくら',
+	'김민준',
+	'Ada 👩‍💻',
+	'',
+])('leaves %j to the picture library', async (name) => {
+	await expect(shape(name)).resolves.toBeNull()
+	expect(fetchMock).not.toHaveBeenCalled()
+	expect(loadHarfbuzz).not.toHaveBeenCalled()
+})
+
+it('joins Arabic letters and writes them from right to left', async () => {
+	const [word] = (await shape('محمد'))!
+	const letters = await Promise.all(
+		['م', 'ح', 'م', 'د'].map(async (letter) => (await shape(letter))![0]),
+	)
+	const alone = letters.map((letter) => glyphsOf(letter)[0]?.d)
+	const joined = glyphsOf(word)
+
+	expect(joined).toHaveLength(4)
+	for (const { d } of joined) expect(alone).not.toContain(d)
+	// Joined, the two م look the same again, and the first is the last drawn.
+	expect(joined[3]?.d).not.toBe(joined[0]?.d)
+	expect(joined.map(({ x }) => x)).toEqual(
+		joined.map(({ x }) => x).sort((a, b) => a - b),
+	)
+	const [pair] = (await shape('مد'))!
+	expect(glyphsOf(pair)[1]?.d).toBe(joined[3]?.d)
+	expect(glyphsOf(pair)[0]?.d).toBe(joined[0]?.d)
+})
+
+it('asks for one font with all the letters of a script', async () => {
+	await shape('محمد Ali علي')
+	const [css, ...others] = fetchMock.mock.calls.map(([url]) => url)
+	expect(others).toEqual([FONT_URL])
+	const { origin, searchParams } = new URL(css)
+	expect(origin).toBe('https://fonts.googleapis.com')
+	expect(searchParams.get('family')).toBe('Noto Sans Arabic')
+	expect(new Set(searchParams.get('text'))).toEqual(new Set('محمد علي'))
+})
+
+it('asks for the letters in a fixed order, so the address is not the name', async () => {
+	const requestFor = async (name: string) => {
+		fetchMock.mockClear()
+		await shape(name)
+		const [url, { headers }] = fetchMock.mock.calls[0] as unknown as [
+			string,
+			{ headers: object },
+		]
+		return {
+			params: Object.fromEntries(new URL(url).searchParams),
+			headers: Object.keys(headers),
+		}
+	}
+	const request = await requestFor('محمد علي')
+	expect(request).toEqual({
+		params: { family: 'Noto Sans Arabic', text: ' حدعلمي' },
+		headers: ['User-Agent'],
+	})
+	// The same letters in another order, and more often.
+	expect(await requestFor('علي محمد')).toEqual(request)
+	expect(await requestFor('محمد علي علي')).toEqual(request)
+})
+
+it.each([
+	// The base direction is that of the first letter.
+	['Ali علي 7', ['Ali ', '7', 4]],
+	['علي Ali 7', ['Ali 7', 4]],
+	['علي (Ali)', ['(', 'Ali', ')', 4]],
+	['Ali (علي)', ['Ali (', 4, ')']],
+	// Two runs of one direction keep their places next to each other.
+	['علي-محمد', [4, '-', 4]],
+	// Emoji stay whole, and direction marks are not letters.
+	['👍🏽 علي', [4, ' 👍🏽']],
+	['علي 👩‍💻👍🏽', ['👍🏽👩‍💻', 4]],
+	['\u200fعلي\u200f', [4]],
+	['\u200eAli\u200e علي', ['Ali ', 4]],
+])('puts the pieces of %j in the order they are read', async (name, pieces) => {
+	const count = order(await shape(name))
+	expect(count).toEqual(pieces)
+})
+
+it('tries a font twice, within the time limit', async () => {
+	const limit = new AbortController().signal
+	const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit)
+	fetchMock.mockRejectedValueOnce(new Error('ETIMEDOUT'))
+	expect(order(await shape('علي'))).toEqual([4])
+	expect(fetchMock.mock.calls.map(([, { signal }]) => signal)).toEqual(
+		Array(3).fill(limit),
+	)
+	timeout.mockRestore()
+})
+
+it('fails when a letter or the whole font is missing', async () => {
+	await expect(shape('گ')).rejects.toThrow('Noto Sans Arabic lacks a letter')
+	fetchMock.mockImplementation(async (url: string) =>
+		url === FONT_URL ? answer('Not found', false) : answer(CSS),
+	)
+	await expect(shape('علي')).rejects.toThrow('Could not get Noto Sans Arabic')
+	fetchMock.mockImplementation(async () => answer('Busy', false))
+	await expect(shape('علي')).rejects.toThrow('Could not get Noto Sans Arabic')
+})

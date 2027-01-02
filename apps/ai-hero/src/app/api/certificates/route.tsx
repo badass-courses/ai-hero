@@ -10,6 +10,7 @@ import {
 	checkCertificateEligibility,
 	checkCohortCertificateEligibility,
 } from '@/lib/certificates'
+import { drawableName } from '@/lib/certificate-names/drawable-name'
 import { certificateTitleFor } from '@/lib/certificate-title'
 import { workshopAwardsCertificate } from '@/lib/workshops'
 import {
@@ -168,6 +169,13 @@ export async function GET(request: Request) {
 
 		// The learner's chosen name, or none. Never their email.
 		certificateName = certificateName || user?.name
+		const drawnName =
+			certificateName &&
+			(await drawableName(certificateName, {
+				color: 'white',
+				size: 50,
+				maxWidth: 700,
+			}))
 
 		const fontData = await readFile(
 			join(
@@ -176,7 +184,7 @@ export async function GET(request: Request) {
 			),
 		)
 
-		return new ImageResponse(
+		const image = new ImageResponse(
 			<div
 				tw="flex h-full w-full items-center justify-center bg-black flex-col"
 				style={{
@@ -213,7 +221,7 @@ export async function GET(request: Request) {
 						}}
 						tw="flex mt-24 border-b-2 border-gray-500 pb-4 w-full flex-col items-center justify-center text-center text-white"
 					>
-						{certificateName}
+						{drawnName}
 					</div>
 					<div
 						style={{
@@ -254,6 +262,9 @@ export async function GET(request: Request) {
 				],
 			},
 		)
+		// Drawing only starts here. Wait for it, so a failure is an error and not
+		// an empty file.
+		return new Response(await image.arrayBuffer(), { headers: image.headers })
 	} catch (e: any) {
 		console.error('Certificate generation error:', dropQueryValues(e))
 		return new Response(

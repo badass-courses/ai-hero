@@ -6,6 +6,7 @@ import createMDX from '@next/mdx'
 import { withBotId } from 'botid/next/config'
 import { withAxiom } from 'next-axiom'
 
+import { certificateFiles, letterShaper } from './certificate-files-config.mjs'
 import {
 	beforeFilesMarkdownRewrites,
 	homepageDiscoveryHeaders,
@@ -24,6 +25,8 @@ const config = {
 		serverComponentsHmrCache: true,
 		optimizePackageImports: ['lucide-react', '@coursebuilder/ui', 'shiki'],
 	},
+	env: { LETTER_SHAPER: letterShaper },
+	outputFileTracingIncludes: certificateFiles,
 	serverExternalPackages: ['liquidjs'],
 	allowedDevOrigins: ['localhost:3000', '*.ngrok.app', '*.coursebuilder.dev'],
 	images: {

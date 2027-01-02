@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
+import { drawableName } from '@/lib/certificate-names/drawable-name'
 import type { PublicValuePathCertificateShare } from '@/lib/subscriber-marketing/value-path-certificate-shares'
 import { format } from 'date-fns'
 
@@ -21,7 +22,13 @@ export async function renderSkillsWorkflowCertificateOpenGraphImage(
 		),
 	)
 
-	return new ImageResponse(
+	const drawnName = await drawableName(share.learnerName, {
+		color: '#ffffff',
+		size: 72,
+		maxWidth: 930,
+	})
+
+	const image = new ImageResponse(
 		<div
 			style={{
 				alignItems: 'center',
@@ -65,7 +72,7 @@ export async function renderSkillsWorkflowCertificateOpenGraphImage(
 							maxWidth: 930,
 						}}
 					>
-						{share.learnerName}
+						{drawnName}
 					</div>
 					<div
 						style={{
@@ -97,4 +104,7 @@ export async function renderSkillsWorkflowCertificateOpenGraphImage(
 			],
 		},
 	)
+	// Drawing only starts here. Wait for it, so a failure is an error and not an
+	// empty picture.
+	return new Response(await image.arrayBuffer(), { headers: image.headers })
 }
