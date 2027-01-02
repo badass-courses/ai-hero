@@ -161,6 +161,17 @@ it('fails when the whole font is missing', async () => {
 	expect(await asked([CSS, 200], ['Not found', 404])).toBe(2)
 })
 
+it.each(['<html>Sorry</html>', ''])(
+	'asks again when Google sends %j as the font',
+	async (body) => {
+		fetchMock
+			.mockResolvedValueOnce(answer(CSS))
+			.mockResolvedValueOnce(answer(body))
+		expect(order(await shape('علي'))).toEqual([4])
+		expect(fetchMock).toHaveBeenCalledTimes(4)
+	},
+)
+
 it('asks again when Google is busy', async () => {
 	fetchMock
 		.mockResolvedValueOnce(answer('Busy', 503))
