@@ -34,6 +34,44 @@ describe('agent OpenAPI contract', () => {
 		)
 	})
 
+	it('lists only the nine broadcast operations with their exact scopes', () => {
+		const { paths } = buildAgentOpenApiDocument('https://example.org')
+		const calls = Object.entries(paths).filter(([path]) =>
+			path.startsWith('/api/broadcasts'),
+		)
+		expect(calls.flatMap(([, methods]) => Object.keys(methods))).toHaveLength(9)
+		for (const [path, methods] of calls) {
+			expect(path).not.toMatch(/preview|prepare|send|approve/)
+			for (const [method, operation] of Object.entries(methods))
+				expect(operation).toMatchObject({
+					'x-required-scopes': [
+						method === 'get' ? 'email:read' : 'email:write',
+						...(path === '/api/broadcasts' && method === 'post'
+							? ['email:read']
+							: []),
+					],
+				})
+		}
+		expect(JSON.stringify(paths['/api/broadcasts'].post)).toContain('200000')
+		const document = buildAgentOpenApiDocument('https://example.org')
+		expect(document.tags).toContainEqual(
+			expect.objectContaining({ name: 'Broadcasts' }),
+		)
+		expect(paths['/api/broadcasts/{id}'].delete.parameters).toContainEqual(
+			expect.objectContaining({
+				name: 'endsApproval',
+				schema: { type: 'boolean', default: false },
+			}),
+		)
+		for (const phrase of [
+			'subscriber.first_name',
+			'Simple HTML',
+			'never goes out',
+			'means unknown',
+		])
+			expect(JSON.stringify(calls)).toContain(phrase)
+	})
+
 	it('documents the exact PAT write-scope gates', () => {
 		const document = buildAgentOpenApiDocument('http://localhost:3000')
 		const operationScopes = [

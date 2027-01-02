@@ -916,7 +916,14 @@ export {
 	valuePathLinkAnchor,
 } from './contact-sync-schema'
 
+export {
+	broadcastDraft,
+	broadcastReceipt,
+	broadcastEvent,
+	broadcastNotice,
+} from './broadcast-schema'
 export { drovrOutbox } from './drovr-outbox-schema'
+export { broadcastArchive } from './broadcast-archive-schema'
 export { integrationToken } from './integration-token-schema'
 export {
 	couponBatch, couponBatchAlert, couponBatchControl, couponBatchDay, couponBatchExportAudit,

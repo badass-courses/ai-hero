@@ -3,6 +3,14 @@ name: Evergreen Journey MySQL
 on:
   pull_request:
     paths:
+      - "apps/ai-hero/scripts/broadcast-archive.ts"
+      - "apps/ai-hero/src/app/admin/broadcasts/**"
+      - "apps/ai-hero/src/lib/broadcasts/**"
+      - "apps/ai-hero/src/app/api/broadcasts/**"
+      - "apps/ai-hero/src/db/*broadcast*"
+      - "apps/ai-hero/src/db/migrations/*broadcast*"
+      - "apps/ai-hero/src/server/pat-scopes.ts"
+      - "packages/broadcast-drafts/**"
       - "apps/ai-hero/src/inngest/functions/drovr-signup-confirmation-metrics*"
       - "apps/ai-hero/src/lib/subscriber-marketing/drovr-signup-confirmation-metrics*"
       - "apps/ai-hero/src/lib/subscriber-marketing/drovr-confirmation-*"
@@ -170,6 +178,14 @@ on:
   push:
     branches: [main]
     paths:
+      - "apps/ai-hero/scripts/broadcast-archive.ts"
+      - "apps/ai-hero/src/app/admin/broadcasts/**"
+      - "apps/ai-hero/src/lib/broadcasts/**"
+      - "apps/ai-hero/src/app/api/broadcasts/**"
+      - "apps/ai-hero/src/db/*broadcast*"
+      - "apps/ai-hero/src/db/migrations/*broadcast*"
+      - "apps/ai-hero/src/server/pat-scopes.ts"
+      - "packages/broadcast-drafts/**"
       - "apps/ai-hero/src/inngest/functions/drovr-signup-confirmation-metrics*"
       - "apps/ai-hero/src/lib/subscriber-marketing/drovr-signup-confirmation-metrics*"
       - "apps/ai-hero/src/lib/subscriber-marketing/drovr-confirmation-*"
@@ -379,6 +395,14 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Broadcast drafts and archive contracts
+        env:
+          DATABASE_TEST_MYSQL_URL: mysql://root:aih_test_password@127.0.0.1:3307/broadcast_test
+        run: |
+          mysql -h 127.0.0.1 -P 3307 -uroot -paih_test_password -e 'CREATE DATABASE broadcast_test'
+          pnpm --filter @rat-stack/broadcast-drafts build
+          pnpm --filter ai-hero exec vitest run -c vitest.config.ts --minWorkers=1 --maxWorkers=2 src/lib/broadcasts/drafts.mysql.test.ts src/lib/broadcasts/archive.mysql.test.ts src/lib/broadcasts/archive.test.ts src/lib/broadcasts/http.test.ts src/lib/agent-openapi.test.ts
 
       - name: Start disposable socket Redis for confirmation polling
         timeout-minutes: 4

@@ -118,6 +118,8 @@ describe('AI Hero discovery surfaces', () => {
 			expect.arrayContaining([
 				expect.objectContaining({ name: 'content:read', status: 'active' }),
 				expect.objectContaining({ name: 'analytics:read', status: 'active' }),
+				expect.objectContaining({ name: 'email:read', status: 'active' }),
+				expect.objectContaining({ name: 'email:write', status: 'active' }),
 			]),
 		)
 		for (const path of ['/api/mcp', '/api/capabilities', '/api/analytics'])
@@ -181,7 +183,25 @@ describe('AI Hero discovery surfaces', () => {
 					['get', 'post', 'put', 'patch', 'delete', 'options'].includes(key),
 				),
 			).length
-		expect(contentOperationCount).toBe(67)
+		expect(contentOperationCount).toBe(76)
+		const discovery = await (await (await import('../route')).GET()).json()
+		const endpoints = discovery.authenticated.capabilities.find(
+			(c: { name: string }) => c.name === 'broadcasts',
+		).endpoints
+		expect(
+			endpoints
+				.map((e: { method: string; path: string }) => e.method + ' ' + e.path)
+				.sort(),
+		).toEqual(
+			Object.entries(document.paths)
+				.filter(([path]) => path.startsWith('/api/broadcasts'))
+				.flatMap(([path, methods]) =>
+					Object.keys(methods as object).map(
+						(method) => method.toUpperCase() + ' ' + path,
+					),
+				)
+				.sort(),
+		)
 		for (const [path, method] of [
 			['/api/mcp', 'post'],
 			['/api/capabilities', 'get'],

@@ -65,7 +65,11 @@ describe('routes that send their own policy', () => {
 				/\.(ts|tsx|mjs)$/.test(file) &&
 				!/\.test\.tsx?$/.test(file) &&
 				/content-security-policy/i.test(
-					readFileSync(`${import.meta.dirname}/${file}`, 'utf8'),
+					// A sandboxed srcDoc's meta policy is not an HTTP response header.
+					readFileSync(`${import.meta.dirname}/${file}`, 'utf8').replace(
+						/<meta\s+http-equiv=["']Content-Security-Policy["']/gi,
+						'',
+					),
 				),
 		)
 		expect(files.sort()).toEqual(Object.keys(own).sort())

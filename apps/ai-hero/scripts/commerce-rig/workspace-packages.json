@@ -3,5 +3,6 @@
   "@ai-hero/front-desk-support",
   "@ai-hero/learner-agent",
   "@ai-hero/team-telemetry",
+  "@rat-stack/broadcast-drafts",
   "@rat-stack/capability"
 ]
