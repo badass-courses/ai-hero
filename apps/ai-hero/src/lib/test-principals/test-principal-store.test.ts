@@ -18,6 +18,8 @@ describe('test principal cleanup coverage', () => {
 			  "AI_Comment.userId",
 			  "AI_CommunicationPreference.userId",
 			  "AI_Contact.userId",
+			  "AI_ContactConsent.contactId",
+			  "AI_ContactConsent.userId",
 			  "AI_ContactEvent.contactId",
 			  "AI_ContactLink.contactId",
 			  "AI_ContactLink.userId",

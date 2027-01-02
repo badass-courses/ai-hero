@@ -73,12 +73,15 @@ export async function requestContactProfileSync(
 		env?: Readonly<Record<string, string | number | undefined>>
 		send?: (event: DrovrContactProfileSyncRequested) => unknown
 		error?: (event: string, fields: Record<string, unknown>) => unknown
+		/** Stable per source fact; a replayed request is deduplicated. */
+		eventId?: string
 	} = {},
 ): Promise<'requested' | 'off' | 'failed'> {
 	if (!parseDrovrProfileSyncConfig(options.env ?? process.env).enabled)
 		return 'off'
 	try {
 		await (options.send ?? sendWithInngest)({
+			...(options.eventId ? { id: options.eventId } : {}),
 			name: DROVR_CONTACT_PROFILE_SYNC_EVENT,
 			data: request,
 		})
