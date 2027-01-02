@@ -31,6 +31,14 @@ export async function previewExpiredAnonymousContentReads(args?: {
 }
 
 export const CONTENT_READ_RETENTION_BATCH_SIZE = 1000
+/**
+ * Rows per DELETE statement. A statement keeps its locks until it ends, and
+ * new reads are saved to the same table all the time, so a batch is removed in
+ * several short statements instead of one long one.
+ */
+export const CONTENT_READ_RETENTION_DELETE_SIZE = 100
+/** Gap between two statements, so waiting saves get their turn. */
+export const CONTENT_READ_RETENTION_DELETE_PAUSE_MS = 100
 export const CONTENT_READ_RETENTION_MAX_BATCHES = 200
 export const CONTENT_READ_RETENTION_LOOKBACK_DAYS = 7
 
@@ -90,20 +98,32 @@ export async function deleteExpiredAnonymousContentReadBatch(args: {
 		Math.max(...rows.map((row) => new Date(row.occurredAt).getTime())),
 	).toISOString()
 
-	const result = await db.delete(contentRead).where(
-		and(
-			inArray(
-				contentRead.id,
-				rows.map((row) => row.id),
-			),
-			expiredAnonymousContentReadWhere(args.cutoff),
-		),
-	)
-	return {
-		selectedCount: rows.length,
-		deletedCount: Number(result.rowsAffected ?? 0),
-		lastOccurredAt,
+	const ids = rows.map((row) => row.id)
+	let deletedCount = 0
+	for (
+		let start = 0;
+		start < ids.length;
+		start += CONTENT_READ_RETENTION_DELETE_SIZE
+	) {
+		if (start > 0) {
+			await new Promise((resolve) =>
+				setTimeout(resolve, CONTENT_READ_RETENTION_DELETE_PAUSE_MS),
+			)
+		}
+		const result = await db
+			.delete(contentRead)
+			.where(
+				and(
+					inArray(
+						contentRead.id,
+						ids.slice(start, start + CONTENT_READ_RETENTION_DELETE_SIZE),
+					),
+					expiredAnonymousContentReadWhere(args.cutoff),
+				),
+			)
+		deletedCount += Number(result.rowsAffected ?? 0)
 	}
+	return { selectedCount: rows.length, deletedCount, lastOccurredAt }
 }
 
 export function getContentReadRetentionCutoff(args?: {
