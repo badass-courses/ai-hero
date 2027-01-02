@@ -246,6 +246,9 @@ function inDrawingOrder(runs: Run[]) {
 	return ordered
 }
 
+/** The first bytes of every font that says it is "truetype". */
+const FONT_START = '\0\x01\0\0'
+
 /** The same source as the picture library's own extra fonts. */
 export async function fetchFont(
 	family: string,
@@ -277,5 +280,10 @@ export async function fetchFont(
 	if (!url) throw new FinalError(failure)
 	const font = await fetch(url, { signal })
 	if (!font.ok) throw failedWith(font.status, failure)
-	return font.arrayBuffer()
+	const data = await font.arrayBuffer()
+	// A server in trouble can also answer 200 with an error page. Without this
+	// check, every letter of the name would count as one that no font has.
+	const start = String.fromCharCode(...new Uint8Array(data.slice(0, 4)))
+	if (start !== FONT_START) throw new Error(failure)
+	return data
 }
