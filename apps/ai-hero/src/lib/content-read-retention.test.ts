@@ -18,7 +18,9 @@ type Row = {
 
 const state = vi.hoisted(() => ({
 	rows: [] as Row[],
-	lastIds: [] as string[],
+	deleteIds: [] as string[],
+	deleteSizes: [] as number[],
+	failDeleteAt: null as number | null,
 	selects: 0,
 	after: null as number | null,
 	afterBounds: [] as Array<number | null>,
@@ -37,6 +39,10 @@ vi.mock('drizzle-orm', async (importOriginal) => {
 		gte: (column: any, value: unknown) => {
 			if (value instanceof Date) state.after = value.getTime()
 			return actual.gte(column, value as any)
+		},
+		inArray: (column: any, values: any) => {
+			state.deleteIds = [...values]
+			return actual.inArray(column, values)
 		},
 	}
 })
@@ -67,7 +73,6 @@ vi.mock('@/db', () => ({
 								.slice(0, n)
 							// Require the delete to apply its own createdAt guard again.
 							delete state.cutoffs.createdAt
-							state.lastIds = picked.map((r) => r.id)
 							return picked.map((r) => ({
 								id: r.id,
 								occurredAt: new Date(r.occurredAt),
@@ -80,7 +85,11 @@ vi.mock('@/db', () => ({
 		delete: () => ({
 			where: async () => {
 				state.deleteCreatedAtCutoffs.push(state.cutoffs.createdAt!)
-				const ids = new Set(state.lastIds)
+				const ids = new Set(state.deleteIds)
+				state.deleteSizes.push(ids.size)
+				if (state.deleteSizes.length === state.failDeleteAt) {
+					throw new Error('Lock wait timeout exceeded')
+				}
 				const before = state.rows.length
 				state.rows = state.rows.filter((r) => !ids.has(r.id))
 				return { rowsAffected: before - state.rows.length }
@@ -94,7 +103,9 @@ const fullSweepNow = new Date('1970-01-18T04:35:00Z')
 describe('content read retention batching', () => {
 	beforeEach(() => {
 		state.rows = []
-		state.lastIds = []
+		state.deleteIds = []
+		state.deleteSizes = []
+		state.failDeleteAt = null
 		state.selects = 0
 		state.after = null
 		state.afterBounds = []
@@ -208,6 +219,31 @@ describe('content read retention batching', () => {
 		expect(res.selectedCount).toBe(1000)
 		expect(res.deletedCount).toBe(1000)
 		expect(state.rows).toHaveLength(1)
+	})
+
+	it('removes a batch in short statements and misses no row', async () => {
+		state.rows = Array.from({ length: 250 }, (_, i) => row(`r${i}`))
+		const res = await deleteExpiredAnonymousContentReadBatch({
+			cutoff: new Date(),
+		})
+		expect(state.deleteSizes).toEqual([100, 100, 50])
+		expect(res).toMatchObject({ selectedCount: 250, deletedCount: 250 })
+		expect(state.rows).toHaveLength(0)
+	})
+
+	it('finishes the rest on a retry when one statement fails', async () => {
+		state.rows = Array.from({ length: 250 }, (_, i) => row(`r${i}`))
+		state.failDeleteAt = 2
+		await expect(
+			deleteExpiredAnonymousContentReadBatch({ cutoff: new Date() }),
+		).rejects.toThrow('Lock wait timeout exceeded')
+		expect(state.rows).toHaveLength(150)
+
+		const retry = await deleteExpiredAnonymousContentReadBatch({
+			cutoff: new Date(),
+		})
+		expect(retry).toMatchObject({ selectedCount: 150, deletedCount: 150 })
+		expect(state.rows).toHaveLength(0)
 	})
 })
 
