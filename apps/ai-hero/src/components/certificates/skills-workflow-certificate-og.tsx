@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 import { drawableName } from '@/lib/certificate-names/drawable-name'
+import { extraFonts } from '@/lib/certificate-names/extra-fonts'
+import { loadHarfbuzz } from '@/lib/certificate-names/load-harfbuzz'
 import type { PublicValuePathCertificateShare } from '@/lib/subscriber-marketing/value-path-certificate-shares'
 import { format } from 'date-fns'
 
@@ -27,6 +29,7 @@ export async function renderSkillsWorkflowCertificateOpenGraphImage(
 		size: 72,
 		maxWidth: 930,
 	})
+	const extra = await extraFonts(share.learnerName, loadHarfbuzz)
 
 	const image = new ImageResponse(
 		<div
@@ -101,6 +104,7 @@ export async function renderSkillsWorkflowCertificateOpenGraphImage(
 					data: fontData,
 					style: 'normal',
 				},
+				...extra,
 			],
 		},
 	)

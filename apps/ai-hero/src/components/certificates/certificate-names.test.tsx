@@ -12,8 +12,8 @@ vi.mock('next/og', () => ({
 	// Like the real one: a failure comes only once the bytes are read.
 	ImageResponse: class {
 		headers = new Headers({ 'x-from': 'picture' })
-		constructor(element: React.ReactNode) {
-			mocks.image(element)
+		constructor(element: React.ReactNode, options: { fonts: object[] }) {
+			mocks.image(element, options)
 		}
 		arrayBuffer = async () => mocks.draw()
 	},
@@ -76,6 +76,23 @@ describe.each(Object.entries(routes))('the name on the %s', (which, get) => {
 		expect(fetch).not.toHaveBeenCalled()
 	})
 
+	it('has one sign for a letter and its accent', async () => {
+		named('Zoe\u0308 Νι\u0301κος')
+		await get()
+		expect(drawn()).toContain('"children":"Zo\u00eb Ν\u03afκος"')
+	})
+
+	it('comes with a font for every letter', async () => {
+		named('Иван 王')
+		await get()
+		expect(drawn()).toContain('"children":"Иван 王"')
+		expect(mocks.image.mock.calls[0]?.[1].fonts).toMatchObject([
+			{ name: 'DM Sans Display' },
+			{ name: 'Noto Sans JP 0' },
+			{ name: 'Noto Sans 1' },
+		])
+	})
+
 	it('is finished letters in a script that it can not write', async () => {
 		named('محمد علي')
 		await get()
@@ -118,6 +135,7 @@ describe('a failure is an error, not an empty file', () => {
 			mocks.draw.mockRejectedValue(new Error('No picture'))
 		},
 		'a letter is missing': () => named('گ'),
+		'no font has a letter': () => named('Ada ᏣᎳ'),
 	}
 	it.each(Object.entries(failures))('when %s', async (_, fail) => {
 		fail()
