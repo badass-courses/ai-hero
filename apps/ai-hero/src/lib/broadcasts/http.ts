@@ -95,6 +95,7 @@ function failure(
 	)
 }
 const empty = z.strictObject({})
+const transientErrnos = new Set([1105, 1317, 2002, 2003, 2006, 2013])
 const transient = new Set([
 	'ER_LOCK_DEADLOCK',
 	'ER_LOCK_WAIT_TIMEOUT',
@@ -257,17 +258,17 @@ export function handler(operation: Operation) {
 					currentVersion: error.currentVersion,
 				})
 			if (error instanceof InputError) {
-				const issues = error.issues
-					.slice(0, 20)
-					.map((issue) =>
-						issue.code === 'unrecognized_keys'
-							? {
-									code: issue.code,
-									path: issue.path,
-									keys: issue.keys.slice(0, 20),
-								}
-							: { code: issue.code, path: issue.path, message: issue.message },
-					)
+				const issues = error.issues.slice(0, 20).map((issue) =>
+					issue.code === 'unrecognized_keys'
+						? {
+								code: issue.code,
+								path: issue.path,
+								keys: issue.keys
+									.slice(0, 20)
+									.map((key) => Array.from(key).slice(0, 100).join('')),
+							}
+						: { code: issue.code, path: issue.path, message: issue.message },
+				)
 				const fields = issues.flatMap((issue) => issue.keys ?? []).slice(0, 20)
 				return failure(
 					400,
@@ -280,6 +281,12 @@ export function handler(operation: Operation) {
 			}
 			const code =
 				error instanceof Error && 'code' in error ? error.code : undefined
+			const errno =
+				error instanceof Error &&
+				'errno' in error &&
+				typeof error.errno === 'number'
+					? error.errno
+					: undefined
 			const name =
 				error instanceof Error &&
 				/^[A-Za-z]{1,32}Error$|^Error$/.test(error.name)
@@ -288,13 +295,17 @@ export function handler(operation: Operation) {
 			void log.error('broadcast.request_failed', {
 				operation,
 				name,
+				errno,
 				code:
 					typeof code === 'string' &&
 					/^(?:ER_|PROTOCOL_|E[A-Z])[A-Z0-9_]{1,60}$/.test(code)
 						? code
 						: 'UNKNOWN',
 			})
-			if (typeof code !== 'string' || !transient.has(code))
+			if (
+				(typeof code !== 'string' || !transient.has(code)) &&
+				(errno === undefined || !transientErrnos.has(errno))
+			)
 				return failure(
 					500,
 					'internal-error',

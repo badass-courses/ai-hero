@@ -20,9 +20,15 @@ export const dateLabel = (iso: string) =>
   });
 
 function previewHtml(body: string) {
-  // Bound potential Markdown nesting before synchronous parsing. A delimiter
-  // storm can stall the whole server even when the source fits the byte limit.
-  if ((body.match(/[*_~`>\[\]]/g)?.length ?? 0) > 512) return null;
+  // Bound synchronous Markdown work without counting ordinary HTML tag endings.
+  if (Buffer.byteLength(body, "utf8") > 50_000) return null;
+  let signs = 0;
+  let run = 0;
+  for (const char of body) {
+    if ("*_~`[]!\\".includes(char) && ++signs > 2_000) return null;
+    run = /\s/u.test(char) ? 0 : run + 1;
+    if (run >= 2_000) return null;
+  }
   try {
     return renderMail(body, true);
   } catch {

@@ -7,7 +7,7 @@ import { beforeAll, afterAll, it, describe, expect, vi } from 'vitest'
 import { createBroadcastService } from './drafts'
 import type { ListWindow } from './reader'
 import type { Broadcast } from './schema'
-import { mysqlStorage } from './mysql'
+import { mysqlStorage, rows } from './mysql'
 
 const uri = process.env.DATABASE_TEST_MYSQL_URL
 describe.skipIf(!uri)('broadcast storage', () => {
@@ -314,4 +314,58 @@ describe.skipIf(!uri)('broadcast storage', () => {
 			reason: { status: 409, code: 'key-reused' },
 		})
 	})
+	it('refuses a save that would overflow the history without advancing the draft', async () => {
+		const service = createBroadcastService(() => first.getConnection(), {
+			get: vi.fn(),
+			list: vi.fn(),
+			versions: vi.fn(),
+			version: vi.fn(),
+			results: vi.fn(),
+		})
+		const caller = { principal: 'writer', author: 'owner' }
+		const { id } = await service.mutate(caller, {
+			op: 'create',
+			input: { subject: 'large', body: 'x'.repeat(200000) },
+		})
+		// Seed the last fitting snapshot instead of rewriting several GB in 251 saves.
+		const db = await first.getConnection()
+		try {
+			const [row] = await rows(
+				db,
+				'SELECT snapshot,summary FROM AI_BroadcastDraft WHERE id=?',
+				[id],
+			)
+			const state = JSON.parse(row!.snapshot)
+			state.versions = Array(251).fill(state.versions[0])
+			state.revision = 251
+			const snapshot = JSON.stringify(state)
+			expect(Buffer.byteLength(snapshot)).toBeLessThan(48 * 1024 * 1024)
+			await db.execute(
+				'UPDATE AI_BroadcastDraft SET snapshot=?,summary=?,revision=251 WHERE id=?',
+				[
+					snapshot,
+					JSON.stringify({ ...JSON.parse(row!.summary), version: 251 }),
+					id,
+				],
+			)
+			await db.execute(
+				'UPDATE AI_BroadcastEvent SET version=251,seq=251 WHERE draft=?',
+				[id],
+			)
+		} finally {
+			db.release()
+		}
+		await expect(
+			service.mutate(caller, {
+				op: 'edit',
+				id,
+				version: 251,
+				input: { subject: 'next' },
+			}),
+		).rejects.toMatchObject({ status: 422, code: 'history-full' })
+		expect(await service.get(id)).toMatchObject({
+			version: 251,
+			subject: 'large',
+		})
+	}, 60000)
 })

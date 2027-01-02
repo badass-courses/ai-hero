@@ -229,6 +229,18 @@ it('refuses unknown query fields and caps validation details', async () => {
 	expect(answer.issues.length).toBeLessThanOrEqual(20)
 	expect(JSON.stringify(answer)).not.toContain('field100')
 })
+it('bounds unknown field names in both the message and the issue', async () => {
+	const prefix = '🟢'.repeat(100)
+	const response = await call('create', token('email:write'), {
+		subject: 's',
+		[prefix + 'x'.repeat(500000)]: 1,
+	})
+	expect(response.status).toBe(400)
+	const answer = await response.json()
+	expect(answer.issues[0].keys).toEqual([prefix])
+	expect(answer.error).toBe('Unknown fields: ' + prefix + '.')
+	expect(JSON.stringify(answer).length).toBeLessThan(1000)
+})
 it('returns private 201 responses and requires read as well as write to copy', async () => {
 	const copy = { from: { id: 'one' } }
 	const pat = token('email:write')
@@ -254,6 +266,32 @@ it('limits each token separately to 120 per minute and allows slow Redis', async
 	expect(keys[0]).toBe(keys[1])
 	expect(keys[0]).not.toBe(keys[2])
 })
+it.each([
+	[1105, 'ER_UNKNOWN_ERROR', 503],
+	[1317, 'ER_QUERY_INTERRUPTED', 503],
+	[2002, undefined, 503],
+	[2003, undefined, 503],
+	[2006, undefined, 503],
+	[2013, undefined, 503],
+	[9999, 'ER_UNKNOWN_ERROR', 500],
+] as const)(
+	'classifies database errno %i without logging SQL',
+	async (errno, code, status) => {
+		mocks.get.mockRejectedValueOnce(
+			Object.assign(new Error('private statement and values'), { errno, code }),
+		)
+		expect((await call('get', token('email:read'))).status).toBe(status)
+		expect(log.error).toHaveBeenCalledWith('broadcast.request_failed', {
+			operation: 'get',
+			name: 'Error',
+			code: code ?? 'UNKNOWN',
+			errno,
+		})
+		expect(JSON.stringify(vi.mocked(log.error).mock.calls)).not.toContain(
+			'private',
+		)
+	},
+)
 it('logs only operation and driver code on unexpected failures', async () => {
 	mocks.get.mockRejectedValueOnce(
 		Object.assign(new Error('private detail'), {

@@ -58,10 +58,35 @@ it("opens escaped source when rendering fails", () => {
   }
 });
 
+it("previews up to 50,000 UTF-8 bytes and opens source above that", () => {
+  const body = "é ".repeat(16_666) + "ab";
+  expect(renderToStaticMarkup(MailFrame({ body }))).toContain("<iframe");
+  const page = renderToStaticMarkup(MailFrame({ body: body + "a" }));
+  expect(page).toContain("<details open");
+  expect(page).not.toContain("<iframe");
+});
+
+it("allows ordinary HTML, 2,000 spaced signs and a 1,999-character run", () => {
+  for (const body of [
+    "<b>a</b> ".repeat(1500),
+    "! ".repeat(2000),
+    "a".repeat(1999),
+  ]) {
+    expect(renderToStaticMarkup(MailFrame({ body }))).toContain("<iframe");
+  }
+});
+
 it("skips parsing excessive nesting and still shows the source", () => {
   const render = vi.spyOn(mailHtml, "renderMail").mockReturnValue("");
   try {
-    for (const body of ["*a_".repeat(8400), ">".repeat(5000)]) {
+    for (const body of [
+      "*a_".repeat(8400),
+      ">".repeat(5000),
+      "a".repeat(2000),
+      "! ".repeat(2001),
+      "\\ ".repeat(2001),
+      "1. ".repeat(17000),
+    ]) {
       const page = renderToStaticMarkup(MailFrame({ body }));
       expect(page).toContain("<details open");
       expect(page).not.toContain("<iframe");
