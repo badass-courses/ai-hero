@@ -93,6 +93,12 @@ describe.each(Object.entries(routes))('the name on the %s', (which, get) => {
 		])
 	})
 
+	it('has a picture for an emoji', async () => {
+		named('Ada 🎉')
+		await get()
+		expect(drawn()).toContain('"src":"data:image/svg+xml;base64,')
+	})
+
 	it('is finished letters in a script that it can not write', async () => {
 		named('محمد علي')
 		await get()
@@ -135,6 +141,11 @@ describe('a failure is an error, not an empty file', () => {
 			mocks.draw.mockRejectedValue(new Error('No picture'))
 		},
 		'a letter is missing': () => named('گ'),
+		'the picture of an emoji is missing': () => {
+			named('Ada 🎉')
+			vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort())
+			vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ETIMEDOUT')))
+		},
 		'no font has a letter': () => named('Ada ᏣᎳ'),
 	}
 	it.each(Object.entries(failures))('when %s', async (_, fail) => {

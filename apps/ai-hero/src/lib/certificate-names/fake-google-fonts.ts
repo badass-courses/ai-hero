@@ -64,8 +64,9 @@ const LACKS: Record<string, string> = {
 	'Noto Sans': 'ᏣᎳ\u1ab0ᛮⅧ\uf8ff',
 }
 
-/** For tests: a `fetch` that has Google's fonts, in two steps like the real one. */
+/** For tests: a `fetch` that has Google's fonts, in two steps like the real one, and emoji. */
 export const fakeGoogleFonts = async (url: string) => {
+	if (url.startsWith('https://cdn.jsdelivr.net/')) return answer('<svg/>')
 	const { searchParams } = new URL(url)
 	const family = searchParams.get('family') ?? ''
 	const letters = searchParams.get('text') ?? ''

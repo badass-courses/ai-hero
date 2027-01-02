@@ -42,3 +42,25 @@ it('leaves a name alone that the picture library can write', async () => {
 	).resolves.toBe('Ada Lovelace')
 	expect(fetch).not.toHaveBeenCalled()
 })
+
+it('draws emoji as pictures, and leaves their room when there is none', async () => {
+	const draw = async (name: string) =>
+		renderToStaticMarkup(
+			<>
+				{await drawableName(name, { color: 'white', size: 50, maxWidth: 700 })}
+			</>,
+		)
+	expect(await draw(' Ada  🎉 B')).toBe(
+		'<div style="display:flex;font-size:50px;line-height:1">' +
+			'<span>Ada\u00a0</span>' +
+			`<img src="data:image/svg+xml;base64,${btoa(
+				'<svg/>',
+			)}" width="50" height="50"/>` +
+			'<span>\u00a0B</span></div>',
+	)
+	expect(await draw('محمد 🎉')).toMatch(/^<div [^>]*><img .*<svg /)
+	vi.mocked(fetch).mockResolvedValue(new Response('Not found', { status: 404 }))
+	expect(await draw('🎉')).toContain(
+		'<div style="width:50px;height:50px"></div>',
+	)
+})
