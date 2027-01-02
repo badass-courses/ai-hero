@@ -102,6 +102,9 @@ it.each([
 	['علي 👩‍💻👍🏽', ['👍🏽👩‍💻', 4]],
 	['\u200fعلي\u200f', [4]],
 	['\u200eAli\u200e علي', ['Ali ', 4]],
+	// Adlam is beyond the first 65,536 signs. This font has none of its letters.
+	['(Ali) 𞤀𞤁', ['(Ali) ', 0]],
+	['𞤀𞤁 (Ali)', ['(', 'Ali', ')', 0]],
 ])('puts the pieces of %j in the order they are read', async (name, pieces) => {
 	const count = order(await shape(name))
 	expect(count).toEqual(pieces)
@@ -118,8 +121,32 @@ it('tries a font again, within the time limit', async () => {
 	timeout.mockRestore()
 })
 
-it('fails when a letter or the whole font is missing', async () => {
-	await expect(shape('گ')).rejects.toThrow('Noto Sans Arabic lacks a letter')
+it('leaves out what the font lacks, and logs the number of the sign', async () => {
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+	expect(order(await shape('گعلي'))).toEqual([4])
+	expect(warn.mock.calls).toEqual([
+		['Certificate without signs that no font has: U+6AF'],
+	])
+	warn.mockClear()
+	await shape('علي')
+	expect(warn).not.toHaveBeenCalled()
+	warn.mockRestore()
+})
+
+it.each([
+	['ᏣᎳᎩ', 'Noto Sans Cherokee'],
+	['𑘦𑘻𑘚𑘲', 'Noto Sans Modi'],
+	['𓃙', 'Noto Sans Egyptian Hieroglyphs'],
+	['ߒߞߏ', 'Noto Sans NKo'],
+	['བཀྲ', 'Noto Serif Tibetan'],
+])('asks for the font of the script of %j', async (name, family) => {
+	vi.spyOn(console, 'warn').mockImplementationOnce(() => {})
+	await shape(name)
+	const { searchParams } = new URL(fetchMock.mock.calls[0][0])
+	expect(searchParams.get('family')).toBe(family)
+})
+
+it('fails when the whole font is missing', async () => {
 	// One request for the list, one for the font, and no more.
 	const asked = async (...answers: [string, number][]) => {
 		fetchMock.mockReset()
@@ -147,6 +174,7 @@ it.each([
 	['Zoe\u0308', 'Zo\u00eb'],
 	['Νι\u0301κος', 'Ν\u03afκος'],
 	['и\u0306', '\u0439'],
+	['e\u0302\u0303', '\u1ec5'],
 	['\u1100\u1175\u11b7', '\uae40'],
 	// No single sign for it.
 	['Ива\u0301н', 'Ива\u0301н'],

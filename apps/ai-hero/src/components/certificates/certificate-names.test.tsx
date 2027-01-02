@@ -93,6 +93,12 @@ describe.each(Object.entries(routes))('the name on the %s', (which, get) => {
 		])
 	})
 
+	it('has a picture for an emoji', async () => {
+		named('Ada 🎉')
+		await get()
+		expect(drawn()).toContain('"src":"data:image/svg+xml;base64,')
+	})
+
 	it('is finished letters in a script that it can not write', async () => {
 		named('محمد علي')
 		await get()
@@ -129,13 +135,29 @@ describe.each(Object.entries(routes))('the name on the %s', (which, get) => {
 })
 
 describe('a failure is an error, not an empty file', () => {
+	const notFound = () =>
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('Not found', { status: 404 })),
+		)
 	const failures = {
 		'the picture fails': () => {
 			named('Ada Lovelace')
 			mocks.draw.mockRejectedValue(new Error('No picture'))
 		},
-		'a letter is missing': () => named('گ'),
-		'no font has a letter': () => named('Ada ᏣᎳ'),
+		'the font of a script is missing': () => {
+			named('علي')
+			notFound()
+		},
+		'the picture of an emoji is missing': () => {
+			named('Ada 🎉')
+			vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort())
+			vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ETIMEDOUT')))
+		},
+		'the font for a letter is missing': () => {
+			named('王')
+			notFound()
+		},
 	}
 	it.each(Object.entries(failures))('when %s', async (_, fail) => {
 		fail()
