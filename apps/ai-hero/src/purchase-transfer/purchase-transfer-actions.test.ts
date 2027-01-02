@@ -144,7 +144,7 @@ import {
 	initiatePurchaseTransfer,
 } from './purchase-transfer-actions'
 
-const FUTURE = new Date('2027-01-01T00:00:00.000Z')
+const FUTURE = new Date('2099-01-01T00:00:00.000Z')
 const PAST = new Date('2020-01-01T00:00:00.000Z')
 
 const transferRow = (overrides: Record<string, unknown> = {}) => ({
