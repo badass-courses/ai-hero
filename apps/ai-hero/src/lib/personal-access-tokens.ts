@@ -18,6 +18,8 @@ export type CouponBatchScope = typeof COUPON_BATCH_MINT_SCOPE | typeof COUPON_BA
 export const PERSONAL_ACCESS_TOKEN_SCOPES = [
 	ANALYTICS_READ_SCOPE,
 	'analytics:chat',
+	'email:read',
+	'email:write',
 	'content:read',
 	'content:write',
 	'content:publish',

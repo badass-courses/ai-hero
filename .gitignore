@@ -13,6 +13,7 @@ test-results
 .next/
 out/
 build
+/packages/broadcast-drafts/dist/
 /packages/capability/dist/
 
 # misc

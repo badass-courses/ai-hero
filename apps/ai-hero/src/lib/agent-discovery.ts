@@ -1,3 +1,4 @@
+import { broadcastPaths } from './broadcasts/openapi'
 import { db } from '@/db'
 import { contentResource, contentResourceResource } from '@/db/schema'
 import { env } from '@/env.mjs'
@@ -248,6 +249,19 @@ interface ApiDiscoveryAuthedCapability {
  */
 const AGENT_API_CAPABILITIES = [
 	{
+		name: 'broadcasts',
+		auth: 'Admin session or bearer aih_pat_* with email:read for reads, email:write for changes, both to copy. No device tokens.',
+		description: 'Read past mail and manage broadcast drafts.',
+		endpoints: Object.entries(broadcastPaths(() => ({}))).flatMap(
+			([path, methods]) =>
+				Object.entries(methods).map(([method, operation]) => ({
+					method: method.toUpperCase(),
+					path,
+					description: operation.summary,
+				})),
+		),
+	},
+	{
 		name: 'read-only-capabilities',
 		auth: 'Bearer aih_pat_* with analytics:read, content:read or both',
 		description:
@@ -363,6 +377,17 @@ const AGENT_TOKEN_SCOPES = [
 		status: 'active',
 		grants:
 			'Create and complete multipart uploads, mint multipart part URLs, and trigger media processing.',
+	},
+	{
+		name: 'email:read',
+		status: 'active',
+		grants: 'Read broadcasts, versions and results.',
+	},
+	{
+		name: 'email:write',
+		status: 'active',
+		grants:
+			'Create, edit, discard and restore drafts. Copying also requires email:read.',
 	},
 	{
 		name: 'shortlinks:manage',
@@ -690,7 +715,7 @@ Agent tokens:
 - Scoped agent tokens start with aih_pat_. Admin device tokens are separate opaque bearer credentials.
 - Admin device tokens can POST/GET ${normalizedBaseUrl}/api/personal-access-tokens and DELETE ${normalizedBaseUrl}/api/personal-access-tokens/TOKEN_ID.
 - Mint returns the complete agent token once. Optional expiresAt defaults to no automatic expiry; revocation is the kill switch.
-- Active scopes: analytics:read, content:read, content:write, content:publish, content:relations, media:upload, and shortlinks:manage.
+- Active scopes: email:read, email:write, analytics:read, content:read, content:write, content:publish, content:relations, media:upload, and shortlinks:manage.
 - content:read includes approved draft, unpublished, private, and unlisted CMS reads.
 - Combine scopes for a job. For example, upload, attach, and publish a video-backed entry with media:upload, content:relations, content:write, and content:publish.
 - media:upload covers multipart upload and processing routes; raw Mux/video payloads and the legacy signed URL route remain excluded.

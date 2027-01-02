@@ -1,4 +1,5 @@
 import { z, type ZodTypeAny } from 'zod'
+import { broadcastPaths } from './broadcasts/openapi'
 
 import {
 	EditorResourceListResponseSchema,
@@ -1403,10 +1404,11 @@ export function buildAgentOpenApiDocument(baseUrl: string) {
 			title: 'AI Hero Agent and Content API',
 			version: '1.2.0',
 			description:
-				'Start at /api. Scoped aih_pat_* tokens may use analytics:read and content:read plus the narrow write scopes content:write, content:publish, content:relations, media:upload, and shortlinks:manage. On scoped write operations, x-required-scopes lists every PAT scope that can gate the operation and x-scope-requirements states the exact required combination or payload condition. Role-derived device tokens use x-required-ability instead. Customer data, purchases, surveys, survey responses, support memory, and agent-token administration remain outside PAT write access.',
+				'Start at /api. Broadcasts require email:read or email:write. Scoped aih_pat_* tokens may use analytics:read and content:read plus the narrow write scopes content:write, content:publish, content:relations, media:upload, and shortlinks:manage. On scoped write operations, x-required-scopes lists every PAT scope that can gate the operation and x-scope-requirements states the exact required combination or payload condition. Role-derived device tokens use x-required-ability instead. Customer data, purchases, surveys, survey responses, support memory, and agent-token administration remain outside PAT write access.',
 		},
 		servers: [{ url: normalizedBaseUrl }],
 		tags: [
+			{ name: 'Broadcasts', description: 'Read past mail and manage drafts.' },
 			{
 				name: 'Agent tokens',
 				description: 'Admin-only mint, list, and revoke operations.',
@@ -1427,6 +1429,7 @@ export function buildAgentOpenApiDocument(baseUrl: string) {
 			...contentPaths,
 			...editorResourcePaths,
 			...personalAccessTokenPaths,
+			...broadcastPaths(toOpenApiSchema),
 		},
 		components: {
 			securitySchemes: {

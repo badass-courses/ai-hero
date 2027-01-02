@@ -45,6 +45,8 @@ type ScopeAbility = {
 export const personalAccessTokenScopeRegistry = {
 	'analytics:read': () => undefined,
 	'analytics:chat': () => undefined,
+	'email:read': () => undefined,
+	'email:write': () => undefined,
 	[CONTENT_READ_SCOPE]: ({ can }) => {
 		can('read', 'Content')
 		can('read_privileged', 'Content')
